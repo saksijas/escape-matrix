@@ -51,6 +51,9 @@ fn core() -> PersonaCore {
         tools_allowed: vec!["web_search".into(), "score_idea".into()],
         core_version: 1,
         pinned: false,
+        remembers: vec!["Failure modes that actually happened".into()],
+        sample: None,
+        seat_when: None,
     }
 }
 

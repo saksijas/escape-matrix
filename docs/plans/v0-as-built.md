@@ -374,3 +374,71 @@ that fills every table):**
 
 **Not run:** no live provider tests. None exist; `tests/live` is for
 later.
+
+## Task 4 — Personas and seeds
+
+**Built**
+- `seeds/personas/<id>.json` holds 31 files, each a `PersonaCore`:
+  - 6 `default`: moderator, operator, revenue, skeptic, technologist,
+    researcher.
+  - 10 `bench` (§5.2).
+  - 15 `teammate` (§5.3).
+  Text is copied from spec §5. The semicolon lists in Goals, Biases and
+  Remembers are split into items; nothing is reworded. Skeptic's traits,
+  trait bounds and hard rule come from the spec §7 example.
+- `room_core::kinds::PersonaCore` gains `remembers: Vec<String>`,
+  `sample: Option<String>` and `seat_when: Option<String>` (fenced v0
+  Task 4). These hold the rest of each §5 roster entry.
+- `room_engine::personas::load_seeds(&Path) -> Result<Vec<PersonaCore>, SeedError>`
+  parses each file strictly. It requires the file name to equal the id
+  and `core_version` to be 1, rejects duplicates, and sorts by bucket
+  (default, bench, teammate) then id.
+- `room_engine::personas::seed_personas(&mut Store, &[PersonaCore]) -> Result<SeedReport { seeded, already_present }, SeedError>`
+  appends, for each new persona, `persona.spawned` (generation 0), then
+  `persona.versioned` v1 with `caused_by` set to the spawn. Both are from
+  `Actor::system("seed")` with provenance
+  `by = {system, seed, via: seed}`, a reason, and
+  `evidence = ["seeds/personas/<id>.json"]`. It is idempotent. A persona
+  spawned without a version (a crash between the two appends) gets its
+  version on the next boot. An edited seed file never changes an existing
+  persona.
+- `room_engine::prompt::build_prompt(&PromptInput) -> Prompt { system, user }`
+  is pure and deterministic.
+  - Input: `PromptInput { core, topic, constraint, memories: Vec<PromptMemory { id, kind, text, as_of }>, relationships: Vec<Relationship { persona_id, blurb }>, transcript_summary, recent: Vec<TranscriptLine { speaker, text }>, untrusted: &[Untrusted { source, id, text }] }`.
+  - `system` holds the core identity plus one sentence on how to treat
+    untrusted data.
+  - `user` holds the topic, the constraint, `[mem_id] (kind) text` lines,
+    the people in the room, the summary, the recent turns, and the
+    untrusted blocks between `UNTRUSTED_START` and `UNTRUSTED_END`.
+  - `<<<` in any inserted text becomes `‹‹‹`, so nothing can forge or
+    close a block.
+  - The system message and user content are exactly what `model.request`
+    records; a test checks this through the router.
+
+**Deviations and decisions**
+- **`PersonaCore` grew three fields** so the seed files keep all of §5. The
+  golden `all-kinds.jsonl` was regenerated, and the diff is one line: the
+  `persona.versioned` sample gained the three fields.
+- **Only Skeptic has numeric traits.** The spec defines none for the
+  others, so their traits are empty. Taste call for the operator: whether
+  to give the other personas trait knobs.
+- **Teammate `tools_allowed` lists only literal tool names**
+  (`web_search`). Spec phrases like "propose creative angles" and
+  "seat suggestions" are not tools and were left out. Bench seating is v1.
+- **Seed order is by id within each bucket.** Seating order is Task 8's job.
+- **The Moderator's §5 tool list is kept as written**
+  (`retire`, `spawn_persona`, `split_room`, `merge_room`). Task 6
+  implements the v0 subset; the gateway records any other tool call as an
+  escape attempt.
+
+**Tests (6, `room-engine/tests/personas.rs`):**
+- Seeds match the roster.
+- Bad seed files are rejected.
+- First boot seeds every persona once, with provenance, and a second boot
+  is a no-op.
+- The prompt contains identity, memories, relationships and transcript.
+- Untrusted text can't escape its block.
+- The prompt text matches the `model.request` body (run through the mock
+  router).
+
+**Not run:** nothing skipped.

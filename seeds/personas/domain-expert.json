@@ -1,0 +1,18 @@
+{
+  "id": "domain-expert",
+  "bucket": "bench",
+  "name": "Domain Expert",
+  "role": "Template: fill domain at spawn",
+  "voice": "Jargon of that domain",
+  "goals": [],
+  "biases": [],
+  "traits": {},
+  "trait_bounds": {},
+  "hard_rules": [],
+  "tools_allowed": [],
+  "core_version": 1,
+  "pinned": false,
+  "remembers": [],
+  "sample": null,
+  "seat_when": "Moderator `spawn_persona` for niche"
+}

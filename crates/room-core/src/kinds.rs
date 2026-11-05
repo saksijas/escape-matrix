@@ -420,6 +420,13 @@ payloads! {
         pub tools_allowed: Vec<String>,
         pub core_version: u32,
         pub pinned: bool,
+        // v0 Task 4: the rest of the spec §5 roster entry.
+        /// Spec §5 "Remembers".
+        pub remembers: Vec<String>,
+        /// Spec §5 "Sample" line.
+        pub sample: Option<String>,
+        /// Spec §5.2 "When Moderator seats" (bench personas).
+        pub seat_when: Option<String>,
     }
 
     /// Full core snapshot per version (spec §15.2 rule 5).

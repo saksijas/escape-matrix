@@ -67,6 +67,9 @@ pub fn core(id: &str, version: u32, bluntness: f64) -> PersonaCore {
         tools_allowed: vec!["web_search".into()],
         core_version: version,
         pinned: false,
+        remembers: vec!["Failure modes that actually happened".into()],
+        sample: None,
+        seat_when: None,
     }
 }
 

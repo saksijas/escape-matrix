@@ -447,6 +447,12 @@ name = "room-engine"
 version = "0.1.0"
 dependencies = [
  "room-core",
+ "room-llm",
+ "room-store",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

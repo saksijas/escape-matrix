@@ -1,0 +1,18 @@
+{
+  "id": "room-mocks",
+  "bucket": "teammate",
+  "name": "Room Mocks",
+  "role": "Room / layout mocks",
+  "voice": "Staging, visuals",
+  "goals": [],
+  "biases": [],
+  "traits": {},
+  "trait_bounds": {},
+  "hard_rules": [],
+  "tools_allowed": [],
+  "core_version": 1,
+  "pinned": false,
+  "remembers": [],
+  "sample": null,
+  "seat_when": null
+}
