@@ -759,3 +759,13 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 ---
 
 *End of living README.*
+
+## Decisions — voice call, Nov 5, 2026, 21:21 Europe/Sarajevo
+
+Voice call, Nov 5, 2026, 21:21 Europe/Sarajevo. Each point is **ACCEPTED / SUPERSEDES EARLIER TEXT**. Not an open question. Spec text only.
+
+1. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Revenue-based fitness is superseded: purpose is identity evolution, not profit.
+2. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Trial-and-revert is superseded: mutations are permanent by design; no revert.
+3. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Recoverable benching is superseded: stagnation is flagged with no reprieve, Darwinian nature of room.
+4. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Bridge-moderator design permits recruitment across rooms and overrides earlier read-only restriction for that role.
+5. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Email to user as first contact is the starting rule; web search is the general outside window. The existing immutable outside boundary (budget, keys, safety) remains. This is not a blanket permission for external sends. This is a spec definition, not an email being sent.
