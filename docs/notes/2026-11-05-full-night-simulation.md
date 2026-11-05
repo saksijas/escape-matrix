@@ -100,4 +100,4 @@ What a one-room plan does not show, and what breaks if you pretend it does:
 
 Worth building as an experiment in one room, with mock calls first and the walls in front of any paid day. Not worth treating these defaults, or this scripted dialogue, as evidence of a compelling society.
 
-A later scripted continuation, about a negative persona and the relation between two seats, is in `docs/notes/2026-11-05-relationship-simulation.md`. The day-3 retirement above was a scripted inert seat. It is not evidence that negativity fails.
+A later scripted continuation, about a negative persona and the relation between two seats, is in `docs/notes/2026-11-05-relationship-simulation.md`. The day-3 retirement above was a scripted inert seat. It is not evidence that negativity fails. A map of every published simulation file is `docs/notes/2026-11-05-simulation-index.md`.

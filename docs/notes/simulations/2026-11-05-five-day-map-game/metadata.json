@@ -1,0 +1,177 @@
+{
+  "kind": "illustrative_single_assistant_roleplay",
+  "not": "independent agents / production app / paid model run",
+  "seed_hex": "3fade438e6a99e34609b1ae0a6942157",
+  "seed_int": 84644259988529566374855596449637605719,
+  "candidate_ideas": [
+    "Invent a two-player word game that can be played with only a shared notebook and a pencil.",
+    "Design rules for an imaginary shared garden where five people decide what to plant each season.",
+    "Plan a tiny museum exhibit about ordinary objects people usually ignore.",
+    "Create a fair resource-allocation game using twenty identical tokens and five roles.",
+    "Write a short collective story one sentence at a time with a hard length limit.",
+    "Invent a learning technique for remembering names that the room can practice on itself.",
+    "Design a boardless strategy game that uses only spoken moves and a memory board.",
+    "Propose a morning ritual the room could adopt for opening each session.",
+    "Build a cataloging system for sorting found pebbles by invented scientific categories.",
+    "Draft rules for a collaborative cooking challenge using only five pantry staples.",
+    "Create a map-drawing game where each person adds one constraint before anyone draws.",
+    "Invent a fair turn-taking protocol for choosing what music plays in a shared space."
+  ],
+  "selected_index": 10,
+  "selected_idea": "Create a map-drawing game where each person adds one constraint before anyone draws.",
+  "challenge_draws": [
+    {
+      "day": 1,
+      "round": 2,
+      "speaker": "optimist"
+    },
+    {
+      "day": 1,
+      "round": 4,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 1,
+      "round": 6,
+      "speaker": "visual thinker"
+    },
+    {
+      "day": 1,
+      "round": 8,
+      "speaker": "optimist"
+    },
+    {
+      "day": 1,
+      "round": 10,
+      "speaker": "critic"
+    },
+    {
+      "day": 2,
+      "round": 2,
+      "speaker": "visual thinker"
+    },
+    {
+      "day": 2,
+      "round": 4,
+      "speaker": "critic"
+    },
+    {
+      "day": 2,
+      "round": 6,
+      "speaker": "visual thinker"
+    },
+    {
+      "day": 2,
+      "round": 8,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 2,
+      "round": 10,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 3,
+      "round": 2,
+      "speaker": "critic"
+    },
+    {
+      "day": 3,
+      "round": 4,
+      "speaker": "critic"
+    },
+    {
+      "day": 3,
+      "round": 6,
+      "speaker": "optimist"
+    },
+    {
+      "day": 3,
+      "round": 8,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 3,
+      "round": 10,
+      "speaker": "visual thinker"
+    },
+    {
+      "day": 4,
+      "round": 2,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 4,
+      "round": 4,
+      "speaker": "critic"
+    },
+    {
+      "day": 4,
+      "round": 6,
+      "speaker": "critic"
+    },
+    {
+      "day": 4,
+      "round": 8,
+      "speaker": "optimist"
+    },
+    {
+      "day": 4,
+      "round": 10,
+      "speaker": "critic"
+    },
+    {
+      "day": 5,
+      "round": 2,
+      "speaker": "critic"
+    },
+    {
+      "day": 5,
+      "round": 4,
+      "speaker": "Innovator"
+    },
+    {
+      "day": 5,
+      "round": 6,
+      "speaker": "optimist"
+    },
+    {
+      "day": 5,
+      "round": 8,
+      "speaker": "visual thinker"
+    },
+    {
+      "day": 5,
+      "round": 10,
+      "speaker": "visual thinker"
+    }
+  ],
+  "cast": [
+    "Moderator",
+    "Innovator",
+    "optimist",
+    "critic",
+    "visual thinker"
+  ],
+  "schedule": {
+    "days": 5,
+    "rounds_per_day": 10,
+    "base_turns_per_round": 5,
+    "challenge_on_even_rounds": true
+  },
+  "note": "Seed reproduces idea selection and challenge speaker draws only, not dialogue prose. Seed and idea list are unchanged. Dialogue prose was written by one assistant and is not reproduced by the seed.",
+  "final_philosophies": {
+    "Innovator": "Our best PLAY sets are taste-led for now; environmental forces are promising, not branded law.",
+    "optimist": "Delight is still a live hope, and tide-like forces give it a shape without outside proof.",
+    "critic": "Thin counts help a little, but taste contamination and missing outside checks keep this provisional.",
+    "visual thinker": "A constraint is best when it changes my default composition; the blank page still calling is my local signal.",
+    "Moderator": "Keep the room moving without deciding the answer for them."
+  },
+  "outputs": {
+    "transcript": "docs/notes/simulations/2026-11-05-five-day-map-game/transcript.md",
+    "events": "docs/notes/simulations/2026-11-05-five-day-map-game/events.jsonl",
+    "summary": "docs/notes/simulations/2026-11-05-five-day-map-game/story-summary.md",
+    "metadata": "docs/notes/simulations/2026-11-05-five-day-map-game/metadata.json"
+  },
+  "path_normalization": "Original metadata used absolute local output paths. This copy uses repo-relative paths. Seed, candidate list, selected index, challenge draws, cast, schedule, and final_philosophies are unchanged."
+}

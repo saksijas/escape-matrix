@@ -55,3 +55,5 @@ The story needed distinctions the current design does not define. Until you choo
 - Negativity is not stagnation. Stagnation, as proposed, is “no rewrite and no new memory,” for three days. A sharp critic who keeps updating would not trip it. A repetitive attack would. The threshold numbers are still the author’s proposals.
 
 Worth simulating in the one-room experiment, because the relation is the part you asked to hear. Not worth treating these scores, or these lines, as proof of how a live model would treat a difficult colleague.
+
+Later assistant-written scenes, including a different chronology of rupture and repair, are kept whole in `docs/notes/2026-11-05-spoken-relationship-continuations.md`. They do not replace this note. A separate five-day roleplay is indexed from `docs/notes/2026-11-05-simulation-index.md`.
