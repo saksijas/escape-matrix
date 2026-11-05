@@ -106,7 +106,9 @@ snake_enums! {
     pub enum StopReason { Killed, Budget, Collapsed, MaxDays, }
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
-    pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Failed, }
+    /// `Unavailable`: the tool exists but the engine does not run tools
+    /// yet (retarget Task 4; the gateway replaces it in plan Task 5).
+    pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Failed, Unavailable, }
     /// Design §5.3 memory kinds.
     pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
     /// Design §5.1 `birth_kind`.
@@ -166,19 +168,6 @@ impl<'de> Deserialize<'de> for Mutation {
 }
 
 payloads! {
-    /// Design §5.1 seed file (replaces the morning spec's persona core).
-    pub struct Seed {
-        pub id: PersonaId,
-        pub name: String,
-        /// 150–300 words, first person.
-        pub philosophy: String,
-        /// Three short episodic lines.
-        pub seed_memories: Vec<String>,
-        pub tools_allowed: Vec<String>,
-        /// Seated every day-1 draw (Moderator, Innovator).
-        pub fixed: bool,
-    }
-
     pub struct Seat {
         pub persona_id: PersonaId,
         pub version: u32,

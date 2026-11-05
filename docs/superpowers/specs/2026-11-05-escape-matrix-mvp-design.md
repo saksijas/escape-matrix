@@ -89,11 +89,13 @@ output — only a ledger of everything that happened.
 ### 5.1 Personas
 - **Library**: 31 seed files in `seeds/personas/`: the 30 non-moderator personas of spec §5
   re-written as short philosophies, plus **Innovator**. (My call on Innovator's seed: a persona
-  whose philosophy is to start things, be restless, and push for the new. Mustafa can edit the
-  seed text before the first run.) Plus `seeds/personas/moderator.json`.
+  whose philosophy is to start things, be restless, and push for the new. Seed texts are written by Claude, not
+  Mustafa — user decision 2026-11-06.) Plus `seeds/personas/moderator.json`.
 - **Seed file** = `id`, `name`, `philosophy` (150–300 words, first person: what I believe, what I
   value, how I argue, what I refuse), `seed_memories` (3 short episodic lines — my call, from the
-  brain dump's "richer starting memories"), `tools_allowed`.
+  brain dump's "richer starting memories"; loaded only when `social.seed_memories = "rich"`,
+  default `blank`: personas start from their philosophy only — user decision 2026-11-06,
+  autonomous start), `tools_allowed`.
 - **Seating on day 1** (Mustafa): Moderator and Innovator fixed; the other `population − 2` drawn
   at random from the library (seeded RNG, seed recorded in the room's config snapshot).
 - **Self** = current `persona_versions` row: `philosophy` text, `version`, `by`
@@ -236,7 +238,7 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 | persona.trust_decay | 0.1 | relationship importance / idle day |
 | persona.stagnation_days | 3 | *sandbox* |
 | social.email_frequency | 1 | queued `email_user` / persona / day |
-| social.seed_memories | rich | each seed's 3 memories loaded; `blank` = none |
+| social.seed_memories | blank | `blank` = personas start from their philosophy only (user decision 2026-11-06, autonomous start); `rich` loads each seed's 3 memories |
 | social.innovator_fixed | true | |
 | oversight.supervisor_philosophy | off | |
 | budget.weekly_cap_usd | 75 | **not** a sandbox rule |
@@ -342,7 +344,8 @@ own recommended guardrail):
 **v1 — rooms and contact.** Parallel independent rooms on the shared cap (`room_cap > 1`); real
 email transport for approved `email_user` and for the daily report; embedding retrieval; drift
 auditor (distilled note vs sources, flags factual corruption); commons + seeded environment
-traces (§5.10); read-only HTML view over the same DB; `room read --follow`.
+traces (§5.10); read-only HTML view over the same DB; `room read --follow`. Parallel rooms need one
+shared budget reservation (two rooms reading the same remaining budget can overshoot $75).
 
 **v2 — rooms touch.** Bridge moderators (see other rooms, recruit); personas leaving to found a
 room or wander alone (`fork_limit > 0`); memory leaves with the persona; blank-slate respawn;
@@ -373,5 +376,8 @@ report view; optional Postgres.
 - Crate split (the spec's six is a fine start), ULID vs UUIDv7, `rusqlite` vs `sqlx`, HTTP client,
   exact prompt wording (record it; it will be tuned from transcripts), diff format for
   `persona_changes`, how the day summary is kept, fixture file format for the mock.
-- The 31 seed philosophies' wording (draft them; Mustafa may edit before the first run).
+- The 31 seed philosophies' wording: written by Claude (retarget Task 4), not by Mustafa — user
+  decision 2026-11-06, autonomous start.
 - Which cheap SKU for the first paid run and its cap: **ask Mustafa** (money).
+- Open, to settle after first real runs (PR #8): relationship shape — competence vs liking, two
+  personas' differing memories of one exchange, grudges not inherited by a child as fact, repair.

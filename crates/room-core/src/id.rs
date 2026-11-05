@@ -20,6 +20,7 @@ pub mod prefix {
     // retarget Task 1
     pub const ROOM: &str = "room";
     pub const VOTE: &str = "vote";
+    pub const TURN: &str = "turn"; // retarget Task 4
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].

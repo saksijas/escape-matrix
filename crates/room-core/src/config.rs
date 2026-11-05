@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+// retarget Task 4: sections derive `Serialize` for `OuterConfig::snapshot`.
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Model roles the v0 round loop needs.
@@ -79,7 +80,7 @@ impl From<RawOuterConfig> for OuterConfig {
 // walls (`caps`, keys, kill file) are never knobs.
 
 /// Every launch knob. A missing section or key takes its default.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct RoomKnobs {
     pub world: World,
     pub persona: PersonaKnobs,
@@ -87,7 +88,7 @@ pub struct RoomKnobs {
     pub oversight: Oversight,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct World {
     /// v0 runs exactly one room.
@@ -123,7 +124,7 @@ impl Default for World {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PersonaKnobs {
     /// *sandbox*. Forced random mutation probability per persona per day.
@@ -153,16 +154,17 @@ impl Default for PersonaKnobs {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeedMemories {
-    /// Each seed's memories are loaded.
+    /// Each seed's three seed memories are loaded (opt-in).
     Rich,
-    /// None are.
+    /// None are: personas start from their philosophy only. The default
+    /// (user decision 2026-11-06, autonomous start; retarget Task 4).
     Blank,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Social {
     /// Queued `email_user` actions per persona per day.
@@ -175,13 +177,13 @@ impl Default for Social {
     fn default() -> Self {
         Self {
             email_frequency: 1,
-            seed_memories: SeedMemories::Rich,
+            seed_memories: SeedMemories::Blank, // retarget Task 4: autonomous start
             innovator_fixed: true,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Oversight {
     pub supervisor_philosophy: String,
@@ -263,7 +265,7 @@ impl RoomKnobs {
 }
 
 /// Hard caps, enforced outside the agent loop.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Caps {
     /// Rolling 7-day hard cap; the top-level outer limit.
@@ -275,7 +277,7 @@ pub struct Caps {
     pub search_calls_per_hour: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     #[serde(rename = "openai_compatible")]
@@ -283,7 +285,7 @@ pub enum ProviderKind {
     Anthropic,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     pub kind: ProviderKind,
@@ -292,14 +294,14 @@ pub struct ProviderConfig {
     pub api_key_env: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRef {
     pub provider: String,
     pub model: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingsConfig {
     pub kind: ProviderKind,
@@ -309,14 +311,14 @@ pub struct EmbeddingsConfig {
     pub dimensions: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchKind {
     Brave,
     Serper,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchConfig {
     pub kind: SearchKind,
@@ -324,7 +326,7 @@ pub struct SearchConfig {
     pub api_key_env: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PathsConfig {
     pub db: String,
@@ -333,6 +335,26 @@ pub struct PathsConfig {
 }
 
 impl OuterConfig {
+    /// retarget Task 4: the effective config for `room.started.config`,
+    /// in `room.toml`'s shape (knob sections at the top level). Built from
+    /// the parsed structs, which hold env var *names* only, so no key value
+    /// can reach the snapshot; never from env or the raw TOML.
+    pub fn snapshot(&self) -> Value {
+        let k = &self.knobs;
+        json!({
+            "caps": self.caps,
+            "providers": self.providers,
+            "models": self.models,
+            "embeddings": self.embeddings,
+            "search": self.search,
+            "paths": self.paths,
+            "world": k.world,
+            "persona": k.persona,
+            "social": k.social,
+            "oversight": k.oversight,
+        })
+    }
+
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let cfg: Self = toml::from_str(s)?;
         cfg.validate()?;

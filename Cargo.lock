@@ -893,6 +893,7 @@ name = "room-e2e"
 version = "0.1.0"
 dependencies = [
  "room-core",
+ "room-engine",
  "room-llm",
  "room-store",
  "room-tools",
@@ -910,6 +911,7 @@ dependencies = [
  "room-llm",
  "room-store",
  "room-tools",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

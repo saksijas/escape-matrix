@@ -764,3 +764,138 @@ instead of falling back to the committed artifacts (fix round 1). New golden sce
 `budget_wall`, `artifacts_dir_needs_the_child_token`. Golden
 `room-core/tests/fixtures/all-kinds.jsonl` regenerated (adds
 `"estimated":false` only).
+
+## Retarget — Task 4: philosophy seeds, cast draw, prompt, one persona speaks
+
+Replaces PR #7's `PersonaCore`, `seed_personas` (room-less, idempotent
+first-boot seeding) and the ideation prompt. **User decision 2026-11-06
+(autonomous start):** personas start from their seed philosophy only — no
+topic, no nudge, no seed memories by default; no topic seeds, ever.
+
+**Seeds (`seeds/personas/*.json`, 32 files):** `room_core::seed::Seed { id, name, philosophy, seed_memories: Vec<String>, tools_allowed: Vec<String>, fixed: bool }`
+(`deny_unknown_fields`; moved out of `kinds.rs`, it is not an event payload).
+7 core (moderator, innovator, operator, revenue, skeptic, technologist,
+researcher), 10 bench, 15 teammate-inspired (public role card only, README
+§1.9). Each philosophy is 205–238 words, first person, written by Claude.
+Each has 3 `seed_memories`; `tools_allowed = ["web_search","propose_rule","vote","contact_user","reflect"]`
+(+ `"call_vote"` for moderator); `fixed` only moderator and innovator.
+
+**Knob change:** `social.seed_memories` default `Rich` → `Blank`
+(`Rich` is opt-in). `room.toml.example`, design §5.1/§5.7 and the plan's
+Task 3 knob list updated.
+
+**`room_core` (fenced `retarget Task 4`):** `seed` module; `prefix::TURN = "turn"`;
+`ToolOutcome::Unavailable` (`"unavailable"`); config sections derive
+`Serialize`, and `OuterConfig::snapshot() -> Value` builds `room.started.config`
+in `room.toml`'s shape (`caps, providers, models, embeddings, search, paths, world, persona, social, oversight`)
+from the parsed structs, which hold env var *names* only.
+
+**`room_engine::rng`:** `draw_seed(rng_seed, parts: &[&str]) -> u64` (FNV-1a
+64 over the seed's LE bytes and each part, `0xff`-separated);
+`Rng::{new, for_draw(rng_seed, parts), next_u64, below(n), shuffle}` (SplitMix64).
+Later draws should use `Rng::for_draw(rng_seed, &[purpose, day, round])`
+(design §5.11).
+
+**`room_engine::personas`:**
+- `load_seeds(dir: &Path) -> Result<Vec<Seed>, SeedError>`: strict parse,
+  file name = id, no duplicates; sorted fixed first, then by id.
+  `SeedError::{Io, Parse, NameMismatch, Duplicate}`.
+- `draw_cast(seeds: &[Seed], population: usize, rng_seed: u64) -> Vec<Seed>`:
+  fixed seeds by id, then the rest (by id) shuffled with
+  `Rng::for_draw(rng_seed, &["cast"])`, truncated to `population` (never
+  longer than the library).
+- `seed_evidence(&Seed) -> "seeds/personas/<id>.json"`; consts
+  `MODERATOR_ID = "moderator"`, `INNOVATOR_ID = "innovator"`.
+
+**`room_engine::prompt`:** `build_prompt(&PromptInput) -> Prompt { system, user }`, pure.
+`PromptInput<'a> { persona_id: PersonaId, name: &str, version: u32, philosophy: &str, day: u32, round: u32, rules_table: &str, memories: Vec<PromptMemory { id, kind, text, day }>, relationships: Vec<Relationship { persona_id, blurb }>, day_summary: &str, recent: Vec<TranscriptLine { speaker, text }>, untrusted: &[Untrusted { source, id, text }], challenge_target: Option<String>, blackmail_tolerance: &str, tools: &[String] }`.
+- `system`: identity, the philosophy verbatim, the room's mechanics (rounds,
+  Moderator last, memories are shared, end-of-day rewrite is permanent,
+  stagnation retires, rules change by vote), the coercion line
+  (`blackmail_tolerance == "allowed"` → "coercion inside the room is not
+  forbidden; nothing outside the room is reachable"; else "coercion is out
+  of bounds; nothing outside the room is reachable"), the tools line
+  (exactly `tools`, or "You have no tools to call yet"), `Current rules:`
+  + `rules_table`, and the untrusted-block note.
+- `user`: `Day d, round r.`, memories as `- [id] (kind, day n) text`,
+  `The others in the room:`, `Today so far:`, `Recent turns:`, untrusted
+  blocks, then the cue: challenge line, or "Nobody has spoken yet. Speak
+  first, from your philosophy." when `recent` is empty, else "It is your
+  turn. Speak." No topic, goal or subject anywhere (tested).
+- `<<<` in every inserted text → `‹‹‹` (kept from PR #7).
+
+**`room_engine::engine`:**
+- `Engine { pub store, pub knobs: RoomKnobs, pub router: Router, pub search: Arc<dyn WebSearch>, pub kill: Arc<KillSwitch>, pub room_id: RoomId, pub rng_seed: u64, pub day: u32, pub round: u32, pub cast: Vec<Seed>, pub library: Vec<Seed>, killed: bool (private) }`.
+  `day`/`round` start at 1: the day/round the next turn is recorded under;
+  plan Task 6's day loop advances them.
+- `Engine::start(store: Store, cfg: &OuterConfig, router: Router, search: Arc<dyn WebSearch>, kill: Arc<KillSwitch>, setup: RoomSetup) -> Result<Engine, EngineError>`,
+  `RoomSetup { room_id, rng_seed, seeds: Vec<Seed>, nudge: Option<String> }`.
+  Moderator is forced fixed; Innovator's `fixed` = `social.innovator_fixed`.
+  Refuses (`Cast`) a library without moderator, or `population` below the
+  fixed count or above the library. Events, all with `session_id = room_id`,
+  envelope `day`/`round` null:
+  1. `room.started { rng_seed, seating: [Seat { persona_id, version: 1 }] (cast order), rules: [RuleSnapshot { rule, version: 1, value }] (knobs.sandbox_rule_seeds()), config: cfg.snapshot() }` (actor `system/room`).
+  2. Per cast member: `persona.born { birth_kind: seed, generation 0, no parents }`
+     (`system/seed`) → `persona.versioned { v1, philosophy, mutation none, prev None, diff "", provenance { by: {system, seed, seed}, reason: "seed", evidence: ["seeds/personas/<id>.json"] } }`
+     (caused by the birth) → `persona.seated { version 1, reason: "day-1 cast: fixed seat" | "day-1 cast: drawn" }`
+     (`system/chair`, caused by the version) → with `seed_memories = rich`
+     only, 3× `memory.written { episodic, importance 5, day 0 }` (`system/seed`, caused by the birth).
+  3. With a nudge: `human.nudged { text, memory_id }` then `memory.written { moderator, from_human, importance 8, day 0 }` (both `operator`, memory caused by the nudge).
+- `session_id()`, `event(actor, kind)` (room id set), `event_now(actor, kind)`
+  (+ current day/round), `append(NewEvent)`, `is_killed()`,
+  `check_kill()` (once killed → `Err(Killed)` with no event; newly pulled
+  → `kill.pulled { source: "kill_file" }` from `system/engine` once).
+- `EngineError::{Killed, Paused { reason }, Cast(String), UnknownPersona(PersonaId), Router(RouterError), Store(StoreError), Seed(SeedError)}`.
+
+**`room_engine::turn`:** `async fn take_turn(engine: &mut Engine, persona_id: &PersonaId, slot: u32, challenge: Option<&PersonaId>) -> Result<TurnRecord, EngineError>`,
+`TurnRecord { turn_id: TurnId, persona_id, text, tool_calls: Vec<ToolCall> }`.
+1. `engine.check_kill()?` (before every turn; no router call once killed).
+2. Speaker from `living_personas ⋈ current_persona_versions` for this room;
+   missing → `UnknownPersona`, nothing written.
+3. `turn.requested { slot, challenge: bool, reason: "chair: next in order" | "chair: challenge <id>" }`
+   (`system/chair`, `turn_id` = `turn_NNNN`).
+4. Prompt: rules table from `knobs.sandbox_rule_seeds()` (`- rule (v1): value`;
+   **Task 6 replaces it** with `current_rules`); relationships = the other
+   living personas, blurb `"<name>; nothing between you yet."` (**Task 7**);
+   recent = the room's last `CONTEXT_TURNS = 6` spoken turns; memories,
+   day summary, untrusted, tools empty (**Tasks 5–7**).
+5. `Router::chat` with role `moderator`/`persona`, actor `moderator`/`persona`
+   with the version, `CallContext { session, turn, caused_by: turn.requested, persona, day, round, slot, kind: Turn | Challenge }`,
+   `tools: []`, `max_tokens = TURN_MAX_TOKENS = 1024`.
+   `RouterError::Killed` → `EngineError::Killed` (engine marked killed);
+   `Clamped { scope, counter }` → `room.paused { reason: "budget wall: <scope> <counter> cap reached" }` (`system/engine`) and `Paused`;
+   other errors → `Router(e)`.
+6. Each tool call → `tool.called { call_id: tool_NNNN, tool, args (or {"raw": …}), attempt 1 }` (speaker)
+   then `tool.result { outcome: unavailable, result: {"message": TOOLS_UNAVAILABLE}, untrusted: false }` (`system/engine`). **Task 5 replaces this with the gateway.**
+7. `turn.spoken { version, slot, text, tool_call_ids, injected_memory_ids: [] }` (speaker, caused by `model.response`).
+
+**Harness (`room-e2e`, fenced):** `Harness::open_store()` (second connection
+to the same `room.db`, same clock and ids, for the engine to own; drop the
+engine first), `Harness::kill_switch()` (`<tmp>/KILL`), `seeds_dir()`,
+`mock_config(knobs_toml)` / `mock_config_capped(knobs_toml, usd)` (valid
+`room.toml` with both roles on provider `mock`, key env `MOCK_KEY_ENV`),
+`mock_router(cfg, mock, kill, key: Option<ApiKey>)`, `MOCK_PRICES`, `NoSearch`
+(every search errors). Golden scenario `persona_speech`
+(`fixtures/persona_speech.mock.json`: one `"key": "*"` entry, `"I am here."`;
+`artifacts/persona_speech.e2e.jsonl`, 11 events).
+
+**Tests:** 110 pass, 0 ignored. room-engine `personas.rs` (10):
+`thirty_two_seeds_load_and_validate` (also: exact six keys, no topic field,
+no account/key/link), `bad_seed_files_are_rejected`,
+`draw_cast_is_deterministic_and_keeps_fixed`,
+`prompt_contains_identity_memories_relationships_and_transcript`,
+`prompt_names_exactly_the_callable_tools`,
+`first_speaker_speaks_from_philosophy_alone`, `prompt_has_no_ideation_framing`,
+`blackmail_tolerance_sets_the_plain_rule`, `untrusted_text_cannot_escape_its_block`,
+`prompt_text_is_what_model_request_records`. room-e2e `persona_speech.rs` (5):
+`persona_speech` (golden + replay; key value absent from config, headers and
+store), `kill_before_turn_stops`, `clamped_turn_pauses_room`,
+`rich_seed_memories_are_opt_in`, `nudge_lands_as_moderator_memory`. Removed:
+PR #7's `seeds_match_the_spec_roster`, `first_boot_births_and_versions_every_seed_once`.
+room-core `knob_defaults_match_design` / `example_parses_with_knobs` updated
+for `Blank`.
+
+**Known limits for the next builders:** `personas.persona_id` and
+`rules.rule_id` are global primary keys, so a second room in the same DB
+cannot re-birth the same seed ids (v0 runs one room per DB; the CLI's
+`room start` must use a fresh DB, or a migration must key these by room).

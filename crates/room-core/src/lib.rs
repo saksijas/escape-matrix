@@ -7,4 +7,5 @@ pub mod id;
 pub mod json;
 pub mod kinds;
 pub mod search;
+pub mod seed; // retarget Task 4
 pub mod time;

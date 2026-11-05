@@ -738,6 +738,7 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 | ~20:50 | Voice relay: distillation / drift | §1.6 |
 | 20:52 | Typed: living README compile rules | §1.10 |
 | ~23:50 | Typed: "1 day is 1 minute" | Clock confirmed |
+| ~00:05 (Nov 6) | Chose 'seed philosophies only' for the autonomous live run | Autonomous start |
 
 ---
 
@@ -749,6 +750,7 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 | 2026-11-05 evening | Placed that living spec at the repo root. Provenance fix: the ~20:41 moderator text is a **voice relay**, not a typed user addendum. Public provenance uses chat and voice dates only (no local workspace paths, no internal agent ids). Conflicts with `docs/spec/room-spec.md` — Rust versus Python, headless SQLite versus the Python/JSONL sketch, $50 / $150–300 versus the $75 cap, teammate “job memory,” and phase placement — are **OPEN** questions, not silent overwrites. Unverified SKU prices and benchmark scores are omitted. 31 personas, evolution, distillation, outer sandbox, $75/week, and the 24/7 Linux VPS stay in the spec. |
 | 2026-11-05 late | Brainstorm in Claude Code chose the **evolution room** shape and vertical-slice build order; design in `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`. Appended *Decisions — brainstorm 2026-11-05 late*; §2.1, §2.4, §2.11, §2.12 and §2.15 marked answered. |
 | 2026-11-05 ~23:50 | Clock confirmed by chat ("1 day is 1 minute"): `min_day_seconds = 60`. Added *Build status* and the PR #8 open items. Merged `main`'s *Accelerator setting* (PR #5) beside the brainstorm decisions. |
+| 2026-11-06 ~00:05 | *Autonomous start* by chat: personas start from their seed philosophy only; `social.seed_memories` default `rich` → `blank`; no topic seeds, ever. Retarget Task 4 landed (32 philosophy seeds, cast draw, prompt, one recorded turn). |
 
 ### Revision recipe for future editors
 
@@ -811,6 +813,10 @@ From design §5 (the how):
 
 **ACCEPTED.** One simulated day ≈ one real minute. Implemented as the knob `world.min_day_seconds = 60`: a day never runs faster than a minute; it can run slower when model calls take longer. It is not faster thinking and does not raise the $75/week wall. Supersedes the ~21:52 ten-seconds note and the design's earlier 10-second floor.
 
+## Autonomous start — chat, Nov 6, 2026, ~00:05 Europe/Sarajevo
+
+**ACCEPTED.** Personas start from their seed philosophy only — no topic, no nudge, no seed memories (`social.seed_memories = "blank"` is the default; `"rich"` stays as an opt-in that loads each seed's three seed memories). The room chooses its own topics. No topic seeds, ever: no topic list, candidate ideas or drawn premise (Mustafa, chat 2026-11-06: 'this is truee no seed for topics'). The seed philosophies are written by Claude, not by Mustafa. Mustafa's writes remain approve/deny/reply/stop-all (and the optional nudge, unused by default).
+
 ## Build status (living — update as tasks land)
 
 | | State |
@@ -818,7 +824,7 @@ From design §5 (the how):
 | Design | [`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`](docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md) |
 | Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
-| Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost — built, in review · Task 4 philosophy seeds + first turn — next |
+| Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
 | Features (Tasks 5–12, 14) | Planned for Mustafa's harness app after Task 4 |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |

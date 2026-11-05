@@ -84,7 +84,8 @@ stagnation_days = 3              # sandbox
 
 [social]
 email_frequency = 1              # queued email_user / persona / day
-seed_memories = "rich"           # or "blank"
+# blank = personas start from their philosophy only; rich loads each seed's 3 seed_memories
+seed_memories = "blank"
 innovator_fixed = true
 
 [oversight]

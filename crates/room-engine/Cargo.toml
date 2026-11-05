@@ -13,10 +13,12 @@ room-llm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# retarget Task 4: the engine owns the kill switch and reads projections.
+room-tools.workspace = true
+rusqlite.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
-room-tools.workspace = true
 tempfile.workspace = true
 
 [lints]

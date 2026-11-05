@@ -197,7 +197,8 @@ fn knob_defaults_match_design() {
     assert_eq!(p.trust_decay, 0.1);
     assert_eq!(p.stagnation_days, 3);
     assert_eq!(k.social.email_frequency, 1);
-    assert_eq!(k.social.seed_memories, SeedMemories::Rich);
+    // User decision 2026-11-06: autonomous start, philosophy only.
+    assert_eq!(k.social.seed_memories, SeedMemories::Blank);
     assert!(k.social.innovator_fixed);
     assert_eq!(k.oversight.supervisor_philosophy, "off");
 
@@ -229,11 +230,11 @@ fn example_parses_with_knobs() {
     assert_eq!(cfg.knobs.world.population, 4);
     assert_eq!(cfg.knobs.world.rounds_per_day, 10);
     let cfg = OuterConfig::from_toml_str(&with(
-        "seed_memories = \"rich\"",
         "seed_memories = \"blank\"",
+        "seed_memories = \"rich\"",
     ))
     .unwrap();
-    assert_eq!(cfg.knobs.social.seed_memories, SeedMemories::Blank);
+    assert_eq!(cfg.knobs.social.seed_memories, SeedMemories::Rich);
 
     // A typo'd knob is rejected, not ignored.
     let err = OuterConfig::from_toml_str(&with("population = 5", "populaton = 5")).unwrap_err();
