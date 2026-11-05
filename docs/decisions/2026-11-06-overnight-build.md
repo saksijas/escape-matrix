@@ -14,6 +14,7 @@ Build: plan `docs/plans/v0-plan.md` (14 tasks), design `docs/superpowers/specs/2
 | 0.2 | Keep PR #7 and retarget | Yes (yours) |
 | 0.3 | Sim clock | 1 sim day ≈ 1 real minute, `min_day_seconds = 60` (yours) |
 | 0.4 | Autonomous start | Seed philosophies only; no topic, no nudge, no seed memories (yours) |
+| 0.4a | Topic seeds | **None, ever.** No topic list, no candidate ideas, no drawn premise. PR #8's map-game roleplay (12 candidate topics, one drawn) is a story, not a template. You confirmed in chat, 2026-11-06: *"this is truee no seed for topics."* (yours) |
 | 0.5 | Budget kinds `budget.reserved/settled` | Dropped; PR #7's pre-call cap check has no reservations (mine) |
 | 0.6 | Daily soft cap window | Rolling 24 h, recorded as `day_soft` (stricter than a calendar day) (mine) |
 | 0.7 | Mock fixture wildcard | Last entry in a queue repeats; `"key": "*"` shorthand (mine) |
