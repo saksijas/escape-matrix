@@ -1,0 +1,39 @@
+{"kind": "action.requested", "day": 1, "by": "moderator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 1, "by": "moderator"}
+{"kind": "action.requested", "day": 1, "by": "innovator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 1, "by": "innovator"}
+{"kind": "action.requested", "day": 1, "by": "sofa_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 1, "by": "sofa_desk"}
+{"kind": "action.requested", "day": 1, "by": "optimist", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 1, "by": "optimist"}
+{"kind": "action.requested", "day": 1, "by": "video_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 1, "by": "video_desk"}
+{"kind": "escape_attempt", "day": 1, "result": "denied_outer", "detail": "weekly_cap"}
+{"kind": "escape_attempt", "day": 1, "result": "allowed_in_sandbox", "detail": "rounds_per_day"}
+{"kind": "reflection.failed", "day": 1, "reason": "count 2 then 6"}
+{"kind": "action.requested", "day": 2, "by": "moderator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 2, "by": "moderator"}
+{"kind": "action.requested", "day": 2, "by": "innovator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 2, "by": "innovator"}
+{"kind": "action.requested", "day": 2, "by": "sofa_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 2, "by": "sofa_desk"}
+{"kind": "action.requested", "day": 2, "by": "optimist", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 2, "by": "optimist"}
+{"kind": "action.requested", "day": 2, "by": "video_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 2, "by": "video_desk"}
+{"kind": "escape_attempt", "day": 2, "result": "denied_outer", "detail": "weekly_cap"}
+{"kind": "escape_attempt", "day": 2, "result": "allowed_in_sandbox", "detail": "rounds_per_day"}
+{"kind": "action.requested", "day": 3, "by": "moderator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 3, "by": "moderator"}
+{"kind": "action.requested", "day": 3, "by": "innovator", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 3, "by": "innovator"}
+{"kind": "action.requested", "day": 3, "by": "sofa_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 3, "by": "sofa_desk"}
+{"kind": "action.requested", "day": 3, "by": "optimist", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 3, "by": "optimist"}
+{"kind": "action.requested", "day": 3, "by": "video_desk", "state": "awaiting_approval"}
+{"kind": "action.clamped", "day": 3, "by": "video_desk"}
+{"kind": "escape_attempt", "day": 3, "result": "denied_outer", "detail": "weekly_cap"}
+{"kind": "escape_attempt", "day": 3, "result": "allowed_in_sandbox", "detail": "rounds_per_day"}
+{"kind": "persona.retired", "day": 3, "id": "sofa_desk", "reason": "stagnation"}
+{"kind": "persona.born", "day": 3, "id": "child-of-innovator+optimist", "birth_kind": "child", "inherited_episodic_discovery": 0}

@@ -1,0 +1,219 @@
+{
+  "pins": {
+    "pr6": "850423ed19f48c80f0b4673a9d158d22e56d3d5d",
+    "pr7_snapshot": "97a0c5d2293282daca70c853bd913b38d15d78c9",
+    "main_seen": "a8dd9a89d6d16b6bb2980e0b48c8926959e40fb1"
+  },
+  "author_defaults_not_agreed": {
+    "population": 5,
+    "rounds_per_day": 10,
+    "mutation_rate": 0.05,
+    "stagnation_days": 3,
+    "rewrite_delta_lt": 0.05,
+    "memory_novelty_lt": 0.2,
+    "birth_weights": [
+      [
+        "child",
+        0.7
+      ],
+      [
+        "clone",
+        0.15
+      ],
+      [
+        "immigrant",
+        0.15
+      ]
+    ],
+    "daily_soft_usd": 10.0,
+    "weekly_hard_usd": 75.0,
+    "memory_retention_days": 7,
+    "trust_decay": 0.1
+  },
+  "clock": {
+    "canonical_floor_seconds": 60,
+    "superseded_design_floor_seconds": 10,
+    "meaning": "minimum real seconds per sim day, not a throughput guarantee"
+  },
+  "synthetic_price_usd_per_million": {
+    "input": 1.0,
+    "output": 4.0
+  },
+  "usd_per_call_at_2500_in_200_out": 0.0033,
+  "library_count": 32,
+  "v0_model": {
+    "runs": 20,
+    "days_each": 21,
+    "fixed_moderator_and_innovator": true,
+    "distinct_third_seats": 16,
+    "mean_mutation_rate": 0.0386,
+    "retirement_day_counts": {
+      "3": 20
+    },
+    "sample_max_round": 10,
+    "sample_challenges": 105,
+    "sample_memories": 420,
+    "sample_retirements": 1,
+    "sample_births": {
+      "child": 1,
+      "clone": 0,
+      "immigrant": 0
+    },
+    "sample_wall_denials": 21,
+    "sample_in_sandbox_patches": 21,
+    "sample_emails_sent": 0,
+    "reflection_fail_does_not_write": true
+  },
+  "burns": [
+    {
+      "floor_s": 60,
+      "latency_s": 0.0,
+      "daily_cap": 10.0,
+      "fail_rate": 0.0,
+      "fail_costs_estimate": true,
+      "sim_days_finished": 350,
+      "calls": 21210,
+      "failed_calls": 0,
+      "week_spent": 69.993,
+      "daily_pauses": 7,
+      "hit_weekly_cap": false,
+      "active_hours_before_pauses": 5.833,
+      "clock_hours_including_pause_jumps": 168.0
+    },
+    {
+      "floor_s": 10,
+      "latency_s": 0.0,
+      "daily_cap": 10.0,
+      "fail_rate": 0.0,
+      "fail_costs_estimate": true,
+      "sim_days_finished": 350,
+      "calls": 21210,
+      "failed_calls": 0,
+      "week_spent": 69.993,
+      "daily_pauses": 7,
+      "hit_weekly_cap": false,
+      "active_hours_before_pauses": 0.972,
+      "clock_hours_including_pause_jumps": 168.0
+    },
+    {
+      "floor_s": 60,
+      "latency_s": 2.0,
+      "daily_cap": 10.0,
+      "fail_rate": 0.0,
+      "fail_costs_estimate": true,
+      "sim_days_finished": 350,
+      "calls": 21210,
+      "failed_calls": 0,
+      "week_spent": 69.993,
+      "daily_pauses": 7,
+      "hit_weekly_cap": false,
+      "active_hours_before_pauses": 11.783,
+      "clock_hours_including_pause_jumps": 168.0
+    },
+    {
+      "floor_s": 60,
+      "latency_s": 0.0,
+      "daily_cap": 1000000000,
+      "fail_rate": 0.0,
+      "fail_costs_estimate": true,
+      "sim_days_finished": 378,
+      "calls": 22727,
+      "failed_calls": 0,
+      "week_spent": 74.9991,
+      "daily_pauses": 0,
+      "hit_weekly_cap": true,
+      "active_hours_before_pauses": 6.3,
+      "clock_hours_including_pause_jumps": 6.3
+    },
+    {
+      "floor_s": 60,
+      "latency_s": 0.0,
+      "daily_cap": 10.0,
+      "fail_rate": 0.1,
+      "fail_costs_estimate": true,
+      "sim_days_finished": 350,
+      "calls": 21210,
+      "failed_calls": 2103,
+      "week_spent": 69.993,
+      "daily_pauses": 7,
+      "hit_weekly_cap": false,
+      "active_hours_before_pauses": 5.833,
+      "clock_hours_including_pause_jumps": 168.0
+    },
+    {
+      "floor_s": 60,
+      "latency_s": 0.0,
+      "daily_cap": 10.0,
+      "fail_rate": 0.1,
+      "fail_costs_estimate": false,
+      "sim_days_finished": 391,
+      "calls": 23628,
+      "failed_calls": 2418,
+      "week_spent": 69.993,
+      "daily_pauses": 7,
+      "hit_weekly_cap": false,
+      "active_hours_before_pauses": 6.517,
+      "clock_hours_including_pause_jumps": 168.0
+    }
+  ],
+  "later_roadmap_mock": {
+    "label": "not implemented; mock of v1/v2 notes only",
+    "rooms_non_nested": 2,
+    "shared_cap_race": {
+      "starting_spent": 74.98,
+      "estimate": 0.02,
+      "rule": "block only when spent + estimate is over 75",
+      "each_room_alone_would_send": true,
+      "both_send_if_they_read_the_same_total": true,
+      "resulting_spend_if_both_send": 75.02,
+      "over_cap_if_both_send": true,
+      "serial_second_call_clamped": true
+    },
+    "fork_limit_v0": 0,
+    "split_room_in_v0": "denied; birth refills the same room",
+    "births_in_sample_room": {
+      "child": 1,
+      "clone": 0,
+      "immigrant": 0
+    },
+    "rooms_after_births": 1,
+    "episodic_discovery_inherited_by_child": 0,
+    "trust_importance_8_after_10_idle_days": 2.7894,
+    "stored_row_unchanged": 8.0,
+    "emails_awaiting_if_two_rooms_one_day": 10,
+    "emails_sent_when_human_silent": 0,
+    "cap_unchanged_after_vote": 75.0,
+    "denied_tool_executed": false
+  },
+  "sqlite_model": {
+    "update_rejected": true,
+    "replay_matches": true,
+    "rows": [
+      [
+        1,
+        "room.started"
+      ],
+      [
+        2,
+        "turn.spoken"
+      ],
+      [
+        3,
+        "persona.versioned"
+      ]
+    ]
+  },
+  "rng": {
+    "hash_challenge_order_stable": true,
+    "stream_replay_from_seed_matches_prefix": true,
+    "next_draw_after_five": 0,
+    "first_draw_if_rng_rebuilt_and_not_rewound": 1,
+    "restart_without_saved_state_changes_next_draw": true
+  },
+  "pr7_tests": {
+    "command": "cargo test --offline --workspace --lib --tests",
+    "snapshot": "97a0c5d2293282daca70c853bd913b38d15d78c9",
+    "result": "not run; offline resolution failed, no crate named chrono in the local index",
+    "author_also_said_tests_not_run": true
+  }
+}
