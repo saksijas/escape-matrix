@@ -138,3 +138,21 @@ Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
 list of failure modes.
 
 **Not run:** nothing skipped. No network calls in tests.
+
+## Decisions for Wave 3 (made after Task 2, before Task 3 starts)
+
+- **Store crate: `rusqlite` with the `bundled` feature, not `sqlx`.**
+  Reasons:
+  - It is synchronous, so `Store::append` (one transaction per event) and
+    replay are plain code with no async runtime in `room-store`.
+  - Triggers, views and `PRAGMA journal_mode=WAL` are plain SQL either way,
+    but sqlx's compile-time checks need a `DATABASE_URL` or an offline
+    query cache, which would be a moving part in every build.
+  - `bundled` pins the SQLite version, so projection dumps compare the
+    same on every machine.
+  Keep it behind a `Store` type in `room-store` so swapping to Postgres
+  later (spec §15.1) only touches that crate. Async callers (engine, CLI)
+  use `tokio::task::spawn_blocking` or a dedicated writer thread.
+- **`seq`:** an SQLite `INTEGER PRIMARY KEY` (i64) that maps to
+  `Event.seq: u64`. Convert with `u64::try_from` and fail loudly, never
+  `as`.
