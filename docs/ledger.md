@@ -7,7 +7,7 @@ line under it. Actuals come from git timestamps, not memory.
 
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
-| v0 — headless backend, record everything | 12 | 0 | planned |
+| v0 — headless backend, record everything | 13 | 0 | planned |
 | v1 — reflection, trials, escape log, replay | (not planned yet, ~8) | 0 | — |
 | v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
@@ -21,6 +21,19 @@ Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
 Agent build 2–4 days Python-equivalent, Rust-adjusted ×1.3 → 2.6–5.2 days;
 calendar ~1 week including first real session and prompt fixes.
 Add a 20–30% stall buffer for unattended runs.
+
+**2026-11-05 revised: wave re-cut** — 13 tasks (Task 12 split into 12a
+harness and 12b scenarios), 8 waves: {1} → {2} → {3,5} → {4,6,7,11,12a} →
+{8} → {9} → {10} → {12b}. Critical path 1 → 2 → 3 → 7 → 8 → 9 → 10 → 12b
+(8 tasks; was 9, as 10 → 11 → 12). Reason: the read path (11) needs only
+the store's projections, and the harness (12a) needs only the store and the
+mock provider, so both move to wave 4. The engine tasks 8–10 can then
+write their E2E tests first against the harness. The original line's
+"~4 waves" undercounted its own chain, which had 9 sequential steps. From
+the default rates (single-task waves 25–50 min, large waves 1–1.75h, final
+review 1.5–2h), ×1.3 for Rust: ~9.5–16h active,
+~11.5–21h with a 20–30% stall buffer. Calendar unchanged (~1 week including
+the first real session). See `docs/plans/v0-plan.md` Decisions.
 
 Actual: —
 Gap / cause: —
