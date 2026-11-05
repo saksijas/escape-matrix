@@ -20,6 +20,8 @@ fn with(from: &str, to: &str) -> String {
 #[test]
 fn example_parses_and_validates() {
     let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    assert_eq!(cfg.caps.weekly_usd_cap, 75.0);
+    assert!(cfg.caps.usd_per_day <= cfg.caps.weekly_usd_cap);
     assert!(cfg.caps.usd_per_day > 0.0);
     assert!(cfg.caps.usd_per_session <= cfg.caps.usd_per_day);
     assert_eq!(cfg.providers["anthropic"].kind, ProviderKind::Anthropic);
@@ -114,4 +116,44 @@ fn missing_required_role_is_rejected() {
         .unwrap();
     let err = OuterConfig::from_toml_str(&with(line, "")).unwrap_err();
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("models.persona")));
+}
+
+#[test]
+fn weekly_cap_must_be_positive() {
+    let line = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("weekly_usd_cap"))
+        .unwrap();
+    for bad in [
+        "weekly_usd_cap = 0.0",
+        "weekly_usd_cap = -75.0",
+        "weekly_usd_cap = inf",
+    ] {
+        let err = OuterConfig::from_toml_str(&with(line, bad)).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Invalid(ref m) if m.contains("caps.weekly_usd_cap")),
+            "{bad}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn day_cap_above_weekly_cap_is_rejected() {
+    let line = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("weekly_usd_cap"))
+        .unwrap();
+    // Example day cap is 5.0; a weekly cap below it is inconsistent.
+    let err = OuterConfig::from_toml_str(&with(line, "weekly_usd_cap = 4.0")).unwrap_err();
+    assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("usd_per_day")));
+}
+
+#[test]
+fn weekly_cap_is_required() {
+    let line = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("weekly_usd_cap"))
+        .unwrap();
+    let err = OuterConfig::from_toml_str(&with(line, "")).unwrap_err();
+    assert!(matches!(err, ConfigError::Parse(_)), "{err:?}");
 }

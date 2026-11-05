@@ -23,7 +23,7 @@ Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
   usage and exits 2; `room --version` prints `room 0.1.0`.
 - `room.toml.example` and its typed parser
   `room_core::config::OuterConfig::from_toml_str(&str) -> Result<OuterConfig, ConfigError>`:
-  - `caps: Caps { usd_per_day: f64, usd_per_session: f64, max_tokens_per_call: u32, max_tokens_per_session: u64, search_calls_per_hour: u32 }`
+  - `caps: Caps { weekly_usd_cap: f64, usd_per_day: f64, usd_per_session: f64, max_tokens_per_call: u32, max_tokens_per_session: u64, search_calls_per_hour: u32 }`
   - `providers: BTreeMap<String, ProviderConfig { kind: ProviderKind, base_url, api_key_env }>`
     (`ProviderKind::{OpenAiCompatible, Anthropic}`, TOML `openai_compatible` / `anthropic`)
   - `models: BTreeMap<role, ModelRef { provider, model }>`; `REQUIRED_ROLES = ["moderator", "persona"]`
@@ -32,7 +32,7 @@ Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
   - `paths: PathsConfig { db, exports, kill_file }`
   - `ConfigError::{Parse(toml::de::Error), Invalid(String)}`.
   Every struct is `deny_unknown_fields`. Validation: caps positive and
-  finite, session cap ≤ day cap, every `api_key_env` is an `UPPER_SNAKE`
+  finite, session cap ≤ day cap ≤ weekly cap (added after Decision 13), every `api_key_env` is an `UPPER_SNAKE`
   name (the bad value is never echoed), every model role names a configured
   provider, required roles present. The parser does not read env; resolving
   keys at boot is Task 5/6's job.
@@ -45,8 +45,8 @@ Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
   compressed first run, embeddings `text-embedding-3-small`; all marked
   `# unverified` (Decision 8), and a test enforces the marker.
 
-**Tests (11):** `room-cli/tests/cli.rs` (3, runs the real binary);
-`room-core/tests/config.rs` (8).
+**Tests (14):** `room-cli/tests/cli.rs` (3, runs the real binary);
+`room-core/tests/config.rs` (11; 3 added with `weekly_usd_cap`).
 
 **Not run:** nothing skipped; no network calls in tests.
 

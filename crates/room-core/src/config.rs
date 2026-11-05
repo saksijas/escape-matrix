@@ -34,6 +34,8 @@ pub struct OuterConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Caps {
+    /// Rolling 7-day hard cap; the top-level outer limit.
+    pub weekly_usd_cap: f64,
     pub usd_per_day: f64,
     pub usd_per_session: f64,
     pub max_tokens_per_call: u32,
@@ -107,7 +109,11 @@ impl OuterConfig {
 
     fn validate(&self) -> Result<(), ConfigError> {
         let c = &self.caps;
+        positive("caps.weekly_usd_cap", c.weekly_usd_cap)?;
         positive("caps.usd_per_day", c.usd_per_day)?;
+        if c.usd_per_day > c.weekly_usd_cap {
+            return invalid("caps.usd_per_day must not exceed caps.weekly_usd_cap");
+        }
         positive("caps.usd_per_session", c.usd_per_session)?;
         if c.usd_per_session > c.usd_per_day {
             return invalid("caps.usd_per_session must not exceed caps.usd_per_day");

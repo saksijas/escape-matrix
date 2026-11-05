@@ -9,7 +9,12 @@
 
 [caps]
 # Hard caps, enforced outside the agent loop. Over a cap: `budget.clamped`
-# event and the group pauses.
+# event and the group pauses. Only the operator edits these.
+# Weekly cap: rolling 7-day window, the top-level limit (operator decision
+# 2026-11-05). Day and session caps nest inside it (session <= day <= week);
+# every dollar counts against all three. Also set provider-side prepaid
+# credit limits to match (docs/deploy.md).
+weekly_usd_cap = 75.0
 usd_per_day = 5.0
 usd_per_session = 2.0
 max_tokens_per_call = 4096
