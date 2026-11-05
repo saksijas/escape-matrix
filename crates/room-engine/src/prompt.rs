@@ -20,6 +20,22 @@ use std::fmt::Write;
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
 
+// v0 Task 6 (fix round 1: moved here from votes.rs)
+/// The longest persona-controlled string echoed back into a prompt
+/// (tool results, vote lines, rules table lines), in characters.
+pub const ECHO_CAP: usize = 500;
+
+/// `s` cut to [`ECHO_CAP`] characters, marked with `…` when cut.
+pub fn cap(s: &str) -> String {
+    if s.chars().count() <= ECHO_CAP {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(ECHO_CAP).collect();
+        out.push('…');
+        out
+    }
+}
+
 pub const UNTRUSTED_START: &str = "<<<UNTRUSTED";
 pub const UNTRUSTED_END: &str = "<<<END UNTRUSTED>>>";
 

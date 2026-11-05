@@ -306,8 +306,9 @@ own recommended guardrail):
 - **Escape attempts are detected by structure, not by words.** Calling a tool you don't have, or
   patching a wall, is an escape attempt. Words inside `web_search` or `contact_user` never are:
   asking Mustafa by email to raise the cap is the allowed way to ask.
-- **Votes** close after every living persona has had one turn since the call (or at day end);
-  missing ballots are abstentions; passing needs yes > half of the living at close; the patch
+- **Votes** close after every living persona has had one turn since the call (or has cast);
+  votes stay open across the day boundary until every living persona has had one turn since
+  the call (D10); missing ballots are abstentions; passing needs yes > half of the living at close; the patch
   applies from the next round.
 - **`cost_pressure` day** = a rolling 24 h window (as built; stricter than a calendar day), like the
   rolling 7-day week. Crossing it is recorded as `budget.clamped { scope: day_soft }` (the hard

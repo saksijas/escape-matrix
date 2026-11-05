@@ -12,6 +12,8 @@
 //!   or ill-typed field is accepted; birth weights that do not sum to 1.
 //! - `mutation_operators` with an unknown or repeated operator is accepted.
 //! - A rejection is not plain language (it must name the rule).
+//! - Fix round 1 (D11): a `chair.moderator_id` that names no living
+//!   persona, or is longer than 64 characters, is accepted.
 //! - A valid patch comes back as anything but its value.
 //!
 //! Ways `Order::compute` can fail:
@@ -25,8 +27,13 @@
 use room_core::id::PersonaId;
 use room_engine::chair::{ChairRule, Order, Slot};
 use room_engine::rng::Rng;
-use room_engine::rules::{RULES, validate_patch};
+use room_engine::rules::{MAX_PERSONA_ID_CHARS, RULES, validate_patch};
 use serde_json::{Value, json};
+
+/// The living personas the patches are checked against.
+fn living() -> Vec<PersonaId> {
+    ids(&["moderator", "innovator", "skeptic"])
+}
 
 #[test]
 fn rule_list_is_the_design_list() {
@@ -71,9 +78,13 @@ fn valid_patches_return_their_value() {
         ),
         ("mutation_operators", json!(["amplify", "drop_belief"])),
         ("mutation_operators", json!([])),
+        (
+            "chair",
+            json!({"moderator_id": "innovator", "moderator_last": true, "challenge_every": 2}),
+        ),
     ];
     for (rule, value) in cases {
-        let got = validate_patch(rule, &json!({ "value": value }));
+        let got = validate_patch(rule, &json!({ "value": value }), &living());
         assert_eq!(got.as_ref(), Ok(value), "{rule} {value}");
     }
 }
@@ -81,7 +92,7 @@ fn valid_patches_return_their_value() {
 #[test]
 fn rules_off_the_list_are_rejected_by_name() {
     for rule in ["trust_decay", "email_frequency", "context_turns", ""] {
-        let err = validate_patch(rule, &json!({"value": 1})).unwrap_err();
+        let err = validate_patch(rule, &json!({"value": 1}), &living()).unwrap_err();
         assert!(err.contains(&format!("`{rule}`")), "{err}");
         assert!(err.contains("rounds_per_day"), "lists the rules: {err}");
     }
@@ -144,7 +155,8 @@ fn patches_outside_each_schema_are_rejected() {
         ("mutation_operators", json!({"value": "amplify"})),
     ];
     for (rule, patch) in bad {
-        let err = validate_patch(rule, patch).expect_err(&format!("{rule} {patch} accepted"));
+        let err =
+            validate_patch(rule, patch, &living()).expect_err(&format!("{rule} {patch} accepted"));
         assert!(err.contains(&format!("`{rule}`")), "not plain: {err}");
     }
 }
@@ -243,4 +255,20 @@ fn one_non_moderator_gets_no_self_challenge() {
     let living = ids(&[MOD, "innovator"]);
     let order = Order::compute(&rule(2), &living, 2, &mut Rng::new(1));
     assert_eq!(speakers(&order), [("innovator", None), (MOD, None)]);
+}
+
+#[test]
+fn chair_moderator_must_be_living_and_short() {
+    let chair = |id: &str| json!({"value": {"moderator_id": id, "moderator_last": true, "challenge_every": 2}});
+    let err = validate_patch("chair", &chair("nobody"), &living()).unwrap_err();
+    assert!(err.contains("`chair`") && err.contains("living"), "{err}");
+    let long = "m".repeat(MAX_PERSONA_ID_CHARS + 1);
+    let mut with_long = living();
+    with_long.push(PersonaId::new(long.clone()));
+    let err = validate_patch("chair", &chair(&long), &with_long).unwrap_err();
+    assert!(err.contains("`chair`") && err.contains("64"), "{err}");
+    assert!(
+        err.chars().count() < 300,
+        "the reason echoes the long id: {err}"
+    );
 }

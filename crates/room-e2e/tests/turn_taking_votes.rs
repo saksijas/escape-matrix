@@ -21,6 +21,10 @@
 //!   out), a budget pause calls the router again, or a room with fewer than
 //!   two living personas keeps running.
 //! - Under `FakeClock` a day waits `min_day_seconds` of real time.
+//! - Fix round 1: a vote closes at day end instead of spanning the day
+//!   boundary (D10); a chair patch names a persona that is not living or a
+//!   huge id (D11); the rules table prints an uncapped value; a pulled
+//!   kill switch does not end the day as `Killed`.
 //! - Live projections differ from their replay.
 
 use std::sync::Arc;
@@ -181,7 +185,7 @@ async fn turn_taking_votes() {
         .filter(|n| n.starts_with("vote.") || n.starts_with("rule."))
         .collect();
     assert_eq!(
-        &vote_kinds[8..],
+        &vote_kinds[rules::RULES.len()..],
         [
             "rule.proposed",
             "vote.called",
@@ -399,6 +403,137 @@ async fn fewer_than_two_living_collapses() {
         })
         .collect();
     assert_eq!(collapsed, [1]);
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::DayStarted(_)))
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn vote_spans_day_boundary() {
+    let h = Harness::new("vote_spans_day");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 3\nrounds_per_day = 2\n");
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
+    // Fixture days 3–4: the moderator proposes in the last slot of day 3.
+    engine.day = 3;
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let called = ev
+        .iter()
+        .find(|e| matches!(e.body, EventKind::VoteCalled(_)))
+        .unwrap();
+    assert_eq!((called.day, called.round), (Some(3), Some(2)));
+    let casts: Vec<(Option<u32>, String)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::VoteCast(c) => Some((e.day, c.voter.to_string())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(casts.len(), 2, "{casts:?}");
+    assert!(casts.iter().all(|(d, _)| *d == Some(4)));
+    let closed: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::VoteClosed(v) => Some((e.day, e.round, (v.yes, v.no, v.abstain, v.passed))),
+            _ => None,
+        })
+        .collect();
+    // Open across day 3's end; closed in day 4 after the moderator's turn.
+    assert_eq!(closed, [(Some(4), Some(1), (2, 0, 1, true))]);
+    let rate: f64 = rules::get(&engine.store, &engine.room_id, "mutation_rate").unwrap();
+    assert_eq!(rate, 0.1);
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn chair_patch_needs_a_living_moderator() {
+    let h = Harness::new("chair_patch_living");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 3\nrounds_per_day = 2\n");
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
+    engine.day = 6;
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+        .await
+        .unwrap();
+    let ev = events(&h);
+    let rejected: Vec<String> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RuleRejected(r) => Some(r.reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rejected.len(), 2, "{rejected:?}");
+    assert!(rejected[0].contains("living"), "{}", rejected[0]);
+    assert!(rejected[1].contains("64"), "{}", rejected[1]);
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::VoteCalled(_)))
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn rules_table_lines_are_capped() {
+    use room_core::event::{Actor, By, Provenance};
+    use room_core::kinds::RuleApplied;
+    let h = Harness::new("rules_table_capped");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 3\n");
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
+    // A value no vote can produce, written straight to the log.
+    let huge = "x".repeat(5000);
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: "chair".into(),
+        from_version: Some(1),
+        to_version: 2,
+        value: json!({"moderator_id": huge, "moderator_last": true, "challenge_every": 2}),
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "test".into(),
+                via: "test".into(),
+            },
+            reason: "test".into(),
+            evidence: vec![],
+        },
+    });
+    engine
+        .append(engine.event(Actor::system("test"), body))
+        .unwrap();
+    let table = rules::prompt_table(&engine.store, &engine.room_id).unwrap();
+    assert!(table.contains("- chair (v2): "), "{table}");
+    for line in table.lines() {
+        assert!(
+            line.chars().count() <= room_engine::prompt::ECHO_CAP + 1,
+            "uncapped rules line: {} chars",
+            line.chars().count()
+        );
+    }
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn kill_switch_ends_the_day_as_killed() {
+    let h = Harness::new("day_killed");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 2\n");
+    let mock = Arc::new(h.mock("persona_speech"));
+    let mut engine = start(&h, &cfg, mock.clone());
+    engine.kill.pull().unwrap();
+    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Killed);
+    assert_eq!(mock.calls(), 0);
+    // Killed stays killed: no second kill.pulled, no day.
+    assert_eq!(engine.run(None).await.unwrap(), DayOutcome::Killed);
+    let ev = events(&h);
+    let pulled = ev
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::KillPulled(_)))
+        .count();
+    assert_eq!(pulled, 1);
     assert!(
         !ev.iter()
             .any(|e| matches!(e.body, EventKind::DayStarted(_)))

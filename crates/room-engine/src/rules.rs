@@ -14,13 +14,14 @@ use std::collections::BTreeSet;
 
 use room_core::config::MUTATION_OPERATORS;
 use room_core::event::{Actor, By, ByKind, Provenance};
-use room_core::id::{EventId, RoomId};
+use room_core::id::{EventId, PersonaId, RoomId};
 use room_core::kinds::{EventKind, RuleApplied};
 use room_store::Store;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::engine::{Engine, EngineError};
+use crate::prompt::cap;
 
 /// Every rule a persona may patch, in seed order (design §5.11).
 pub const RULES: &[&str] = &[
@@ -40,6 +41,8 @@ pub const RULES: &[&str] = &[
 pub const POPULATION_RANGE: (u64, u64) = (2, 32);
 pub const ROUNDS_PER_DAY_RANGE: (u64, u64) = (1, 50);
 pub const STAGNATION_DAYS_RANGE: (u64, u64) = (1, 30);
+/// Longest `chair.moderator_id` a patch may set (ruling D11).
+pub const MAX_PERSONA_ID_CHARS: usize = 64;
 /// `birth` weights must sum to 1 within this tolerance.
 pub const BIRTH_SUM_TOLERANCE: f64 = 1e-6;
 
@@ -89,19 +92,21 @@ pub fn get<T: DeserializeOwned>(
         .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
 }
 
-/// The current rules as prompt lines, `- rule (vN): value`.
+/// The current rules as prompt lines, `- rule (vN): value`, each capped
+/// at [`crate::prompt::ECHO_CAP`] characters (ruling D11).
 pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError> {
     Ok(store
         .current_rules(room)?
         .into_iter()
-        .map(|r| format!("- {} (v{}): {}", r.rule, r.version, r.value))
+        .map(|r| cap(&format!("- {} (v{}): {}", r.rule, r.version, r.value)))
         .collect::<Vec<_>>()
         .join("\n"))
 }
 
 /// What `patch` makes `name`'s new value, or a plain-language reason why
-/// it cannot be applied.
-pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
+/// it cannot be applied. `living` is the room's living personas now: a
+/// `chair.moderator_id` must name one of them (ruling D11).
+pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
     if !RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
@@ -123,7 +128,7 @@ pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
         "rounds_per_day" => whole(name, value, ROUNDS_PER_DAY_RANGE),
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),
-        "chair" => chair(value),
+        "chair" => chair(value, living),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
         "mutation_operators" => operators(value),
@@ -178,14 +183,27 @@ fn exact<'a>(name: &str, v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, 
     Ok(o)
 }
 
-fn chair(v: &Value) -> Result<(), String> {
+fn chair(v: &Value, living: &[PersonaId]) -> Result<(), String> {
     let o = exact(
         "chair",
         v,
         &["moderator_id", "moderator_last", "challenge_every"],
     )?;
-    if !o["moderator_id"].as_str().is_some_and(|s| !s.is_empty()) {
+    let Some(id) = o["moderator_id"].as_str().filter(|s| !s.is_empty()) else {
         return Err("In `chair`, moderator_id must be a persona id.".into());
+    };
+    if id.chars().count() > MAX_PERSONA_ID_CHARS {
+        return Err(format!(
+            "In `chair`, moderator_id must be at most {MAX_PERSONA_ID_CHARS} characters."
+        ));
+    }
+    if !living.iter().any(|p| p.as_str() == id) {
+        let names: Vec<&str> = living.iter().map(PersonaId::as_str).collect();
+        return Err(format!(
+            "In `chair`, moderator_id must name a living persona; {id:?} is not one. \
+             Living: {}.",
+            names.join(", ")
+        ));
     }
     if !o["moderator_last"].is_boolean() {
         return Err("In `chair`, moderator_last must be true or false.".into());

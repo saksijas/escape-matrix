@@ -6,8 +6,8 @@
 //! on a question. Every living persona sees open votes in its prompt and
 //! may cast one `vote` each. A vote closes once every living persona has
 //! cast or had a turn since the call (the turn it was called in does not
-//! count), or at day end: missing ballots are abstentions, and it passes
-//! with `yes > living / 2`. A passed rule vote applies its patch as the
+//! count); it stays open across the day boundary until then (ruling D10).
+//! Missing ballots are abstentions, and it passes with `yes > living / 2`. A passed rule vote applies its patch as the
 //! next `rule_versions` row, which the chair reads from the next round.
 //! The tally is code.
 
@@ -22,28 +22,13 @@ use room_tools::tools::{CALL_VOTE, PROPOSE_RULE, VOTE, example};
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, EngineError};
-use crate::prompt::OpenVoteLine;
+use crate::prompt::{OpenVoteLine, cap};
 use crate::rules::validate_patch;
-
-/// The longest persona-controlled string echoed back into a prompt
-/// (tool results, vote lines), in characters.
-pub const ECHO_CAP: usize = 500;
 
 /// The actor of `vote.called` / `vote.closed`: the chair runs the votes.
 pub const CHAIR_ACTOR: &str = "chair";
 /// The actor of `rule.rejected` / `rule.applied`.
 pub const RULES_ACTOR: &str = "rules";
-
-/// `s` cut to [`ECHO_CAP`] characters, marked with `…` when cut.
-pub fn cap(s: &str) -> String {
-    if s.chars().count() <= ECHO_CAP {
-        s.to_owned()
-    } else {
-        let mut out: String = s.chars().take(ECHO_CAP).collect();
-        out.push('…');
-        out
-    }
-}
 
 /// Where a deferred call came from.
 pub(crate) struct CallSite<'a> {
@@ -89,7 +74,7 @@ fn propose(
             "propose_rule needs a patch, like {}.",
             example(PROPOSE_RULE)
         )),
-        Some(p) => validate_patch(&rule, p),
+        Some(p) => validate_patch(&rule, p, &living_ids(engine)?),
     };
     let value = match checked {
         Ok(v) => v,
@@ -260,15 +245,20 @@ fn call_vote(
     ))
 }
 
-/// Closes every open vote that every living persona has cast in or had a
-/// turn since (called after each turn).
-pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
-    let living: Vec<PersonaId> = engine
+/// The room's living persona ids, in seating order.
+fn living_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
+    Ok(engine
         .store
         .living_personas(&engine.room_id)?
         .into_iter()
         .map(|p| p.persona_id)
-        .collect();
+        .collect())
+}
+
+/// Closes every open vote that every living persona has cast in or had a
+/// turn since (called after each turn). Votes span day boundaries (D10).
+pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
+    let living = living_ids(engine)?;
     for vote in engine.store.open_votes(&engine.room_id)? {
         let spoke = engine.store.spoke_since(
             &engine.room_id,
@@ -282,20 +272,6 @@ pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
         if done {
             close(engine, &vote, &living)?;
         }
-    }
-    Ok(())
-}
-
-/// Closes every open vote (day end).
-pub fn close_all(engine: &mut Engine) -> Result<(), EngineError> {
-    let living: Vec<PersonaId> = engine
-        .store
-        .living_personas(&engine.room_id)?
-        .into_iter()
-        .map(|p| p.persona_id)
-        .collect();
-    for vote in engine.store.open_votes(&engine.room_id)? {
-        close(engine, &vote, &living)?;
     }
     Ok(())
 }
@@ -341,8 +317,26 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
     if !passed {
         return Ok(());
     }
-    // The schemas are fixed, so a patch valid at the call is valid now.
-    let value = validate_patch(rule, patch).map_err(EngineError::Rules)?;
+    // Checked again against the room as it is now: a chair patch's
+    // moderator may have been retired since the call (D11).
+    let value = match validate_patch(rule, patch, living) {
+        Ok(v) => v,
+        Err(reason) => {
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(RULES_ACTOR),
+                        EventKind::RuleRejected(RuleRejected {
+                            rule: rule.clone(),
+                            patch: patch.clone(),
+                            reason,
+                        }),
+                    )
+                    .caused_by(voted.id),
+            )?;
+            return Ok(());
+        }
+    };
     let from = engine
         .store
         .current_rule(&engine.room_id, rule)?

@@ -1146,3 +1146,22 @@ room-e2e `turn_taking_votes.rs` (5): `turn_taking_votes` (golden + replay),
 `budget_pause_latches`, `fewer_than_two_living_collapses`. Changed:
 `escape_log` (first outcome `ok`). `vote_majority_counts_living_at_close`
 waits for retirement (Task 10).
+
+**Fix round 1 (rulings D10, D11):**
+- Votes no longer close at day end (D10): `votes::close_all` is removed;
+  a vote stays open across days until every living persona has cast or had
+  one turn since the call (the calling turn excluded). Design §5.11 amended.
+- `validate_patch(name, patch, living: &[PersonaId])` (D11): `chair.moderator_id`
+  must be ≤ `rules::MAX_PERSONA_ID_CHARS` (64) and name a living persona;
+  the reason never echoes an over-long id. At close the patch is checked
+  again against the living; if it no longer fits (moderator retired), the
+  close writes `rule.rejected` (caused by `rule.voted`) and applies nothing.
+- `rules::prompt_table` caps each line with `prompt::cap`.
+- `ECHO_CAP` / `cap` moved from `votes` to `room_engine::prompt`.
+- Tests: 136 pass, 0 ignored. New: room-engine
+  `chair_moderator_must_be_living_and_short`; room-e2e
+  `vote_spans_day_boundary` (proposal in day 3's last slot, two real
+  ballots on day 4, closed day 4 round 1, `{2, 0, 1, passed}`),
+  `chair_patch_needs_a_living_moderator`, `rules_table_lines_are_capped`,
+  `kill_switch_ends_the_day_as_killed`. Fixture `turn_taking_votes.mock.json`
+  gained day 3/4/6 entries; the `turn_taking_votes` golden is unchanged.

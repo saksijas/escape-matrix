@@ -4,8 +4,8 @@
 //! starts; a passed patch to it changes the next day's length), each in the
 //! chair rule's order (re-read every round, so a passed patch applies from
 //! the next round), closing votes after every turn; then the end-of-day
-//! phases (plan Tasks 7–11 add them here), the day's still-open votes
-//! close, and `day.ended`. A real clock then waits out `min_day_seconds`;
+//! phases (plan Tasks 7–11 add them here) and `day.ended`. Open votes stay
+//! open across the day boundary (ruling D10). A real clock then waits out `min_day_seconds`;
 //! a fake one does not wait.
 //!
 //! The loop stops on the kill switch, a budget pause (which latches: no
@@ -107,8 +107,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
     }
 
-    // End-of-day phases (plan Tasks 7–11) go here, before the votes close.
-    votes::close_all(engine)?;
+    // End-of-day phases (plan Tasks 7–11) go here. Votes stay open (D10).
     engine.append(
         engine
             .event(

@@ -32,8 +32,9 @@ use crate::prompt::{
 };
 use crate::tools::schemas;
 // v0 Task 6
+use crate::prompt::cap;
 use crate::rules;
-use crate::votes::{self, CallSite, cap};
+use crate::votes::{self, CallSite};
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -66,7 +67,7 @@ fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, Eng
 // v0 Task 5
 /// The `tool.result` rows of the persona's last spoken turn in this room:
 /// trusted results as lines, untrusted ones (search) as untrusted blocks.
-/// v0 Task 6: every echoed string is capped at [`crate::votes::ECHO_CAP`] characters.
+/// v0 Task 6: every echoed string is capped at [`crate::prompt::ECHO_CAP`] characters.
 fn last_tool_results(
     engine: &Engine,
     persona_id: &PersonaId,

@@ -144,6 +144,120 @@
    }
   },
   {
+   "persona": "moderator",
+   "day": 3,
+   "round": 2,
+   "slot": 3,
+   "kind": "turn",
+   "text": "Let more of us change by chance.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "mutation_rate",
+      "patch": {
+       "value": 0.1
+      },
+      "why": "We are too settled."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 4,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Yes to chance.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": ""
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 4,
+   "round": 1,
+   "slot": 1,
+   "kind": "turn",
+   "text": "Yes.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": ""
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 6,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Someone else should chair.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "chair",
+      "patch": {
+       "value": {
+        "moderator_id": "nobody",
+        "moderator_last": true,
+        "challenge_every": 2
+       }
+      },
+      "why": "New blood."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "chair",
+      "patch": {
+       "value": {
+        "moderator_id": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+        "moderator_last": true,
+        "challenge_every": 2
+       }
+      },
+      "why": "Long name."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
    "key": "*",
    "text": "Go on.",
    "usage": {
