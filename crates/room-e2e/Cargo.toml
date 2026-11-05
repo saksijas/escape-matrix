@@ -11,11 +11,13 @@ description = "End-to-end test harness; used by tests only, never by the room bi
 room-core.workspace = true
 room-store.workspace = true
 room-llm.workspace = true
-tempfile = "3"
-similar = "2"
+room-tools.workspace = true
+tempfile.workspace = true
+similar.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

@@ -22,13 +22,16 @@ pub const STEP_MS: i64 = 1000;
 /// Set to `1` to (re)write artifacts instead of comparing.
 pub const UPDATE_VAR: &str = "ROOM_UPDATE_ARTIFACTS";
 
+/// Fields drop in declaration order: `store` (closing SQLite, which
+/// checkpoints and removes the WAL files) must drop before `dir` deletes the
+/// directory, so `dir` stays last (retarget Task 3).
 pub struct Harness {
-    pub dir: TempDir,
     pub store: Store,
     pub clock: Arc<FakeClock>,
     pub ids: Arc<SeqIdGen>,
     scenario: String,
     artifacts: PathBuf,
+    pub dir: TempDir,
 }
 
 /// `tests/e2e` at the workspace root.
@@ -46,12 +49,12 @@ impl Harness {
         let store = Store::open(dir.path().join("room.db"), clock.clone(), ids.clone())
             .expect("open e2e store");
         Self {
-            dir,
             store,
             clock,
             ids,
             scenario: scenario.to_owned(),
             artifacts: e2e_root().join("artifacts"),
+            dir,
         }
     }
 

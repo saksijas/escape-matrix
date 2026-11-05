@@ -101,6 +101,11 @@ pub struct Cost {
     pub cached_tokens: u64,
     pub output_tokens: u64,
     pub usd: Finite,
+    /// retarget Task 3: `true` when usage was unknown (HTTP error, transport
+    /// error, malformed body) and this is the router's pre-call estimate,
+    /// counted against the caps all the same. Absent reads as `false`.
+    #[serde(default)]
+    pub estimated: bool,
 }
 
 /// A recorded event. Keys serialise in spec §15.2 order; every optional

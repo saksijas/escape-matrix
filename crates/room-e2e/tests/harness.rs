@@ -9,6 +9,9 @@
 //! - A missing artifact passes silently instead of failing.
 //! - The env var leaks between runs (an update run that was meant to check).
 //! - A live store and its replay differ.
+//! - (retarget Task 3) A developer's shell that happens to export
+//!   `ROOM_E2E_ARTIFACTS_DIR` redirects the golden check away from the
+//!   committed artifact, so a regression passes unseen.
 //!
 //! The env var is only read at process start, and `set_var` is `unsafe`
 //! (forbidden here), so the artifact tests run `harness_smoke` as a child
@@ -26,6 +29,22 @@ use serde_json::json;
 const CHILD: &str = "harness_smoke";
 /// Points the child's artifacts at a temp dir instead of `tests/e2e/artifacts`.
 const DIR_VAR: &str = "ROOM_E2E_ARTIFACTS_DIR";
+/// `DIR_VAR` is honoured only next to this sentinel, which only
+/// [`run_child`] sets, and only for a dir under the system temp dir
+/// (retarget Task 3).
+const TOKEN_VAR: &str = "ROOM_E2E_CHILD_TOKEN";
+const TOKEN: &str = "room-e2e-child-3f9c1d-not-for-shells";
+
+/// The temp artifacts dir for a child run, or `None` for a normal run.
+fn child_artifacts_dir() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os(DIR_VAR)?);
+    if std::env::var(TOKEN_VAR).as_deref() != Ok(TOKEN) {
+        return None;
+    }
+    let tmp = std::env::temp_dir().canonicalize().ok()?;
+    let dir = dir.canonicalize().ok()?;
+    dir.starts_with(&tmp).then_some(dir)
+}
 const UPDATE_VAR: &str = "ROOM_UPDATE_ARTIFACTS";
 
 fn put(h: &mut Harness, room: &RoomId, actor: Actor, body: EventKind) -> Event {
@@ -122,7 +141,7 @@ fn smoke(h: &mut Harness) -> RoomId {
 #[test]
 fn harness_smoke() {
     let mut h = Harness::new("harness_smoke");
-    if let Some(dir) = std::env::var_os(DIR_VAR) {
+    if let Some(dir) = child_artifacts_dir() {
         h = h.artifacts_dir(dir);
     }
     assert_eq!(h.mock("harness_smoke").calls(), 0);
@@ -132,9 +151,18 @@ fn harness_smoke() {
 }
 
 fn run_child(dir: &Path, update: bool) -> Output {
+    run_child_with(dir, update, true)
+}
+
+fn run_child_with(dir: &Path, update: bool, token: bool) -> Output {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", CHILD, "--test-threads=1"])
         .env(DIR_VAR, dir);
+    if token {
+        cmd.env(TOKEN_VAR, TOKEN);
+    } else {
+        cmd.env_remove(TOKEN_VAR);
+    }
     if update {
         cmd.env(UPDATE_VAR, "1");
     } else {
@@ -176,6 +204,7 @@ fn artifact_written_then_matched() {
         "check run failed:\n{}",
         output(&second)
     );
+    assert!(output(&second).contains("1 passed"), "{}", output(&second));
     assert_eq!(
         std::fs::read(&artifact).unwrap(),
         written,
@@ -218,4 +247,32 @@ fn artifact_mismatch_panics_with_diff() {
     );
     assert!(text.contains("ROOM_UPDATE_ARTIFACTS=1"), "{text}");
     assert_eq!(std::fs::read_to_string(&artifact).unwrap(), tampered);
+}
+
+#[test]
+fn artifacts_dir_needs_the_child_token() {
+    // Each redirect target holds a tampered artifact: honouring it would
+    // fail the check, ignoring it checks the committed file and passes.
+    let tamper = |dir: &Path| {
+        std::fs::write(dir.join("harness_smoke.e2e.jsonl"), "tampered\n").unwrap();
+    };
+    // DIR_VAR alone (a stray export in a developer's shell) is ignored.
+    let dir = tempfile::tempdir().unwrap();
+    tamper(dir.path());
+    let plain = run_child_with(dir.path(), false, false);
+    assert!(plain.status.success(), "{}", output(&plain));
+    assert!(output(&plain).contains("1 passed"), "{}", output(&plain));
+
+    // With the token, a dir outside the system temp dir is still ignored.
+    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let in_tmp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(!outside.path().canonicalize().unwrap().starts_with(&in_tmp));
+    tamper(outside.path());
+    let o = run_child_with(outside.path(), false, true);
+    assert!(o.status.success(), "{}", output(&o));
+    assert!(output(&o).contains("1 passed"), "{}", output(&o));
+
+    // Control: with the token and a temp dir, the redirect is honoured.
+    let honoured = run_child_with(dir.path(), false, true);
+    assert!(!honoured.status.success(), "{}", output(&honoured));
 }

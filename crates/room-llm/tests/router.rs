@@ -16,9 +16,21 @@
 //!   answered.
 //! - Embeddings differ between runs, or are not recorded and priced.
 //! - Anthropic and OpenAI usage fields are mapped wrongly.
+//! - (retarget Task 3) A pulled kill switch still lets a call out, or
+//!   leaves no `kill.pulled`.
+//! - A wildcard fixture entry shadows an exact one, or a missing key's
+//!   error does not name all five parts.
+//! - A failed call (HTTP error, transport error, malformed) records no cost,
+//!   so the caps under-count spend the provider may still bill.
+//! - The daily soft cap (`cost_pressure`) is ignored.
+//! - A key echoed back by the provider (body or error) reaches the log.
+//! - The real transport mangles method, headers, body or status.
+//! - `Router::from_config` ignores `mock://`, or builds a keyless real
+//!   backend.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use room_core::config::{Caps, ModelRef};
 use room_core::event::{Actor, Cost, Event};
@@ -28,7 +40,9 @@ use room_core::kinds::{BudgetCounter, BudgetScope, CallOutcome, EventKind, Model
 use room_core::time::{FakeClock, Timestamp};
 use room_llm::*;
 use room_store::Store;
+use room_tools::KillSwitch;
 use serde_json::json;
+use tempfile::TempDir;
 
 const SECRET: &str = "sk-test-SECRET-123";
 
@@ -60,17 +74,19 @@ fn prices() -> PriceTable {
 }
 
 const FIXTURE: &str = r#"{"chat": [
-  {"persona": "skeptic", "turn": 1, "text": "What kills this?",
-   "usage": {"input": 1000, "cached": 400, "output": 100}},
-  {"persona": "skeptic", "turn": 2, "text": "",
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "text": "What kills this?", "usage": {"input": 1000, "cached": 400, "output": 100}},
+  {"persona": "skeptic", "day": 1, "round": 2, "slot": 0, "kind": "turn", "text": "",
    "tool_calls": [{"name": "propose_idea", "arguments": {"title": "Digest"}}],
    "usage": {"input": 10, "cached": 0, "output": 10}},
-  {"persona": "skeptic", "turn": 3, "raw": "<html>not json</html>"},
-  {"persona": "skeptic", "turn": 3, "text": "Recovered.",
-   "usage": {"input": 10, "cached": 0, "output": 10}},
-  {"persona": "skeptic", "turn": 4, "raw": "garbage"},
-  {"persona": "skeptic", "turn": 4, "raw": "garbage again"},
-  {"persona": "skeptic", "turn": 5, "status": 500, "raw": "{\"error\":\"boom\"}"}
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "raw": "<html>not json</html>"},
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "text": "Recovered.", "usage": {"input": 10, "cached": 0, "output": 10}},
+  {"persona": "skeptic", "day": 1, "round": 4, "slot": 0, "kind": "turn", "raw": "garbage"},
+  {"persona": "skeptic", "day": 1, "round": 4, "slot": 0, "kind": "turn", "raw": "garbage again"},
+  {"persona": "skeptic", "day": 1, "round": 5, "slot": 0, "kind": "turn",
+   "status": 500, "raw": "{\"error\":\"boom\"}"}
 ]}"#;
 
 struct Rig {
@@ -78,12 +94,20 @@ struct Rig {
     clock: Arc<FakeClock>,
     mock: Arc<MockTransport>,
     router: Router,
+    kill: Arc<KillSwitch>,
+    _dir: TempDir,
 }
 
 fn rig_with(caps: Caps) -> Rig {
+    rig_full(caps, None, FIXTURE)
+}
+
+fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let kill = Arc::new(KillSwitch::new(dir.path().join("KILL")));
     let clock = Arc::new(FakeClock::new(start(), 10));
     let store = Store::open_in_memory(clock.clone(), Arc::new(SeqIdGen::new())).unwrap();
-    let mock = Arc::new(MockTransport::from_fixture_json(FIXTURE).unwrap());
+    let mock = Arc::new(MockTransport::from_fixture_json(fixture).unwrap());
     let backend = Backend {
         adapter: Arc::new(OpenAiCompatible),
         transport: mock.clone(),
@@ -106,6 +130,8 @@ fn rig_with(caps: Caps) -> Rig {
                 model: "mock-embed".into(),
                 dimensions: 8,
             }),
+            day_soft_cap_usd,
+            kill: kill.clone(),
         },
         prices(),
         [("mock".to_owned(), backend)].into(),
@@ -115,6 +141,8 @@ fn rig_with(caps: Caps) -> Rig {
         clock,
         mock,
         router,
+        kill,
+        _dir: dir,
     }
 }
 
@@ -122,7 +150,8 @@ fn rig() -> Rig {
     rig_with(caps())
 }
 
-fn ctx(turn: u32) -> CallContext {
+/// Skeptic's turn in slot 0 of `round` on day 1.
+fn ctx(round: u32) -> CallContext {
     CallContext {
         actor: Actor::persona("skeptic", 1),
         session_id: Some(SessionId::new("room-2026-11-05-a")),
@@ -130,7 +159,10 @@ fn ctx(turn: u32) -> CallContext {
         turn_id: None,
         caused_by: None,
         persona: Some(PersonaId::new("skeptic")),
-        turn_index: Some(turn),
+        day: 1,
+        round,
+        slot: 0,
+        kind: CallKind::Turn,
     }
 }
 
@@ -280,7 +312,7 @@ async fn http_and_transport_errors_are_recorded() {
     };
     assert_eq!((p.outcome, p.status), (CallOutcome::HttpError, Some(500)));
 
-    // No fixture for turn 99: a transport error, recorded, never invented.
+    // No fixture for round 99: a transport error, recorded, never invented.
     let err = r
         .router
         .chat(&mut r.store, &ctx(99), "persona", request())
@@ -314,6 +346,7 @@ fn spend(r: &mut Rig, usd: f64, session: Option<&str>) {
         cached_tokens: 0,
         output_tokens: 0,
         usd: Finite::new(usd).unwrap(),
+        estimated: false,
     });
     r.store.append(new).unwrap();
 }
@@ -423,6 +456,8 @@ async fn unknown_role_or_price_writes_nothing() {
             )]
             .into(),
             embeddings: None,
+            day_soft_cap_usd: None,
+            kill: no_price.kill.clone(),
         },
         prices(),
         BTreeMap::new(),
@@ -548,4 +583,548 @@ fn mock_embedding_is_unit_length() {
     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     assert!((norm - 1.0).abs() < 1e-5, "{norm}");
     assert_eq!(v, mock_embedding("anything", 16));
+}
+
+// ---- retarget Task 3: walls and knobs ----
+
+#[tokio::test]
+async fn kill_file_stops_before_send() {
+    let mut r = rig();
+    r.kill.pull().unwrap();
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Killed), "{err:?}");
+    assert_eq!(r.mock.calls(), 0, "a call went out past the kill switch");
+    let events = all_events(&r.store);
+    assert_eq!(kinds(&r.store), ["kill.pulled"], "nothing but the kill");
+    let last = events.last().unwrap();
+    assert_eq!(last.actor, Actor::system("router"));
+    assert_eq!(
+        last.session_id.as_ref().map(SessionId::as_str),
+        Some("room-2026-11-05-a")
+    );
+    let EventKind::KillPulled(k) = &last.body else {
+        panic!("{last:?}")
+    };
+    assert_eq!(k.source, "kill_file");
+
+    // Embeddings are behind the same switch.
+    let err = r
+        .router
+        .embed(&mut r.store, &ctx(1), &["x".to_owned()])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Killed), "{err:?}");
+    assert_eq!(r.mock.calls(), 0);
+
+    // Checked before the cap: a pulled switch over the cap still says Killed.
+    let mut over = rig_with(Caps {
+        weekly_usd_cap: 0.000_001,
+        ..caps()
+    });
+    over.kill.pull().unwrap();
+    let err = over
+        .router
+        .chat(&mut over.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Killed), "{err:?}");
+    assert_eq!(kinds(&over.store), ["kill.pulled"]);
+
+    r.kill.clear_for_start().unwrap();
+    r.router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+}
+
+fn key(persona: &str, day: u32, round: u32, slot: u32, kind: CallKind) -> CallKey {
+    CallKey {
+        persona: Some(persona.to_owned()),
+        day,
+        round,
+        slot,
+        kind,
+    }
+}
+
+fn chat_http() -> HttpRequest {
+    HttpRequest {
+        url: "mock://llm/chat/completions".into(),
+        headers: BTreeMap::new(),
+        body: json!({}),
+    }
+}
+
+async fn mock_text(mock: &MockTransport, k: &CallKey) -> String {
+    let resp = mock.send(k, &chat_http()).await.unwrap();
+    OpenAiCompatible.parse_chat(&resp.body).unwrap().text
+}
+
+#[tokio::test]
+async fn mock_exact_beats_wildcard() {
+    let mock = MockTransport::from_fixture_json(
+        r#"{"chat": [
+          {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "*", "text": "any 1"},
+          {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "*", "text": "any 2"},
+          {"persona": "skeptic", "day": "*", "round": "*", "slot": "*", "kind": "turn",
+           "text": "skeptic turn"},
+          {"persona": "skeptic", "day": 2, "round": 3, "slot": 1, "kind": "turn", "text": "exact 1"},
+          {"persona": "skeptic", "day": 2, "round": 3, "slot": 1, "kind": "turn", "text": "exact 2"}
+        ]}"#,
+    )
+    .unwrap();
+    let exact = key("skeptic", 2, 3, 1, CallKind::Turn);
+    // Exact entries first, in fixture order.
+    assert_eq!(mock_text(&mock, &exact).await, "exact 1");
+    assert_eq!(mock_text(&mock, &exact).await, "exact 2");
+    // Then the entry with fewer wildcards.
+    assert_eq!(mock_text(&mock, &exact).await, "skeptic turn");
+    // A different kind or persona never matches the skeptic-turn entry.
+    assert_eq!(
+        mock_text(&mock, &key("skeptic", 2, 3, 1, CallKind::Challenge)).await,
+        "any 1"
+    );
+    assert_eq!(
+        mock_text(&mock, &key("optimist", 1, 1, 0, CallKind::Turn)).await,
+        "any 2"
+    );
+    // Every entry is used once.
+    let err = mock.send(&exact, &chat_http()).await.unwrap_err();
+    assert!(err.0.starts_with("no fixture for"), "{err}");
+    assert_eq!(mock.calls(), 6);
+}
+
+#[test]
+fn mock_fixture_requires_all_five_keys() {
+    let entry = |parts: &str| format!(r#"{{"chat": [{{{parts}, "text": "x"}}]}}"#);
+    let full = r#""persona": "a", "day": 1, "round": 1, "slot": 0, "kind": "turn""#;
+    assert!(MockTransport::from_fixture_json(&entry(full)).is_ok());
+    for missing in ["persona", "day", "round", "slot", "kind"] {
+        let parts: Vec<&str> = full
+            .split(", ")
+            .filter(|p| !p.starts_with(&format!("\"{missing}\"")))
+            .collect();
+        assert!(
+            MockTransport::from_fixture_json(&entry(&parts.join(", "))).is_err(),
+            "fixture without {missing} accepted"
+        );
+    }
+    for bad in [
+        r#""persona": "a", "day": "1", "round": 1, "slot": 0, "kind": "turn""#,
+        r#""persona": "a", "day": 1, "round": "any", "slot": 0, "kind": "turn""#,
+        r#""persona": "a", "day": 1, "round": 1, "slot": 0, "kind": "speech""#,
+        r#""persona": "a", "day": 1, "round": 1, "slot": 0, "kind": "turn", "turn": 1"#,
+    ] {
+        assert!(
+            MockTransport::from_fixture_json(&entry(bad)).is_err(),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mock_missing_key_names_all_five() {
+    let mut r = rig();
+    let mut c = ctx(9);
+    c.day = 4;
+    c.slot = 2;
+    c.kind = CallKind::Reflect;
+    let err = r
+        .router
+        .chat(&mut r.store, &c, "persona", request())
+        .await
+        .unwrap_err();
+    let RouterError::Transport(msg) = &err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        msg,
+        "no fixture for persona=skeptic day=4 round=9 slot=2 kind=reflect"
+    );
+    let events = all_events(&r.store);
+    let EventKind::ModelResponse(p) = &events.last().unwrap().body else {
+        panic!()
+    };
+    assert_eq!(p.outcome, CallOutcome::TransportError);
+    assert_eq!(p.error.as_deref(), Some(msg.as_str()));
+    // The envelope carries the call's day and round.
+    assert_eq!((events[0].day, events[0].round), (Some(4), Some(9)));
+    assert_eq!(
+        CallKind::ALL.map(|k| k.as_str()),
+        [
+            "turn",
+            "challenge",
+            "reflect",
+            "distill",
+            "blend",
+            "mutate",
+            "vote"
+        ]
+    );
+}
+
+/// The router's pre-call estimate for `request()` on mock-1.
+fn estimate_of(req_event: &Event, max_tokens: u64) -> (u64, f64) {
+    let EventKind::ModelRequest(q) = &req_event.body else {
+        panic!()
+    };
+    let input = (q.body.to_string().len() as u64).div_ceil(3);
+    let usd = (input as f64 * 1.0 + max_tokens as f64 * 5.0) / 1e6;
+    (input, usd)
+}
+
+#[tokio::test]
+async fn failed_call_counts_estimated_cost() {
+    let mut r = rig();
+    // HTTP 500, then a transport error (no fixture), then malformed twice.
+    for round in [5, 99, 4] {
+        r.router
+            .chat(&mut r.store, &ctx(round), "persona", request())
+            .await
+            .unwrap_err();
+    }
+    let events = all_events(&r.store);
+    assert_eq!(events.len(), 8);
+    for pair in events.chunks(2) {
+        let EventKind::ModelResponse(p) = &pair[1].body else {
+            panic!()
+        };
+        assert_ne!(p.outcome, CallOutcome::Ok);
+        let cost = pair[1].cost.as_ref().expect("failed call has a cost");
+        let (input, usd) = estimate_of(&pair[0], 512);
+        assert!(cost.estimated, "{:?}", p.outcome);
+        assert_eq!(
+            (cost.input_tokens, cost.cached_tokens, cost.output_tokens),
+            (input, 0, 512)
+        );
+        assert!(
+            (cost.usd.get() - usd).abs() < 1e-12,
+            "{} vs {usd}",
+            cost.usd.get()
+        );
+    }
+    let row: (i64, f64) = r
+        .store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*), SUM(usd) FROM model_calls WHERE cost_estimated = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row.0, 4);
+    // A successful call's cost is reported, not estimated.
+    r.router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    assert!(
+        !all_events(&r.store)
+            .last()
+            .unwrap()
+            .cost
+            .as_ref()
+            .unwrap()
+            .estimated
+    );
+
+    // The week sum includes it: a cap that fits one estimate but not two
+    // clamps the call after a failed one.
+    let mut w = rig_with(Caps {
+        weekly_usd_cap: 0.004,
+        usd_per_day: 75.0,
+        usd_per_session: 75.0,
+        ..caps()
+    });
+    w.router
+        .chat(&mut w.store, &ctx(5), "persona", request())
+        .await
+        .unwrap_err();
+    let (_, one) = estimate_of(&all_events(&w.store)[0], 512);
+    assert!(
+        one < 0.004 && 2.0 * one > 0.004,
+        "test needs 0.002 < {one} < 0.004"
+    );
+    assert_clamped(&mut w, BudgetScope::Week).await;
+}
+
+#[tokio::test]
+async fn budget_wall_clamps_before_send() {
+    let mut r = rig();
+    spend(&mut r, 74.9999, None);
+    // ctx(1) has a fixture entry: the wall is the only thing stopping it.
+    assert_clamped(&mut r, BudgetScope::Week).await;
+    assert_eq!(r.mock.calls(), 0);
+    assert_eq!(kinds(&r.store), ["model.response", "budget.clamped"]);
+}
+
+#[tokio::test]
+async fn cost_pressure_is_the_daily_soft_cap() {
+    let mut r = rig_full(caps(), Some(1.0), FIXTURE);
+    spend(&mut r, 0.9999, None);
+    assert_clamped(&mut r, BudgetScope::Day).await;
+    let events = all_events(&r.store);
+    let EventKind::BudgetClamped(c) = &events.last().unwrap().body else {
+        panic!()
+    };
+    assert_eq!(c.limit.get(), 1.0, "the soft cap, not the hard 5.0");
+    r.clock.advance_millis(25 * 3600 * 1000);
+    r.router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+}
+
+/// Answers every call with the key in the error and the body.
+struct Echo;
+
+impl HttpTransport for Echo {
+    fn send<'a>(
+        &'a self,
+        _key: &'a CallKey,
+        req: &'a HttpRequest,
+    ) -> room_core::search::BoxFuture<'a, Result<HttpResponse, TransportError>> {
+        let auth = req
+            .headers
+            .get("authorization")
+            .cloned()
+            .unwrap_or_default();
+        let fail = req.body["messages"][1]["content"] == "fail";
+        Box::pin(async move {
+            if fail {
+                Err(TransportError(format!("refused: {auth}")))
+            } else {
+                Ok(HttpResponse {
+                    status: 401,
+                    body: format!("{{\"error\": \"bad key {auth}\"}}"),
+                })
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn echoed_key_is_scrubbed_from_errors_and_bodies() {
+    let mut r = rig();
+    r.router = Router::new(
+        RouterConfig {
+            caps: caps(),
+            roles: [(
+                "persona".to_owned(),
+                ModelRef {
+                    provider: "mock".into(),
+                    model: "mock-1".into(),
+                },
+            )]
+            .into(),
+            embeddings: None,
+            day_soft_cap_usd: None,
+            kill: r.kill.clone(),
+        },
+        prices(),
+        [(
+            "mock".to_owned(),
+            Backend {
+                adapter: Arc::new(OpenAiCompatible),
+                transport: Arc::new(Echo),
+                base_url: "https://example.invalid".into(),
+                key: Some(ApiKey::new(SECRET)),
+            },
+        )]
+        .into(),
+    );
+    let mut fail = request();
+    fail.messages[0].content = "fail".into();
+    let e1 = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    let e2 = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", fail)
+        .await
+        .unwrap_err();
+    assert!(!format!("{e1} {e2:?}").contains(SECRET), "{e1} {e2:?}");
+    let dump = r.store.dump().unwrap();
+    assert!(!dump.contains(SECRET), "echoed key reached the store");
+    assert!(dump.contains("[redacted]"));
+}
+
+/// Serves one canned HTTP/1.1 response on 127.0.0.1 and returns the raw
+/// request it received.
+async fn one_shot_server(response: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut chunk).await.unwrap();
+            buf.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&buf).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let len = text[..end]
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        sock.write_all(response.as_bytes()).await.unwrap();
+        sock.shutdown().await.unwrap();
+        String::from_utf8(buf).unwrap()
+    });
+    (format!("http://{addr}"), task)
+}
+
+#[tokio::test]
+async fn reqwest_transport_round_trip() {
+    let (base, server) = one_shot_server(
+        "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}",
+    )
+    .await;
+    let transport = ReqwestTransport::new(Duration::from_secs(5)).unwrap();
+    let req = HttpRequest {
+        url: format!("{base}/v1/chat/completions"),
+        headers: [
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("x-test".to_owned(), "yes".to_owned()),
+        ]
+        .into(),
+        body: json!({"model": "m", "n": 1}),
+    };
+    let resp = transport.send(&CallKey::default(), &req).await.unwrap();
+    assert_eq!(resp.status, 201);
+    assert_eq!(resp.body, "{\"ok\":true}");
+    let seen = server.await.unwrap();
+    assert!(
+        seen.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
+        "{seen}"
+    );
+    let lower = seen.to_ascii_lowercase();
+    assert!(lower.contains("\r\nx-test: yes\r\n"), "{seen}");
+    assert!(
+        lower.contains("\r\ncontent-type: application/json\r\n"),
+        "{seen}"
+    );
+    assert!(
+        seen.ends_with("\r\n\r\n{\"model\":\"m\",\"n\":1}"),
+        "{seen}"
+    );
+
+    // Nothing listening: a transport error, not a panic.
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead = format!("http://{}/x", closed.local_addr().unwrap());
+    drop(closed);
+    let err = transport
+        .send(&CallKey::default(), &HttpRequest { url: dead, ..req })
+        .await
+        .unwrap_err();
+    assert!(!err.0.is_empty());
+}
+
+fn config_with_mock(fixture_path: &std::path::Path) -> room_core::config::OuterConfig {
+    let example = include_str!("../../../room.toml.example");
+    let text = example.replace(
+        "base_url = \"https://api.anthropic.com\"",
+        &format!("base_url = \"mock://{}\"", fixture_path.display()),
+    );
+    assert_ne!(text, example);
+    room_core::config::OuterConfig::from_toml_str(&text).unwrap()
+}
+
+fn haiku_prices() -> PriceTable {
+    PriceTable::from_json(include_str!("../../../seeds/prices.json")).unwrap()
+}
+
+#[tokio::test]
+async fn router_from_config_selects_mock_scheme() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = dir.path().join("day.mock.json");
+    std::fs::write(
+        &fixture,
+        r#"{"chat": [{"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+            "text": "From the file.", "usage": {"input": 5, "output": 5}}]}"#,
+    )
+    .unwrap();
+    let cfg = config_with_mock(&fixture);
+    let kill = Arc::new(KillSwitch::new(dir.path().join(&cfg.paths.kill_file)));
+    let router =
+        Router::from_config(&cfg, &Secrets::default(), haiku_prices(), kill.clone()).unwrap();
+    assert_eq!(router.caps(), &cfg.caps);
+    let clock = Arc::new(FakeClock::new(start(), 10));
+    let mut store = Store::open_in_memory(clock, Arc::new(SeqIdGen::new())).unwrap();
+    let out = router
+        .chat(&mut store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(out.response.text, "From the file.");
+    kill.pull().unwrap();
+    let err = router
+        .chat(&mut store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, RouterError::Killed),
+        "the kill switch is wired"
+    );
+
+    // The soft cap comes from the knob.
+    let mut low = cfg.clone();
+    low.knobs.world.cost_pressure_usd_per_day = 0.000_001;
+    kill.clear_for_start().unwrap();
+    let router = Router::from_config(&low, &Secrets::default(), haiku_prices(), kill).unwrap();
+    let err = router
+        .chat(&mut store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RouterError::Clamped {
+                scope: BudgetScope::Day,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn router_from_config_refuses_missing_key_or_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let kill = || Arc::new(KillSwitch::new(dir.path().join("KILL")));
+    let cfg =
+        room_core::config::OuterConfig::from_toml_str(include_str!("../../../room.toml.example"))
+            .unwrap();
+    // A role on a real provider with no key in env: refused, naming the var.
+    let err = Router::from_config(&cfg, &Secrets::default(), haiku_prices(), kill())
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("ANTHROPIC_API_KEY"), "{err}");
+    let secrets = Secrets::from_lookup(&cfg, |n| (n == "ANTHROPIC_API_KEY").then(|| SECRET.into()));
+    let router = Router::from_config(&cfg, &secrets, haiku_prices(), kill()).unwrap();
+    assert_eq!(router.caps().weekly_usd_cap, 75.0);
+
+    let missing = config_with_mock(&dir.path().join("absent.mock.json"));
+    let err = Router::from_config(&missing, &Secrets::default(), haiku_prices(), kill())
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("absent.mock.json"), "{err}");
 }

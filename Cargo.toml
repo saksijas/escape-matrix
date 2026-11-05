@@ -34,6 +34,13 @@ room-llm = { path = "crates/room-llm" }
 room-tools = { path = "crates/room-tools" }
 room-engine = { path = "crates/room-engine" }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+# retarget Task 3: test-only helpers (were pinned in room-e2e).
+tempfile = "3"
+similar = "2"
+# retarget Task 3: real HTTP transport. rustls with the `ring` provider, so
+# the build needs no cmake/aws-lc (only `cc`); see v0-as-built.md.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

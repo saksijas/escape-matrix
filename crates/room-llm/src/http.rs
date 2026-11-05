@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
 
 use room_core::search::BoxFuture;
+use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,15 +24,80 @@ pub struct HttpResponse {
 #[error("transport: {0}")]
 pub struct TransportError(pub String);
 
-/// Which persona and turn a call belongs to. Real transports ignore it; the
-/// mock uses it to pick a canned response.
+// retarget Task 3: the five-part call key (design §5.11).
+
+/// What a model call is for. Part of the mock fixture key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallKind {
+    #[default]
+    Turn,
+    Challenge,
+    Reflect,
+    Distill,
+    Blend,
+    Mutate,
+    Vote,
+}
+
+impl CallKind {
+    pub const ALL: [CallKind; 7] = [
+        CallKind::Turn,
+        CallKind::Challenge,
+        CallKind::Reflect,
+        CallKind::Distill,
+        CallKind::Blend,
+        CallKind::Mutate,
+        CallKind::Vote,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CallKind::Turn => "turn",
+            CallKind::Challenge => "challenge",
+            CallKind::Reflect => "reflect",
+            CallKind::Distill => "distill",
+            CallKind::Blend => "blend",
+            CallKind::Mutate => "mutate",
+            CallKind::Vote => "vote",
+        }
+    }
+}
+
+impl fmt::Display for CallKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Which persona, day, round, slot and kind a call belongs to. Real
+/// transports ignore it; the mock uses it to pick a canned response.
+/// `slot` is the position within the round, so a challenge turn in the same
+/// round does not collide.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CallKey {
     pub persona: Option<String>,
-    pub turn_index: Option<u32>,
+    pub day: u32,
+    pub round: u32,
+    pub slot: u32,
+    pub kind: CallKind,
 }
 
-/// POSTs JSON. A real (reqwest) transport arrives with `room start`.
+impl fmt::Display for CallKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "persona={} day={} round={} slot={} kind={}",
+            self.persona.as_deref().unwrap_or("<none>"),
+            self.day,
+            self.round,
+            self.slot,
+            self.kind
+        )
+    }
+}
+
+/// POSTs JSON.
 pub trait HttpTransport: Send + Sync {
     fn send<'a>(
         &'a self,
@@ -63,4 +131,54 @@ pub fn redact(headers: &BTreeMap<String, String>, secrets: &[&str]) -> BTreeMap<
             (k.clone(), v)
         })
         .collect()
+}
+
+// retarget Task 3: the real transport.
+
+/// POSTs over HTTPS with `reqwest` (rustls, `ring` provider). Proxies from
+/// the environment are ignored: calls go straight to the configured
+/// `base_url`.
+pub struct ReqwestTransport {
+    client: reqwest::Client,
+}
+
+impl ReqwestTransport {
+    /// `timeout` bounds each whole request (connect + send + body).
+    pub fn new(timeout: Duration) -> Result<Self, TransportError> {
+        // Process-wide default; an `Err` means one is already installed.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .no_proxy()
+            .build()
+            .map_err(|e| TransportError(format!("build http client: {e}")))?;
+        Ok(Self { client })
+    }
+}
+
+impl HttpTransport for ReqwestTransport {
+    fn send<'a>(
+        &'a self,
+        _key: &'a CallKey,
+        req: &'a HttpRequest,
+    ) -> BoxFuture<'a, Result<HttpResponse, TransportError>> {
+        Box::pin(async move {
+            let body = serde_json::to_vec(&req.body)
+                .map_err(|e| TransportError(format!("encode body: {e}")))?;
+            let mut builder = self.client.post(&req.url).body(body);
+            for (k, v) in &req.headers {
+                builder = builder.header(k, v);
+            }
+            let resp = builder
+                .send()
+                .await
+                .map_err(|e| TransportError(e.to_string()))?;
+            let status = resp.status().as_u16();
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| TransportError(e.to_string()))?;
+            Ok(HttpResponse { status, body })
+        })
+    }
 }

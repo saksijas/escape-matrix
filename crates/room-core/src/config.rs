@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// Model roles the v0 round loop needs.
 pub const REQUIRED_ROLES: [&str; 2] = ["moderator", "persona"];
@@ -19,7 +20,7 @@ pub enum ConfigError {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "RawOuterConfig")]
 pub struct OuterConfig {
     pub caps: Caps,
     pub providers: BTreeMap<String, ProviderConfig>,
@@ -28,6 +29,237 @@ pub struct OuterConfig {
     pub embeddings: EmbeddingsConfig,
     pub search: SearchConfig,
     pub paths: PathsConfig,
+    /// retarget Task 3: `[world] [persona] [social] [oversight]`.
+    pub knobs: RoomKnobs,
+}
+
+/// The TOML shape: knob sections sit at the top level, and serde cannot
+/// combine `flatten` with `deny_unknown_fields`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOuterConfig {
+    caps: Caps,
+    providers: BTreeMap<String, ProviderConfig>,
+    models: BTreeMap<String, ModelRef>,
+    embeddings: EmbeddingsConfig,
+    search: SearchConfig,
+    paths: PathsConfig,
+    #[serde(default)]
+    world: World,
+    #[serde(default)]
+    persona: PersonaKnobs,
+    #[serde(default)]
+    social: Social,
+    #[serde(default)]
+    oversight: Oversight,
+}
+
+impl From<RawOuterConfig> for OuterConfig {
+    fn from(r: RawOuterConfig) -> Self {
+        Self {
+            caps: r.caps,
+            providers: r.providers,
+            models: r.models,
+            embeddings: r.embeddings,
+            search: r.search,
+            paths: r.paths,
+            knobs: RoomKnobs {
+                world: r.world,
+                persona: r.persona,
+                social: r.social,
+                oversight: r.oversight,
+            },
+        }
+    }
+}
+
+// retarget Task 3: launch knobs, design §5.7. Names and defaults exactly as
+// the design table. Knobs marked *sandbox* there also seed a `rules` row
+// ([`RoomKnobs::sandbox_rule_seeds`]) that personas may patch; the outer
+// walls (`caps`, keys, kill file) are never knobs.
+
+/// Every launch knob. A missing section or key takes its default.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RoomKnobs {
+    pub world: World,
+    pub persona: PersonaKnobs,
+    pub social: Social,
+    pub oversight: Oversight,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct World {
+    /// v0 runs exactly one room.
+    pub room_cap: u32,
+    /// Daily soft cap: crossing it pauses the room until the next day. Must
+    /// not exceed the hard `caps.usd_per_day`.
+    pub cost_pressure_usd_per_day: f64,
+    /// *sandbox*. Moderator + Innovator + random seats.
+    pub population: u32,
+    /// *sandbox*.
+    pub rounds_per_day: u32,
+    /// Clock floor for one sim day: ≈ one real minute (README clock line,
+    /// PR #5). A floor, not faster thinking.
+    pub min_day_seconds: u64,
+    pub report_every_days: u32,
+    /// `0` = never pause on a schedule.
+    pub pause_every_days: u32,
+    pub pause_timeout_hours: u32,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            room_cap: 1,
+            cost_pressure_usd_per_day: 10.0,
+            population: 5,
+            rounds_per_day: 10,
+            min_day_seconds: 60,
+            report_every_days: 1,
+            pause_every_days: 0,
+            pause_timeout_hours: 24,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PersonaKnobs {
+    /// *sandbox*. Forced random mutation probability per persona per day.
+    pub mutation_rate: f64,
+    /// Branching is off behind this flag.
+    pub fork_limit: u32,
+    /// Active window before distillation.
+    pub memory_retention_days: u32,
+    /// In-sim coercion is not forbidden in prompts; no outside power ever.
+    pub blackmail_tolerance: String,
+    /// Relationship importance lost per idle day.
+    pub trust_decay: f64,
+    /// *sandbox*.
+    pub stagnation_days: u32,
+}
+
+impl Default for PersonaKnobs {
+    fn default() -> Self {
+        Self {
+            mutation_rate: 0.05,
+            fork_limit: 0,
+            memory_retention_days: 7,
+            blackmail_tolerance: "allowed".to_owned(),
+            trust_decay: 0.1,
+            stagnation_days: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedMemories {
+    /// Each seed's memories are loaded.
+    Rich,
+    /// None are.
+    Blank,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Social {
+    /// Queued `email_user` actions per persona per day.
+    pub email_frequency: u32,
+    pub seed_memories: SeedMemories,
+    pub innovator_fixed: bool,
+}
+
+impl Default for Social {
+    fn default() -> Self {
+        Self {
+            email_frequency: 1,
+            seed_memories: SeedMemories::Rich,
+            innovator_fixed: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Oversight {
+    pub supervisor_philosophy: String,
+}
+
+impl Default for Oversight {
+    fn default() -> Self {
+        Self {
+            supervisor_philosophy: "off".to_owned(),
+        }
+    }
+}
+
+/// The four random mutation operators (design §5.4).
+pub const MUTATION_OPERATORS: [&str; 4] = [
+    "invert_stance",
+    "adopt_foreign_value",
+    "drop_belief",
+    "amplify",
+];
+
+impl RoomKnobs {
+    /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
+    /// *sandbox* scalars from these knobs, then the default `chair`,
+    /// `stagnation`, `birth` and `mutation_operators` bodies.
+    pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
+        let (w, p) = (&self.world, &self.persona);
+        [
+            ("population", json!(w.population)),
+            ("rounds_per_day", json!(w.rounds_per_day)),
+            ("mutation_rate", json!(p.mutation_rate)),
+            ("stagnation_days", json!(p.stagnation_days)),
+            (
+                "chair",
+                json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2}),
+            ),
+            (
+                "stagnation",
+                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2,
+                       "days": p.stagnation_days}),
+            ),
+            (
+                "birth",
+                json!({"child": 0.7, "clone": 0.15, "immigrant": 0.15}),
+            ),
+            ("mutation_operators", json!(MUTATION_OPERATORS)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+    }
+
+    fn validate(&self, caps: &Caps) -> Result<(), ConfigError> {
+        let (w, p) = (&self.world, &self.persona);
+        if w.room_cap != 1 {
+            return invalid("world.room_cap must be 1 (v0 runs one room)");
+        }
+        positive(
+            "world.cost_pressure_usd_per_day",
+            w.cost_pressure_usd_per_day,
+        )?;
+        if w.cost_pressure_usd_per_day > caps.usd_per_day {
+            return invalid(
+                "world.cost_pressure_usd_per_day (soft) must not exceed caps.usd_per_day (hard)",
+            );
+        }
+        nonzero("world.population", u64::from(w.population))?;
+        nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
+        nonzero("world.report_every_days", u64::from(w.report_every_days))?;
+        unit("persona.mutation_rate", p.mutation_rate)?;
+        unit("persona.trust_decay", p.trust_decay)?;
+        nonzero("persona.stagnation_days", u64::from(p.stagnation_days))?;
+        nonzero(
+            "persona.memory_retention_days",
+            u64::from(p.memory_retention_days),
+        )?;
+        Ok(())
+    }
 }
 
 /// Hard caps, enforced outside the agent loop.
@@ -147,6 +379,7 @@ impl OuterConfig {
             u64::from(self.embeddings.dimensions),
         )?;
         env_name("search.api_key_env", &self.search.api_key_env)?;
+        self.knobs.validate(c)?; // retarget Task 3
         Ok(())
     }
 }
@@ -160,6 +393,14 @@ fn positive(field: &str, v: f64) -> Result<(), ConfigError> {
         Ok(())
     } else {
         invalid(&format!("{field} must be a positive number"))
+    }
+}
+
+fn unit(field: &str, v: f64) -> Result<(), ConfigError> {
+    if v.is_finite() && (0.0..=1.0).contains(&v) {
+        Ok(())
+    } else {
+        invalid(&format!("{field} must be between 0 and 1"))
     }
 }
 

@@ -91,7 +91,9 @@ CREATE TABLE model_calls (
     input_tokens INTEGER,
     cached_tokens INTEGER,
     output_tokens INTEGER,
-    usd REAL
+    usd REAL,
+    -- retarget Task 3: 1 = usage unknown, the cost is the pre-call estimate.
+    cost_estimated INTEGER CHECK (cost_estimated IN (0, 1))
 );
 CREATE INDEX model_calls_call ON model_calls(call_id);
 

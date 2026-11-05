@@ -88,6 +88,7 @@ fn wrap(seq: u64, body: EventKind, clock: &FakeClock, ids: &SeqIdGen) -> Event {
             cached_tokens: 8_200,
             output_tokens: 212,
             usd: samples::f(0.0019),
+            estimated: false,
         })
         .with_seq(seq)
 }
@@ -174,7 +175,7 @@ fn envelope_has_day_and_round_in_order() {
         r#""turn_id":"turn_000001","day":3,"round":2,"actor":{"kind":"persona","id":"skeptic","core_version":1}"#
     ));
     assert!(line.ends_with(
-        r#""caused_by":null,"cost":{"input_tokens":11840,"cached_tokens":8200,"output_tokens":212,"usd":0.0019}}"#
+        r#""caused_by":null,"cost":{"input_tokens":11840,"cached_tokens":8200,"output_tokens":212,"usd":0.0019,"estimated":false}}"#
     ));
 }
 
@@ -316,4 +317,23 @@ fn empty_random_operator_does_not_serialise() {
     let err = serde_json::to_string(&Mutation::Random(String::new())).unwrap_err();
     assert!(err.to_string().contains("operator"), "{err}");
     assert!(room_core::json::to_canonical_string(&Mutation::Random(String::new())).is_err());
+}
+
+// retarget Task 3: a failed call's cost is its pre-call estimate.
+#[test]
+fn cost_estimated_flag_round_trips_and_defaults_false() {
+    let flagged: Cost = serde_json::from_str(
+        r#"{"input_tokens":1,"cached_tokens":0,"output_tokens":2,"usd":0.5,"estimated":true}"#,
+    )
+    .unwrap();
+    assert!(flagged.estimated);
+    assert!(
+        serde_json::to_string(&flagged)
+            .unwrap()
+            .ends_with(r#""estimated":true}"#)
+    );
+    let old: Cost =
+        serde_json::from_str(r#"{"input_tokens":1,"cached_tokens":0,"output_tokens":2,"usd":0.5}"#)
+            .unwrap();
+    assert!(!old.estimated, "a cost without the flag is a reported cost");
 }

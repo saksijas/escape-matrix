@@ -248,9 +248,11 @@ async fn prompt_text_is_what_model_request_records() {
     let skeptic = seeds.iter().find(|s| s.id.as_str() == "skeptic").unwrap();
     let prompt = build_prompt(&input(skeptic, &[]));
     let mut store = store();
+    let kill_dir = tempfile::tempdir().unwrap();
     let mock = Arc::new(
         MockTransport::from_fixture_json(
-            r#"{"chat": [{"persona": "skeptic", "turn": 1, "text": "No.",
+            r#"{"chat": [{"persona": "skeptic", "day": 1, "round": 1, "slot": 0,
+                "kind": "turn", "text": "No.",
                 "usage": {"input": 10, "output": 2}}]}"#,
         )
         .unwrap(),
@@ -274,6 +276,8 @@ async fn prompt_text_is_what_model_request_records() {
             )]
             .into(),
             embeddings: None,
+            day_soft_cap_usd: None,
+            kill: Arc::new(room_tools::KillSwitch::new(kill_dir.path().join("KILL"))),
         },
         PriceTable::from_json(
             r#"{"models": [{"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0,
@@ -298,7 +302,10 @@ async fn prompt_text_is_what_model_request_records() {
         turn_id: None,
         caused_by: None,
         persona: Some(PersonaId::new("skeptic")),
-        turn_index: Some(1),
+        day: 1,
+        round: 1,
+        slot: 0,
+        kind: CallKind::Turn,
     };
     let req = ChatRequest {
         system: prompt.system.clone(),

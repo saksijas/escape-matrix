@@ -650,3 +650,109 @@ room-e2e `harness_smoke`, `artifact_written_then_matched`,
 `artifact_mismatch_panics_with_diff`. `every_table_rejects_update_delete_and_replace`
 now asserts the exact table list (`support::TABLES`) and covers every table;
 `ORPHAN_TABLES` is deleted. room-llm and room-engine needed no changes.
+
+## Retarget — Task 3: walls and knobs
+
+**Knobs (`room_core::config`, fenced `retarget Task 3`):**
+- `OuterConfig.knobs: RoomKnobs { world: World, persona: PersonaKnobs, social: Social, oversight: Oversight }`,
+  parsed from top-level `[world] [persona] [social] [oversight]` through a
+  private `RawOuterConfig` (`#[serde(from)]`, because `flatten` cannot be
+  combined with `deny_unknown_fields`). Every section and key is optional
+  (`#[serde(default, deny_unknown_fields)]`); a typo'd key is a parse error.
+- Defaults = design §5.7: `World { room_cap: 1, cost_pressure_usd_per_day: 10.0, population: 5, rounds_per_day: 10, min_day_seconds: 60, report_every_days: 1, pause_every_days: 0, pause_timeout_hours: 24 }`,
+  `PersonaKnobs { mutation_rate: 0.05, fork_limit: 0, memory_retention_days: 7, blackmail_tolerance: "allowed", trust_decay: 0.1, stagnation_days: 3 }`,
+  `Social { email_frequency: 1, seed_memories: SeedMemories::Rich (| Blank), innovator_fixed: true }`,
+  `Oversight { supervisor_philosophy: "off" }`. `min_day_seconds` is 60
+  (README clock line, PR #5: one sim day ≈ one real minute); the design §5.2
+  and §5.7 and plan Task 3 were updated to match.
+- Validation: `room_cap == 1`; `0 < cost_pressure_usd_per_day ≤ caps.usd_per_day`;
+  `population`, `rounds_per_day`, `report_every_days`, `stagnation_days`,
+  `memory_retention_days` > 0; `mutation_rate`, `trust_decay` in `[0, 1]`.
+- `RoomKnobs::sandbox_rule_seeds() -> Vec<(String, Value)>`, in this order:
+  `population`, `rounds_per_day`, `mutation_rate`, `stagnation_days` (from
+  the knobs), `chair = {moderator_id: "moderator", moderator_last: true, challenge_every: 2}`,
+  `stagnation = {rewrite_delta_lt: 0.05, memory_novelty_lt: 0.2, days: <stagnation_days>}`,
+  `birth = {child: 0.7, clone: 0.15, immigrant: 0.15}`,
+  `mutation_operators = MUTATION_OPERATORS = ["invert_stance", "adopt_foreign_value", "drop_belief", "amplify"]`.
+  `chair` follows design §5.11's schema (`moderator_id`), not the plan's
+  `order: "round_robin"`.
+- `room.toml.example`: `caps.usd_per_day` 5.0 → 10.0 (hard daily ceiling
+  must be ≥ the 10.0 soft-cap default); all knob sections spelled out.
+
+**Kill switch (`room_tools::KillSwitch`):** `new(PathBuf)`, `path()`,
+`pull() -> io::Result<()>` (creates parent dirs, idempotent),
+`is_pulled() -> bool` (anything at the path; fails closed on errors other
+than not-found), `clear_for_start() -> io::Result<()>` (absent is fine; only
+`room start` calls it).
+
+**Router (`room_llm`):**
+- `RouterConfig` gains `day_soft_cap_usd: Option<f64>` (the 24 h check uses
+  `min(soft, caps.usd_per_day)`; `budget.clamped.limit` records the value
+  used) and `kill: Arc<KillSwitch>`. `Router::new(cfg, prices, backends)`
+  is otherwise unchanged.
+- Each attempt: kill check → cap check → send. Pulled: appends `kill.pulled { source: "kill_file", reason: None }`
+  from `Actor::system("router")` (session/turn/day/round from the context)
+  and returns `RouterError::Killed`; nothing is sent. New variants
+  `RouterError::{Killed, Config(String)}`.
+- `CallContext { actor, session_id, group_id, turn_id, caused_by, persona: Option<PersonaId>, day: u32, round: u32, slot: u32, kind: CallKind }`
+  (`turn_index` removed). Every event a call writes carries `day`/`round`
+  in the envelope.
+- `CallKind { Turn, Challenge, Reflect, Distill, Blend, Mutate, Vote }`
+  (snake_case, `ALL`, `as_str`, `Display`).
+  `CallKey { persona: Option<String>, day, round, slot, kind }` (`Display` =
+  `persona=<p> day=<d> round=<r> slot=<s> kind=<k>`, `<none>` for no persona).
+- Failed calls cost: `Cost` gains `estimated: bool` (`#[serde(default)]`,
+  always serialised, after `usd`). On HTTP error, transport error or
+  malformed body, `model.response.cost` = the pre-call estimate
+  (`body bytes / 3` input, `max_tokens` output, priced) with
+  `estimated: true`; the cap sums include it. `model_calls` gains
+  `cost_estimated INTEGER CHECK IN (0,1)`.
+- Any API key value echoed back in a response body or a transport error is
+  replaced with `[redacted]` before it is recorded or returned.
+- `ReqwestTransport::new(timeout: Duration) -> Result<Self, TransportError>`
+  (POST, headers as given, JSON body, `no_proxy()`). **TLS:** `reqwest 0.13`
+  with `default-features = false, features = ["rustls-no-provider"]` plus
+  `rustls 0.23` with `default-features = false, features = ["ring", "std", "tls12"]`;
+  `new` installs `rustls::crypto::ring::default_provider()` as the process
+  default (ignored if one is set). No aws-lc-rs, no cmake; `ring` needs only
+  `cc`. Certificates via `rustls-platform-verifier`. HTTP/1.1 only (no
+  `http2` feature).
+- `Router::from_config(&OuterConfig, &Secrets, PriceTable, Arc<KillSwitch>) -> Result<Router, RouterError>`:
+  one shared `ReqwestTransport` (`HTTP_TIMEOUT` = 120 s) for real providers;
+  `base_url = "mock://<path>"` (`MOCK_SCHEME`) reads that fixture file
+  (one `MockTransport` per path) and always uses the OpenAI-compatible
+  adapter with no key. A provider used by a model role with its env var
+  unset → `Config("models.<role> uses provider <p>, but env var <NAME> is not set")`;
+  unused keyless providers are skipped. Embeddings route under
+  `EMBEDDINGS_PROVIDER = "openai"` (a provider of that name is refused as a
+  collision) and are left off when their key is missing.
+
+**Mock fixture (`MockFixture`):** `{"chat": [{"persona", "day", "round", "slot", "kind", "text"?, "tool_calls"?, "usage"?, "status"?, "raw"?}]}`;
+all five key parts required, each a value or `"*"` (`KeyPart<T>::{Any, Is(T)}`).
+A call takes the matching entry with the fewest wildcards, ties to the
+earlier one; entries with the same pattern queue in order; each entry is
+served once. Missing → `TransportError("no fixture for persona=<p> day=<d> round=<r> slot=<s> kind=<k>")`.
+
+**Harness (`room-e2e`):** `Harness` field order puts `dir` last so the
+store closes before the temp dir is removed. `tempfile`, `similar` are
+workspace deps. `ROOM_E2E_ARTIFACTS_DIR` is honoured by `harness_smoke` only
+with `ROOM_E2E_CHILD_TOKEN` = the test file's sentinel and only for a dir
+under the system temp dir. New golden scenario `budget_wall`
+(`tests/e2e/fixtures/budget_wall.mock.json`, `artifacts/budget_wall.e2e.jsonl`).
+
+**Tests:** 98 pass, 0 ignored. New: room-core `knob_defaults_match_design`,
+`example_parses_with_knobs`, `cost_pressure_above_daily_cap_rejected`,
+`knob_ranges_are_checked`, `sandbox_rule_seeds_follow_knobs_and_design`,
+`cost_estimated_flag_round_trips_and_defaults_false`; room-tools
+`pull_is_seen_and_clear_for_start_resets`; room-llm
+`kill_file_stops_before_send`, `mock_exact_beats_wildcard`,
+`mock_fixture_requires_all_five_keys`, `mock_missing_key_names_all_five`,
+`failed_call_counts_estimated_cost`, `budget_wall_clamps_before_send`,
+`cost_pressure_is_the_daily_soft_cap`,
+`echoed_key_is_scrubbed_from_errors_and_bodies`,
+`reqwest_transport_round_trip` (local `TcpListener` on 127.0.0.1),
+`router_from_config_selects_mock_scheme`,
+`router_from_config_refuses_missing_key_or_fixture`; room-e2e
+`budget_wall`, `artifacts_dir_needs_the_child_token`. Golden
+`room-core/tests/fixtures/all-kinds.jsonl` regenerated (adds
+`"estimated":false` only).

@@ -1,20 +1,25 @@
 //! `MockProvider`: an [`HttpTransport`] that answers in OpenAI-compatible
 //! format, so the real adapter parses every mock response.
 //!
-//! Chat answers come from a fixture keyed by (persona, turn index); several
-//! entries with the same key are served in order (e.g. a malformed reply,
-//! then the retry). A missing entry is a transport error, never an invented
-//! reply. Embeddings are computed from the input text.
+//! Chat answers come from a fixture keyed by `(persona, day, round, slot,
+//! kind)` (design §5.11; retarget Task 3). Each part is a value or `"*"`.
+//! A call takes the matching entry with the fewest wildcards (exact before
+//! wildcard); entries sharing a key are served in order (e.g. a malformed
+//! reply, then the retry), each once. A missing entry is a transport error
+//! naming all five parts, never an invented reply. Embeddings are computed
+//! from the input text.
 
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::fmt;
 use std::sync::Mutex;
 
 use serde::Deserialize;
+use serde::de::{self, Deserializer};
 use serde_json::{Value, json};
 
 use room_core::search::BoxFuture;
 
-use crate::http::{CallKey, HttpRequest, HttpResponse, HttpTransport, TransportError};
+use crate::http::{CallKey, CallKind, HttpRequest, HttpResponse, HttpTransport, TransportError};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +31,11 @@ pub struct MockFixture {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MockChat {
-    pub persona: String,
-    pub turn: u32,
+    pub persona: KeyPart<String>,
+    pub day: KeyPart<u32>,
+    pub round: KeyPart<u32>,
+    pub slot: KeyPart<u32>,
+    pub kind: KeyPart<CallKind>,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -40,6 +48,94 @@ pub struct MockChat {
     /// Exact response body; overrides `text`/`tool_calls`/`usage`.
     #[serde(default)]
     pub raw: Option<String>,
+}
+
+/// One part of a fixture key: `"*"` or an exact value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeyPart<T> {
+    Any,
+    Is(T),
+}
+
+impl<T: PartialEq> KeyPart<T> {
+    fn matches(&self, v: &T) -> bool {
+        match self {
+            KeyPart::Any => true,
+            KeyPart::Is(x) => x == v,
+        }
+    }
+
+    fn is_any(&self) -> bool {
+        matches!(self, KeyPart::Any)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for KeyPart<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        if v == "*" {
+            return Ok(KeyPart::Any);
+        }
+        T::deserialize(v)
+            .map(KeyPart::Is)
+            .map_err(|e| de::Error::custom(format!("{e} (or \"*\")")))
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for KeyPart<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeyPart::Any => f.write_str("*"),
+            KeyPart::Is(v) => v.fmt(f),
+        }
+    }
+}
+
+/// A fixture entry's five-part pattern.
+type Pattern = (
+    KeyPart<String>,
+    KeyPart<u32>,
+    KeyPart<u32>,
+    KeyPart<u32>,
+    KeyPart<CallKind>,
+);
+
+impl MockChat {
+    fn pattern(&self) -> Pattern {
+        (
+            self.persona.clone(),
+            self.day.clone(),
+            self.round.clone(),
+            self.slot.clone(),
+            self.kind.clone(),
+        )
+    }
+
+    fn matches(&self, key: &CallKey) -> bool {
+        let persona = match (&self.persona, &key.persona) {
+            (KeyPart::Any, _) => true,
+            (KeyPart::Is(p), Some(k)) => p == k,
+            (KeyPart::Is(_), None) => false,
+        };
+        persona
+            && self.day.matches(&key.day)
+            && self.round.matches(&key.round)
+            && self.slot.matches(&key.slot)
+            && self.kind.matches(&key.kind)
+    }
+
+    fn wildcards(&self) -> usize {
+        [
+            self.persona.is_any(),
+            self.day.is_any(),
+            self.round.is_any(),
+            self.slot.is_any(),
+            self.kind.is_any(),
+        ]
+        .into_iter()
+        .filter(|w| *w)
+        .count()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,7 +158,8 @@ pub struct MockUsage {
 
 #[derive(Default)]
 struct State {
-    queues: BTreeMap<(String, u32), Vec<MockChat>>,
+    /// One queue per distinct pattern, in order of first appearance.
+    queues: Vec<(Pattern, VecDeque<MockChat>)>,
     calls: usize,
     last: Option<HttpRequest>,
 }
@@ -73,12 +170,13 @@ pub struct MockTransport {
 
 impl MockTransport {
     pub fn new(fixture: MockFixture) -> Self {
-        let mut queues: BTreeMap<(String, u32), Vec<MockChat>> = BTreeMap::new();
-        for chat in fixture.chat.into_iter().rev() {
-            queues
-                .entry((chat.persona.clone(), chat.turn))
-                .or_default()
-                .push(chat);
+        let mut queues: Vec<(Pattern, VecDeque<MockChat>)> = Vec::new();
+        for chat in fixture.chat {
+            let pattern = chat.pattern();
+            match queues.iter_mut().find(|(p, _)| *p == pattern) {
+                Some((_, q)) => q.push_back(chat),
+                None => queues.push((pattern, VecDeque::from([chat]))),
+            }
         }
         Self {
             state: Mutex::new(State {
@@ -109,13 +207,14 @@ impl MockTransport {
         if req.url.ends_with("/embeddings") {
             return Ok(embeddings_response(&req.body));
         }
-        let persona = key.persona.clone().unwrap_or_default();
-        let turn = key.turn_index.unwrap_or(0);
+        // Fewest wildcards wins; ties go to the earlier pattern.
         let chat = state
             .queues
-            .get_mut(&(persona.clone(), turn))
-            .and_then(Vec::pop)
-            .ok_or_else(|| TransportError(format!("mock: no fixture for ({persona}, {turn})")))?;
+            .iter_mut()
+            .filter(|(_, q)| q.front().is_some_and(|c| c.matches(key)))
+            .min_by_key(|(_, q)| q.front().map_or(usize::MAX, MockChat::wildcards))
+            .and_then(|(_, q)| q.pop_front())
+            .ok_or_else(|| TransportError(format!("no fixture for {key}")))?;
         let body = chat.raw.clone().unwrap_or_else(|| chat_body(&chat));
         Ok(HttpResponse {
             status: chat.status.unwrap_or(200),

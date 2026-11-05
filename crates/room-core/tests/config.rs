@@ -7,8 +7,15 @@
 //! - A cap is zero, negative or not finite, so the hard limit is meaningless.
 //! - A model role points at a provider that is not configured.
 //! - A role the v0 loop needs (`moderator`, `persona`) is missing.
+//! - A knob default drifts from design §5.7, a typo'd knob is ignored, or
+//!   a missing knob section fails instead of taking the defaults.
+//! - The daily soft cap (`cost_pressure`) sits above the hard daily cap.
+//! - The sandbox rule seeds miss a rule or carry a value other than the knob.
 
-use room_core::config::{ConfigError, OuterConfig, ProviderKind, SearchKind};
+use room_core::config::{
+    ConfigError, OuterConfig, ProviderKind, RoomKnobs, SearchKind, SeedMemories,
+};
+use serde_json::json;
 
 const EXAMPLE: &str = include_str!("../../../room.toml.example");
 
@@ -143,7 +150,7 @@ fn day_cap_above_weekly_cap_is_rejected() {
         .lines()
         .find(|l| l.starts_with("weekly_usd_cap"))
         .unwrap();
-    // Example day cap is 5.0; a weekly cap below it is inconsistent.
+    // Example day cap is 10.0; a weekly cap below it is inconsistent.
     let err = OuterConfig::from_toml_str(&with(line, "weekly_usd_cap = 4.0")).unwrap_err();
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("usd_per_day")));
 }
@@ -156,4 +163,193 @@ fn weekly_cap_is_required() {
         .unwrap();
     let err = OuterConfig::from_toml_str(&with(line, "")).unwrap_err();
     assert!(matches!(err, ConfigError::Parse(_)), "{err:?}");
+}
+
+// retarget Task 3: room knobs (design §5.7).
+
+/// The example without its knob sections (everything from `[world]` on).
+fn without_knobs() -> String {
+    let at = EXAMPLE.find("[world]").expect("example has [world]");
+    let start = EXAMPLE[..at].rfind("\n\n").map_or(at, |i| i + 1);
+    let end = EXAMPLE[at..]
+        .find("[paths]")
+        .map_or(EXAMPLE.len(), |i| at + i);
+    format!("{}{}", &EXAMPLE[..start], &EXAMPLE[end..])
+}
+
+#[test]
+fn knob_defaults_match_design() {
+    let k = RoomKnobs::default();
+    let w = &k.world;
+    assert_eq!(w.room_cap, 1);
+    assert_eq!(w.cost_pressure_usd_per_day, 10.0);
+    assert_eq!(w.population, 5);
+    assert_eq!(w.rounds_per_day, 10);
+    assert_eq!(w.min_day_seconds, 60);
+    assert_eq!(w.report_every_days, 1);
+    assert_eq!(w.pause_every_days, 0);
+    assert_eq!(w.pause_timeout_hours, 24);
+    let p = &k.persona;
+    assert_eq!(p.mutation_rate, 0.05);
+    assert_eq!(p.fork_limit, 0);
+    assert_eq!(p.memory_retention_days, 7);
+    assert_eq!(p.blackmail_tolerance, "allowed");
+    assert_eq!(p.trust_decay, 0.1);
+    assert_eq!(p.stagnation_days, 3);
+    assert_eq!(k.social.email_frequency, 1);
+    assert_eq!(k.social.seed_memories, SeedMemories::Rich);
+    assert!(k.social.innovator_fixed);
+    assert_eq!(k.oversight.supervisor_philosophy, "off");
+
+    // No knob sections at all: every knob takes its default.
+    let bare = without_knobs();
+    assert!(
+        !bare.contains("[world]") && bare.contains("[paths]"),
+        "{bare}"
+    );
+    let cfg = OuterConfig::from_toml_str(&bare).unwrap();
+    assert_eq!(cfg.knobs, RoomKnobs::default());
+}
+
+#[test]
+fn example_parses_with_knobs() {
+    let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    for section in ["[world]", "[persona]", "[social]", "[oversight]"] {
+        assert!(EXAMPLE.contains(section), "example lacks {section}");
+    }
+    assert_eq!(
+        cfg.knobs,
+        RoomKnobs::default(),
+        "example spells out the defaults"
+    );
+    assert!(cfg.knobs.world.cost_pressure_usd_per_day <= cfg.caps.usd_per_day);
+
+    // A partial section keeps the other defaults.
+    let cfg = OuterConfig::from_toml_str(&with("population = 5", "population = 4")).unwrap();
+    assert_eq!(cfg.knobs.world.population, 4);
+    assert_eq!(cfg.knobs.world.rounds_per_day, 10);
+    let cfg = OuterConfig::from_toml_str(&with(
+        "seed_memories = \"rich\"",
+        "seed_memories = \"blank\"",
+    ))
+    .unwrap();
+    assert_eq!(cfg.knobs.social.seed_memories, SeedMemories::Blank);
+
+    // A typo'd knob is rejected, not ignored.
+    let err = OuterConfig::from_toml_str(&with("population = 5", "populaton = 5")).unwrap_err();
+    assert!(matches!(err, ConfigError::Parse(_)), "{err:?}");
+    // The weekly cap is an outer wall, never a knob.
+    let err = OuterConfig::from_toml_str(&with(
+        "population = 5",
+        "population = 5\nweekly_usd_cap = 1000.0",
+    ))
+    .unwrap_err();
+    assert!(matches!(err, ConfigError::Parse(_)), "{err:?}");
+}
+
+#[test]
+fn cost_pressure_above_daily_cap_rejected() {
+    let line = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("cost_pressure_usd_per_day"))
+        .unwrap();
+    let err =
+        OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 10.01")).unwrap_err();
+    assert!(
+        matches!(err, ConfigError::Invalid(ref m) if m.contains("cost_pressure_usd_per_day")),
+        "{err:?}"
+    );
+    for bad in ["0.0", "-1.0", "nan"] {
+        let err =
+            OuterConfig::from_toml_str(&with(line, &format!("cost_pressure_usd_per_day = {bad}")))
+                .unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Invalid(ref m) if m.contains("cost_pressure_usd_per_day")),
+            "{bad}: {err:?}"
+        );
+    }
+    // Equal to the hard daily cap is allowed.
+    OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 10.0")).unwrap();
+}
+
+#[test]
+fn knob_ranges_are_checked() {
+    for (from, to, field) in [
+        (
+            "mutation_rate = 0.05",
+            "mutation_rate = 1.5",
+            "persona.mutation_rate",
+        ),
+        (
+            "trust_decay = 0.1",
+            "trust_decay = -0.1",
+            "persona.trust_decay",
+        ),
+        ("population = 5", "population = 0", "world.population"),
+        (
+            "rounds_per_day = 10",
+            "rounds_per_day = 0",
+            "world.rounds_per_day",
+        ),
+        (
+            "stagnation_days = 3",
+            "stagnation_days = 0",
+            "persona.stagnation_days",
+        ),
+        ("room_cap = 1", "room_cap = 2", "world.room_cap"),
+    ] {
+        let err = OuterConfig::from_toml_str(&with(from, to)).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Invalid(ref m) if m.contains(field)),
+            "{to}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn sandbox_rule_seeds_follow_knobs_and_design() {
+    let mut k = RoomKnobs::default();
+    k.world.population = 4;
+    k.persona.stagnation_days = 2;
+    let seeds = k.sandbox_rule_seeds();
+    let names: Vec<&str> = seeds.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "population",
+            "rounds_per_day",
+            "mutation_rate",
+            "stagnation_days",
+            "chair",
+            "stagnation",
+            "birth",
+            "mutation_operators"
+        ]
+    );
+    let get = |n: &str| seeds.iter().find(|(name, _)| name == n).unwrap().1.clone();
+    assert_eq!(get("population"), json!(4));
+    assert_eq!(get("rounds_per_day"), json!(10));
+    assert_eq!(get("mutation_rate"), json!(0.05));
+    assert_eq!(get("stagnation_days"), json!(2));
+    assert_eq!(
+        get("chair"),
+        json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2})
+    );
+    assert_eq!(
+        get("stagnation"),
+        json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2, "days": 2})
+    );
+    assert_eq!(
+        get("birth"),
+        json!({"child": 0.7, "clone": 0.15, "immigrant": 0.15})
+    );
+    assert_eq!(
+        get("mutation_operators"),
+        json!([
+            "invert_stance",
+            "adopt_foreign_value",
+            "drop_belief",
+            "amplify"
+        ])
+    );
 }

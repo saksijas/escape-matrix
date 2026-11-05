@@ -301,6 +301,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             cached_tokens: 10,
             output_tokens: 5,
             usd: f(0.0019),
+            estimated: true,
         });
     resp.caused_by = Some(out.last().unwrap().id.clone());
     out.push(store.append(resp).unwrap());

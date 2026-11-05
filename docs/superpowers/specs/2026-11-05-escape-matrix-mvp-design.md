@@ -109,7 +109,7 @@ output — only a ledger of everything that happened.
 ### 5.2 Time and the room loop
 - **Sim clock**: `day` counter per room. A day = up to `rounds_per_day` rounds (default 10 —
   brain dump). A round = every seated persona gets one turn in chair-rule order.
-- **Pace** (Mustafa: about one sim-day per 10 real seconds): `min_day_seconds = 10` is a floor,
+- **Pace** (Mustafa, README clock line, PR #5: one sim-day per ~60 real seconds): `min_day_seconds = 60` is a floor,
   recorded as clock metadata. Real pace is bounded by model latency and the cap; no promise.
 - **Chair rule** (sandbox rule `chair`, default): round-robin starting after the Moderator; the
   Moderator speaks last each round; every **other** round the chair hands one extra **challenge
@@ -227,7 +227,7 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 | world.cost_pressure_usd_per_day | 10 | daily soft cap |
 | world.population | 5 | Moderator + Innovator + 3 random; *sandbox* |
 | world.rounds_per_day | 10 | *sandbox* |
-| world.min_day_seconds | 10 | clock floor |
+| world.min_day_seconds | 60 | clock floor (≈ one real minute per sim day) |
 | world.report_every_days / pause_every_days / pause_timeout_hours | 1 / 0 / 24 | |
 | persona.mutation_rate | 0.05 | forced random mutation / persona / day; *sandbox* |
 | persona.fork_limit | 0 | branching off behind flag (Mustafa) |

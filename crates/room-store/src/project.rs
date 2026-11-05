@@ -161,7 +161,8 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .set("input_tokens", big(c.input_tokens)?)
                     .set("cached_tokens", big(c.cached_tokens)?)
                     .set("output_tokens", big(c.output_tokens)?)
-                    .set("usd", real(c.usd));
+                    .set("usd", real(c.usd))
+                    .set("cost_estimated", int(i64::from(c.estimated))); // retarget Task 3
             }
             vec![row]
         }

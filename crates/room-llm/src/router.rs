@@ -12,13 +12,14 @@ use room_core::event::{Actor, Cost};
 use room_core::id::{EventId, GroupId, PersonaId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
 use room_core::kinds::{
-    BudgetClamped, BudgetCounter, BudgetScope, CallOutcome, EventKind, ModelPurpose, ModelRequest,
-    ModelResponse,
+    BudgetClamped, BudgetCounter, BudgetScope, CallOutcome, EventKind, KillPulled, ModelPurpose,
+    ModelRequest, ModelResponse,
 };
 use room_store::{Store, StoreError};
+use room_tools::KillSwitch;
 
 use crate::adapter::{Adapter, AdapterError};
-use crate::http::{CallKey, HttpRequest, HttpTransport, redact};
+use crate::http::{CallKey, CallKind, HttpRequest, HttpTransport, redact};
 use crate::price::{Price, PriceTable};
 use crate::secrets::ApiKey;
 use crate::types::{ChatRequest, ChatResponse, Usage};
@@ -41,6 +42,12 @@ pub struct RouterConfig {
     /// Role (`moderator`, `persona`, …) → model.
     pub roles: BTreeMap<String, ModelRef>,
     pub embeddings: Option<EmbeddingRoute>,
+    /// retarget Task 3: `world.cost_pressure_usd_per_day`, the daily soft
+    /// cap. The rolling-24 h check uses the lower of this and
+    /// `caps.usd_per_day` (the hard ceiling).
+    pub day_soft_cap_usd: Option<f64>,
+    /// retarget Task 3: checked before the caps on every attempt.
+    pub kill: Arc<KillSwitch>,
 }
 
 pub struct Backend {
@@ -50,7 +57,9 @@ pub struct Backend {
     pub key: Option<ApiKey>,
 }
 
-/// Who is calling, for the envelope and the mock fixture key.
+/// Who is calling, for the envelope and the mock fixture key
+/// `(persona, day, round, slot, kind)`. `day` and `round` also go in the
+/// envelope of every event the call writes.
 #[derive(Debug, Clone)]
 pub struct CallContext {
     pub actor: Actor,
@@ -59,7 +68,11 @@ pub struct CallContext {
     pub turn_id: Option<TurnId>,
     pub caused_by: Option<EventId>,
     pub persona: Option<PersonaId>,
-    pub turn_index: Option<u32>,
+    pub day: u32,
+    pub round: u32,
+    /// Position within the round.
+    pub slot: u32,
+    pub kind: CallKind,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +102,14 @@ pub enum RouterError {
     Store(#[from] StoreError),
     #[error("cost is not finite")]
     Cost,
+    /// retarget Task 3: the kill file exists; `kill.pulled` was recorded
+    /// and nothing was sent.
+    #[error("kill switch pulled")]
+    Killed,
+    /// retarget Task 3: `Router::from_config` could not build a backend.
+    /// Names env vars and paths, never key values.
+    #[error("router config: {0}")]
+    Config(String),
 }
 
 #[derive(Debug, Clone)]
@@ -275,10 +296,15 @@ impl Router {
         let headers = redact(&http.headers, &secrets);
         let key = CallKey {
             persona: ctx.persona.as_ref().map(|p| p.as_str().to_owned()),
-            turn_index: ctx.turn_index,
+            day: ctx.day,
+            round: ctx.round,
+            slot: ctx.slot,
+            kind: ctx.kind,
         };
+        let scrub = |s: &str| scrub(s, &secrets);
         let mut last_error = String::new();
         for _attempt in 0..2 {
+            self.check_kill(store, ctx)?; // retarget Task 3
             let est_usd = route.price.usd(&estimate).map_err(|_| RouterError::Cost)?;
             self.check_caps(store, ctx, est_usd, estimate)?;
 
@@ -303,42 +329,43 @@ impl Router {
                 u64::try_from(store.clock().now().unix_millis() - before.unix_millis())
                     .unwrap_or(0);
 
+            // A provider that echoes the key back (body or error) must not
+            // put it in the log: scrub every recorded string.
             let (outcome, status, raw, parsed) = match &sent {
                 Err(_) => (CallOutcome::TransportError, None, String::new(), None),
                 Ok(r) if r.status >= 400 => {
-                    (CallOutcome::HttpError, Some(r.status), r.body.clone(), None)
+                    (CallOutcome::HttpError, Some(r.status), scrub(&r.body), None)
                 }
                 Ok(r) => match parse(&r.body) {
-                    Ok(v) => (CallOutcome::Ok, Some(r.status), r.body.clone(), Some(Ok(v))),
+                    Ok(v) => (CallOutcome::Ok, Some(r.status), scrub(&r.body), Some(Ok(v))),
                     Err(e) => (
                         CallOutcome::Malformed,
                         Some(r.status),
-                        r.body.clone(),
-                        Some(Err(e.to_string())),
+                        scrub(&r.body),
+                        Some(Err(scrub(&e.to_string()))),
                     ),
                 },
             };
             let error = match (&sent, &parsed) {
-                (Err(e), _) => Some(e.0.clone()),
+                (Err(e), _) => Some(scrub(&e.0)),
                 (_, Some(Err(e))) => Some(e.clone()),
                 (Ok(r), None) => Some(format!("HTTP {}", r.status)),
                 _ => None,
             };
-            let usage = match &parsed {
-                Some(Ok((_, u))) => Some(*u),
-                _ => None,
+            // Reported usage when the body parsed; otherwise the pre-call
+            // estimate, flagged, so the caps still count a call the
+            // provider may have billed (retarget Task 3).
+            let (usage, estimated) = match &parsed {
+                Some(Ok((_, u))) => (*u, false),
+                _ => (estimate, true),
             };
-            let cost = usage
-                .map(|u| {
-                    route.price.usd(&u).map(|usd| Cost {
-                        input_tokens: u.input_tokens,
-                        cached_tokens: u.cached_tokens,
-                        output_tokens: u.output_tokens,
-                        usd,
-                    })
-                })
-                .transpose()
-                .map_err(|_| RouterError::Cost)?;
+            let cost = Some(Cost {
+                input_tokens: usage.input_tokens,
+                cached_tokens: usage.cached_tokens,
+                output_tokens: usage.output_tokens,
+                usd: route.price.usd(&usage).map_err(|_| RouterError::Cost)?,
+                estimated,
+            });
             let mut response_new = self.envelope(
                 store,
                 ctx,
@@ -358,7 +385,7 @@ impl Router {
             let response = store.append(response_new)?;
 
             match (sent, parsed) {
-                (Err(e), _) => return Err(RouterError::Transport(e.0)),
+                (Err(e), _) => return Err(RouterError::Transport(scrub(&e.0))),
                 (Ok(r), None) => return Err(RouterError::Http { status: r.status }),
                 (_, Some(Ok((value, _)))) => return Ok((value, request.id, response.id)),
                 (_, Some(Err(e))) => last_error = e,
@@ -378,8 +405,32 @@ impl Router {
         new.session_id = ctx.session_id.clone();
         new.group_id = ctx.group_id.clone();
         new.turn_id = ctx.turn_id.clone();
+        new.day = Some(ctx.day);
+        new.round = Some(ctx.round);
         new.caused_by = caused_by;
         new
+    }
+
+    /// retarget Task 3: a pulled kill switch records `kill.pulled` from the
+    /// router and stops the call before anything is sent.
+    fn check_kill(&self, store: &mut Store, ctx: &CallContext) -> Result<(), RouterError> {
+        if !self.cfg.kill.is_pulled() {
+            return Ok(());
+        }
+        let new = self.envelope(
+            store,
+            ctx,
+            EventKind::KillPulled(KillPulled {
+                source: "kill_file".to_owned(),
+                reason: None,
+            }),
+            ctx.caused_by.clone(),
+        );
+        store.append(room_core::event::NewEvent {
+            actor: Actor::system("router"),
+            ..new
+        })?;
+        Err(RouterError::Killed)
     }
 
     /// Week (rolling 7 days), day (rolling 24 h) and session spend, plus
@@ -417,7 +468,9 @@ impl Router {
             (
                 BudgetScope::Day,
                 BudgetCounter::Usd,
-                caps.usd_per_day,
+                self.cfg
+                    .day_soft_cap_usd
+                    .map_or(caps.usd_per_day, |soft| soft.min(caps.usd_per_day)),
                 spent_since(since(DAY_MS))? + est,
             ),
         ];
@@ -474,6 +527,14 @@ impl Router {
         }
         Ok(())
     }
+}
+
+/// Replaces every non-empty secret in `s` with `[redacted]`.
+fn scrub(s: &str, secrets: &[&str]) -> String {
+    secrets
+        .iter()
+        .filter(|k| !k.is_empty())
+        .fold(s.to_owned(), |acc, k| acc.replace(k, "[redacted]"))
 }
 
 fn body_tokens(http: &HttpRequest) -> u64 {
