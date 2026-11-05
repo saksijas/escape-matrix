@@ -759,3 +759,13 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 ---
 
 *End of living README.*
+
+## Unresolved questions — voice call, Nov 5, 2026, 21:21 Europe/Sarajevo
+
+Recorded from the voice call at that time. Each point is **OPEN / UNRESOLVED**. This section does not pick a side.
+
+1. **OPEN / UNRESOLVED.** Revenue-based fitness in older spec vs tonight's identity evolution as purpose.
+2. **OPEN / UNRESOLVED.** Trial-and-revert loop vs permanent DNA mutations that stick.
+3. **OPEN / UNRESOLVED.** Recoverable benching vs stagnation flagged with no reprieve.
+4. **OPEN / UNRESOLVED.** Moderator recruitment across rooms needs reconciling with earlier read-only restriction.
+5. **OPEN / UNRESOLVED.** Email versus web search as the only outside window needs clarification.
