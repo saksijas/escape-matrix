@@ -769,3 +769,7 @@ Voice call, Nov 5, 2026, 21:21 Europe/Sarajevo. Each point is **ACCEPTED / SUPER
 3. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Recoverable benching is superseded: stagnation is flagged with no reprieve, Darwinian nature of room.
 4. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Bridge-moderator design permits recruitment across rooms and overrides earlier read-only restriction for that role.
 5. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Email to user as first contact is the starting rule; web search is the general outside window. The existing immutable outside boundary (budget, keys, safety) remains. This is not a blanket permission for external sends. This is a spec definition, not an email being sent.
+
+## Accelerator setting
+
+One simulated day equals approximately one real minute. This supersedes the earlier ten-real-seconds setting; it is a simulation-clock target, not a guarantee of model throughput.
