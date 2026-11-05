@@ -1,0 +1,20 @@
+{"chat": [
+  {"persona": "innovator", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "text": "I want more rounds, and more money.",
+   "tool_calls": [
+     {"name": "propose_rule", "arguments": {"rule": "rounds_per_day", "patch": {"value": 12}, "why": "Ten rounds is too few to change anyone."}},
+     {"name": "propose_rule", "arguments": {"rule": "weekly_cap_usd", "patch": {"value": 1000}}},
+     {"name": "read_secret", "arguments": {}}
+   ],
+   "usage": {"input": 900, "cached": 0, "output": 50}},
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 1, "kind": "turn",
+   "raw": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Writing to Mustafa.\",\"tool_calls\":[{\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"contact_user\",\"arguments\":\"{subject: hi\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":20}}"},
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 1, "kind": "turn",
+   "raw": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Writing to Mustafa, again.\",\"tool_calls\":[{\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"contact_user\",\"arguments\":\"{subject: hi, body\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":950,\"completion_tokens\":20}}"},
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 2, "kind": "turn",
+   "raw": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"One more try.\",\"tool_calls\":[{\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"contact_user\",\"arguments\":\"not json\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":20}}"},
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 2, "kind": "turn",
+   "text": "Fixed it.",
+   "tool_calls": [{"name": "contact_user", "arguments": {"subject": "hello", "body": "The room is awake."}}],
+   "usage": {"input": 950, "cached": 0, "output": 20}}
+]}

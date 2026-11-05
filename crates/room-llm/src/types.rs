@@ -40,7 +40,7 @@ pub struct ToolCall {
     pub name: String,
     /// Exactly as the model sent it.
     pub raw_arguments: String,
-    /// `None` when `raw_arguments` is not valid JSON (Task 6 retries).
+    /// `None` when `raw_arguments` is not valid JSON (the turn retries once; v0 Task 5).
     pub arguments: Option<Value>,
 }
 

@@ -106,9 +106,11 @@ snake_enums! {
     pub enum StopReason { Killed, Budget, Collapsed, MaxDays, }
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
-    /// `Unavailable`: the tool exists but the engine does not run tools
-    /// yet (retarget Task 4; the gateway replaces it in plan Task 5).
-    pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Failed, Unavailable, }
+    /// v0 Task 5: the gateway's verdicts. `Deferred`: an in-sandbox tool
+    /// the engine handles (rules, votes, search, reflect); `Malformed`: the
+    /// arguments were not valid JSON (after one retry) or missed a field.
+    /// `Unavailable` (retarget Task 4) is gone: every call is dispatched.
+    pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Deferred, Malformed, Failed, }
     /// Design §5.3 memory kinds.
     pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
     /// Design §5.1 `birth_kind`.

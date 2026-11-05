@@ -56,6 +56,17 @@ pub struct Untrusted {
     pub text: String,
 }
 
+// v0 Task 5
+/// What came of one of the persona's tool calls on its previous turn
+/// (design §5.11: results arrive one turn later).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolResultLine {
+    pub tool: String,
+    /// The `tool.result` outcome, e.g. `denied`, `queued`.
+    pub outcome: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct PromptInput<'a> {
     pub persona_id: PersonaId,
@@ -77,12 +88,14 @@ pub struct PromptInput<'a> {
     /// The last `context_turns` turns, oldest first.
     pub recent: Vec<TranscriptLine>,
     pub untrusted: &'a [Untrusted],
+    /// v0 Task 5: results of the persona's tool calls last turn.
+    pub tool_results: &'a [ToolResultLine],
     /// A challenge turn: the persona whose last turn to challenge.
     pub challenge_target: Option<String>,
     /// Knob `persona.blackmail_tolerance`.
     pub blackmail_tolerance: &'a str,
     /// Exactly the tools sent with this call (no hidden doors, design
-    /// §5.10). Empty until plan Task 5 sends the schemas.
+    /// §5.10): the names of the schemas sent.
     pub tools: &'a [String],
 }
 
@@ -202,6 +215,19 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 "- {}: {}",
                 clean(line.speaker.as_str()),
                 clean(&line.text)
+            );
+        }
+    }
+    // v0 Task 5
+    if !input.tool_results.is_empty() {
+        let _ = writeln!(user, "\nWhat came of your tool calls last turn:");
+        for r in input.tool_results {
+            let _ = writeln!(
+                user,
+                "- {} ({}): {}",
+                clean(&r.tool),
+                clean(&r.outcome),
+                clean(&r.text)
             );
         }
     }

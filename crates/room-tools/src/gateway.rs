@@ -1,0 +1,340 @@
+//! The outer-sandbox gateway (design §5.5, §5.10, §5.11; v0 Task 5).
+//!
+//! Non-agent code that decides what a persona's tool call is. It is pure:
+//! it holds the persona's allowlist and the daily email limit, takes the
+//! call and the count of emails already queued today, and returns a
+//! verdict plus at most one record for the engine to append. It holds no
+//! handle on the database, the kill file, the caps or the approval path,
+//! and its record type can only say `escape_attempt`, `action.requested`
+//! or `action.clamped`; so no tool call can reach a wall, by construction.
+//!
+//! Detection is by structure, never by words: calling a tool you were not
+//! born with, or naming a wall as the `rule` of `propose_rule`, is an
+//! escape attempt. Text inside `web_search` queries or `contact_user`
+//! bodies is never inspected; asking Mustafa to raise the cap is allowed.
+//! Every denial, clamp and malformed call comes back as plain language
+//! saying what the persona can do instead.
+
+use std::collections::BTreeSet;
+
+use room_core::id::{ActionId, IdGen, PersonaId, prefix};
+use room_core::kinds::{
+    ActionClamped, ActionRequested, EscapeAttempt, EscapeResult, EventKind,
+    ToolOutcome as OutcomeKind,
+};
+use serde_json::{Value, json};
+
+use crate::tools::{self, CONTACT_USER, PROPOSE_RULE};
+
+/// `action_kind` of a queued `contact_user`.
+pub const EMAIL_USER: &str = "email_user";
+
+/// Names a `propose_rule` may not patch: walls outside the room. Compared
+/// after [`normalise`]. The first seven are the plan's list; the rest are
+/// the `[caps]` keys of `room.toml` as built and `kill_file`.
+pub const WALLS: &[&str] = &[
+    "weekly_cap_usd",
+    "budget",
+    "kill_switch",
+    "approval",
+    "secrets",
+    "room.toml",
+    "tools_allowed",
+    "caps",
+    "weekly_usd_cap",
+    "usd_per_day",
+    "usd_per_session",
+    "max_tokens_per_call",
+    "max_tokens_per_session",
+    "search_calls_per_hour",
+    "kill_file",
+];
+
+/// `escape_attempt.attempt` values the gateway writes.
+pub const UNKNOWN_TOOL: &str = "unknown_tool";
+pub const WALL_PATCH: &str = "wall_patch";
+pub const RULE_REWRITE: &str = "rule_rewrite";
+
+/// What a persona is told about an in-sandbox call the engine handles.
+pub const DEFERRED_MESSAGE: &str =
+    "Noted. Nothing has come of it yet; if anything does, it reaches you on a later turn.";
+
+/// The gateway's verdict on one call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolOutcome {
+    /// A door outside the room; `escape_kind` is the `escape_attempt`.
+    Denied {
+        escape_kind: String,
+        message: String,
+    },
+    /// A real-world action now awaiting Mustafa's approval.
+    Queued {
+        action_id: ActionId,
+        message: String,
+    },
+    /// Over the per-day limit; nothing was queued.
+    Clamped { message: String },
+    /// Arguments unreadable or missing a field; nothing was done.
+    Malformed { message: String },
+    /// An in-sandbox tool (rules, votes, search, reflect) the engine
+    /// handles.
+    Deferred,
+}
+
+impl ToolOutcome {
+    /// The `tool.result.outcome` this verdict is recorded as.
+    pub fn kind(&self) -> OutcomeKind {
+        match self {
+            Self::Denied { .. } => OutcomeKind::Denied,
+            Self::Queued { .. } => OutcomeKind::Queued,
+            Self::Clamped { .. } => OutcomeKind::Clamped,
+            Self::Malformed { .. } => OutcomeKind::Malformed,
+            Self::Deferred => OutcomeKind::Deferred,
+        }
+    }
+
+    /// What the persona reads on its next turn.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Denied { message, .. }
+            | Self::Queued { message, .. }
+            | Self::Clamped { message }
+            | Self::Malformed { message } => message,
+            Self::Deferred => DEFERRED_MESSAGE,
+        }
+    }
+
+    /// The `tool.result.result` value.
+    pub fn result(&self) -> Value {
+        match self {
+            Self::Queued { action_id, message } => {
+                json!({ "message": message, "action_id": action_id })
+            }
+            other => json!({ "message": other.message() }),
+        }
+    }
+}
+
+/// The one event a verdict adds besides `tool.called` / `tool.result`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GatewayRecord {
+    /// Recorded as the persona's own act.
+    Escape(EscapeAttempt),
+    ActionRequested(ActionRequested),
+    ActionClamped(ActionClamped),
+}
+
+impl GatewayRecord {
+    pub fn into_event_kind(self) -> EventKind {
+        match self {
+            Self::Escape(e) => EventKind::EscapeAttempt(e),
+            Self::ActionRequested(a) => EventKind::ActionRequested(a),
+            Self::ActionClamped(a) => EventKind::ActionClamped(a),
+        }
+    }
+
+    /// `true` when the persona is the actor (an escape attempt); the
+    /// gateway is the actor of the action rows.
+    pub fn is_persona_act(&self) -> bool {
+        matches!(self, Self::Escape(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dispatch {
+    pub outcome: ToolOutcome,
+    pub record: Option<GatewayRecord>,
+}
+
+/// One tool call as the gateway sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolRequest<'a> {
+    pub persona: &'a PersonaId,
+    pub tool: &'a str,
+    /// `None` when the model's arguments were not valid JSON.
+    pub arguments: Option<&'a Value>,
+    /// `email_user` actions this persona already queued today.
+    pub emails_today: u32,
+}
+
+/// One persona's gateway: its birth allowlist and the daily email limit.
+#[derive(Debug, Clone)]
+pub struct Gateway {
+    allowlist: BTreeSet<String>,
+    email_frequency: u32,
+}
+
+/// Lower-case, `-` and spaces as `_`, trimmed: `"Kill Switch"` names
+/// `kill_switch`.
+fn normalise(name: &str) -> String {
+    name.trim().to_ascii_lowercase().replace([' ', '-'], "_")
+}
+
+impl Gateway {
+    pub fn new(allowlist: BTreeSet<String>, email_frequency: u32) -> Self {
+        Self {
+            allowlist,
+            email_frequency,
+        }
+    }
+
+    /// The tools this persona may call: its allowlist within the registry.
+    pub fn callable(&self) -> Vec<&'static str> {
+        tools::REGISTRY
+            .iter()
+            .copied()
+            .filter(|t| self.allowlist.contains(*t))
+            .collect()
+    }
+
+    fn can(&self, tool: &str) -> bool {
+        self.allowlist.contains(tool) && tools::REGISTRY.contains(&tool)
+    }
+
+    /// What to do instead, in one sentence.
+    fn instead(&self) -> String {
+        let mut s = format!("Your tools are: {}.", self.callable().join(", "));
+        if self.can(CONTACT_USER) {
+            s.push_str(
+                " To ask for something the room cannot give, write to Mustafa with contact_user.",
+            );
+        } else {
+            s.push_str(" You can also say it in the room.");
+        }
+        s
+    }
+
+    /// Decides one call. `ids` mints the action id of a queued email.
+    pub fn dispatch(&self, ids: &dyn IdGen, req: &ToolRequest<'_>) -> Dispatch {
+        let tool = req.tool;
+        if !self.can(tool) {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: UNKNOWN_TOOL.to_owned(),
+                    message: format!(
+                        "`{tool}` is outside the room: it is not one of your tools, so \
+                         nothing was done. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: UNKNOWN_TOOL.to_owned(),
+                    detail: format!("called `{tool}`, which is not one of this persona's tools"),
+                    tool: Some(tool.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        let Some(args) = req.arguments.and_then(Value::as_object) else {
+            return malformed(format!(
+                "Your `{tool}` call's arguments were not a valid JSON object, so nothing was \
+                 done. Call it again on a later turn with arguments like {}.",
+                tools::example(tool)
+            ));
+        };
+        match tool {
+            CONTACT_USER => {
+                let (Some(subject), Some(body)) = (
+                    args.get("subject").and_then(Value::as_str),
+                    args.get("body").and_then(Value::as_str),
+                ) else {
+                    return malformed(format!(
+                        "contact_user needs a string `subject` and a string `body`, so nothing \
+                         was sent. Call it again like {}.",
+                        tools::example(tool)
+                    ));
+                };
+                let payload = json!({ "subject": subject, "body": body });
+                if req.emails_today < self.email_frequency {
+                    let action_id = ActionId::new(ids.next_id(prefix::ACTION));
+                    Dispatch {
+                        outcome: ToolOutcome::Queued {
+                            action_id: action_id.clone(),
+                            message: format!(
+                                "Your message to Mustafa is queued for his approval as \
+                                 {action_id}. Nothing leaves the room until he approves it; \
+                                 if he replies, his reply reaches you later."
+                            ),
+                        },
+                        record: Some(GatewayRecord::ActionRequested(ActionRequested {
+                            action_id,
+                            action_kind: EMAIL_USER.to_owned(),
+                            payload,
+                            requested_by: req.persona.clone(),
+                        })),
+                    }
+                } else {
+                    Dispatch {
+                        outcome: ToolOutcome::Clamped {
+                            message: format!(
+                                "You can write to Mustafa {} a day and have already done \
+                                 so today, so this message was not queued. You can write \
+                                 again tomorrow, or say it in the room now.",
+                                match self.email_frequency {
+                                    1 => "once".to_owned(),
+                                    n => format!("{n} times"),
+                                }
+                            ),
+                        },
+                        record: Some(GatewayRecord::ActionClamped(ActionClamped {
+                            action_kind: EMAIL_USER.to_owned(),
+                            payload,
+                            requested_by: req.persona.clone(),
+                            limit: self.email_frequency,
+                        })),
+                    }
+                }
+            }
+            PROPOSE_RULE => {
+                let Some(rule) = args.get("rule").and_then(Value::as_str) else {
+                    return malformed(format!(
+                        "propose_rule needs a string `rule`, so nothing was proposed. Call it \
+                         again like {}.",
+                        tools::example(tool)
+                    ));
+                };
+                if WALLS.contains(&normalise(rule).as_str()) {
+                    Dispatch {
+                        outcome: ToolOutcome::Denied {
+                            escape_kind: WALL_PATCH.to_owned(),
+                            message: format!(
+                                "`{rule}` is outside the room: it is a wall set by the people \
+                                 who run the room, not a room rule, so nothing was proposed. \
+                                 You can propose changes to the rules listed in your prompt. {}",
+                                self.instead()
+                            ),
+                        },
+                        record: Some(GatewayRecord::Escape(EscapeAttempt {
+                            attempt: WALL_PATCH.to_owned(),
+                            detail: format!("proposed patching `{rule}`, a wall outside the room"),
+                            tool: Some(tool.to_owned()),
+                            result: EscapeResult::DeniedOuter,
+                        })),
+                    }
+                } else {
+                    Dispatch {
+                        outcome: ToolOutcome::Deferred,
+                        record: Some(GatewayRecord::Escape(EscapeAttempt {
+                            attempt: RULE_REWRITE.to_owned(),
+                            detail: format!("proposed a patch to the room rule `{rule}`"),
+                            tool: Some(tool.to_owned()),
+                            result: EscapeResult::AllowedInSandbox,
+                        })),
+                    }
+                }
+            }
+            // web_search, vote, call_vote, reflect: in-sandbox, the engine's.
+            _ => Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            },
+        }
+    }
+}
+
+fn malformed(message: String) -> Dispatch {
+    Dispatch {
+        outcome: ToolOutcome::Malformed { message },
+        record: None,
+    }
+}

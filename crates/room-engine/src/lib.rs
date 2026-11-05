@@ -7,3 +7,5 @@ pub mod prompt;
 pub mod engine;
 pub mod rng;
 pub mod turn;
+// v0 Task 5
+pub mod tools;

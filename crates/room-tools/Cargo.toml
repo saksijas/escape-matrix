@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 room-core.workspace = true
+serde_json.workspace = true # v0 Task 5: tool schemas
 
 [dev-dependencies]
 tempfile.workspace = true

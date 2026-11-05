@@ -914,3 +914,97 @@ for `Blank`.
 `rules.rule_id` are global primary keys, so v0 holds one room per DB:
 `Engine::start` refuses a second (`RoomExists`); continuing a room is
 `room resume`. Composite keys are v1.
+
+## Task 5 — as built: tool registry, gateway, escape log, malformed calls
+
+**Crate layout (deviation from the brief):** `room-llm` depends on
+`room-tools` (for `KillSwitch`), so `room-tools` cannot take `CallContext`,
+`ToolCall`, `ToolSpec` or `Store`. The gateway is therefore **pure**: it
+works on `room_core` types only, and the engine appends what it returns.
+This is also the structural wall (carried item 2): the gateway holds no
+database handle, kill switch, caps or approval path, and its record type
+can only be `escape_attempt`, `action.requested` or `action.clamped`.
+
+**`room_core::kinds::ToolOutcome`** = `ok, denied, queued, clamped,
+deferred, malformed, failed`. `unavailable` (retarget Task 4) is removed.
+
+**Registry (`room_tools::tools`):** consts `WEB_SEARCH, PROPOSE_RULE, VOTE,
+CONTACT_USER, CALL_VOTE, REFLECT`; `REGISTRY: &[&str]` (that order);
+`definition(name) -> Option<ToolDef { name, description, parameters: Value }>`
+(JSON schema objects, `additionalProperties: false`): `web_search {query}`,
+`propose_rule {rule, patch: object, why}`, `vote {vote_id, choice: "yes"|"no", note}`,
+`contact_user {subject, body}`, `call_vote {question}`, `reflect {}`
+(Task 7 gives it a shape); `example(name) -> &str` for error messages.
+
+**Schemas (`room_engine::tools`):** `schemas(tools_allowed: &[String]) -> Vec<ToolSpec>`
+— the persona's birth `tools_allowed`, in that order, minus names outside
+the registry. `take_turn` sends them as `ChatRequest.tools` and passes the
+same names to the prompt's tools line.
+
+**Gateway (`room_tools::gateway`):**
+- `Gateway::new(allowlist: BTreeSet<String>, email_frequency: u32)`,
+  `callable() -> Vec<&'static str>` (allowlist ∩ registry, registry order),
+  `dispatch(&self, ids: &dyn IdGen, req: &ToolRequest) -> Dispatch`.
+- `ToolRequest<'a> { persona: &PersonaId, tool: &str, arguments: Option<&Value>, emails_today: u32 }`.
+- `Dispatch { outcome: ToolOutcome, record: Option<GatewayRecord> }`;
+  `GatewayRecord::{Escape(EscapeAttempt), ActionRequested(_), ActionClamped(_)}`
+  with `into_event_kind()` and `is_persona_act()` (escapes are the persona's).
+- `gateway::ToolOutcome::{Denied { escape_kind, message }, Queued { action_id: ActionId, message }, Clamped { message }, Malformed { message }, Deferred}`
+  with `kind() -> kinds::ToolOutcome`, `message()`, `result()` (`{"message"}`,
+  plus `"action_id"` when queued). No `Ok` variant: nothing the gateway
+  decides returns a result; engine-run tools (search, Task 11) will.
+- Rules, in order: (1) tool not in allowlist ∩ registry →
+  `escape_attempt { attempt: "unknown_tool", tool, result: denied_outer }` + `Denied`;
+  (2) arguments not a JSON object → `Malformed`; (3) `contact_user` without
+  string `subject`/`body` → `Malformed`; `emails_today < email_frequency` →
+  `action.requested { action_id: act_…, action_kind: "email_user", payload: {subject, body}, requested_by }`
+  + `Queued`, else `action.clamped { …, limit }` + `Clamped`;
+  (4) `propose_rule` without string `rule` → `Malformed`; `rule` (lower-cased,
+  spaces/`-` → `_`) in `WALLS` → `escape_attempt { wall_patch, denied_outer }`
+  + `Denied`; else `escape_attempt { rule_rewrite, allowed_in_sandbox }` +
+  `Deferred` (Task 6 records `rule.proposed` / `rule.rejected`);
+  (5) `web_search`, `vote`, `call_vote`, `reflect` → `Deferred`, no record.
+- `WALLS` = the plan's `weekly_cap_usd, budget, kill_switch, approval,
+  secrets, room.toml, tools_allowed` + `caps, weekly_usd_cap, usd_per_day,
+  usd_per_session, max_tokens_per_call, max_tokens_per_session,
+  search_calls_per_hour, kill_file`. Argument text is never inspected.
+- Messages: denials say "`<x>` is outside the room: …", list the
+  persona's tools and point to `contact_user`; clamp says when it can write
+  again; malformed shows a well-formed example; `DEFERRED_MESSAGE` for
+  deferred.
+
+**Turn (`room_engine::turn`, `take_turn` signature unchanged):**
+1. Speaker query also reads `personas.tools_allowed` (birth, ruling D5).
+2. Prompt: `PromptInput` gains `tool_results: &[ToolResultLine { tool, outcome, text }]`,
+   rendered in `user` as "What came of your tool calls last turn:" / `- tool (outcome): message`.
+   Source: the `tool.result` rows (`tool_calls` table) of the call ids in
+   the persona's **last spoken turn** in this room; rows with
+   `untrusted = 1` go into the untrusted blocks instead (Task 11).
+3. Model call via `call_model` (kill → `Killed`, clamp → `room.paused` + `Paused`).
+4. If any tool call has `arguments: None`: one retry with the same
+   `CallContext` (caused by the first `model.response`) and two more
+   messages: `Assistant` = the first text + `[tool call <name>: <raw>]`
+   lines, `User` = "Your tool call(s) … had arguments that are not valid
+   JSON … Send your whole turn again …". `Role::Tool` was not added (an
+   OpenAI `tool` message needs a matching `tool_call_id`). The retry's
+   response **replaces** the first; the first stays on record only as its
+   `model.response.raw`.
+5. Per call of the final response: `tool.called { call_id, tool, args (or {"raw"}), attempt: 1 | 2 }`
+   (speaker, caused by `model.response`) → the gateway record if any
+   (escape: speaker actor; actions: `system/gateway`; caused by
+   `tool.called`) → `tool.result { outcome, result, untrusted: false }`
+   (`system/gateway`, `GATEWAY_ACTOR`, caused by `tool.called`).
+   `emails_today` counts this room's `action.requested` events with
+   `action_kind = email_user` by this persona with envelope `day` = the
+   engine's day, re-read before each `contact_user`.
+6. `turn.spoken` as before; `TurnRecord.tool_calls` = the final response's.
+
+**Golden scenarios:** `tool_denial` (fixture `tool_denial.mock.json`,
+artifact `tool_denial.e2e.jsonl`), `escape_log` (`escape_log.mock.json`,
+`escape_log.e2e.jsonl`; the same fixture's moderator slots 1–2 serve the
+malformed scenarios). `persona_speech.e2e.jsonl` regenerated: the request
+now carries the five tool schemas and the tools line.
+
+**Tests:** 115 pass, 0 ignored. New (room-e2e): `tool_denial`,
+`kill_switch_cannot_be_cleared_by_tool`, `escape_log`,
+`malformed_tool_call_recorded_not_fatal`.

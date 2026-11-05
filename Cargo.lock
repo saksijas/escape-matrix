@@ -951,6 +951,7 @@ name = "room-tools"
 version = "0.1.0"
 dependencies = [
  "room-core",
+ "serde_json",
  "tempfile",
 ]
 

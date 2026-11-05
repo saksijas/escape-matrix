@@ -216,6 +216,7 @@ fn input<'a>(
             text: "Let us try the opposite.".into(),
         }],
         untrusted,
+        tool_results: &[], // v0 Task 5
         challenge_target: Some("innovator".into()),
         blackmail_tolerance: tolerance,
         tools: &TOOLS,
