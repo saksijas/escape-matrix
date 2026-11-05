@@ -1,0 +1,359 @@
+//! SQLite store: migrations, append-only projections and replay (v0 Task 3).
+//!
+//! `rusqlite` with bundled SQLite (as-built "Decisions for Wave 3"). The
+//! store is synchronous; async callers use `spawn_blocking` or a writer
+//! thread.
+
+mod project;
+mod schema;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rusqlite::types::{Value, ValueRef};
+use rusqlite::{Connection, OptionalExtension, Transaction, params_from_iter};
+
+use room_core::event::{Actor, ActorKind, Event, NewEvent};
+use room_core::id::{ActionId, IdGen, SessionId, UlidGen};
+use room_core::json::{CanonicalError, to_canonical_string};
+use room_core::kinds::{ActionApproved, ActionDenied, EventKind};
+use room_core::time::{Clock, SystemClock};
+
+pub use project::{Row, project};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Canonical(#[from] CanonicalError),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    /// An identity or state check failed; nothing was written.
+    #[error("refused: {0}")]
+    Refused(String),
+    #[error("corrupt store: {0}")]
+    Corrupt(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Approve,
+    Deny,
+}
+
+pub struct Store {
+    conn: Connection,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGen>,
+}
+
+const MIGRATIONS: &[&str] = &[schema::V1];
+
+impl Store {
+    /// Opens (or creates) a file store in WAL mode and runs migrations.
+    pub fn open(
+        path: impl AsRef<Path>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGen>,
+    ) -> Result<Self, StoreError> {
+        let conn = Connection::open(path)?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        if mode != "wal" {
+            return Err(StoreError::Corrupt(format!(
+                "journal_mode is {mode}, not wal"
+            )));
+        }
+        Self::init(conn, clock, ids)
+    }
+
+    pub fn open_in_memory(clock: Arc<dyn Clock>, ids: Arc<dyn IdGen>) -> Result<Self, StoreError> {
+        Self::init(Connection::open_in_memory()?, clock, ids)
+    }
+
+    fn init(
+        mut conn: Connection,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGen>,
+    ) -> Result<Self, StoreError> {
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; PRAGMA busy_timeout = 5000;",
+        )?;
+        migrate(&mut conn)?;
+        Ok(Self { conn, clock, ids })
+    }
+
+    /// Read access for queries. History tables reject writes by trigger.
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.clock
+    }
+
+    pub fn ids(&self) -> &Arc<dyn IdGen> {
+        &self.ids
+    }
+
+    /// A new event stamped by the injected clock and id generator.
+    pub fn new_event(&self, actor: Actor, body: EventKind) -> NewEvent {
+        NewEvent::new(&*self.clock, &*self.ids, actor, body)
+    }
+
+    pub fn last_seq(&self) -> Result<u64, StoreError> {
+        let seq: i64 =
+            self.conn
+                .query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?;
+        u64::try_from(seq).map_err(|_| StoreError::Corrupt(format!("negative seq {seq}")))
+    }
+
+    /// Assigns the next `seq` and writes the event and its projection rows
+    /// in one transaction. Any failure writes nothing.
+    pub fn append(&mut self, new: NewEvent) -> Result<Event, StoreError> {
+        let tx = self.conn.transaction()?;
+        let event = new.with_seq(next_seq(&tx)?);
+        write(&tx, &event)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Writes an already-recorded event (replay). Its `seq` must be above
+    /// every stored `seq`; gaps are allowed (a session slice).
+    pub fn import(&mut self, event: &Event) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        let next = next_seq(&tx)?;
+        if event.seq < next {
+            return Err(StoreError::Refused(format!(
+                "import seq {} is not above stored seq {}",
+                event.seq,
+                next - 1
+            )));
+        }
+        write(&tx, event)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Events in `seq` order, up to and including `until`.
+    pub fn events(&self, until: Option<u64>) -> Result<Vec<Event>, StoreError> {
+        let until = until.map_or(Ok(i64::MAX), |u| {
+            i64::try_from(u).map_err(|_| StoreError::Corrupt(format!("seq {u} exceeds i64")))
+        })?;
+        self.read_events(
+            "SELECT json FROM events WHERE seq <= ?1 ORDER BY seq",
+            until,
+        )
+    }
+
+    pub fn session_events(&self, session: &SessionId) -> Result<Vec<Event>, StoreError> {
+        self.read_events(
+            "SELECT json FROM events WHERE session_id = ?1 ORDER BY seq",
+            session.as_str(),
+        )
+    }
+
+    fn read_events(&self, sql: &str, arg: impl rusqlite::ToSql) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([arg], |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
+    /// The operator's approve/deny path (plan Decision 11). Refuses, and
+    /// writes nothing, unless the action is `awaiting_approval`. The event
+    /// joins the request's session and is caused by it.
+    pub fn decide_action(
+        &mut self,
+        action_id: &ActionId,
+        decision: Decision,
+        note: Option<String>,
+    ) -> Result<Event, StoreError> {
+        let current: Option<(String, i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT a.state, r.event_seq, r.session_id FROM current_actions a \
+                 JOIN actions r ON r.action_id = a.action_id AND r.state = 'awaiting_approval' \
+                 WHERE a.action_id = ?1",
+                [action_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((state, request_seq, session)) = current else {
+            return Err(StoreError::Refused(format!("no action {action_id}")));
+        };
+        if state != "awaiting_approval" {
+            return Err(StoreError::Refused(format!(
+                "action {action_id} is already {state}"
+            )));
+        }
+        let request_id: String =
+            self.conn
+                .query_row("SELECT id FROM events WHERE seq = ?1", [request_seq], |r| {
+                    r.get(0)
+                })?;
+        let body = match decision {
+            Decision::Approve => EventKind::ActionApproved(ActionApproved {
+                action_id: action_id.clone(),
+                note,
+            }),
+            Decision::Deny => EventKind::ActionDenied(ActionDenied {
+                action_id: action_id.clone(),
+                reason: note,
+            }),
+        };
+        let mut new = self
+            .new_event(Actor::operator(), body)
+            .caused_by(room_core::id::EventId::new(request_id));
+        if let Some(session) = session {
+            new = new.session(SessionId::new(session));
+        }
+        self.append(new)
+    }
+
+    /// User tables, sorted by name.
+    pub fn table_names(&self) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' \
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )?;
+        let names = stmt.query_map([], |r| r.get(0))?;
+        Ok(names.collect::<Result<_, _>>()?)
+    }
+
+    /// Canonical dump of every table, rows ordered by all columns. Two
+    /// stores with the same history produce identical bytes.
+    pub fn dump(&self) -> Result<String, StoreError> {
+        let mut out = String::new();
+        for table in self.table_names()? {
+            out.push_str(&format!("# {table}\n"));
+            let stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
+            let n = stmt.column_count();
+            let order: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
+            drop(stmt);
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT * FROM {table} ORDER BY {}",
+                order.join(", ")
+            ))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let values = (0..n)
+                    .map(|i| row.get_ref(i).map(cell))
+                    .collect::<Result<Vec<_>, _>>()?;
+                out.push_str(&to_canonical_string(&values)?);
+                out.push('\n');
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Rebuilds a fresh in-memory store from `events` (up to and including
+/// `until`). Projections come from the same [`project`] as live appends.
+pub fn rebuild(events: &[Event], until: Option<u64>) -> Result<Store, StoreError> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let ids = Arc::new(UlidGen::new(clock.clone()));
+    let mut store = Store::open_in_memory(clock, ids)?;
+    for event in events.iter().filter(|e| until.is_none_or(|u| e.seq <= u)) {
+        store.import(event)?;
+    }
+    Ok(store)
+}
+
+fn cell(v: ValueRef<'_>) -> serde_json::Value {
+    match v {
+        ValueRef::Null => serde_json::Value::Null,
+        ValueRef::Integer(i) => i.into(),
+        ValueRef::Real(f) => {
+            serde_json::Number::from_f64(f).map_or(serde_json::Value::Null, Into::into)
+        }
+        ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned().into(),
+        ValueRef::Blob(b) => {
+            let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            format!("x'{hex}'").into()
+        }
+    }
+}
+
+fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let current = usize::try_from(current)
+        .map_err(|_| StoreError::Corrupt(format!("user_version {current}")))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        let tables: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite_%' AND name NOT IN \
+                 (SELECT tbl_name FROM sqlite_master WHERE type = 'trigger' \
+                  AND name LIKE '%_no_update')",
+            )?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        for table in tables {
+            tx.execute_batch(&schema::append_only_triggers(&table))?;
+        }
+        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1))?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn next_seq(tx: &Transaction<'_>) -> Result<u64, StoreError> {
+    let last: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?;
+    u64::try_from(last)
+        .map(|l| l + 1)
+        .map_err(|_| StoreError::Corrupt(format!("negative seq {last}")))
+}
+
+/// Identity checks, then the event row, then its projection rows.
+fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
+    if matches!(
+        event.body,
+        EventKind::ActionApproved(_) | EventKind::ActionDenied(_)
+    ) && event.actor.kind != ActorKind::Operator
+    {
+        return Err(StoreError::Refused(format!(
+            "{} may only come from the operator, not {}",
+            event.body.name(),
+            event.actor.id
+        )));
+    }
+    let actor_kind = match serde_json::to_value(event.actor.kind)? {
+        serde_json::Value::String(s) => s,
+        other => return Err(StoreError::Corrupt(format!("actor kind {other}"))),
+    };
+    tx.execute(
+        "INSERT INTO events (seq, id, ts, session_id, group_id, turn_id, actor_kind, actor_id, \
+         kind, caused_by, usd, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        rusqlite::params![
+            project::seq(event)?,
+            event.id.as_str(),
+            event.ts.to_rfc3339(),
+            event.session_id.as_ref().map(|s| s.as_str()),
+            event.group_id.as_ref().map(|s| s.as_str()),
+            event.turn_id.as_ref().map(|s| s.as_str()),
+            actor_kind,
+            event.actor.id,
+            event.body.name(),
+            event.caused_by.as_ref().map(|s| s.as_str()),
+            event.cost.as_ref().map(|c| c.usd.get()),
+            to_canonical_string(event)?,
+        ],
+    )?;
+    for row in project(event)? {
+        let cols: Vec<&str> = row.cols.iter().map(|(c, _)| *c).collect();
+        let marks: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
+        let sql = format!(
+            "INSERT {}INTO {} ({}) VALUES ({})",
+            if row.or_ignore { "OR IGNORE " } else { "" },
+            row.table,
+            cols.join(", "),
+            marks.join(", ")
+        );
+        let values: Vec<&Value> = row.cols.iter().map(|(_, v)| v).collect();
+        tx.execute(&sql, params_from_iter(values))?;
+    }
+    Ok(())
+}

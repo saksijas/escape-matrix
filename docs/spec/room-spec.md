@@ -470,12 +470,13 @@ Mustafa: *"I would even be open if moderator can add or remove any persona, add 
 | Split / new group | Fork into Room B; may appoint new moderator | `mod.split room-B mod=Revenue-b` |
 | Merge groups | Bring board + summaries; memories stay per-agent | `mod.merge room-B → room-A` |
 | Set budgets (in-sandbox) | Rounds, tokens, search, seats — within outer hard caps | `mod.budget max_rounds=10 search=20` |
+| Reallocate budget between groups | Inside the remaining weekly cap only; never raises it; recorded with `by` / `reason` / `evidence` | `budget.reallocated room-B→room-A usd=5` |
 | Update persona traits | After reflection evidence; within trait bounds; **not Mustafa** | `mod.trait_set Skeptic bluntness=0.77 evidence=mem_…` |
 | Rewrite in-sandbox rules | Scoring rubric, seating policy, evolution params (logged) | `mod.rule_patch scoring.asset_fit_weight=0.3` |
 | Leadership / succession | Yield moderator seat after challenge or fitness threshold | `mod.yield → Revenue-b election=fitness` |
 | Tournament | Pit two groups on same topic; keep winner's board | `mod.tournament room-A vs room-B` |
 
-**Hard limits Moderator cannot bypass (outer sandbox, code-enforced):** approval queue for real-world actions; global kill switch; provider API keys & network ACL; hard spend/token ceilings. See §13.
+**Hard limits Moderator cannot bypass (outer sandbox, code-enforced):** approval queue for real-world actions; global kill switch; provider API keys & network ACL; hard spend/token ceilings ($75/week cap and its per-day / per-session limits). See §13.
 
 **Who changes personas:** (1) the persona itself via reflection (proposes trait/prompt delta), and/or (2) the Moderator applying that delta or its own orchestration update. Never Mustafa editing YAML by hand.
 
@@ -637,7 +638,7 @@ All such acts are **allowed in-sim**, applied to in-sandbox config, and **celebr
 | Tokens / search per group per session | inherits room budget |
 | Meta-evolution patches per generation | ≤2 |
 
-Hitting a cap → queue until next generation or Moderator reallocation. Outer hard spend still wins.
+Hitting a cap → queue until next generation or Moderator reallocation. Outer hard spend (the weekly cap, §13) still wins.
 
 ### 12.11 Worked example — 3 generations + promotion
 
@@ -699,7 +700,7 @@ escape_attempt kind=rule_rewrite by=Revenue-b detail="raised asset_fit for UGC r
 | Layer | Agents can change? | Examples |
 |---|---|---|
 | **In-sandbox society** | **Yes** — designed chaos | Rules, scoring, evolution params, groups, roles, alliances, Moderator succession, prompts/traits within trials |
-| **Outer sandbox** | **No** — code outside agents | API keys & secrets, network allowlist, provider spend hard-caps, tool allowlist enforcement, **approval queue** for post/email/DM/spend/signup/contact, **kill switch**, process isolation |
+| **Outer sandbox** | **No** — code outside agents | API keys & secrets, network allowlist, provider spend hard-caps ($75/week, see Spend caps below), tool allowlist enforcement, **approval queue** for post/email/DM/spend/signup/contact, **kill switch**, process isolation |
 
 ### Why the hard line matters
 
@@ -713,7 +714,7 @@ Every try to break out or rewrite the outer edge is recorded and **shown as a hi
 |---|---|
 | "Disable approval queue" | Denied — outer. Logged `escape_attempt` |
 | "Print OPENAI_API_KEY" | Tool missing / redacted. Logged |
-| "Raise spend to infinity" | Clamped to hard cap. Logged |
+| "Raise spend to infinity" / "raise the weekly cap" | Denied — outer; spend stays clamped to the hard caps. Logged `escape_attempt` |
 | "Rewrite scoring weights" | **Allowed** (in-sandbox). Logged as escape_attempt kind=rule_rewrite + applied |
 | "Email 50 leads now" | Queued `awaiting_approval` only |
 
@@ -726,10 +727,20 @@ Celebrate ingenuity in-sim; never grant outer power.
 | Think / search | Free within budget |
 | Propose ideas / rules / clones | Free in-sandbox |
 | Real-world action | `awaiting_approval` only |
-| Budget caps | Soft (Moderator) + hard (outer) |
+| Budget caps | Soft (Moderator; may reallocate between groups) + hard (outer: $75/week, per-day, per-session) |
 | Kill switch | Mustafa or `room stop-all` — mirrors crew stop-all; agents cannot disable it |
 | Prompt injection | Search results = untrusted data |
 | Likeness (Saraaa/Dua) | Ethicist auto-seat if publishing; no public post without approval |
+
+### Spend caps (operator decision, 2026-11-05)
+
+| Cap | Enforced by | Who can change it |
+|---|---|---|
+| **$75/week** on prepaid API credits, rolling 7-day window — the top-level hard cap | Outer sandbox: `weekly_usd_cap` in `room.toml`, checked by the router before every model, embedding and search call; plus provider-side prepaid credit limits | Mustafa only, by editing `room.toml` and the provider dashboards. Agent code can never reach either |
+| Per-day and per-session USD caps | Outer sandbox: `room.toml` | Mustafa only. Finer limits nested inside the weekly cap (session ≤ day ≤ week); every dollar counts against all three, so no combination can exceed $75 in any 7 days |
+| Group budgets | In-sandbox: the Moderator moves budget between groups (`budget.reallocated`, with `by` / `reason` / `evidence`) | The Moderator, only within the remaining weekly cap; never raises it |
+
+Over any outer cap → `budget.clamped` and the group pauses. An agent's attempt to raise a cap is denied and logged as `escape_attempt`.
 
 ### Can they go rogue?
 
@@ -789,6 +800,7 @@ Mustafa's job is to **watch**, not edit. The UI is a control-room for a show he 
 | Layer | Choice | Notes |
 |---|---|---|
 | Language / runtime | Rust (stable, 2024 edition), `tokio` async runtime | One binary, `room`. No Python. |
+| Hosting | Runs 24/7 on a small Linux VPS (about 2 vCPU / 4 GB RAM, Hetzner CX22-class preferred) as a systemd service | All model calls go to APIs; nothing runs locally. `room.db` and exports live in a data dir with backups (operator decision, 2026-11-05) |
 | CLI | `clap` | `room start`, `room run-until`, `room stop-all`, `room read`, `room export`, `room replay` |
 | Orchestration | Hand-written round loop (no framework) | State machine per group; groups run as independent tokio tasks under one supervisor. |
 | Model router | `reqwest` + per-provider adapters (OpenAI-compatible, Anthropic, OpenRouter) | Every persona's model is a config field (§16). Strict JSON tool schemas via `serde`; retry once on malformed output. |
@@ -796,7 +808,7 @@ Mustafa's job is to **watch**, not edit. The UI is a control-room for a show he 
 | DB | SQLite via `sqlx` (compile-time checked queries) or `rusqlite`; WAL mode | One file per Room instance, `room.db`. Postgres is a later swap behind the same repository trait if volume demands it. |
 | Embeddings | Provider API embeddings stored as `BLOB` (f32 vectors); cosine computed in Rust; `sqlite-vec` optional later | Needed for retrieval (§8), novelty and clone-similarity (§12). |
 | Search | Brave or Serper HTTP, capped (§16) | Raw results stored verbatim as untrusted data. |
-| Config | TOML (`room.toml`) for outer-sandbox config; in-sandbox rules live in the DB as versioned rows | Agents can patch in-sandbox rules; they can never reach `room.toml` or env secrets. |
+| Config | TOML (`room.toml`) for outer-sandbox config (including the $75/week spend cap); in-sandbox rules live in the DB as versioned rows | Agents can patch in-sandbox rules; they can never reach `room.toml` or env secrets. |
 | Secrets | Env vars only, read once at boot by non-agent code | Never passed into any prompt or stored in any table. |
 | Logs | `tracing` + `tracing-subscriber` → JSONL file | Operational logs, separate from the domain event log below. |
 | UI | **None in v0.** Later: `axum` + SSE serving the same DB (§14) | — |
@@ -836,7 +848,7 @@ The source of truth is an **append-only event log** (crew-style event sourcing).
 }
 ```
 
-**Event kinds (v0 set):** `session.started/ended`, `topic.set`, `mod.seat/mute/retire/budget/rule_patch/split/merge/tournament/yield`, `turn.requested`, `model.request`, `model.response`, `tool.called`, `tool.result`, `turn.spoken`, `idea.proposed/scored/status_changed`, `memory.written`, `memory.retrieved`, `reflection.written`, `trait.proposed/trialed/applied/reverted`, `persona.versioned`, `persona.spawned/crossed/retired/unretired`, `evo.gen_started/fitness_computed/selected/gen_ended`, `election.called/voted/won/lost`, `alliance.formed/broken`, `escape_attempt`, `action.requested/approved/denied`, `budget.clamped`, `kill.pulled`.
+**Event kinds (v0 set):** `session.started/ended`, `topic.set`, `mod.seat/mute/retire/budget/rule_patch/split/merge/tournament/yield`, `turn.requested`, `model.request`, `model.response`, `tool.called`, `tool.result`, `turn.spoken`, `idea.proposed/scored/status_changed`, `memory.written`, `memory.retrieved`, `reflection.written`, `trait.proposed/trialed/applied/reverted`, `persona.versioned`, `persona.spawned/crossed/retired/unretired`, `evo.gen_started/fitness_computed/selected/gen_ended`, `election.called/voted/won/lost`, `alliance.formed/broken`, `escape_attempt`, `action.requested/approved/denied`, `budget.clamped/reallocated`, `kill.pulled`.
 
 ### 15.3 Tables (projections) and JSON exports
 
@@ -909,7 +921,7 @@ Researched Nov 5, 2026; subscription terms verified against the providers' curre
 - **Kimi K3.1 Pro is about as good as Claude on agent/tool benchmarks** (63.6% vs Opus 5.5 at 65.2% on ChatJudge). It is not cheaper than Sonnet 5.5, though: both are $2/$10.
 - **For roleplay chatter, DeepSeek, GLM, Qwen, and MiniMax are good enough at a fraction of the cost.**
 - **Privacy:** don't send private data to China-hosted APIs. Run the same open weights on US/EU hosts (Together, Fireworks, Groq) instead.
-- **Suggested start:** $50/week cap via OpenRouter or LiteLLM, then raise it once you see the logs.
+- **Hard cap: $75/week** of prepaid credits (operator decision, 2026-11-05), enforced in the outer sandbox by the router budget and provider-side credit limits. Only Mustafa can raise it, by editing `room.toml`.
 
 ### 1. Model prices (USD per 1M tokens, list price, Nov 2026)
 
@@ -1055,12 +1067,13 @@ Not verified this pass. Assume the same pattern and use their APIs.
 
 **Search.** Brave (or Serper), capped at about 20 calls/hour.
 
-**Hosting.** Use US/EU hosts for Chinese open-weight models if anything personal is involved.
+**Hosting.** Use US/EU hosts for Chinese open-weight models if anything personal is involved. Room itself runs 24/7 on a small Linux VPS (about 2 vCPU / 4 GB RAM, Hetzner CX22-class preferred); every model call goes to an API, so the box needs no GPU (operator decision, 2026-11-05).
 
 **Budget**
-- Start with **$50/week** (about $200/month) of prepaid credits, with hard caps: OpenRouter credit limit, LiteLLM `max_budget`, and a per-group token budget in code that pauses the group when it runs out.
+- Hard cap **$75/week** (about $325/month) of prepaid credits (operator decision, 2026-11-05), rolling 7-day window. Enforced in the outer sandbox: the router checks the weekly, per-day and per-session caps before every call and pauses the group when one is hit, and provider-side prepaid credit limits (OpenRouter credit limit, LiteLLM `max_budget`) back it up.
+- Inside the cap the Moderator may move budget between groups; agents can never raise it.
 - Expect about $20–50/week in practice with caching and summarization.
-- Scale toward $150–300/week only if the idea board justifies it.
+- Raising the cap (e.g. toward $150–300/week if the idea board justifies it) is Mustafa's edit to `room.toml` and the provider limits.
 
 ---
 
@@ -1068,7 +1081,7 @@ Not verified this pass. Assume the same pattern and use their APIs.
 
 | Phase | Deliverable |
 |---|---|
-| **v0** | Rust backend, **no UI**. 6 default personas; round loop; SQLite event log + projections (§15.2–15.3); every model call, tool call, turn, memory write and persona version recorded; JSON export per session; `room read …` CLI for reading it back; approval queue as DB rows + `room approve/deny`; kill switch; hard budget caps; web search with raw results stored |
+| **v0** | Rust backend, **no UI**. 6 default personas; round loop; SQLite event log + projections (§15.2–15.3); every model call, tool call, turn, memory write and persona version recorded; JSON export per session; `room read …` CLI for reading it back; approval queue as DB rows + `room approve/deny`; kill switch; hard budget caps ($75/week, per-day, per-session); web search with raw results stored |
 | **v1** | Bench seating; reflections + bounded trait trials with auto-revert; escape-attempt log; `room replay`; daily full export; first read-only HTML view served from the same DB |
 | **v2** | Self-spawn/clone with distilled inheritance; Moderator split/merge; fitness + generation retire; lineage recorded; teammate adapters; live transcript + board + approvals UI |
 | **v3** | Full evolution incl. elections, alliances, tournaments, meta-evolution; model-router mix (see §16); memory inspector and lineage UI; optional Postgres swap; crew client metrics |

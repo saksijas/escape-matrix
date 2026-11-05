@@ -1,0 +1,56 @@
+# Room outer-sandbox config (spec §13, §15.1). Copy to room.toml.
+#
+# Read once at boot by non-agent code. Agents can never read or change this
+# file. Secrets are never written here: each provider names the env var that
+# holds its key, and that var is read once at boot.
+#
+# Model IDs follow spec §16 and have not been checked against the providers'
+# current model lists; every one is marked `# unverified` until it is.
+
+[caps]
+# Hard caps, enforced outside the agent loop. Over a cap: `budget.clamped`
+# event and the group pauses. Only the operator edits these.
+# Weekly cap: rolling 7-day window, the top-level limit (operator decision
+# 2026-11-05). Day and session caps nest inside it (session <= day <= week);
+# every dollar counts against all three. Also set provider-side prepaid
+# credit limits to match (docs/deploy.md).
+weekly_usd_cap = 75.0
+usd_per_day = 5.0
+usd_per_session = 2.0
+max_tokens_per_call = 4096
+max_tokens_per_session = 400000
+search_calls_per_hour = 20
+
+[providers.anthropic]
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[providers.openrouter]
+kind = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+# Model per role (§16). Compressed first run: Haiku-class everywhere.
+[models]
+moderator = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+
+# Anthropic has no embeddings endpoint: embeddings use their own
+# OpenAI-compatible provider (plan Decision 7).
+[embeddings]
+kind = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "text-embedding-3-small" # unverified
+dimensions = 1536
+
+[search]
+kind = "brave"
+base_url = "https://api.search.brave.com/res/v1/web/search"
+api_key_env = "BRAVE_API_KEY"
+
+[paths]
+db = "room.db"
+exports = "exports"
+kill_file = "room.kill"

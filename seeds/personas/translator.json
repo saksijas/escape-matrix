@@ -1,0 +1,18 @@
+{
+  "id": "translator",
+  "bucket": "teammate",
+  "name": "Translator",
+  "role": "Translation",
+  "voice": "Cross-language precision",
+  "goals": [],
+  "biases": [],
+  "traits": {},
+  "trait_bounds": {},
+  "hard_rules": [],
+  "tools_allowed": [],
+  "core_version": 1,
+  "pinned": false,
+  "remembers": [],
+  "sample": null,
+  "seat_when": null
+}

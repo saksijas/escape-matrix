@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/room-core",
+    "crates/room-store",
+    "crates/room-llm",
+    "crates/room-tools",
+    "crates/room-engine",
+    "crates/room-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+room-core = { path = "crates/room-core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: exact float parsing, needed for byte-for-byte replay.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+toml = "0.9"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+ulid = "1"
+# Store: synchronous, bundled SQLite (as-built "Decisions for Wave 3").
+rusqlite = { version = "0.41", features = ["bundled"] }
+room-store = { path = "crates/room-store" }
+room-llm = { path = "crates/room-llm" }
+room-tools = { path = "crates/room-tools" }
+room-engine = { path = "crates/room-engine" }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

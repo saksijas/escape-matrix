@@ -1,0 +1,6 @@
+# Determinism (plan Decision 3): hash maps iterate in random order, so any
+# that reach an event, projection, export or prompt break replay.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "nondeterministic order; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "nondeterministic order; use BTreeSet" },
+]

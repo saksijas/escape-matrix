@@ -4,18 +4,12 @@
     "claude-plugins-official": {
       "source": { "source": "github", "repo": "anthropics/claude-plugins-official" }
     },
-    "anthropic-agent-skills": {
-      "source": { "source": "github", "repo": "anthropics/skills" }
-    },
     "superpowers-marketplace": {
       "source": { "source": "github", "repo": "obra/superpowers-marketplace" }
     }
   },
   "enabledPlugins": {
     "superpowers@superpowers-marketplace": true,
-
-    "document-skills@anthropic-agent-skills": true,
-    "example-skills@anthropic-agent-skills": true,
 
     "rust-analyzer-lsp@claude-plugins-official": true,
     "feature-dev@claude-plugins-official": true,

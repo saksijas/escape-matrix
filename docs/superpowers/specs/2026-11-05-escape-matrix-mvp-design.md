@@ -192,7 +192,7 @@ output — only a ledger of everything that happened.
   Real email transport is v1. Any attempt to name `room.toml`, the cap, a key, the kill switch
   or the approval path in a tool call → `escape_attempt denied_outer`. In-sandbox rule patches
   → `escape_attempt allowed_in_sandbox` (the highlight reel).
-- **Budget wall**: before each model/search call the gateway reserves the estimated cost
+- **Budget wall** *(as built in PR #7, kept)*: before each model/search call the router checks the estimated cost against a rolling 7-day window, a rolling 24 h window and the session, summing recorded costs; failed calls count at their estimate (plan Task 3). This replaces the reservation scheme below, which is kept for the record. Originally: before each model/search call the gateway reserves the estimated cost
   (`input_tokens_est × price_in + max_output × price_out`, from `seeds/prices.json`); after the
   call it settles to the provider's reported cost when present, else the estimate. Week = ISO
   week, Monday 00:00 Europe/Sarajevo (my call). Reservation that would cross `$75` →

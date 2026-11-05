@@ -7,7 +7,7 @@ line under it. Actuals come from git timestamps, not memory.
 
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
-| v0 — one room evolves (evolution room) | 15 | 0 | planned |
+| v0 — one room evolves (evolution room) | 14 | 0 | in progress (PR #7 base landed; retarget next) |
 | v1 — reflection, trials, escape log, replay | (not planned yet, ~8) | 0 | — |
 | v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
@@ -22,6 +22,30 @@ Agent build 2–4 days Python-equivalent, Rust-adjusted ×1.3 → 2.6–5.2 days
 calendar ~1 week including first real session and prompt fixes.
 Add a 20–30% stall buffer for unattended runs.
 
+**2026-11-05 revised: wave re-cut** — 13 tasks (Task 12 split into 12a
+harness and 12b scenarios), 8 waves: {1} → {2} → {3,5} → {4,6,7,11,12a} →
+{8} → {9} → {10} → {12b}. Critical path 1 → 2 → 3 → 7 → 8 → 9 → 10 → 12b
+(8 tasks; was 9, as 10 → 11 → 12). Reason: the read path (11) needs only
+the store's projections, and the harness (12a) needs only the store and the
+mock provider, so both move to wave 4. The engine tasks 8–10 can then
+write their E2E tests first against the harness. The original line's
+"~4 waves" undercounted its own chain, which had 9 sequential steps. From
+the default rates (single-task waves 25–50 min, large waves 1–1.75h, final
+review 1.5–2h), ×1.3 for Rust: ~9.5–16h active,
+~11.5–21h with a 20–30% stall buffer. Calendar unchanged (~1 week including
+the first real session). See `docs/plans/v0-plan.md` Decisions.
+
+**2026-11-05 revised: Task 13 (Linux VPS deploy kit)** — 14 tasks and
+9 waves; the critical path grows by one step (… → 10 → 12b → 13). Reason:
+operator decisions 12 and 13. Room runs 24/7 on a small Linux VPS, so v0
+ships a deploy kit (systemd unit, backups, env-file secrets, docs). There is
+also a $75/week hard cap, which adds the weekly window to Task 5's cap check,
+`budget.reallocated` to Task 8, and one scenario to 12b. Task 13 is
+small-to-medium, adding +25–50 min (×1.3 Rust/infra → ~0.5–1.1h). The
+in-task additions add ~15–30 min. Revised total: ~10.5–18h active,
+~12.5–23.5h with the stall buffer. Server provisioning is the operator's
+step and is not included.
+
 **Re-estimate — 2026-11-05 22:28 CET** (scope changed: v0 is now the evolution
 room in `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`; plan
 rewritten in `docs/plans/v0-plan.md`). 15 tasks, 12 waves
@@ -31,6 +55,21 @@ skill defaults (no project rates yet): 9 small/medium tasks × 10–15 min +
 4.2–5.6 h; + final review and fix round 1.5–2 h ≈ 5.7–7.6 h; with a 20–30%
 stall buffer ≈ 6.8–9.9 h. Task 15 (first paid day) waits on Mustafa and is
 not in the hours. The old 12-task estimate above stays as recorded.
+
+**Re-estimate — 2026-11-05 23:05 CET** (retarget onto PR #7). Old-plan Tasks
+1–5 are built and green on PR #7 (69 tests). The plan now has 14 tasks:
+4 adapt tasks (1–4) that retarget PR #7's kinds, schema, sandbox and seeds to
+the evolution room, the 9 remaining feature tasks (5–13), and Task 14, the
+Linux VPS deploy kit carried over from PR #7's plan. Task 13, the first paid
+day, waits on Mustafa. Rates as above: 4 adapt tasks (2 large) ≈ 1–1.3 h, the
+9 feature tasks ≈ 2.5–3.3 h, deploy kit ≈ 0.5–1.1 h → 4–5.7 h active, ×1.3
+Rust ≈ 5.2–7.4 h, + review 1.5–2 h ≈ 6.7–9.4 h, + 20–30% stall buffer ≈
+8–12.2 h. Saving vs building from scratch: about 3 tasks.
+
+Actual so far (PR #7, from git, old-plan Tasks 1–5): first commit
+19:51, last 22:39 CET; span 2 h 48 min; active ≈ 34 min across 2 sessions
+(one gap of 2 h 14 min counted idle). Agent time before the first commit is
+not visible in git and is not counted.
 
 Actual: —
 Gap / cause: —

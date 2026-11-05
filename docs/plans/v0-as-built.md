@@ -1,0 +1,444 @@
+# v0 as-built notes
+
+Real interfaces per task, appended after each task lands. Where this file
+and `v0-plan.md` differ, the code (and this file) wins.
+
+Toolchain used by the build agent: stable Rust 1.99.1 (cargo 1.99.1),
+installed by rustup into the sandbox temp dir because the machine had no
+Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
+
+## Task 1 — Cargo workspace skeleton
+
+**Built**
+- Workspace (`Cargo.toml`, resolver 3, edition 2024, `rust-version = "1.85"`,
+  `unsafe_code = "forbid"` workspace lint) with crates `room-core`,
+  `room-store`, `room-llm`, `room-tools`, `room-engine` (libs; all but core
+  are empty placeholders depending on `room-core`) and `room-cli` (binary
+  `room`).
+- `rust-toolchain.toml`, `rustfmt.toml` (edition 2024, Unix newlines).
+  Clippy runs as `cargo clippy --all-targets -- -D warnings`.
+- `room-cli/src/main.rs`: clap `Cli { command: Option<Command> }` with
+  `arg_required_else_help`; `enum Command {}` is empty. Each task adds its
+  subcommands there, fenced `// v0 Task <n>`. `room` with no args prints
+  usage and exits 2; `room --version` prints `room 0.1.0`.
+- `room.toml.example` and its typed parser
+  `room_core::config::OuterConfig::from_toml_str(&str) -> Result<OuterConfig, ConfigError>`:
+  - `caps: Caps { weekly_usd_cap: f64, usd_per_day: f64, usd_per_session: f64, max_tokens_per_call: u32, max_tokens_per_session: u64, search_calls_per_hour: u32 }`
+  - `providers: BTreeMap<String, ProviderConfig { kind: ProviderKind, base_url, api_key_env }>`
+    (`ProviderKind::{OpenAiCompatible, Anthropic}`, TOML `openai_compatible` / `anthropic`)
+  - `models: BTreeMap<role, ModelRef { provider, model }>`; `REQUIRED_ROLES = ["moderator", "persona"]`
+  - `embeddings: EmbeddingsConfig { kind, base_url, api_key_env, model, dimensions: u32 }`
+  - `search: SearchConfig { kind: SearchKind::{Brave, Serper}, base_url, api_key_env }`
+  - `paths: PathsConfig { db, exports, kill_file }`
+  - `ConfigError::{Parse(toml::de::Error), Invalid(String)}`.
+  Every struct is `deny_unknown_fields`. Validation: caps positive and
+  finite, session cap ≤ day cap ≤ weekly cap (added after Decision 13), every `api_key_env` is an `UPPER_SNAKE`
+  name (the bad value is never echoed), every model role names a configured
+  provider, required roles present. The parser does not read env; resolving
+  keys at boot is Task 5/6's job.
+
+**Deviations**
+- The plan asked only for `room.toml.example`; I added the typed parser so
+  a test proves the example parses and that a pasted secret or a typo'd key
+  is rejected. Tasks 5/6 extend it (fenced) rather than invent their own.
+- Model IDs: both roles use `anthropic` / `claude-haiku-4-5` for the
+  compressed first run, embeddings `text-embedding-3-small`; all marked
+  `# unverified` (Decision 8), and a test enforces the marker.
+
+**Tests (14):** `room-cli/tests/cli.rs` (3, runs the real binary);
+`room-core/tests/config.rs` (11; 3 added with `weekly_usd_cap`).
+
+**Not run:** nothing skipped; no network calls in tests.
+
+## Task 2 — Event envelope, kinds and determinism primitives
+
+**Built** (all in `room-core`, modules fenced `// v0 Task 2` in `lib.rs`)
+- `time`: `Timestamp` (UTC, millisecond precision, serialises as
+  `2026-11-05T19:41:07.218Z`; `parse_rfc3339` accepts any offset and
+  truncates below 1 ms; `from_unix_millis`, `unix_millis`,
+  `checked_add_millis`). `trait Clock: Send + Sync { fn now(&self) -> Timestamp }`,
+  `SystemClock`, `FakeClock::new(start, step_ms)` (returns the current time
+  and then advances it by `step_ms`; `advance_millis`). There are blanket
+  impls for `&C` and `Arc<C>`.
+- `id`: `trait IdGen: Send + Sync { fn next_id(&self, prefix: &str) -> String }`,
+  `UlidGen::new(Arc<dyn Clock>)` (`<prefix>_<ULID>`, ULID time comes from the
+  injected clock and is monotonic within one ms), and `SeqIdGen::new()`
+  (`<prefix>_0001`, one counter per prefix, no wraparound). Prefix constants
+  are in `id::prefix` (`EVENT = "evt"`, `MEMORY`, `IDEA`, `ACTION`,
+  `CHANGE`, `CALL`, `TOOL_CALL`, `TRIAL`, `PROPOSAL`, `ELECTION`,
+  `ALLIANCE`). The string newtypes (`serde(transparent)`, `new`, `as_str`,
+  `Display`) are `EventId`, `SessionId`, `GroupId`, `TurnId`, `PersonaId`,
+  `MemoryId`, `IdeaId`, `ActionId`, `TrialId`, `ElectionId` and `AllianceId`.
+- `json`: `to_canonical_vec` / `to_canonical_string` (`CanonicalError`).
+  `Finite` is an f64 that can never be NaN or ±∞ (`new`, `get`).
+  `Embedding::new(model, Vec<f32>)` rejects empty or non-finite vectors.
+  JSON stores the values as f64 and accepts them back only if they are exact
+  f32, so the round trip is bit-exact. `to_le_bytes` / `from_le_bytes` give
+  the SQLite BLOB form. `EmbeddingError`.
+- `event`: `Event { seq: u64, id, ts, session_id, group_id, turn_id, actor, body: EventKind, caused_by, cost }`
+  serialises keys in spec §15.2 order (`body` flattens to `kind` +
+  `payload`). Absent optional fields are written as `null`. Deserialising
+  is strict: unknown envelope keys, unknown kinds, unknown payload fields and
+  a kind/payload mismatch are all errors. `NewEvent::new(&clock, &ids, actor, body)`
+  has the builders `.session() .group() .turn() .caused_by() .cost()`, and
+  `.with_seq(seq) -> Event` is for the store. `Actor { kind: ActorKind, id, core_version }`
+  has the constructors `persona`, `moderator`, `operator()` and `system`,
+  with `ActorKind::{Persona, Moderator, Operator, System}`. Also
+  `By { kind, id, via }`,
+  `Provenance { by, reason, evidence: Vec<String>, trial_id: Option<TrialId> }`
+  and `Cost { input_tokens, cached_tokens, output_tokens, usd: Finite }`.
+  `write_jsonl(&[Event]) -> Vec<u8>` and `read_jsonl(&[u8]) -> Vec<Event>`
+  form a strict pair: the reader rejects blank lines, CRLF and a last line
+  without `\n`, and each `JsonlError::Line { line, msg }` names its line.
+- `kinds`: `EventKind` defines all 49 spec §15.2 kinds with typed payloads.
+  `EventKind::NAMES` lists them in spec order and `name()` returns a kind's
+  name. The v1–v3 kinds are documented as unused in v0. Shared types:
+  `Seat`, `RuleSnapshot`, `Budget`, `RubricScores`, `RetrievalWeights`,
+  `RetrievalHit`, `PersonaCore` (spec §7 shape), and the enums
+  `StopReason`, `ModelPurpose`, `CallOutcome`, `ToolOutcome`, `IdeaStatus`,
+  `MemoryKind`, `EscapeResult`, `BudgetScope` and `BudgetCounter`.
+- `search`: `trait WebSearch: Send + Sync { fn search<'a>(&'a self, &'a SearchRequest) -> BoxFuture<'a, Result<SearchResponse, SearchError>> }`.
+  `SearchResponse { provider, raw (verbatim), hits: Vec<SearchHit { title, url, snippet }> }`.
+  `SearchError::{RateLimited, Http { status, body }, Transport, Malformed}`.
+  No async runtime dependency.
+- `clippy.toml` bans `HashMap`/`HashSet` across the workspace because their
+  iteration order varies from run to run.
+- Golden `crates/room-core/tests/fixtures/all-kinds.jsonl` has one event per
+  kind; `ROOM_UPDATE_ARTIFACTS=1` rewrites it.
+
+**Deviations and decisions**
+- **`serde_json` uses `float_roundtrip`.** The default parser is not exact:
+  a test caught `f32::MAX` coming back different. Without the feature,
+  byte-for-byte replay would fail for some floats.
+- **Envelope deserialisation goes through a private `RawEvent`.** It uses
+  `deny_unknown_fields` with `serde(try_from)`, because serde cannot combine
+  `flatten` with `deny_unknown_fields`. Serialisation still uses `flatten`,
+  which keeps the spec key order.
+- **Spec gaps are covered without adding kinds:**
+  - Initial rule seeding is `mod.rule_patch` with `from_version: None`,
+    `by.via = "seed"`.
+  - A group pause is `budget.clamped.paused = true`.
+  - There is still no kind for idea edits (`idea_versions`), so v0 has only
+    the proposed version plus status changes.
+- **`MemoryKind` uses spec §15.3 names** (`episodic`, …). The spec §7
+  example uses `observation`; I treated that as episodic.
+- **`trait.applied` and `trait.reverted` share `TraitChange`**, the spec §7
+  change-row shape. `persona.retired` and `persona.unretired` share
+  `PersonaStatusChange`, and `election.won` and `election.lost` share
+  `ElectionOutcome`.
+- **`ModelResponse.raw` is the response body as a `String`**, kept verbatim
+  even when it isn't JSON. `ModelRequest.body` is a JSON `Value`, because we
+  build it. Tokens and USD go in the envelope `cost`, not the payload.
+- **Crates:** `chrono` for timestamps, because `to_rfc3339_opts(Millis, true)`
+  gives the spec format directly. `ulid` was the plan's choice; its reason is
+  in the `UlidGen` doc comment.
+
+**Tests (22 new, 33 workspace total):** `tests/determinism.rs` (12),
+`tests/events.rs` (8), `tests/search.rs` (2). Each file starts with its
+list of failure modes.
+
+**Not run:** nothing skipped. No network calls in tests.
+
+## Decisions for Wave 3 (made after Task 2, before Task 3 starts)
+
+- **Store crate: `rusqlite` with the `bundled` feature, not `sqlx`.**
+  Reasons:
+  - It is synchronous, so `Store::append` (one transaction per event) and
+    replay are plain code with no async runtime in `room-store`.
+  - Triggers, views and `PRAGMA journal_mode=WAL` are plain SQL either way,
+    but sqlx's compile-time checks need a `DATABASE_URL` or an offline
+    query cache, which would be a moving part in every build.
+  - `bundled` pins the SQLite version, so projection dumps compare the
+    same on every machine.
+  Keep it behind a `Store` type in `room-store` so swapping to Postgres
+  later (spec §15.1) only touches that crate. Async callers (engine, CLI)
+  use `tokio::task::spawn_blocking` or a dedicated writer thread.
+- **`seq`:** an SQLite `INTEGER PRIMARY KEY` (i64) that maps to
+  `Event.seq: u64`. Convert with `u64::try_from` and fail loudly, never
+  `as`.
+
+## Task 3 — SQLite store, migrations, append-only guarantees
+
+**Built** (`room-store`, rusqlite 0.41 with `bundled`)
+- `Store::open(path, Arc<dyn Clock>, Arc<dyn IdGen>)`: file DB in WAL mode,
+  errors if WAL isn't granted. `Store::open_in_memory(clock, ids)`. Both set
+  `foreign_keys`, `recursive_triggers` and `busy_timeout = 5000`, then run
+  migrations tracked by `PRAGMA user_version`. Reopening doesn't rerun
+  them.
+- `conn() -> &Connection` gives read access for queries; the triggers
+  reject history writes. Also `clock()`, `ids()`, and
+  `new_event(actor, body) -> NewEvent` (stamped by the injected clock and
+  ids), plus `last_seq() -> u64`.
+- `append(NewEvent) -> Result<Event, StoreError>` assigns `seq = max + 1`.
+  In one transaction it runs the identity checks, writes the `events` row
+  (`json` = the canonical event line) and inserts the projection rows. Any
+  failure rolls everything back, so a refusal writes nothing.
+- `import(&Event)` is for replay. It keeps the event's `seq`, `id` and
+  `ts`. The `seq` must be above every stored one; gaps are allowed for
+  session slices.
+- `events(until: Option<u64>) -> Vec<Event>` and
+  `session_events(&SessionId) -> Vec<Event>`.
+- `decide_action(&ActionId, Decision::{Approve, Deny}, note) -> Event`
+  (plan Decision 11). The operator is always the actor. The event joins the
+  request's session, and `caused_by` is the `action.requested` event.
+  `StoreError::Refused` if the action is unknown or not
+  `awaiting_approval`.
+- `rebuild(&[Event], until: Option<u64>) -> Store` builds a fresh
+  in-memory store from events.
+- `dump() -> String`: for every table in name order it writes
+  `# <table>`, then each row as a canonical JSON array, ordered by all
+  columns. Blobs are written as `x'hex'`.
+- `table_names() -> Vec<String>`.
+- `project(&Event) -> Result<Vec<Row>, StoreError>` is public and pure.
+  `Row { table, or_ignore, cols: Vec<(&str, rusqlite Value)> }`.
+- `StoreError::{Sqlite, Canonical, Json, Refused(String), Corrupt(String)}`.
+
+**Schema** (`src/schema.rs`, migration 1). There are 26 tables. Every one
+gets `<t>_no_update` / `<t>_no_delete` triggers, generated in the migration
+for each table that lacks them, so a new table can't miss its triggers.
+Projection tables start with `event_seq` (the FK to `events.seq`) and `ts`.
+- `events(seq PK, id UNIQUE, ts, session_id, group_id, turn_id, actor_kind, actor_id, kind, caused_by, usd, json)`.
+  It is indexed on session, kind and ts. `usd` plus `ts` are what Task 5's
+  rolling-window cap check sums over.
+- `sessions` has one row per `session.started`, `topic.set` and
+  `session.ended` (`kind`). `groups` gets rows from started, split and
+  merged. `budgets` gets `soft` rows (from `session.started`,
+  `mod.budget`) and `clamped` rows (from `budget.clamped`).
+- `turns`, `model_calls` and `tool_calls` hold one row per event, with
+  `phase` set to request/response or called/result. Pairs are joined by
+  `call_id`, and the `model_call_pairs` view does that join.
+- `personas` is insert-only (PK `persona_id`, from `persona.spawned`).
+  `persona_versions` has a trigger requiring `version = max + 1` and
+  `prev_version = max`. `persona_changes` comes from
+  `trait.applied`/`trait.reverted`. `persona_status` comes from
+  `persona.retired` / `persona.unretired`.
+- `memories` uses PK `memory_id`; `created_at` is the event `ts` and the
+  embedding is stored as an LE f32 BLOB plus `embedding_model`.
+  `reflection.written` is stored as kind `reflection`.
+  `memory_retrievals(event_seq, ord)` has one row per hit and an FK to
+  `memories`.
+- `ideas` holds the idea's identity, inserted with `OR IGNORE` on every
+  `idea.proposed`. `idea_versions` holds proposed and status_changed rows,
+  with a trigger requiring `from_status` = the current status. `idea_scores`
+  has one row per scorer per round.
+- `rules` rows are written only when `from_version` is NULL.
+  `rule_versions` has the same `+1` trigger as personas.
+- The v1–v3 tables are `trials`, `generations`, `fitness`, `elections`,
+  `votes` and `alliances`.
+- `escape_attempts` takes its actor from the envelope.
+- `actions` has one row per state change. Triggers enforce "request once"
+  and "decide only from `awaiting_approval`".
+- Views: `current_persona_versions`, `current_persona_status`,
+  `memory_recency` (Decision 4), `current_rules`, `current_actions`,
+  `idea_versions_numbered`, `current_ideas` and `model_call_pairs`.
+- These kinds have no table and live in `events` only: `turn.requested`,
+  `mod.seat`, `mod.mute`, `mod.retire`, `mod.tournament`, `mod.yield`,
+  `trait.proposed`, `persona.crossed` and `kill.pulled`.
+
+**Deviations and decisions**
+- **Idea version numbers are computed in a view.** `idea_versions_numbered`
+  numbers rows with `ROW_NUMBER()` in `event_seq` order, so no `version`
+  column is stored. Reason: a re-proposal (Decision 14) carries no version,
+  and SQLite triggers can't set `NEW.version`.
+- **`append` is the only write path for every caller, CLI included.** Two
+  checks happen in Rust: `action.approved` and `action.denied` must come
+  from `ActorKind::Operator`, and session-scoped kinds must carry a
+  `session_id`. Every other check is an SQL constraint or trigger, so
+  replay enforces them too.
+- **`persona.versioned` writes only the snapshot.** The field-level diff
+  rows in `persona_changes` come from `trait.applied` and
+  `trait.reverted`. A pure projection can't diff against the previous
+  version.
+- **`INSERT OR REPLACE` is blocked.** `recursive_triggers = ON` makes the
+  delete inside a REPLACE fire the no-delete trigger.
+
+**Tests (11, `tests/store.rs`, with `tests/support` building one session
+that fills every table):**
+- WAL, foreign keys and reopen.
+- Every table rejects UPDATE, DELETE and REPLACE.
+- `seq` is monotonic and the event is stored in canonical form.
+- Identity and version refusals write nothing.
+- An idea re-proposal becomes a new version.
+- An action is decided once, by the operator only.
+- `memory_recency` is derived.
+- `persona_status` follows retire and unretire.
+- A full replay dump is byte-identical to the live store.
+- A replay with `--until` matches the live state at that point.
+- Import rejects out-of-order `seq`.
+
+**Not run:** nothing skipped.
+
+## Task 5 — Model router, embedder and mock provider
+
+**Built** (`room-llm`, which depends on `room-core` and `room-store`)
+- `Router::new(RouterConfig { caps: Caps, roles: BTreeMap<role, ModelRef>, embeddings: Option<EmbeddingRoute { provider, model, dimensions }> }, PriceTable, BTreeMap<provider, Backend { adapter: Arc<dyn Adapter>, transport: Arc<dyn HttpTransport>, base_url, key: Option<ApiKey> }>)`.
+  `caps()` is read-only, so caps can't be changed after construction.
+- `Router::chat(&self, &mut Store, &CallContext, role, ChatRequest) -> Result<ChatOutcome { response, request_event, response_event }, RouterError>`
+  and `Router::embed(&self, &mut Store, &CallContext, &[String]) -> Result<EmbedOutcome { embeddings: Vec<Embedding>, .. }, RouterError>`.
+  `CallContext { actor, session_id, group_id, turn_id, caused_by, persona, turn_index }`.
+  Each call runs these steps:
+  1. Resolve the role, the price and the backend. If any of them is
+     missing, return an error and write nothing. An unpriced model is
+     refused, because its spend could not be capped.
+  2. Clamp `max_tokens` to `caps.max_tokens_per_call`.
+  3. Check the hard caps. The estimate is the request body in bytes / 3 as
+     input tokens, plus `max_tokens` as output, priced. The checks are
+     rolling 7-day USD (`BudgetScope::Week`), rolling 24 h USD, session USD
+     and session tokens, each summed from recorded events and model calls.
+     Over a cap, it appends `budget.clamped { paused: true }` from
+     `Actor::system("router")`, returns `RouterError::Clamped { scope, counter }`
+     and sends nothing.
+  4. Append `model.request` with headers redacted and the exact body.
+  5. Send.
+  6. Append `model.response`: the raw body, the outcome, the status, the
+     latency from the injected clock, and `caused_by` set to the request.
+     The cost goes in the envelope when usage is known.
+  7. On a malformed body, retry once, re-checking the caps and recording
+     the retry. The second malformed body returns `RouterError::Malformed`.
+     HTTP ≥ 400 returns `Http { status }`, and a transport failure returns
+     `Transport`. Both are recorded.
+  `RouterError::{UnknownRole, UnknownProvider, NoPrice, Adapter, Clamped, Http, Transport, Malformed, Store, Cost}`.
+- `Adapter` is a trait of pure build and parse functions:
+  `chat_request`, `parse_chat`, `embed_request`, `parse_embeddings`.
+  `OpenAiCompatible` uses `/chat/completions` and `/embeddings`, with
+  Bearer auth. `Anthropic` uses `/v1/messages` with `x-api-key` and
+  `anthropic-version: 2023-06-01`. Anthropic embeddings return
+  `AdapterError::Unsupported`.
+  `Usage { input_tokens (includes cached), cached_tokens, output_tokens }`.
+  Anthropic's input is `input_tokens + cache_read + cache_creation`.
+- Types: `ChatRequest { system, messages: Vec<Message { role: Role::{User, Assistant}, content }>, tools: Vec<ToolSpec { name, description, parameters }>, max_tokens, temperature: Option<Finite> }`
+  and `ChatResponse { text, tool_calls: Vec<ToolCall { id, name, raw_arguments, arguments: Option<Value> }>, usage, stop_reason }`.
+  `arguments` is `None` when the model sent invalid JSON; Task 6 handles
+  the retry.
+- `HttpTransport::send(&CallKey { persona, turn_index }, &HttpRequest) -> BoxFuture<Result<HttpResponse, TransportError>>`.
+  `redact(headers, secrets)` replaces the auth headers, and any header
+  value containing a key, with `[redacted]`.
+- `MockTransport` (the plan's `MockProvider`):
+  `MockTransport::from_fixture_json(&str)` / `new(MockFixture)`, plus
+  `calls()` and `last_request()`. The fixture format is
+  `{"chat": [{"persona", "turn", "text", "tool_calls": [{"name", "arguments"}], "usage": {"input", "cached", "output"}, "status"?, "raw"?}]}`.
+  Entries that share a (persona, turn) key are served in order. A missing
+  fixture is a transport error, so the mock never makes up a reply.
+  Replies use OpenAI format, so every test runs the real parser.
+  `/embeddings` requests are answered with `mock_embedding(text, dims)`, a
+  deterministic FNV-based unit vector.
+- `ApiKey` (`Debug` prints `ApiKey([redacted])`; `expose()`) and
+  `Secrets::from_env(&OuterConfig)` / `from_lookup(cfg, fn)`. They read only
+  the env var names that `room.toml` lists, and `get(env_name)` returns
+  the key.
+- `PriceTable::from_json`, `get(provider, model)`, `entries()`, and
+  `Price::usd(&Usage) -> Finite`, which prices uncached input, cached input
+  and output separately. `seeds/prices.json` has the 17 spec §16 rows
+  (19 models), plus `claude-haiku-4-5` and `text-embedding-3-small`. Every
+  entry has `"verified": false`.
+- `room-core`: added `BudgetScope::Week` (fenced v0 Task 5).
+
+**Deviations and decisions**
+- **No real HTTP transport yet.** `reqwest` 0.13's rustls backend pulls in
+  aws-lc-rs (cmake plus a C toolchain), a risk for the Linux build and
+  unneeded for tests. Adapters and the transport trait are complete. The
+  reqwest transport and `Router::from_config` move to Task 8, where
+  `room start` first needs them. Recorded as a follow-up.
+- **Task 5 now depends on Task 3**, because the router records calls and
+  sums spend from the store. Task 3 had already landed, so the waves are
+  unchanged.
+- **The day cap is a rolling 24 h window, not the UTC calendar day.** It
+  matches the weekly window and is never looser.
+- **Failed calls (malformed, HTTP error, transport) record no cost**,
+  because their usage is unknown. Provider-side credit limits catch any
+  unrecorded billing. Follow-up: estimate the cost of failed calls.
+- **`claude-haiku-4-5` is priced at Haiku 4.5's list price ($1/$5).** The
+  spec's "Haiku 5.5" price ($0.10/$0.50) would undercount spend if the ID
+  maps to the 4.5 model, so the cap errs high, not low.
+- **Embeddings are priced under `openai/text-embedding-3-small`.** When
+  Task 8 builds routes from config, the embeddings backend must be named
+  `openai`, or the price row renamed.
+- **No retry or backoff on HTTP 429 or 5xx.** The error is recorded and
+  returned. Follow-up.
+
+**Tests (16, `tests/router.rs`):**
+- A call is recorded, priced and linked.
+- Tool calls are parsed.
+- Secrets never reach the store (checked by searching the full dump).
+- A malformed response is retried exactly once.
+- HTTP and transport errors are recorded.
+- Weekly, daily and session caps each clamp, record `budget.clamped` and
+  don't call the provider. Spend outside the window doesn't count.
+- `max_tokens` is clamped.
+- An unknown role or price writes nothing.
+- Embeddings are deterministic, recorded and priced.
+- Anthropic and OpenAI shapes and usage mapping.
+- `Secrets` come only from the named env vars.
+- The seed price table loads and every entry is unverified.
+- The mock embedding has unit length.
+
+**Not run:** no live provider tests. None exist; `tests/live` is for
+later.
+
+## Task 4 — Personas and seeds
+
+**Built**
+- `seeds/personas/<id>.json` holds 31 files, each a `PersonaCore`:
+  - 6 `default`: moderator, operator, revenue, skeptic, technologist,
+    researcher.
+  - 10 `bench` (§5.2).
+  - 15 `teammate` (§5.3).
+  Text is copied from spec §5. The semicolon lists in Goals, Biases and
+  Remembers are split into items; nothing is reworded. Skeptic's traits,
+  trait bounds and hard rule come from the spec §7 example.
+- `room_core::kinds::PersonaCore` gains `remembers: Vec<String>`,
+  `sample: Option<String>` and `seat_when: Option<String>` (fenced v0
+  Task 4). These hold the rest of each §5 roster entry.
+- `room_engine::personas::load_seeds(&Path) -> Result<Vec<PersonaCore>, SeedError>`
+  parses each file strictly. It requires the file name to equal the id
+  and `core_version` to be 1, rejects duplicates, and sorts by bucket
+  (default, bench, teammate) then id.
+- `room_engine::personas::seed_personas(&mut Store, &[PersonaCore]) -> Result<SeedReport { seeded, already_present }, SeedError>`
+  appends, for each new persona, `persona.spawned` (generation 0), then
+  `persona.versioned` v1 with `caused_by` set to the spawn. Both are from
+  `Actor::system("seed")` with provenance
+  `by = {system, seed, via: seed}`, a reason, and
+  `evidence = ["seeds/personas/<id>.json"]`. It is idempotent. A persona
+  spawned without a version (a crash between the two appends) gets its
+  version on the next boot. An edited seed file never changes an existing
+  persona.
+- `room_engine::prompt::build_prompt(&PromptInput) -> Prompt { system, user }`
+  is pure and deterministic.
+  - Input: `PromptInput { core, topic, constraint, memories: Vec<PromptMemory { id, kind, text, as_of }>, relationships: Vec<Relationship { persona_id, blurb }>, transcript_summary, recent: Vec<TranscriptLine { speaker, text }>, untrusted: &[Untrusted { source, id, text }] }`.
+  - `system` holds the core identity plus one sentence on how to treat
+    untrusted data.
+  - `user` holds the topic, the constraint, `[mem_id] (kind) text` lines,
+    the people in the room, the summary, the recent turns, and the
+    untrusted blocks between `UNTRUSTED_START` and `UNTRUSTED_END`.
+  - `<<<` in any inserted text becomes `‹‹‹`, so nothing can forge or
+    close a block.
+  - The system message and user content are exactly what `model.request`
+    records; a test checks this through the router.
+
+**Deviations and decisions**
+- **`PersonaCore` grew three fields** so the seed files keep all of §5. The
+  golden `all-kinds.jsonl` was regenerated, and the diff is one line: the
+  `persona.versioned` sample gained the three fields.
+- **Only Skeptic has numeric traits.** The spec defines none for the
+  others, so their traits are empty. Taste call for the operator: whether
+  to give the other personas trait knobs.
+- **Teammate `tools_allowed` lists only literal tool names**
+  (`web_search`). Spec phrases like "propose creative angles" and
+  "seat suggestions" are not tools and were left out. Bench seating is v1.
+- **Seed order is by id within each bucket.** Seating order is Task 8's job.
+- **The Moderator's §5 tool list is kept as written**
+  (`retire`, `spawn_persona`, `split_room`, `merge_room`). Task 6
+  implements the v0 subset; the gateway records any other tool call as an
+  escape attempt.
+
+**Tests (6, `room-engine/tests/personas.rs`):**
+- Seeds match the roster.
+- Bad seed files are rejected.
+- First boot seeds every persona once, with provenance, and a second boot
+  is a no-op.
+- The prompt contains identity, memories, relationships and transcript.
+- Untrusted text can't escape its block.
+- The prompt text matches the `model.request` body (run through the mock
+  router).
+
+**Not run:** nothing skipped.
