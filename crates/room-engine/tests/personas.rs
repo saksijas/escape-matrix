@@ -4,7 +4,8 @@
 //! - A seed file drifts from the spec roster (missing persona, wrong
 //!   bucket, file name ≠ id, unknown field) or invents traits.
 //! - First boot writes a persona without provenance, or writes the version
-//!   before the spawn; a second boot seeds again.
+//!   before the birth; a second boot seeds again; the v1 philosophy is
+//!   empty or loses the seed's role, voice, goals or biases.
 //! - The prompt omits core identity, memory ids or relationship blurbs, or
 //!   is not deterministic.
 //! - Search text in the prompt can close its untrusted block and pose as
@@ -14,11 +15,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use room_core::event::ActorKind;
+use room_core::event::ByKind;
 use room_core::id::{MemoryId, PersonaId, SeqIdGen};
-use room_core::kinds::{EventKind, MemoryKind};
+use room_core::kinds::{BirthKind, EventKind, MemoryKind, Mutation};
 use room_core::time::{FakeClock, Timestamp};
-use room_engine::personas::{SeedReport, load_seeds, seed_personas};
+use room_engine::personas::{PersonaCore, SeedReport, load_seeds, seed_personas};
 use room_engine::prompt::{
     PromptInput, PromptMemory, Relationship, TranscriptLine, UNTRUSTED_END, Untrusted, build_prompt,
 };
@@ -99,7 +100,7 @@ fn bad_seed_files_are_rejected() {
 }
 
 #[test]
-fn first_boot_spawns_and_versions_every_seed_once() {
+fn first_boot_births_and_versions_every_seed_once() {
     let seeds = load_seeds(&seeds_dir()).unwrap();
     let mut store = store();
     let report = seed_personas(&mut store, &seeds).unwrap();
@@ -112,24 +113,33 @@ fn first_boot_spawns_and_versions_every_seed_once() {
     );
     let events = store.events(None).unwrap();
     assert_eq!(events.len(), 62);
-    for pair in events.chunks(2) {
-        let (EventKind::PersonaSpawned(s), EventKind::PersonaVersioned(v)) =
+    for (pair, seed) in events.chunks(2).zip(&seeds) {
+        let (EventKind::PersonaBorn(b), EventKind::PersonaVersioned(v)) =
             (&pair[0].body, &pair[1].body)
         else {
-            panic!("expected spawned then versioned: {pair:?}")
+            panic!("expected born then versioned: {pair:?}")
         };
-        assert_eq!(s.persona_id, v.persona_id);
-        assert_eq!(s.generation, 0);
+        assert_eq!((&b.persona_id, &v.persona_id), (&seed.id, &seed.id));
+        assert_eq!((b.birth_kind, b.generation), (BirthKind::Seed, 0));
+        assert!(b.parents.is_empty() && b.inherited_memory_ids.is_empty());
+        assert_eq!(b.name, seed.name);
         assert_eq!((v.version, v.prev_version), (1, None));
-        assert_eq!(pair[1].caused_by.as_ref(), Some(&pair[0].id));
-        for p in [&s.provenance, &v.provenance] {
-            assert_eq!((p.by.kind, p.by.via.as_str()), (ActorKind::System, "seed"));
-            assert!(!p.reason.is_empty());
-            assert!(
-                !p.evidence.is_empty(),
-                "acceptance: every change has evidence"
-            );
+        assert_eq!((&v.mutation, v.diff.as_str()), (&Mutation::None, ""));
+        for part in [&seed.role, &seed.voice]
+            .into_iter()
+            .chain(&seed.goals)
+            .chain(&seed.biases)
+        {
+            assert!(v.philosophy.contains(part.as_str()), "{}: {part}", seed.id);
         }
+        assert_eq!(pair[1].caused_by.as_ref(), Some(&pair[0].id));
+        let p = &v.provenance;
+        assert_eq!((p.by.kind, p.by.via.as_str()), (ByKind::System, "seed"));
+        assert!(!p.reason.is_empty());
+        assert!(
+            !p.evidence.is_empty(),
+            "acceptance: every change has evidence"
+        );
     }
     let n: i64 = store
         .conn()
@@ -150,10 +160,7 @@ fn first_boot_spawns_and_versions_every_seed_once() {
     assert_eq!(store.events(None).unwrap().len(), 62);
 }
 
-fn input<'a>(
-    core: &'a room_core::kinds::PersonaCore,
-    untrusted: &'a [Untrusted],
-) -> PromptInput<'a> {
+fn input<'a>(core: &'a PersonaCore, untrusted: &'a [Untrusted]) -> PromptInput<'a> {
     PromptInput {
         core,
         topic: "Paid digest",

@@ -7,11 +7,11 @@
 //! - The event is written but its projection is not (or vice versa); a
 //!   failed projection leaves a half-written event behind.
 //! - `seq` is not monotonic, or an import goes backwards.
-//! - A persona or rule version skips or repeats; an idea status change
-//!   starts from the wrong status; a persona is spawned twice.
+//! - A persona or rule version skips or repeats; a persona is born twice.
 //! - An action is approved twice, approved after a denial, approved when it
 //!   was never requested, or approved by a non-operator.
-//! - `last_accessed_at` is UPDATEd instead of derived from retrievals.
+//! - `last_accessed_at` is UPDATEd instead of derived from access rows.
+//! - A retirement does not show in the current status.
 //! - Replay rebuilds projections that differ from the live ones, or the dump
 //!   is not deterministic.
 //! - WAL or foreign keys are not on; reopening re-runs migrations.
@@ -20,7 +20,7 @@ mod support;
 
 use room_core::event::{Actor, Event};
 use room_core::id::{ActionId, MemoryId};
-use room_core::kinds::{EventKind, IdeaStatus};
+use room_core::kinds::EventKind;
 use room_store::{Decision, Store, StoreError, rebuild};
 use support::*;
 
@@ -54,7 +54,7 @@ fn file_store_uses_wal_and_foreign_keys_and_reopens() {
             .unwrap();
         assert_eq!(mode, "wal");
         assert_eq!(count(&store, "PRAGMA foreign_keys"), 1);
-        put_system(&mut store, spawn("skeptic"));
+        put_system(&mut store, born("skeptic"));
     }
     let store = open();
     assert_eq!(events(&store), 1);
@@ -68,7 +68,12 @@ fn every_table_rejects_update_delete_and_replace() {
     full_session(&mut store);
     let tables = store.table_names().unwrap();
     assert!(tables.len() >= 25, "{tables:?}");
-    for table in &tables {
+    // retarget Task 1: nothing writes to the orphan tables any more, and a
+    // trigger cannot fire on zero rows. Task 2 drops them.
+    for table in tables
+        .iter()
+        .filter(|t| !ORPHAN_TABLES.contains(&t.as_str()))
+    {
         let n = count(&store, &format!("SELECT COUNT(*) FROM {table}"));
         assert!(n > 0, "{table} has no rows; the scenario must cover it");
         for sql in [
@@ -92,7 +97,7 @@ fn every_table_rejects_update_delete_and_replace() {
 #[test]
 fn append_assigns_monotonic_seq_and_stores_canonical_event() {
     let mut store = fresh();
-    let a = put_system(&mut store, spawn("skeptic"));
+    let a = put_system(&mut store, born("skeptic"));
     let b = put_system(&mut store, versioned("skeptic", 1, None));
     assert_eq!((a.seq, b.seq), (1, 2));
     assert_eq!(a.id.as_str(), "evt_0001");
@@ -114,52 +119,31 @@ fn assert_refused(store: &mut Store, body: EventKind) {
 #[test]
 fn identity_and_version_checks_write_nothing_on_refusal() {
     let mut store = fresh();
-    put_system(&mut store, spawn("skeptic"));
+    put_system(&mut store, born("skeptic"));
     put_system(&mut store, versioned("skeptic", 1, None));
-    assert_refused(&mut store, spawn("skeptic"));
+    assert_refused(&mut store, born("skeptic"));
     assert_refused(&mut store, versioned("skeptic", 3, Some(2)));
     assert_refused(&mut store, versioned("skeptic", 1, None));
     assert_refused(&mut store, versioned("ghost", 1, None));
-    put_system(&mut store, rule_patch("w", None, 1, serde_json::json!(1)));
-    assert_refused(&mut store, rule_patch("w", None, 1, serde_json::json!(1)));
+    put_system(&mut store, rule_applied("w", None, 1, serde_json::json!(1)));
+    assert_refused(&mut store, rule_applied("w", None, 1, serde_json::json!(1)));
     assert_refused(
         &mut store,
-        rule_patch("w", Some(2), 3, serde_json::json!(1)),
+        rule_applied("w", Some(2), 3, serde_json::json!(1)),
     );
-    put_system(&mut store, proposed("idea_0001", "x"));
+    assert_refused(&mut store, accessed("skeptic", "mem_0404"));
+    // `turn.spoken` without an envelope round has no `turns` row to write.
     assert_refused(
         &mut store,
-        status("idea_0001", IdeaStatus::Shortlisted, IdeaStatus::Killed),
+        EventKind::TurnSpoken(room_core::kinds::TurnSpoken {
+            persona_id: p("skeptic"),
+            version: 1,
+            slot: 1,
+            text: "x".into(),
+            tool_call_ids: vec![],
+            injected_memory_ids: vec![],
+        }),
     );
-    assert_refused(
-        &mut store,
-        status("idea_0404", IdeaStatus::Proposed, IdeaStatus::Killed),
-    );
-    assert_refused(&mut store, retrieved("skeptic", &["mem_0404"]));
-}
-
-#[test]
-fn idea_reproposal_is_a_new_version() {
-    let mut store = fresh();
-    put_system(&mut store, proposed("idea_0001", "v1"));
-    put_system(
-        &mut store,
-        status("idea_0001", IdeaStatus::Proposed, IdeaStatus::Debating),
-    );
-    put_system(&mut store, proposed("idea_0001", "v2"));
-    let (version, title, state): (i64, String, String) = store
-        .conn()
-        .query_row(
-            "SELECT version, title, status FROM current_ideas WHERE idea_id = 'idea_0001'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        (version, title.as_str(), state.as_str()),
-        (3, "v2", "debating")
-    );
-    assert_eq!(count(&store, "SELECT COUNT(*) FROM ideas"), 1);
 }
 
 #[test]
@@ -217,9 +201,9 @@ fn actions_are_decided_once_by_the_operator() {
 }
 
 #[test]
-fn memory_recency_is_derived_from_retrievals() {
+fn memory_recency_is_derived_from_access_rows() {
     let mut store = fresh();
-    put_system(&mut store, spawn("skeptic"));
+    put_system(&mut store, born("skeptic"));
     let written = put(&mut store, persona_actor(), memory("mem_0001", "skeptic"));
     let recency = |store: &Store| -> String {
         store
@@ -232,32 +216,15 @@ fn memory_recency_is_derived_from_retrievals() {
             .unwrap()
     };
     assert_eq!(recency(&store), written.ts.to_rfc3339());
-    let r1 = put(
-        &mut store,
-        persona_actor(),
-        retrieved("skeptic", &["mem_0001"]),
-    );
-    put(
-        &mut store,
-        persona_actor(),
-        retrieved("skeptic", &["mem_0001"]),
-    );
-    assert!(recency(&store) > r1.ts.to_rfc3339());
-    let blob: Vec<u8> = store
-        .conn()
-        .query_row(
-            "SELECT embedding FROM memories WHERE memory_id = 'mem_0001'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let emb = room_core::json::Embedding::from_le_bytes("mock-embed", &blob).unwrap();
-    assert_eq!(emb.vector(), &[0.25, -0.5, 1.0]);
+    let r1 = put(&mut store, persona_actor(), accessed("skeptic", "mem_0001"));
+    let r2 = put(&mut store, persona_actor(), accessed("skeptic", "mem_0001"));
+    assert!(r2.ts > r1.ts);
+    assert_eq!(recency(&store), r2.ts.to_rfc3339());
     let _ = MemoryId::new("mem_0001");
 }
 
 #[test]
-fn persona_status_follows_retire_and_unretire() {
+fn retirement_shows_in_current_status() {
     let mut store = fresh();
     full_session(&mut store);
     let status: String = store
@@ -268,7 +235,7 @@ fn persona_status_follows_retire_and_unretire() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(status, "active");
+    assert_eq!(status, "retired");
     let version: i64 = store
         .conn()
         .query_row(
@@ -303,6 +270,8 @@ fn replay_until_matches_live_state_at_that_seq() {
             session_id: event.session_id.clone(),
             group_id: event.group_id.clone(),
             turn_id: event.turn_id.clone(),
+            day: event.day,
+            round: event.round,
             actor: event.actor.clone(),
             body: event.body.clone(),
             caused_by: event.caused_by.clone(),

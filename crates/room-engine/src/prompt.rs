@@ -9,8 +9,10 @@
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
-use room_core::kinds::{MemoryKind, PersonaCore};
+use room_core::kinds::MemoryKind;
 use room_core::time::Timestamp;
+
+use crate::personas::PersonaCore;
 
 pub const UNTRUSTED_START: &str = "<<<UNTRUSTED";
 pub const UNTRUSTED_END: &str = "<<<END UNTRUSTED>>>";
@@ -80,11 +82,10 @@ fn list(out: &mut String, title: &str, items: &[String]) {
 fn memory_kind(kind: MemoryKind) -> &'static str {
     match kind {
         MemoryKind::Episodic => "episodic",
-        MemoryKind::Semantic => "semantic",
-        MemoryKind::Procedural => "procedural",
-        MemoryKind::Reflection => "reflection",
         MemoryKind::Relationship => "relationship",
-        MemoryKind::IdeaHistory => "idea_history",
+        MemoryKind::Distilled => "distilled",
+        MemoryKind::Reflection => "reflection",
+        MemoryKind::FromHuman => "from_human",
     }
 }
 

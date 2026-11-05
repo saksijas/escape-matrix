@@ -1,9 +1,13 @@
 # escape-matrix — Room
 
-Room is a moderated multi-agent ideation chamber: 6+ personas with their own
-memories debate, invent ideas, reflect and evolve, while Mustafa watches and
-approves real-world actions. The full spec is `docs/spec/room-spec.md`
-(HTML copy beside it). Read §2, §13, §15 and §17 before touching code.
+Room is an evolution room: a handful of personas live in one room over sim
+days, each rewriting its own written philosophy from memory and relationships.
+Changes are permanent; stagnant personas are retired and replaced by births;
+the room's rules evolve by vote. Mustafa watches and approves real-world
+actions. The source of truth is the design
+`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`; the morning
+spec `docs/spec/room-spec.md` is superseded where the design differs. Read the
+design and `docs/plans/v0-as-built.md` before touching code.
 
 @AGENTS.md
 
@@ -22,6 +26,8 @@ approves real-world actions. The full spec is `docs/spec/room-spec.md`
   non-agent code, never enter a prompt or a table. Real-world actions only
   ever become `actions` rows in `awaiting_approval`. Kill switch and hard
   spend caps are enforced outside the agent loop. Spec §13.
+- **v0 is an evolution room**: identity evolution, no idea board, permanent
+  mutations, no revert, no reprieve.
 - **Mustafa never edits personas.** Changes come from persona reflection or
   the Moderator, each with `by`, `reason`, `evidence`.
 
@@ -29,7 +35,8 @@ approves real-world actions. The full spec is `docs/spec/room-spec.md`
 
 | Path | What |
 |---|---|
-| `docs/spec/` | Product spec (md + html) and build timeline (xlsx). Source of truth. |
+| `docs/superpowers/specs/` | The v0 design. Source of truth. |
+| `docs/spec/` | Morning product spec (md + html) and build timeline (xlsx). Superseded where the design differs. |
 | `docs/plans/` | Milestone plans, `## Task N` headings (delivery-ledger counts them). |
 | `docs/ledger.md` | Estimates vs actuals per milestone. Never edit an old estimate. |
 | `docs/HANDOVER.md` | Current state and what the next agent should do first. |

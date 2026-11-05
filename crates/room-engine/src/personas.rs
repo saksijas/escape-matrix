@@ -1,10 +1,58 @@
 //! Persona seeds and first-boot seeding (spec §5, §7; plan Task 4).
+//!
+//! retarget Task 1: the 31 seed files still use the morning spec's core
+//! shape, so [`PersonaCore`] lives here as the seed-file format until
+//! Task 4 rewrites the seeds as philosophies (`room_core::kinds::Seed`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use room_core::event::{Actor, ActorKind, By, Provenance};
-use room_core::kinds::{EventKind, PersonaCore, PersonaSpawned, PersonaVersioned};
+use serde::{Deserialize, Serialize};
+
+use room_core::event::{Actor, By, ByKind, Provenance};
+use room_core::id::PersonaId;
+use room_core::json::Finite;
+use room_core::kinds::{BirthKind, EventKind, Mutation, PersonaBorn, PersonaVersioned};
 use room_store::{Store, StoreError};
+
+/// Legacy seed-file format (spec §7 persona core). Task 4 replaces it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonaCore {
+    pub id: PersonaId,
+    pub bucket: String,
+    pub name: String,
+    pub role: String,
+    pub voice: String,
+    pub goals: Vec<String>,
+    pub biases: Vec<String>,
+    pub traits: BTreeMap<String, Finite>,
+    pub trait_bounds: BTreeMap<String, [Finite; 2]>,
+    pub hard_rules: Vec<String>,
+    pub tools_allowed: Vec<String>,
+    pub core_version: u32,
+    pub pinned: bool,
+    /// Spec §5 "Remembers".
+    pub remembers: Vec<String>,
+    /// Spec §5 "Sample" line.
+    pub sample: Option<String>,
+    /// Spec §5.2 "When Moderator seats" (bench personas).
+    pub seat_when: Option<String>,
+}
+
+impl PersonaCore {
+    /// The v1 philosophy: role, voice, goals and biases as plain text.
+    pub fn philosophy(&self) -> String {
+        let mut parts = vec![self.role.clone(), self.voice.clone()];
+        if !self.goals.is_empty() {
+            parts.push(format!("Goals: {}.", self.goals.join("; ")));
+        }
+        if !self.biases.is_empty() {
+            parts.push(format!("Biases: {}.", self.biases.join("; ")));
+        }
+        parts.join("\n")
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeedError {
@@ -84,20 +132,19 @@ pub struct SeedReport {
 fn seed_provenance(id: &str) -> Provenance {
     Provenance {
         by: By {
-            kind: ActorKind::System,
+            kind: ByKind::System,
             id: "seed".into(),
             via: "seed".into(),
         },
-        reason: "first boot: persona core from the committed seed file".into(),
+        reason: "first boot: philosophy from the committed seed file".into(),
         evidence: vec![format!("seeds/personas/{id}.json")],
-        trial_id: None,
     }
 }
 
-/// First boot: `persona.spawned` (generation 0), then `persona.versioned`
-/// v1 caused by it, for every seed not yet in the store. Idempotent; a
-/// persona spawned without a version (crash between the two appends) gets
-/// its version on the next boot. Changed seed files never overwrite a
+/// First boot: `persona.born` (birth kind `seed`, generation 0), then
+/// `persona.versioned` v1 caused by it, for every seed not yet in the
+/// store. Idempotent; a persona born without a version (crash between the
+/// two appends) gets its version on the next boot. Changed seed files never overwrite a
 /// persona that exists: personas change only through events.
 pub fn seed_personas(store: &mut Store, seeds: &[PersonaCore]) -> Result<SeedReport, SeedError> {
     let mut report = SeedReport {
@@ -113,12 +160,12 @@ pub fn seed_personas(store: &mut Store, seeds: &[PersonaCore]) -> Result<SeedRep
                 |r| r.get(0),
             )?)
         };
-        let (spawned, versioned) = (exists("personas")?, exists("persona_versions")?);
-        if spawned && versioned {
+        let (born, versioned) = (exists("personas")?, exists("persona_versions")?);
+        if born && versioned {
             report.already_present += 1;
             continue;
         }
-        let spawn_id = if spawned {
+        let born_id = if born {
             store
                 .conn()
                 .query_row(
@@ -131,13 +178,13 @@ pub fn seed_personas(store: &mut Store, seeds: &[PersonaCore]) -> Result<SeedRep
         } else {
             let new = store.new_event(
                 Actor::system("seed"),
-                EventKind::PersonaSpawned(PersonaSpawned {
+                EventKind::PersonaBorn(PersonaBorn {
                     persona_id: core.id.clone(),
-                    generation: 0,
+                    name: core.name.clone(),
+                    birth_kind: BirthKind::Seed,
                     parents: vec![],
-                    birth_reason: "default seed".into(),
+                    generation: 0,
                     inherited_memory_ids: vec![],
-                    provenance: seed_provenance(id),
                 }),
             );
             store.append(new)?.id.as_str().to_owned()
@@ -148,12 +195,14 @@ pub fn seed_personas(store: &mut Store, seeds: &[PersonaCore]) -> Result<SeedRep
                 EventKind::PersonaVersioned(PersonaVersioned {
                     persona_id: core.id.clone(),
                     version: 1,
-                    prev_version: None,
-                    core: core.clone(),
+                    philosophy: core.philosophy(),
                     provenance: seed_provenance(id),
+                    mutation: Mutation::None,
+                    prev_version: None,
+                    diff: String::new(),
                 }),
             )
-            .caused_by(room_core::id::EventId::new(spawn_id));
+            .caused_by(room_core::id::EventId::new(born_id));
         store.append(new)?;
         report.seeded += 1;
     }

@@ -16,17 +16,14 @@
 
 1. Open the repo in Claude Code and accept the workspace trust prompt (needed
    for the marketplaces in `.claude/settings.json` to register). Run
-   `/plugin` and check every entry in `enabledPlugins` installed; install any
-   that report "not installed" with
-   `claude plugin install <name>@<marketplace> --scope project`.
-2. Read `CLAUDE.md`, `AGENTS.md`, spec §2, §13, §15, §17, then
-   `docs/plans/v0-plan.md`.
-3. Use superpowers: the plan already exists, so go straight to
-   subagent-driven development. Wave 1 = Task 1; wave 2 = Task 2;
-   wave 3 = Tasks 3 and 5 in parallel; and so on per the ledger.
-4. Do the compressed first run (3 personas, 5 rounds, cheap model, $5 cap)
-   as soon as Task 8 lands; record findings in `docs/ledger.md` lessons.
-5. Ask Mustafa before any call to a paid API outside tests, and for the
+   `/plugin` and check every entry in `enabledPlugins` installed.
+2. Read the design, `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`
+   (source of truth), and `docs/plans/v0-as-built.md` (the real interfaces,
+   including the "Retarget" sections), then `CLAUDE.md` and `AGENTS.md`.
+3. Run `docs/plans/v0-plan.md` via superpowers subagent-driven development.
+   Tasks 1–4 retarget PR #7's code to the evolution room; Tasks 5–14 build
+   on top.
+4. Ask Mustafa before any call to a paid API outside tests, and for the
    first real run's model choice and cap.
 
 ## Plugins and skills

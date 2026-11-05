@@ -13,15 +13,13 @@ use crate::time::Clock;
 pub mod prefix {
     pub const EVENT: &str = "evt";
     pub const MEMORY: &str = "mem";
-    pub const IDEA: &str = "idea";
     pub const ACTION: &str = "act";
     pub const CHANGE: &str = "chg";
     pub const CALL: &str = "call";
     pub const TOOL_CALL: &str = "tool";
-    pub const TRIAL: &str = "trial";
-    pub const PROPOSAL: &str = "prop";
-    pub const ELECTION: &str = "elc";
-    pub const ALLIANCE: &str = "ally";
+    // retarget Task 1
+    pub const ROOM: &str = "room";
+    pub const VOTE: &str = "vote";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].
@@ -131,9 +129,10 @@ id_types! {
     /// e.g. `skeptic`.
     PersonaId,
     MemoryId,
-    IdeaId,
     ActionId,
-    TrialId,
-    ElectionId,
-    AllianceId,
+    // retarget Task 1
+    /// e.g. `room_0001`.
+    RoomId,
+    /// e.g. `vote_0001`.
+    VoteId,
 }

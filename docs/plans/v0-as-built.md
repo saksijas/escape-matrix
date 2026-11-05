@@ -442,3 +442,136 @@ later.
   router).
 
 **Not run:** nothing skipped.
+
+## Retarget — Task 1: event kinds and core types
+
+Retargets PR #7's types to the evolution room (design §5.1, §5.8). The
+workspace stays green: room-store and room-engine got the minimum edits to
+compile and pass; the schema is still PR #7's (Task 2 replaces it).
+
+**Envelope (`room_core::event`):**
+- `Event` and `NewEvent` gain `day: Option<u32>`, `round: Option<u32>`,
+  serialised right after `turn_id` and written as `null` when absent. Key
+  order: `seq, id, ts, session_id, group_id, turn_id, day, round, actor,
+  kind, payload, caused_by, cost`. Builders `.day(u32)`, `.round(u32)`.
+- `By { kind: ByKind, id, via }`. New `enum ByKind { Persona, Moderator,
+  Operator, System, Birth, Mutation }` (snake_case). `Actor` still uses
+  `ActorKind` (unchanged).
+- `Provenance { by, reason, evidence }`: `trial_id` removed.
+
+**Ids (`room_core::id`):** `prefix` drops `IDEA, TRIAL, PROPOSAL, ELECTION,
+ALLIANCE`; adds `ROOM = "room"`, `VOTE = "vote"`. Newtypes `RoomId`,
+`VoteId` replace `IdeaId, TrialId, ElectionId, AllianceId`. `SessionId` stays
+(name map: it carries the room id).
+
+**`EventKind::NAMES`** = design §5.8 in order (43 kinds):
+`room.started, room.paused, room.resumed, room.collapsed, room.ended,
+day.started, day.ended, turn.requested, turn.spoken, model.request,
+model.response, tool.called, tool.result, memory.written, memory.accessed,
+memory.distilled, persona.seated, persona.versioned, persona.retired,
+persona.born, vitality.computed, stagnation.flagged, rule.proposed,
+rule.voted, rule.applied, rule.rejected, vote.called, vote.cast,
+vote.closed, reflection.failed, escape_attempt, action.requested,
+action.approved, action.denied, action.replied, action.clamped,
+budget.reserved, budget.settled, budget.clamped, human.nudged,
+human.replied, human.silent, kill.pulled`.
+
+**Removed kinds:** `session.started/ended` (→ `room.*`), `topic.set`, all
+`mod.*` (rule seeding → `rule.applied`, `by.via = "seed"`), `idea.*`,
+`trait.*`, `persona.spawned` (→ `persona.born`), `persona.crossed`,
+`persona.unretired`, `reflection.written` (→ `memory.written` kind
+`reflection`), `memory.retrieved` (→ `memory.accessed`, one per injected
+memory), `evo.*`, `election.*`, `alliance.*`. Also removed: `PersonaCore`
+(moved to room-engine, below), `Budget`, `PersonaStatusChange`,
+`TraitChange`, `RubricScores`, `RetrievalHit/Weights`, `IdeaStatus`.
+
+**Payloads (`room_core::kinds`, all `deny_unknown_fields`):**
+
+| Kind | Payload |
+|---|---|
+| `room.started` | `RoomStarted { rng_seed: u64, seating: Vec<Seat { persona_id, version }>, rules: Vec<RuleSnapshot { rule, version, value }>, config: Value }` |
+| `room.paused` / `room.resumed` | `{ reason: String }` |
+| `room.collapsed` | `{ living: u32, reason }` |
+| `room.ended` | `{ reason: StopReason, days: u32 }`; `StopReason { Killed, Budget, Collapsed, MaxDays }` |
+| `day.started` | `{ day: u32 }` |
+| `day.ended` | `{ day: u32, report_path: Option<String> }` |
+| `turn.requested` | `{ persona_id, slot: u32, challenge: bool, reason }` (round = envelope) |
+| `turn.spoken` | `{ persona_id, version: u32, slot: u32, text, tool_call_ids, injected_memory_ids }` |
+| `model.*`, `tool.*`, `escape_attempt`, `action.approved/denied`, `budget.clamped`, `kill.pulled` | unchanged |
+| `memory.written` | `{ memory_id, persona_id, kind: MemoryKind, text, importance: u8, day: u32, links: Vec<String>, source_ids: Vec<MemoryId>, evidence: Vec<String>, about_persona_id: Option<PersonaId> }`; no `as_of`, no `embedding` |
+| `memory.accessed` | `{ memory_id, persona_id, score: Finite }` (turn = envelope) |
+| `memory.distilled` | `{ memory_id (the distilled memory), persona_id, source_ids }` |
+| `persona.seated` | `{ persona_id, version, reason }` |
+| `persona.versioned` | `{ persona_id, version, philosophy, provenance, mutation: Mutation, prev_version: Option<u32>, diff: String }` |
+| `persona.retired` | `{ persona_id, reason, day: u32 }` |
+| `persona.born` | `{ persona_id, name, birth_kind: BirthKind, parents, generation: u32, inherited_memory_ids }` |
+| `vitality.computed` | `{ persona_id, rewrite_delta, memory_novelty, relational_shift }` (all `Finite`) |
+| `stagnation.flagged` | `{ persona_id, days: u32 }` |
+| `rule.proposed` | `{ rule, patch: Value, why, vote_id }` (proposer = envelope actor) |
+| `rule.voted` | `{ rule, vote_id, passed: bool }` |
+| `rule.applied` | `{ rule, from_version: Option<u32>, to_version, value, provenance }` |
+| `rule.rejected` | `{ rule, patch, reason }` |
+| `vote.called` | `{ vote_id, rule: Option<String>, patch: Option<Value>, question: Option<String>, proposer, non_binding }` |
+| `vote.cast` | `{ vote_id, voter, ballot: Ballot { Yes, No }, note: Option<String> }` |
+| `vote.closed` | `{ vote_id, yes, no, abstain, passed }` |
+| `reflection.failed` | `{ persona_id, reason }` |
+| `action.requested` | `{ action_id, action_kind, payload, requested_by }` (no `idea_id`) |
+| `action.replied` | `{ action_id, text }` |
+| `action.clamped` | `{ action_kind, payload, requested_by, limit: u32 }` |
+| `budget.reserved` | `{ call_id, usd }` — not emitted in v0 |
+| `budget.settled` | `{ call_id, usd, estimated: bool }` — not emitted in v0 |
+| `human.nudged` | `{ text, memory_id }` |
+| `human.replied` | `{ action_id, persona_id, text, memory_id }` |
+| `human.silent` | `{ waited_hours: u32 }` |
+
+Enums: `MemoryKind { Episodic, Relationship, Distilled, Reflection,
+FromHuman }`; `BirthKind { Seed, Child, Clone, Immigrant }`;
+`Mutation { None, SelfRewrite, Blend, Random(String) }` with hand-written
+serde to the design strings `none | self_rewrite | blend | random:<op>`
+(empty op and unknown strings rejected). `Seed { id, name, philosophy,
+seed_memories, tools_allowed, fixed }` is defined in `kinds` for Task 4;
+nothing uses it yet.
+
+**room-store (interim, `// retarget Task 1` in `project.rs`):**
+- `room.started` → `sessions` (`kind = started`; `budget` column holds
+  `config`) + `groups` if the envelope has a group; `room.ended` →
+  `sessions` (`rounds` column holds `days`).
+- `rule.applied` → `rules` / `rule_versions` (as `mod.rule_patch` was).
+- `memory.written` → `memories` (`as_of`, `questions`, `embedding*` NULL;
+  `day`, `source_ids`, `about_persona_id` live only in the event).
+- `memory.accessed` → `memory_retrievals` (`ord 0`, `query ""`, `k 1`,
+  `score`; `recency/importance/relevance` 0.0). Task 2 renames it
+  `memory_access`.
+- `persona.born` → `personas` (`birth_reason` = birth kind, `by_*` = the
+  envelope actor with `via = "birth"`, `reason` = name, `evidence []`).
+- `persona.retired` → `persona_status` (`status = retired`, `by_*` = actor
+  with `via = "retire"`).
+- `persona.versioned` → `persona_versions` with `core` = canonical JSON
+  `{philosophy, mutation, diff}`.
+- `turn.spoken` → `turns` with `round` from the envelope; refused if the
+  envelope has no `round`.
+- Every other new kind lives in `events` only until Task 2.
+- Tables nothing writes any more (`ideas, idea_versions, idea_scores,
+  trials, generations, fitness, elections, votes, alliances,
+  persona_changes`) stay in the schema; `tests/support::ORPHAN_TABLES`
+  lists them.
+
+**room-engine (interim):** `PersonaCore` moved to
+`room_engine::personas::PersonaCore` (pub; still the seed-file format, so
+the 31 seed files load unchanged; `prompt.rs` still takes it).
+`seed_personas` emits `persona.born` (`BirthKind::Seed`, generation 0,
+no parents) then `persona.versioned` v1 caused by it, with
+`philosophy = PersonaCore::philosophy()` (role, voice, `Goals: …`,
+`Biases: …` joined by newlines), `mutation = None`, `diff = ""`,
+provenance `by = {system, seed, seed}`. Task 4 replaces all of it.
+
+**Tests:** 70 pass (`cargo test --workspace`). New in room-core:
+`kind_names_match_design`, `no_revert_or_unretire_kind`,
+`envelope_has_day_and_round_in_order` (renamed from
+`envelope_keys_follow_spec_order`), `mutation_serialises_as_design_strings`.
+Deleted: `room-store` `idea_reproposal_is_a_new_version` (no idea board).
+Changed: `every_table_rejects_update_delete_and_replace` skips
+`ORPHAN_TABLES`; `persona_status_follows_retire_and_unretire` →
+`retirement_shows_in_current_status`; `memory_recency_is_derived_from_retrievals`
+→ `memory_recency_is_derived_from_access_rows` (embedding check dropped).
+None ignored.

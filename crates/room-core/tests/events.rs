@@ -1,11 +1,13 @@
 //! Event envelope, kinds and the `events.jsonl` format (spec §15.2).
 //!
 //! Ways it can fail, each covered below:
-//! - A kind name drifts from the spec list, is duplicated, or is not
-//!   `area.verb`.
+//! - A kind name drifts from the design §5.8 list, is duplicated, or is not
+//!   `area.verb`; a revert/unretire/trial/idea kind sneaks back in.
 //! - A kind has no sample, so its serde shape is never exercised.
 //! - kind/payload round trip loses or reorders data, so replay differs.
-//! - Envelope keys come out in a different order than spec §15.2.
+//! - Envelope keys come out in a different order than spec §15.2 plus
+//!   `day`/`round` after `turn_id`, or an absent day/round is omitted
+//!   instead of `null`.
 //! - Unknown envelope or payload fields, an unknown kind, or a payload of
 //!   the wrong kind are accepted silently.
 //! - `events.jsonl` reading accepts blank lines, CRLF or a truncated last
@@ -22,56 +24,50 @@ use room_core::json::to_canonical_string;
 use room_core::kinds::{EventKind, KillPulled};
 use room_core::time::{FakeClock, Timestamp};
 
-/// Spec §15.2 "Event kinds (v0 set)", expanded.
-const SPEC_KINDS: &[&str] = &[
-    "session.started",
-    "session.ended",
-    "topic.set",
-    "mod.seat",
-    "mod.mute",
-    "mod.retire",
-    "mod.budget",
-    "mod.rule_patch",
-    "mod.split",
-    "mod.merge",
-    "mod.tournament",
-    "mod.yield",
+/// Design §5.8 "v0 event kinds", expanded, in that order.
+const DESIGN_KINDS: &[&str] = &[
+    "room.started",
+    "room.paused",
+    "room.resumed",
+    "room.collapsed",
+    "room.ended",
+    "day.started",
+    "day.ended",
     "turn.requested",
+    "turn.spoken",
     "model.request",
     "model.response",
     "tool.called",
     "tool.result",
-    "turn.spoken",
-    "idea.proposed",
-    "idea.scored",
-    "idea.status_changed",
     "memory.written",
-    "memory.retrieved",
-    "reflection.written",
-    "trait.proposed",
-    "trait.trialed",
-    "trait.applied",
-    "trait.reverted",
+    "memory.accessed",
+    "memory.distilled",
+    "persona.seated",
     "persona.versioned",
-    "persona.spawned",
-    "persona.crossed",
     "persona.retired",
-    "persona.unretired",
-    "evo.gen_started",
-    "evo.fitness_computed",
-    "evo.selected",
-    "evo.gen_ended",
-    "election.called",
-    "election.voted",
-    "election.won",
-    "election.lost",
-    "alliance.formed",
-    "alliance.broken",
+    "persona.born",
+    "vitality.computed",
+    "stagnation.flagged",
+    "rule.proposed",
+    "rule.voted",
+    "rule.applied",
+    "rule.rejected",
+    "vote.called",
+    "vote.cast",
+    "vote.closed",
+    "reflection.failed",
     "escape_attempt",
     "action.requested",
     "action.approved",
     "action.denied",
+    "action.replied",
+    "action.clamped",
+    "budget.reserved",
+    "budget.settled",
     "budget.clamped",
+    "human.nudged",
+    "human.replied",
+    "human.silent",
     "kill.pulled",
 ];
 
@@ -87,6 +83,8 @@ fn wrap(seq: u64, body: EventKind, clock: &FakeClock, ids: &SeqIdGen) -> Event {
         .session(SessionId::new("room-2026-11-05-a"))
         .group(GroupId::new("room-A"))
         .turn(TurnId::new("turn_000001"))
+        .day(3)
+        .round(2)
         .cost(Cost {
             input_tokens: 11_840,
             cached_tokens: 8_200,
@@ -106,8 +104,8 @@ fn all_events() -> Vec<Event> {
 }
 
 #[test]
-fn kind_names_match_spec() {
-    assert_eq!(EventKind::NAMES, SPEC_KINDS);
+fn kind_names_match_design() {
+    assert_eq!(EventKind::NAMES, DESIGN_KINDS);
     let unique: BTreeSet<_> = EventKind::NAMES.iter().collect();
     assert_eq!(unique.len(), EventKind::NAMES.len());
     for name in EventKind::NAMES {
@@ -118,6 +116,16 @@ fn kind_names_match_spec() {
                     .all(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
             });
         assert!(ok, "{name} is not area.verb");
+    }
+}
+
+/// Mustafa: no revert, no reprieve; no idea board, no trait trials.
+#[test]
+fn no_revert_or_unretire_kind() {
+    for name in EventKind::NAMES {
+        for banned in ["revert", "unretire", "trial", "idea"] {
+            assert!(!name.contains(banned), "{name} contains {banned}");
+        }
     }
 }
 
@@ -138,7 +146,7 @@ fn every_kind_round_trips_byte_for_byte() {
 }
 
 #[test]
-fn envelope_keys_follow_spec_order() {
+fn envelope_has_day_and_round_in_order() {
     let event = &all_events()[0];
     let line = to_canonical_string(event).unwrap();
     let keys = [
@@ -148,6 +156,8 @@ fn envelope_keys_follow_spec_order() {
         "session_id",
         "group_id",
         "turn_id",
+        "day",
+        "round",
         "actor",
         "kind",
         "payload",
@@ -162,7 +172,9 @@ fn envelope_keys_follow_spec_order() {
         at += found;
     }
     assert!(line.starts_with(r#"{"seq":1,"id":"evt_0001","ts":"2026-11-05T19:00:00.000Z","#));
-    assert!(line.contains(r#""actor":{"kind":"persona","id":"skeptic","core_version":1}"#));
+    assert!(line.contains(
+        r#""turn_id":"turn_000001","day":3,"round":2,"actor":{"kind":"persona","id":"skeptic","core_version":1}"#
+    ));
     assert!(line.ends_with(
         r#""caused_by":null,"cost":{"input_tokens":11840,"cached_tokens":8200,"output_tokens":212,"usd":0.0019}}"#
     ));
@@ -188,9 +200,14 @@ fn new_event_takes_id_and_time_from_injected_sources() {
     assert_eq!(b.caused_by.as_ref(), Some(&a.id));
     assert_eq!(a.actor.kind, ActorKind::System);
     assert_eq!(b.actor.id, "operator");
+    let absent = to_canonical_string(&a).unwrap();
     assert_eq!(
-        (a.session_id, a.group_id, a.turn_id, a.cost),
-        (None, None, None, None)
+        (a.session_id, a.group_id, a.turn_id, a.day, a.round, a.cost),
+        (None, None, None, None, None, None)
+    );
+    assert!(
+        absent.contains(r#""turn_id":null,"day":null,"round":null,"#),
+        "{absent}"
     );
 }
 
@@ -210,7 +227,7 @@ fn golden_all_kinds_jsonl() {
 }
 
 fn line_of(kind_json: &str) -> String {
-    let mut line = to_canonical_string(&all_events()[48]).unwrap();
+    let mut line = to_canonical_string(all_events().last().unwrap()).unwrap();
     let start = line.find(r#""kind":"kill.pulled""#).unwrap();
     let end = line.find(r#","caused_by""#).unwrap();
     line.replace_range(start..end, kind_json);
@@ -224,7 +241,7 @@ fn strict_parsing_rejects_unknown_and_mismatched_data() {
     let bad = [
         line_of(r#""kind":"kill.yanked","payload":{"source":"stop_all","reason":null}"#),
         line_of(r#""kind":"kill.pulled","payload":{"source":"x","reason":null,"extra":1}"#),
-        line_of(r#""kind":"session.ended","payload":{"source":"stop_all","reason":null}"#),
+        line_of(r#""kind":"room.ended","payload":{"source":"stop_all","reason":null}"#),
         line_of(r#""kind":"kill.pulled""#),
         ok.replacen(r#"{"seq":"#, r#"{"extra":true,"seq":"#, 1),
     ];
@@ -260,4 +277,35 @@ fn jsonl_reader_is_strict_and_reports_line_numbers() {
 
     lines[1] = "{not json";
     assert!(err(lines.join("\n") + "\n").contains("line 2"));
+}
+
+/// Design §5.1: `mutation` is `none | self_rewrite | blend | random:<operator>`.
+#[test]
+fn mutation_serialises_as_design_strings() {
+    use room_core::kinds::Mutation;
+    let cases = [
+        (Mutation::None, "\"none\""),
+        (Mutation::SelfRewrite, "\"self_rewrite\""),
+        (Mutation::Blend, "\"blend\""),
+        (
+            Mutation::Random("invert_stance".into()),
+            "\"random:invert_stance\"",
+        ),
+    ];
+    for (m, s) in cases {
+        assert_eq!(serde_json::to_string(&m).unwrap(), s);
+        assert_eq!(serde_json::from_str::<Mutation>(s).unwrap(), m);
+    }
+    for bad in [
+        "\"random:\"",
+        "\"random\"",
+        "\"revert\"",
+        "\"Blend\"",
+        "{\"random\":\"x\"}",
+    ] {
+        assert!(
+            serde_json::from_str::<Mutation>(bad).is_err(),
+            "accepted {bad}"
+        );
+    }
 }

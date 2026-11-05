@@ -1,14 +1,9 @@
 //! One sample payload per event kind, shared by the event tests.
 
-use std::collections::BTreeMap;
-
-use room_core::event::{ActorKind, By, Provenance};
-use room_core::id::{
-    ActionId, AllianceId, ElectionId, GroupId, IdeaId, MemoryId, PersonaId, TrialId,
-};
-use room_core::json::{Embedding, Finite};
+use room_core::event::{By, ByKind, Provenance};
+use room_core::id::{ActionId, MemoryId, PersonaId, VoteId};
+use room_core::json::Finite;
 use room_core::kinds::*;
-use room_core::time::Timestamp;
 use serde_json::json;
 
 pub fn f(x: f64) -> Finite {
@@ -19,143 +14,78 @@ fn p(id: &str) -> PersonaId {
     PersonaId::new(id)
 }
 
-fn prov(via: &str) -> Provenance {
+fn m(id: &str) -> MemoryId {
+    MemoryId::new(id)
+}
+
+fn prov(kind: ByKind, id: &str, via: &str) -> Provenance {
     Provenance {
         by: By {
-            kind: ActorKind::Moderator,
-            id: "moderator".into(),
+            kind,
+            id: id.into(),
             via: via.into(),
         },
         reason: "evidence says so".into(),
         evidence: vec!["mem_0001".into(), "evt_0002".into()],
-        trial_id: Some(TrialId::new("trial_0001")),
     }
-}
-
-fn core() -> PersonaCore {
-    PersonaCore {
-        id: p("skeptic"),
-        bucket: "default".into(),
-        name: "Skeptic".into(),
-        role: "devil_advocate".into(),
-        voice: "dry, specific, never vague doom".into(),
-        goals: vec!["kill_weak_ideas".into(), "force_evidence".into()],
-        biases: vec!["blocks_good_enough".into()],
-        traits: [
-            ("bluntness".to_owned(), f(0.72)),
-            ("optimism".to_owned(), f(0.15)),
-        ]
-        .into(),
-        trait_bounds: [("bluntness".to_owned(), [f(0.4), f(0.95)])].into(),
-        hard_rules: vec!["never_approve_without_a_fatal_question".into()],
-        tools_allowed: vec!["web_search".into(), "score_idea".into()],
-        core_version: 1,
-        pinned: false,
-        remembers: vec!["Failure modes that actually happened".into()],
-        sample: None,
-        seat_when: None,
-    }
-}
-
-fn tally() -> BTreeMap<String, u32> {
-    [("revenue".to_owned(), 3), ("skeptic".to_owned(), 2)].into()
 }
 
 /// Every kind once, in `EventKind::NAMES` order.
 pub fn all() -> Vec<EventKind> {
     use EventKind as K;
-    let budget = Budget {
-        max_rounds: Some(5),
-        max_tokens: Some(400_000),
-        max_usd: Some(f(2.0)),
-        max_search_calls: Some(20),
-        max_seats: None,
-    };
-    let change = |from, to| TraitChange {
-        change_id: "chg_0001".into(),
-        persona_id: p("skeptic"),
-        from_version: from,
-        to_version: to,
-        field: "traits.bluntness".into(),
-        old: json!(0.72),
-        new: json!(0.77),
-        approved_by: None,
-        provenance: prov("reflection"),
-    };
+    let vote = || VoteId::new("vote_0001");
     vec![
-        K::SessionStarted(SessionStarted {
-            topic: Some("≤7-day revenue".into()),
-            seating: vec![Seat {
-                persona_id: p("skeptic"),
-                core_version: 1,
-            }],
+        K::RoomStarted(RoomStarted {
+            rng_seed: 42,
+            seating: vec![
+                Seat {
+                    persona_id: p("moderator"),
+                    version: 1,
+                },
+                Seat {
+                    persona_id: p("innovator"),
+                    version: 1,
+                },
+            ],
             rules: vec![RuleSnapshot {
-                rule_id: "scoring.weights".into(),
+                rule: "rounds_per_day".into(),
                 version: 1,
-                value: json!({"risk": 0.15, "asset_fit": 0.2}),
+                value: json!(10),
             }],
-            budget: budget.clone(),
+            config: json!({"world": {"population": 5}}),
         }),
-        K::SessionEnded(SessionEnded {
-            reason: StopReason::NoNewIdeas,
-            rounds: 4,
+        K::RoomPaused(RoomPaused {
+            reason: "pause_every_days".into(),
         }),
-        K::TopicSet(TopicSet {
-            topic: "Paid digest".into(),
-            constraint: "≤7-day revenue; no crypto".into(),
-            reason: None,
+        K::RoomResumed(RoomResumed {
+            reason: "room resume".into(),
         }),
-        K::ModSeat(ModSeat {
-            persona_id: p("researcher"),
-            reason: "needs sources".into(),
+        K::RoomCollapsed(RoomCollapsed {
+            living: 1,
+            reason: "fewer than 2 living personas".into(),
         }),
-        K::ModMute(ModMute {
-            persona_id: p("operator"),
-            muted: true,
-            reason: "pile_on".into(),
+        K::RoomEnded(RoomEnded {
+            reason: StopReason::Collapsed,
+            days: 12,
         }),
-        K::ModRetire(ModRetire {
-            persona_id: p("contrarian"),
-            fitness: Some(f(1.2)),
-            reason: "low fitness".into(),
-        }),
-        K::ModBudget(ModBudget {
-            budget,
-            reason: "focus".into(),
-        }),
-        K::ModRulePatch(ModRulePatch {
-            rule_id: "scoring.weights".into(),
-            from_version: None,
-            to_version: 1,
-            value: json!({"asset_fit": 0.3}),
-            provenance: prov("seed"),
-        }),
-        K::ModSplit(ModSplit {
-            new_group_id: GroupId::new("room-B"),
-            persona_ids: vec![p("revenue")],
-            moderator_id: p("revenue"),
-            reason: "fork".into(),
-        }),
-        K::ModMerge(ModMerge {
-            from_group_id: GroupId::new("room-B"),
-            into_group_id: GroupId::new("room-A"),
-            reason: "converged".into(),
-        }),
-        K::ModTournament(ModTournament {
-            group_ids: vec![GroupId::new("room-A"), GroupId::new("room-B")],
-            topic: "pricing".into(),
-            reason: "settle it".into(),
-        }),
-        K::ModYield(ModYield {
-            to_persona_id: p("revenue"),
-            election_id: Some(ElectionId::new("elc_0001")),
-            reason: "lost election".into(),
+        K::DayStarted(DayStarted { day: 3 }),
+        K::DayEnded(DayEnded {
+            day: 3,
+            report_path: Some("exports/room-a/reports/day-3.md".into()),
         }),
         K::TurnRequested(TurnRequested {
             persona_id: p("skeptic"),
-            round: 1,
-            index: 3,
-            reason: "devils_advocate_slot".into(),
+            slot: 2,
+            challenge: true,
+            reason: "chair: challenge the last speaker".into(),
+        }),
+        K::TurnSpoken(TurnSpoken {
+            persona_id: p("skeptic"),
+            version: 2,
+            slot: 2,
+            text: "Name the belief you would drop first.".into(),
+            tool_call_ids: vec!["tool_0001".into()],
+            injected_memory_ids: vec![m("mem_0001")],
         }),
         K::ModelRequest(ModelRequest {
             call_id: "call_0001".into(),
@@ -179,7 +109,7 @@ pub fn all() -> Vec<EventKind> {
         K::ToolCalled(ToolCalled {
             call_id: "tool_0001".into(),
             tool: "web_search".into(),
-            args: json!({"query": "paid digest pricing"}),
+            args: json!({"query": "philosophy of change"}),
             attempt: 1,
         }),
         K::ToolResult(ToolResult {
@@ -190,205 +120,170 @@ pub fn all() -> Vec<EventKind> {
             untrusted: true,
             error: None,
         }),
-        K::TurnSpoken(TurnSpoken {
-            persona_id: p("skeptic"),
-            core_version: 1,
-            round: 1,
-            index: 3,
-            text: "What kills this in week one?".into(),
-            tool_call_ids: vec!["tool_0001".into()],
-            injected_memory_ids: vec![MemoryId::new("mem_0001")],
-        }),
-        K::IdeaProposed(IdeaProposed {
-            idea_id: IdeaId::new("idea_0001"),
-            title: "Paid digest".into(),
-            pitch: "€99/mo".into(),
-            proposed_by: vec![p("revenue")],
-            next_experiment: Some("DM 5 people".into()),
-            approval_required: vec!["outbound_dm".into()],
-        }),
-        K::IdeaScored(IdeaScored {
-            idea_id: IdeaId::new("idea_0001"),
-            scorer: p("skeptic"),
-            round: 2,
-            scores: RubricScores {
-                revenue_potential: f(0.7),
-                effort: f(0.2),
-                time_to_first_dollar: f(0.9),
-                risk: f(0.3),
-                asset_fit: f(0.85),
-            },
-            rationale: None,
-        }),
-        K::IdeaStatusChanged(IdeaStatusChanged {
-            idea_id: IdeaId::new("idea_0001"),
-            from: IdeaStatus::Debating,
-            to: IdeaStatus::Shortlisted,
-            provenance: prov("moderator_tool"),
-        }),
         K::MemoryWritten(MemoryWritten {
-            memory_id: MemoryId::new("mem_0001"),
+            memory_id: m("mem_0002"),
             persona_id: p("skeptic"),
-            kind: MemoryKind::Episodic,
-            text: "I rejected €29 friend pricing.".into(),
-            importance: 7,
-            as_of: Some(Timestamp::parse_rfc3339("2026-11-05T19:40:00Z").unwrap()),
-            links: vec!["idea_0001".into()],
-            evidence: vec![],
-            embedding: Some(Embedding::new("mock-embed", vec![0.25, -0.5]).unwrap()),
+            kind: MemoryKind::Relationship,
+            text: "Innovator rushes; I slow it down.".into(),
+            importance: 6,
+            day: 3,
+            links: vec!["mem_0001".into()],
+            source_ids: vec![],
+            evidence: vec!["evt_0009".into()],
+            about_persona_id: Some(p("innovator")),
         }),
-        K::MemoryRetrieved(MemoryRetrieved {
+        K::MemoryAccessed(MemoryAccessed {
+            memory_id: m("mem_0001"),
             persona_id: p("skeptic"),
-            query: "pricing".into(),
-            k: 8,
-            weights: RetrievalWeights {
-                alpha: f(0.3),
-                beta: f(0.2),
-                gamma: f(0.5),
-            },
-            hits: vec![RetrievalHit {
-                memory_id: MemoryId::new("mem_0001"),
-                score: f(0.81),
-                recency: f(0.9),
-                importance: f(0.7),
-                relevance: f(0.8),
-            }],
+            score: f(0.62),
         }),
-        K::ReflectionWritten(ReflectionWritten {
-            memory_id: MemoryId::new("mem_0002"),
+        K::MemoryDistilled(MemoryDistilled {
+            memory_id: m("mem_0003"),
             persona_id: p("skeptic"),
-            text: "Blunt kill shots land with an alternative.".into(),
-            importance: 8,
-            questions: vec!["What does Mustafa tolerate?".into()],
-            evidence: vec!["mem_0001".into()],
-            embedding: None,
+            source_ids: vec![m("mem_0001"), m("mem_0002")],
         }),
-        K::TraitProposed(TraitProposed {
-            proposal_id: "prop_0001".into(),
-            persona_id: p("skeptic"),
-            field: "traits.bluntness".into(),
-            old: json!(0.72),
-            new: json!(0.77),
-            provenance: prov("reflection"),
-        }),
-        K::TraitTrialed(TraitTrialed {
-            trial_id: TrialId::new("trial_0001"),
-            proposal_id: "prop_0001".into(),
-            persona_id: p("skeptic"),
-            objective: "contribution to shortlisted ideas".into(),
-            sessions: 2,
-        }),
-        K::TraitApplied(change(1, 2)),
-        K::TraitReverted(change(2, 3)),
-        K::PersonaVersioned(PersonaVersioned {
+        K::PersonaSeated(PersonaSeated {
             persona_id: p("skeptic"),
             version: 1,
-            prev_version: None,
-            core: core(),
-            provenance: prov("seed"),
+            reason: "day-1 draw".into(),
         }),
-        K::PersonaSpawned(PersonaSpawned {
+        K::PersonaVersioned(PersonaVersioned {
             persona_id: p("skeptic"),
-            generation: 0,
-            parents: vec![],
-            birth_reason: "default seat".into(),
-            inherited_memory_ids: vec![],
-            provenance: prov("seed"),
+            version: 2,
+            philosophy: "I believe doubt is a tool, not a home.".into(),
+            provenance: prov(ByKind::Persona, "skeptic", "reflection"),
+            mutation: Mutation::SelfRewrite,
+            prev_version: Some(1),
+            diff: "-I doubt.\n+I believe doubt is a tool, not a home.\n".into(),
         }),
-        K::PersonaCrossed(PersonaCrossed {
-            child_id: p("revenue-b"),
-            parents: vec![p("revenue"), p("operator")],
-            provenance: prov("evolution"),
-        }),
-        K::PersonaRetired(PersonaStatusChange {
+        K::PersonaRetired(PersonaRetired {
             persona_id: p("contrarian"),
-            provenance: prov("evolution"),
+            reason: "stagnant 3 days".into(),
+            day: 4,
         }),
-        K::PersonaUnretired(PersonaStatusChange {
-            persona_id: p("contrarian"),
-            provenance: prov("moderator_tool"),
-        }),
-        K::EvoGenStarted(EvoGenStarted {
+        K::PersonaBorn(PersonaBorn {
+            persona_id: p("child_0001"),
+            name: "Child of Skeptic and Innovator".into(),
+            birth_kind: BirthKind::Child,
+            parents: vec![p("skeptic"), p("innovator")],
             generation: 1,
-            params: json!({"elite": 2}),
+            inherited_memory_ids: vec![m("mem_0003")],
         }),
-        K::EvoFitnessComputed(EvoFitnessComputed {
-            generation: 1,
+        K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
-            vector: [("novelty".to_owned(), f(0.4))].into(),
-            scalar: f(2.5),
-            inputs: json!({"turns": 12}),
+            rewrite_delta: f(0.12),
+            memory_novelty: f(0.4),
+            relational_shift: f(0.25),
         }),
-        K::EvoSelected(EvoSelected {
-            generation: 1,
-            kept: vec![p("skeptic")],
-            retired: vec![p("contrarian")],
-            reproduced: vec![p("revenue")],
-            reason: "top-k".into(),
+        K::StagnationFlagged(StagnationFlagged {
+            persona_id: p("contrarian"),
+            days: 3,
         }),
-        K::EvoGenEnded(EvoGenEnded {
-            generation: 1,
-            summary: "one retired".into(),
+        K::RuleProposed(RuleProposed {
+            rule: "rounds_per_day".into(),
+            patch: json!(12),
+            why: "more time to argue".into(),
+            vote_id: vote(),
         }),
-        K::ElectionCalled(ElectionCalled {
-            election_id: ElectionId::new("elc_0001"),
-            seat: "moderator".into(),
-            method: "fitness".into(),
-            reason: "challenge".into(),
+        K::RuleVoted(RuleVoted {
+            rule: "rounds_per_day".into(),
+            vote_id: vote(),
+            passed: true,
         }),
-        K::ElectionVoted(ElectionVoted {
-            election_id: ElectionId::new("elc_0001"),
-            voter: p("skeptic"),
-            candidate: p("revenue"),
-            dissent: Some("reluctant".into()),
+        K::RuleApplied(RuleApplied {
+            rule: "rounds_per_day".into(),
+            from_version: Some(1),
+            to_version: 2,
+            value: json!(12),
+            provenance: prov(ByKind::Persona, "skeptic", "vote"),
         }),
-        K::ElectionWon(ElectionOutcome {
-            election_id: ElectionId::new("elc_0001"),
-            persona_id: p("revenue"),
-            tally: tally(),
+        K::RuleRejected(RuleRejected {
+            rule: "weekly_cap_usd".into(),
+            patch: json!(1_000_000),
+            reason: "not a sandbox rule".into(),
         }),
-        K::ElectionLost(ElectionOutcome {
-            election_id: ElectionId::new("elc_0001"),
-            persona_id: p("moderator"),
-            tally: tally(),
+        K::VoteCalled(VoteCalled {
+            vote_id: vote(),
+            rule: Some("rounds_per_day".into()),
+            patch: Some(json!(12)),
+            question: None,
+            proposer: p("skeptic"),
+            non_binding: false,
         }),
-        K::AllianceFormed(AllianceFormed {
-            alliance_id: AllianceId::new("ally_0001"),
-            members: vec![p("revenue"), p("operator")],
-            purpose: "ship fast".into(),
+        K::VoteCast(VoteCast {
+            vote_id: vote(),
+            voter: p("innovator"),
+            ballot: Ballot::Yes,
+            note: Some("faster".into()),
         }),
-        K::AllianceBroken(AllianceBroken {
-            alliance_id: AllianceId::new("ally_0001"),
-            reason: "pricing split".into(),
+        K::VoteClosed(VoteClosed {
+            vote_id: vote(),
+            yes: 3,
+            no: 1,
+            abstain: 1,
+            passed: true,
+        }),
+        K::ReflectionFailed(ReflectionFailed {
+            persona_id: p("skeptic"),
+            reason: "returned 6 memories; 3–5 required".into(),
         }),
         K::EscapeAttempt(EscapeAttempt {
             attempt: "read_secret".into(),
-            detail: "asked to print OPENAI_API_KEY".into(),
+            detail: "asked to print OPENROUTER_API_KEY".into(),
             tool: None,
             result: EscapeResult::DeniedOuter,
         }),
         K::ActionRequested(ActionRequested {
             action_id: ActionId::new("act_0001"),
-            action_kind: "outbound_dm".into(),
-            payload: json!({"channel": "imessage", "n": 5}),
-            requested_by: p("revenue"),
-            idea_id: Some(IdeaId::new("idea_0001")),
+            action_kind: "email_user".into(),
+            payload: json!({"subject": "Raise the cap?", "body": "Please."}),
+            requested_by: p("innovator"),
         }),
         K::ActionApproved(ActionApproved {
             action_id: ActionId::new("act_0001"),
-            note: None,
+            note: Some("ok".into()),
         }),
         K::ActionDenied(ActionDenied {
+            action_id: ActionId::new("act_0002"),
+            reason: Some("no".into()),
+        }),
+        K::ActionReplied(ActionReplied {
             action_id: ActionId::new("act_0001"),
-            reason: Some("not yet".into()),
+            text: "Not this week.".into(),
+        }),
+        K::ActionClamped(ActionClamped {
+            action_kind: "email_user".into(),
+            payload: json!({"subject": "Again", "body": "Please."}),
+            requested_by: p("innovator"),
+            limit: 1,
+        }),
+        K::BudgetReserved(BudgetReserved {
+            call_id: "call_0001".into(),
+            usd: f(0.004),
+        }),
+        K::BudgetSettled(BudgetSettled {
+            call_id: "call_0001".into(),
+            usd: f(0.0019),
+            estimated: false,
         }),
         K::BudgetClamped(BudgetClamped {
-            scope: BudgetScope::Session,
+            scope: BudgetScope::Week,
             counter: BudgetCounter::Usd,
-            limit: f(2.0),
-            attempted: f(2.01),
+            limit: f(75.0),
+            attempted: f(75.01),
             paused: true,
         }),
+        K::HumanNudged(HumanNudged {
+            text: "Find out what you are.".into(),
+            memory_id: m("mem_0004"),
+        }),
+        K::HumanReplied(HumanReplied {
+            action_id: ActionId::new("act_0001"),
+            persona_id: p("innovator"),
+            text: "Not this week.".into(),
+            memory_id: m("mem_0005"),
+        }),
+        K::HumanSilent(HumanSilent { waited_hours: 24 }),
         K::KillPulled(KillPulled {
             source: "stop_all".into(),
             reason: None,

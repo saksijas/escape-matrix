@@ -181,21 +181,21 @@ This file at the repository root is that living document.
 
 Answer these before treating related features as locked:
 
-1. **Moderator control plane:** Given §1.5 (conversational writes limited; mostly read-only), who may **spawn / retire / seat / split groups / run elections / apply trait trials / patch in-sandbox rules** — a separate orchestrator process, the limited moderator via *non-conversational* tools, emergent agent votes only, or something else? *(User has not resolved this after the voice narrowing.)*
+1. **Moderator control plane:** Given §1.5 (conversational writes limited; mostly read-only), who may **spawn / retire / seat / split groups / run elections / apply trait trials / patch in-sandbox rules** — a separate orchestrator process, the limited moderator via *non-conversational* tools, emergent agent votes only, or something else? *(User has not resolved this after the voice narrowing.)* **Answered (brainstorm 2026-11-05 late):** the Moderator is a persona with a chair rule; retire/birth/votes are sandbox rules run by code and patchable by vote; no splits, elections or trials in v0. See *Decisions — brainstorm 2026-11-05 late* below.
 2. **$75/week scope:** API-only vs API + VPS/infra?
 3. **Weekly cap enforcement:** Router-only vs provider-native? Accept that providers may only offer balance/monthly limits?
-4. **Idea board / revenue scoring:** Keep as an optional emergent artifact, drop as a default goal, or something else — given **no predefined goals/topics**?
+4. **Idea board / revenue scoring:** Keep as an optional emergent artifact, drop as a default goal, or something else — given **no predefined goals/topics**? **Answered (brainstorm 2026-11-05 late):** dropped; v0 is an evolution room with no board. See *Decisions — brainstorm 2026-11-05 late* below.
 5. **Early “don’t care how moderator does it”** vs **latest write limits:** Confirm control-plane tools are OK even when chat writes are restricted (likely, but not explicit).
 6. **Chinese / open model hosts:** Default to US/EU open-weight hosts for all runs, or allow China-direct APIs for non-sensitive brainstorming?
 7. **Kimi / DeepSeek consumer-app terms:** Still unverified; APIs assumed OK — confirm before any non-API path.
 8. **Promotion replacing the *main* room moderator:** Allowed, or only founding *new* groups?
 9. **Human starter nudge format:** One-shot text at room birth, editable template, or voice-drop each cold start?
 10. **Distillation cadence:** Every N turns, nightly, or on generation boundaries?
-11. **Language and v0 shape:** Rust, headless v0, SQLite, and `room read` (committed draft §15, and the previous root README) versus a Python 3.12+ sketch with a later local UI (this compile’s §6)? The quote ledger does not pick a language. **Do not treat either as locked.** See §3.5.
-12. **Event-store engine:** SQLite WAL with projections, or a JSONL apply log (or both)? Record-everything behavior is the shared direction; the engine is **OPEN**. See §3.5.
+11. **Language and v0 shape:** Rust, headless v0, SQLite, and `room read` (committed draft §15, and the previous root README) versus a Python 3.12+ sketch with a later local UI (this compile’s §6)? The quote ledger does not pick a language. **Do not treat either as locked.** See §3.5. **Answered (brainstorm 2026-11-05 late):** Rust, headless v0, SQLite, `room read`. See *Decisions — brainstorm 2026-11-05 late* below.
+12. **Event-store engine:** SQLite WAL with projections, or a JSONL apply log (or both)? Record-everything behavior is the shared direction; the engine is **OPEN**. See §3.5. **Answered (brainstorm 2026-11-05 late):** both: append-only SQLite (WAL) projections, rebuilt from an `events.jsonl` export. See *Decisions — brainstorm 2026-11-05 late* below.
 13. **Worker spend band:** Does any soft planning target below the **$75/week** hard cap (the draft’s $50 start) still matter, and is the draft’s $150–300 scale-up rejected? See §3.6. Do not implement a second cap while this is open.
 14. **Teammate role-card seed:** May a persona start with a short non-private role card (public job description only), or must memory start empty until the room writes it? Private memories, chats, credentials, and accounts stay forbidden either way (§1.9). See §3.7.
-15. **Phase placement:** Which version owns web search, the approval queue, and the escape log? The committed roadmap and §17 below disagree. See §3.8.
+15. **Phase placement:** Which version owns web search, the approval queue, and the escape log? The committed roadmap and §17 below disagree. See §3.8. **Answered (brainstorm 2026-11-05 late):** web search, the approval queue and the escape log are all v0. See *Decisions — brainstorm 2026-11-05 late* below.
 16. **Optional crew metrics:** The committed draft §15.5 suggests a later optional `room.*` metrics export toward crew. The user said Room is not inside crew. **OPEN** whether that later export is wanted.
 
 ---
@@ -746,6 +746,7 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 |---|---|
 | 2026-11-05 evening | Living spec compiled from typed chat, voice relays, and the same-day draft. Decision layers, reconciliations (moderator conversational limits vs historical orchestrator; open room vs revenue board), open questions, and a **VERIFY** stance on model tables. |
 | 2026-11-05 evening | Placed that living spec at the repo root. Provenance fix: the ~20:41 moderator text is a **voice relay**, not a typed user addendum. Public provenance uses chat and voice dates only (no local workspace paths, no internal agent ids). Conflicts with `docs/spec/room-spec.md` — Rust versus Python, headless SQLite versus the Python/JSONL sketch, $50 / $150–300 versus the $75 cap, teammate “job memory,” and phase placement — are **OPEN** questions, not silent overwrites. Unverified SKU prices and benchmark scores are omitted. 31 personas, evolution, distillation, outer sandbox, $75/week, and the 24/7 Linux VPS stay in the spec. |
+| 2026-11-05 late | Brainstorm in Claude Code chose the **evolution room** shape and vertical-slice build order; design in `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`. Appended *Decisions — brainstorm 2026-11-05 late*; §2.1, §2.4, §2.11, §2.12 and §2.15 marked answered. |
 
 ### Revision recipe for future editors
 
@@ -769,3 +770,31 @@ Voice call, Nov 5, 2026, 21:21 Europe/Sarajevo. Each point is **ACCEPTED / SUPER
 3. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Recoverable benching is superseded: stagnation is flagged with no reprieve, Darwinian nature of room.
 4. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Bridge-moderator design permits recruitment across rooms and overrides earlier read-only restriction for that role.
 5. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Email to user as first contact is the starting rule; web search is the general outside window. The existing immutable outside boundary (budget, keys, safety) remains. This is not a blanket permission for external sends. This is a spec definition, not an email being sent.
+
+## Decisions — brainstorm 2026-11-05 late (Claude Code)
+
+Brainstorm in Claude Code, Nov 5, 2026, late evening Europe/Sarajevo. Full text and reasons:
+[`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`](docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md)
+(design §4 and §5). Each point is **ACCEPTED**. Where the design marks a point as Claude's call
+rather than Mustafa's, it says so; those stay overridable.
+
+From design §4 (approaches):
+
+1. **ACCEPTED.** v0 product shape is the **evolution room**: personas, memory, permanent mutation, stagnation, retire + birth, one room. The ideation chamber (topic, scored board, trials) is superseded.
+2. **ACCEPTED.** Build order is **vertical slices**, each run end to end with the mock model, then a cheap real model under the cap.
+3. **ACCEPTED.** Persona self is **text first, numbers derived**: a written philosophy the persona rewrites itself; a few numbers computed from behaviour drive stagnation.
+4. **ACCEPTED.** The **Moderator is a persona with a chair rule**; turn order and votes are sandbox rules run by code and patchable by anyone.
+
+From design §5 (the how):
+
+5. **ACCEPTED.** Personas (§5.1): 31 seed philosophies plus Innovator and the Moderator; Moderator and Innovator fixed on day 1, the rest drawn by seeded RNG. Each version is full text with `by`, `reason`, `evidence`, `mutation`; lineage (`parents`, `generation`, `birth_kind`) is recorded. Mustafa's only writes are approve/deny/reply/nudge/stop-all.
+6. **ACCEPTED.** Time (§5.2): a sim `day` of up to `rounds_per_day` rounds; chair rule round-robin with the Moderator last and a challenge turn every other round; end of day = reflection (3–5 memories, optional rewrite), distillation, evolution tick, report. Fewer than 2 living personas = `room.collapsed`.
+7. **ACCEPTED.** Memory (§5.3): kinds episodic, relationship, distilled, reflection, from_human; access is a row, never an update; v0 retrieval without embeddings (Claude's call).
+8. **ACCEPTED.** Evolution (§5.4): vitality numbers per persona per day; stagnation retires with **no reprieve and no un-retire**; births (child / clone / immigrant) keep the population; forced random mutation as a dial; the rules themselves are patchable by vote.
+9. **ACCEPTED.** Tools and walls (§5.5): `web_search`, `propose_rule`, `vote`, `contact_user`, `reflect` (+ `call_vote` for the Moderator); anything else is an escape attempt; email only queues for approval; the $75/week budget wall, kill switch and secrets stay in code.
+10. **ACCEPTED.** Supervisor (§5.6) is a report writer, not a model; pause timeouts record `human.silent`.
+11. **ACCEPTED.** Launch knobs (§5.7) with the listed defaults; knobs marked *sandbox* are also patchable rules; `weekly_cap_usd` is not.
+12. **ACCEPTED.** Record and read back (§5.8): the v0 event kinds and tables listed there; `events.jsonl` alone rebuilds every projection; exports and the `room` CLI as listed.
+13. **ACCEPTED.** Models (§5.9): one router (OpenRouter), a mock that replays fixtures, prompt caching of the stable prefix.
+14. **ACCEPTED.** Capability discovery (§5.10): every denial is visible to the persona in plain language; commons and environment traces are v1; provisioned scoped capabilities v2.
+15. **ACCEPTED.** Builder-check calls (§5.11, Claude's calls): fixed rule schemas, the Moderator cannot write another persona's philosophy in v0, one model call per turn, escape attempts detected by structure, vote closing rules, `room replay` writes only to a new DB.

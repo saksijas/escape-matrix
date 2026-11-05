@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{EventId, GroupId, IdGen, SessionId, TrialId, TurnId, prefix};
+use crate::id::{EventId, GroupId, IdGen, SessionId, TurnId, prefix};
 use crate::json::{CanonicalError, Finite, to_canonical_vec};
 use crate::kinds::EventKind;
 use crate::time::{Clock, Timestamp};
@@ -60,13 +60,27 @@ impl Actor {
     }
 }
 
-/// Who made a change and through which path (spec §7 `by`).
+// retarget Task 1
+/// Who made a change (design §5.1 `by.kind`): an actor kind, or the
+/// evolution tick acting as `birth` or `mutation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByKind {
+    Persona,
+    Moderator,
+    Operator,
+    System,
+    Birth,
+    Mutation,
+}
+
+/// Who made a change and through which path (design §5.1 `by`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct By {
-    pub kind: ActorKind,
+    pub kind: ByKind,
     pub id: String,
-    /// e.g. `seed`, `reflection`, `moderator_tool`, `evolution`, `cli`.
+    /// e.g. `seed`, `reflection`, `vote`, `evolution`, `cli`.
     pub via: String,
 }
 
@@ -78,7 +92,6 @@ pub struct Provenance {
     pub reason: String,
     /// Memory or event ids.
     pub evidence: Vec<String>,
-    pub trial_id: Option<TrialId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +115,10 @@ pub struct Event {
     pub session_id: Option<SessionId>,
     pub group_id: Option<GroupId>,
     pub turn_id: Option<TurnId>,
+    /// Sim-clock day (design §5.2); `null` outside a day.
+    pub day: Option<u32>,
+    /// Round within the day; `null` outside a round.
+    pub round: Option<u32>,
     pub actor: Actor,
     /// Serialised as the `kind` and `payload` keys.
     #[serde(flatten)]
@@ -121,6 +138,8 @@ struct RawEvent {
     session_id: Option<SessionId>,
     group_id: Option<GroupId>,
     turn_id: Option<TurnId>,
+    day: Option<u32>,
+    round: Option<u32>,
     actor: Actor,
     kind: String,
     payload: serde_json::Value,
@@ -143,6 +162,8 @@ impl TryFrom<RawEvent> for Event {
             session_id: raw.session_id,
             group_id: raw.group_id,
             turn_id: raw.turn_id,
+            day: raw.day,
+            round: raw.round,
             actor: raw.actor,
             body,
             caused_by: raw.caused_by,
@@ -160,6 +181,8 @@ pub struct NewEvent {
     pub session_id: Option<SessionId>,
     pub group_id: Option<GroupId>,
     pub turn_id: Option<TurnId>,
+    pub day: Option<u32>,
+    pub round: Option<u32>,
     pub actor: Actor,
     pub body: EventKind,
     pub caused_by: Option<EventId>,
@@ -179,6 +202,8 @@ impl NewEvent {
             session_id: None,
             group_id: None,
             turn_id: None,
+            day: None,
+            round: None,
             actor,
             body,
             caused_by: None,
@@ -201,6 +226,16 @@ impl NewEvent {
         self
     }
 
+    pub fn day(mut self, day: u32) -> Self {
+        self.day = Some(day);
+        self
+    }
+
+    pub fn round(mut self, round: u32) -> Self {
+        self.round = Some(round);
+        self
+    }
+
     pub fn caused_by(mut self, id: EventId) -> Self {
         self.caused_by = Some(id);
         self
@@ -219,6 +254,8 @@ impl NewEvent {
             session_id: self.session_id,
             group_id: self.group_id,
             turn_id: self.turn_id,
+            day: self.day,
+            round: self.round,
             actor: self.actor,
             body: self.body,
             caused_by: self.caused_by,

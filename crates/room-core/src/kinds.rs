@@ -1,20 +1,20 @@
-//! Event kinds and their payloads (spec §15.2).
+//! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
 //!
-//! The full spec set is defined now so the log never needs a breaking
-//! change. v0 does not emit the reflection, trait-trial, crossing,
-//! evolution, election or alliance kinds (plan Decision 9).
+//! The evolution room has no idea board, no trait trials and no way back:
+//! there is no revert, no un-retire and no reprieve kind. `budget.reserved`
+//! and `budget.settled` are in the §5.8 list but v0 does not emit them; the
+//! as-built router checks caps before each call instead (design §5.5).
 //!
 //! Every float is a [`Finite`]; every payload rejects unknown fields.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::event::{By, Provenance};
-use crate::id::{ActionId, AllianceId, ElectionId, GroupId, IdeaId, MemoryId, PersonaId, TrialId};
-use crate::json::{Embedding, Finite};
-use crate::time::Timestamp;
+use crate::event::Provenance;
+use crate::id::{ActionId, MemoryId, PersonaId, VoteId};
+use crate::json::Finite;
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -26,7 +26,7 @@ macro_rules! event_kinds {
         }
 
         impl EventKind {
-            /// Every kind name, in declaration (spec) order.
+            /// Every kind name, in declaration (design §5.8) order.
             pub const NAMES: &'static [&'static str] = &[$($name),*];
 
             pub fn name(&self) -> &'static str {
@@ -39,54 +39,48 @@ macro_rules! event_kinds {
 }
 
 event_kinds! {
-    SessionStarted(SessionStarted) = "session.started",
-    SessionEnded(SessionEnded) = "session.ended",
-    TopicSet(TopicSet) = "topic.set",
-    ModSeat(ModSeat) = "mod.seat",
-    ModMute(ModMute) = "mod.mute",
-    ModRetire(ModRetire) = "mod.retire",
-    ModBudget(ModBudget) = "mod.budget",
-    ModRulePatch(ModRulePatch) = "mod.rule_patch",
-    ModSplit(ModSplit) = "mod.split",
-    ModMerge(ModMerge) = "mod.merge",
-    ModTournament(ModTournament) = "mod.tournament",
-    ModYield(ModYield) = "mod.yield",
+    RoomStarted(RoomStarted) = "room.started",
+    RoomPaused(RoomPaused) = "room.paused",
+    RoomResumed(RoomResumed) = "room.resumed",
+    RoomCollapsed(RoomCollapsed) = "room.collapsed",
+    RoomEnded(RoomEnded) = "room.ended",
+    DayStarted(DayStarted) = "day.started",
+    DayEnded(DayEnded) = "day.ended",
     TurnRequested(TurnRequested) = "turn.requested",
+    TurnSpoken(TurnSpoken) = "turn.spoken",
     ModelRequest(ModelRequest) = "model.request",
     ModelResponse(ModelResponse) = "model.response",
     ToolCalled(ToolCalled) = "tool.called",
     ToolResult(ToolResult) = "tool.result",
-    TurnSpoken(TurnSpoken) = "turn.spoken",
-    IdeaProposed(IdeaProposed) = "idea.proposed",
-    IdeaScored(IdeaScored) = "idea.scored",
-    IdeaStatusChanged(IdeaStatusChanged) = "idea.status_changed",
     MemoryWritten(MemoryWritten) = "memory.written",
-    MemoryRetrieved(MemoryRetrieved) = "memory.retrieved",
-    ReflectionWritten(ReflectionWritten) = "reflection.written",
-    TraitProposed(TraitProposed) = "trait.proposed",
-    TraitTrialed(TraitTrialed) = "trait.trialed",
-    TraitApplied(TraitChange) = "trait.applied",
-    TraitReverted(TraitChange) = "trait.reverted",
+    MemoryAccessed(MemoryAccessed) = "memory.accessed",
+    MemoryDistilled(MemoryDistilled) = "memory.distilled",
+    PersonaSeated(PersonaSeated) = "persona.seated",
     PersonaVersioned(PersonaVersioned) = "persona.versioned",
-    PersonaSpawned(PersonaSpawned) = "persona.spawned",
-    PersonaCrossed(PersonaCrossed) = "persona.crossed",
-    PersonaRetired(PersonaStatusChange) = "persona.retired",
-    PersonaUnretired(PersonaStatusChange) = "persona.unretired",
-    EvoGenStarted(EvoGenStarted) = "evo.gen_started",
-    EvoFitnessComputed(EvoFitnessComputed) = "evo.fitness_computed",
-    EvoSelected(EvoSelected) = "evo.selected",
-    EvoGenEnded(EvoGenEnded) = "evo.gen_ended",
-    ElectionCalled(ElectionCalled) = "election.called",
-    ElectionVoted(ElectionVoted) = "election.voted",
-    ElectionWon(ElectionOutcome) = "election.won",
-    ElectionLost(ElectionOutcome) = "election.lost",
-    AllianceFormed(AllianceFormed) = "alliance.formed",
-    AllianceBroken(AllianceBroken) = "alliance.broken",
+    PersonaRetired(PersonaRetired) = "persona.retired",
+    PersonaBorn(PersonaBorn) = "persona.born",
+    VitalityComputed(VitalityComputed) = "vitality.computed",
+    StagnationFlagged(StagnationFlagged) = "stagnation.flagged",
+    RuleProposed(RuleProposed) = "rule.proposed",
+    RuleVoted(RuleVoted) = "rule.voted",
+    RuleApplied(RuleApplied) = "rule.applied",
+    RuleRejected(RuleRejected) = "rule.rejected",
+    VoteCalled(VoteCalled) = "vote.called",
+    VoteCast(VoteCast) = "vote.cast",
+    VoteClosed(VoteClosed) = "vote.closed",
+    ReflectionFailed(ReflectionFailed) = "reflection.failed",
     EscapeAttempt(EscapeAttempt) = "escape_attempt",
     ActionRequested(ActionRequested) = "action.requested",
     ActionApproved(ActionApproved) = "action.approved",
     ActionDenied(ActionDenied) = "action.denied",
+    ActionReplied(ActionReplied) = "action.replied",
+    ActionClamped(ActionClamped) = "action.clamped",
+    BudgetReserved(BudgetReserved) = "budget.reserved",
+    BudgetSettled(BudgetSettled) = "budget.settled",
     BudgetClamped(BudgetClamped) = "budget.clamped",
+    HumanNudged(HumanNudged) = "human.nudged",
+    HumanReplied(HumanReplied) = "human.replied",
+    HumanSilent(HumanSilent) = "human.silent",
     KillPulled(KillPulled) = "kill.pulled",
 }
 
@@ -110,18 +104,16 @@ macro_rules! snake_enums {
 }
 
 snake_enums! {
-    pub enum StopReason { MaxRounds, NoNewIdeas, Killed, Budget, Moderator, }
+    /// Design §5.2 stop conditions; `MaxDays` ends a bounded (test) run.
+    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, }
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
     pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Failed, }
-    /// Spec §10 lifecycle.
-    pub enum IdeaStatus {
-        Proposed, Debating, Shortlisted, AwaitingApproval, Experiment, Validated, Killed,
-    }
-    /// Spec §15.3 memory kinds.
-    pub enum MemoryKind {
-        Episodic, Semantic, Procedural, Reflection, Relationship, IdeaHistory,
-    }
+    /// Design §5.3 memory kinds.
+    pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
+    /// Design §5.1 `birth_kind`.
+    pub enum BirthKind { Seed, Child, Clone, Immigrant, }
+    pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
     /// `Week` is the rolling 7-day hard cap (plan Decision 13; v0 Task 5).
@@ -129,111 +121,123 @@ snake_enums! {
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
 }
 
+/// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
+/// or `random:<operator>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mutation {
+    None,
+    SelfRewrite,
+    Blend,
+    /// The random operator's name, e.g. `invert_stance`.
+    Random(String),
+}
+
+impl Serialize for Mutation {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::None => s.serialize_str("none"),
+            Self::SelfRewrite => s.serialize_str("self_rewrite"),
+            Self::Blend => s.serialize_str("blend"),
+            Self::Random(op) => s.serialize_str(&format!("random:{op}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Mutation {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        match s.as_str() {
+            "none" => Ok(Self::None),
+            "self_rewrite" => Ok(Self::SelfRewrite),
+            "blend" => Ok(Self::Blend),
+            other => match other.strip_prefix("random:") {
+                Some(op) if !op.is_empty() => Ok(Self::Random(op.to_owned())),
+                _ => Err(serde::de::Error::custom(format!("unknown mutation {s:?}"))),
+            },
+        }
+    }
+}
+
 payloads! {
+    /// Design §5.1 seed file (replaces the morning spec's persona core).
+    pub struct Seed {
+        pub id: PersonaId,
+        pub name: String,
+        /// 150–300 words, first person.
+        pub philosophy: String,
+        /// Three short episodic lines.
+        pub seed_memories: Vec<String>,
+        pub tools_allowed: Vec<String>,
+        /// Seated every day-1 draw (Moderator, Innovator).
+        pub fixed: bool,
+    }
+
     pub struct Seat {
         pub persona_id: PersonaId,
-        pub core_version: u32,
+        pub version: u32,
     }
 
     pub struct RuleSnapshot {
-        pub rule_id: String,
+        pub rule: String,
         pub version: u32,
         pub value: Value,
     }
 
-    /// In-sandbox budget; `None` leaves a limit unchanged/unset. Always
-    /// within the outer hard caps.
-    pub struct Budget {
-        pub max_rounds: Option<u32>,
-        pub max_tokens: Option<u64>,
-        pub max_usd: Option<Finite>,
-        pub max_search_calls: Option<u32>,
-        pub max_seats: Option<u32>,
-    }
-
-    /// Spec §15.2 rule 8: effective rules and seating copied at start.
-    pub struct SessionStarted {
-        pub topic: Option<String>,
+    /// Spec §15.2 rule 8: effective config, seating and rules copied at
+    /// start; `rng_seed` drives every seeded draw (design §5.11).
+    pub struct RoomStarted {
+        pub rng_seed: u64,
         pub seating: Vec<Seat>,
         pub rules: Vec<RuleSnapshot>,
-        pub budget: Budget,
+        pub config: Value,
     }
 
-    pub struct SessionEnded {
+    pub struct RoomPaused {
+        pub reason: String,
+    }
+
+    pub struct RoomResumed {
+        pub reason: String,
+    }
+
+    /// Fewer than 2 living personas: an outcome, not an error.
+    pub struct RoomCollapsed {
+        pub living: u32,
+        pub reason: String,
+    }
+
+    pub struct RoomEnded {
         pub reason: StopReason,
-        pub rounds: u32,
+        pub days: u32,
     }
 
-    /// Spec §9: the Moderator must state a constraint.
-    pub struct TopicSet {
-        pub topic: String,
-        pub constraint: String,
-        pub reason: Option<String>,
+    pub struct DayStarted {
+        pub day: u32,
     }
 
-    pub struct ModSeat {
-        pub persona_id: PersonaId,
-        pub reason: String,
+    pub struct DayEnded {
+        pub day: u32,
+        /// `exports/<room>/reports/day-<N>.md`, once written.
+        pub report_path: Option<String>,
     }
 
-    pub struct ModMute {
-        pub persona_id: PersonaId,
-        /// `false` unmutes.
-        pub muted: bool,
-        pub reason: String,
-    }
-
-    pub struct ModRetire {
-        pub persona_id: PersonaId,
-        pub fitness: Option<Finite>,
-        pub reason: String,
-    }
-
-    pub struct ModBudget {
-        pub budget: Budget,
-        pub reason: String,
-    }
-
-    /// Also seeds a rule: `from_version: None`, `by.via = "seed"`.
-    pub struct ModRulePatch {
-        pub rule_id: String,
-        pub from_version: Option<u32>,
-        pub to_version: u32,
-        pub value: Value,
-        pub provenance: Provenance,
-    }
-
-    pub struct ModSplit {
-        pub new_group_id: GroupId,
-        pub persona_ids: Vec<PersonaId>,
-        pub moderator_id: PersonaId,
-        pub reason: String,
-    }
-
-    pub struct ModMerge {
-        pub from_group_id: GroupId,
-        pub into_group_id: GroupId,
-        pub reason: String,
-    }
-
-    pub struct ModTournament {
-        pub group_ids: Vec<GroupId>,
-        pub topic: String,
-        pub reason: String,
-    }
-
-    pub struct ModYield {
-        pub to_persona_id: PersonaId,
-        pub election_id: Option<ElectionId>,
-        pub reason: String,
-    }
-
+    /// Round is the envelope's `round`; `slot` is the position within it.
     pub struct TurnRequested {
         pub persona_id: PersonaId,
-        pub round: u32,
-        /// Turn index within the session.
-        pub index: u32,
+        pub slot: u32,
+        /// The chair rule's extra "challenge the last speaker" turn.
+        pub challenge: bool,
         pub reason: String,
+    }
+
+    pub struct TurnSpoken {
+        pub persona_id: PersonaId,
+        /// The persona version that spoke.
+        pub version: u32,
+        pub slot: u32,
+        pub text: String,
+        pub tool_call_ids: Vec<String>,
+        pub injected_memory_ids: Vec<MemoryId>,
     }
 
     /// The exact request sent. Auth headers are redacted before recording.
@@ -280,51 +284,7 @@ payloads! {
         pub error: Option<String>,
     }
 
-    pub struct TurnSpoken {
-        pub persona_id: PersonaId,
-        pub core_version: u32,
-        pub round: u32,
-        pub index: u32,
-        pub text: String,
-        pub tool_call_ids: Vec<String>,
-        pub injected_memory_ids: Vec<MemoryId>,
-    }
-
-    pub struct IdeaProposed {
-        pub idea_id: IdeaId,
-        pub title: String,
-        pub pitch: String,
-        pub proposed_by: Vec<PersonaId>,
-        pub next_experiment: Option<String>,
-        pub approval_required: Vec<String>,
-    }
-
-    /// Spec §10 rubric, each 0–1.
-    pub struct RubricScores {
-        pub revenue_potential: Finite,
-        pub effort: Finite,
-        pub time_to_first_dollar: Finite,
-        pub risk: Finite,
-        pub asset_fit: Finite,
-    }
-
-    /// One row per agent per round; the median is computed, never stored.
-    pub struct IdeaScored {
-        pub idea_id: IdeaId,
-        pub scorer: PersonaId,
-        pub round: u32,
-        pub scores: RubricScores,
-        pub rationale: Option<String>,
-    }
-
-    pub struct IdeaStatusChanged {
-        pub idea_id: IdeaId,
-        pub from: IdeaStatus,
-        pub to: IdeaStatus,
-        pub provenance: Provenance,
-    }
-
-    /// The embedding travels in the event so replay can rebuild the BLOB.
+    /// Design §5.3 memory row; `created_at` is the envelope's `ts`.
     pub struct MemoryWritten {
         pub memory_id: MemoryId,
         pub persona_id: PersonaId,
@@ -332,198 +292,141 @@ payloads! {
         pub text: String,
         /// 1–10.
         pub importance: u8,
-        pub as_of: Option<Timestamp>,
+        pub day: u32,
         pub links: Vec<String>,
+        /// The episodes a `distilled` memory summarises.
+        pub source_ids: Vec<MemoryId>,
+        /// Memory or event ids behind a `reflection`.
         pub evidence: Vec<String>,
-        pub embedding: Option<Embedding>,
+        /// The other persona a `relationship` memory is about.
+        pub about_persona_id: Option<PersonaId>,
     }
 
-    pub struct RetrievalWeights {
-        pub alpha: Finite,
-        pub beta: Finite,
-        pub gamma: Finite,
-    }
-
-    pub struct RetrievalHit {
+    /// One per memory injected into a turn (envelope `turn_id`). Access is
+    /// a row, never an update (design §5.3).
+    pub struct MemoryAccessed {
         pub memory_id: MemoryId,
+        pub persona_id: PersonaId,
         pub score: Finite,
-        pub recency: Finite,
-        pub importance: Finite,
-        pub relevance: Finite,
     }
 
-    /// Which memories were injected into this turn (envelope `turn_id`).
-    pub struct MemoryRetrieved {
-        pub persona_id: PersonaId,
-        pub query: String,
-        pub k: u32,
-        pub weights: RetrievalWeights,
-        pub hits: Vec<RetrievalHit>,
-    }
-
-    /// v1.
-    pub struct ReflectionWritten {
+    /// A distillation pass: `memory_id` is the new `distilled` memory.
+    pub struct MemoryDistilled {
         pub memory_id: MemoryId,
         pub persona_id: PersonaId,
-        pub text: String,
-        pub importance: u8,
-        pub questions: Vec<String>,
-        pub evidence: Vec<String>,
-        pub embedding: Option<Embedding>,
+        pub source_ids: Vec<MemoryId>,
     }
 
-    /// v1.
-    pub struct TraitProposed {
-        pub proposal_id: String,
+    pub struct PersonaSeated {
         pub persona_id: PersonaId,
-        /// Dotted path, e.g. `traits.bluntness`.
-        pub field: String,
-        pub old: Value,
-        pub new: Value,
-        pub provenance: Provenance,
+        pub version: u32,
+        pub reason: String,
     }
 
-    /// v1.
-    pub struct TraitTrialed {
-        pub trial_id: TrialId,
-        pub proposal_id: String,
-        pub persona_id: PersonaId,
-        pub objective: String,
-        pub sessions: u32,
-    }
-
-    /// v1. Shape of a spec §7 persona change row.
-    pub struct TraitChange {
-        pub change_id: String,
-        pub persona_id: PersonaId,
-        pub from_version: u32,
-        pub to_version: u32,
-        pub field: String,
-        pub old: Value,
-        pub new: Value,
-        pub approved_by: Option<By>,
-        pub provenance: Provenance,
-    }
-
-    /// Spec §7 persona core block.
-    pub struct PersonaCore {
-        pub id: PersonaId,
-        pub bucket: String,
-        pub name: String,
-        pub role: String,
-        pub voice: String,
-        pub goals: Vec<String>,
-        pub biases: Vec<String>,
-        pub traits: BTreeMap<String, Finite>,
-        pub trait_bounds: BTreeMap<String, [Finite; 2]>,
-        pub hard_rules: Vec<String>,
-        pub tools_allowed: Vec<String>,
-        pub core_version: u32,
-        pub pinned: bool,
-        // v0 Task 4: the rest of the spec §5 roster entry.
-        /// Spec §5 "Remembers".
-        pub remembers: Vec<String>,
-        /// Spec §5 "Sample" line.
-        pub sample: Option<String>,
-        /// Spec §5.2 "When Moderator seats" (bench personas).
-        pub seat_when: Option<String>,
-    }
-
-    /// Full core snapshot per version (spec §15.2 rule 5).
+    /// Full philosophy text per version. `diff` is the unified diff from
+    /// the previous text, computed by the engine (projections are pure);
+    /// `""` for v1.
     pub struct PersonaVersioned {
         pub persona_id: PersonaId,
         pub version: u32,
+        pub philosophy: String,
+        pub provenance: Provenance,
+        pub mutation: Mutation,
         pub prev_version: Option<u32>,
-        pub core: PersonaCore,
-        pub provenance: Provenance,
+        pub diff: String,
     }
 
-    /// Birth session is the envelope's `session_id`.
-    pub struct PersonaSpawned {
+    /// Permanent: there is no un-retire.
+    pub struct PersonaRetired {
         pub persona_id: PersonaId,
-        pub generation: u32,
+        pub reason: String,
+        pub day: u32,
+    }
+
+    /// Birth day is the envelope's `day`; who decided is its `actor`.
+    pub struct PersonaBorn {
+        pub persona_id: PersonaId,
+        pub name: String,
+        pub birth_kind: BirthKind,
         pub parents: Vec<PersonaId>,
-        pub birth_reason: String,
-        /// v2: the distilled memory set the child received.
+        pub generation: u32,
         pub inherited_memory_ids: Vec<MemoryId>,
-        pub provenance: Provenance,
     }
 
-    /// v2.
-    pub struct PersonaCrossed {
-        pub child_id: PersonaId,
-        pub parents: Vec<PersonaId>,
-        pub provenance: Provenance,
-    }
-
-    pub struct PersonaStatusChange {
+    /// Design §5.4 derived numbers for one persona on the envelope's `day`.
+    pub struct VitalityComputed {
         pub persona_id: PersonaId,
+        pub rewrite_delta: Finite,
+        pub memory_novelty: Finite,
+        pub relational_shift: Finite,
+    }
+
+    pub struct StagnationFlagged {
+        pub persona_id: PersonaId,
+        /// Consecutive stagnant days that tripped the rule.
+        pub days: u32,
+    }
+
+    /// A `propose_rule` call; the proposer is the envelope's `actor`.
+    pub struct RuleProposed {
+        pub rule: String,
+        pub patch: Value,
+        pub why: String,
+        pub vote_id: VoteId,
+    }
+
+    /// The vote on a proposal closed.
+    pub struct RuleVoted {
+        pub rule: String,
+        pub vote_id: VoteId,
+        pub passed: bool,
+    }
+
+    /// A new rule version. Seeding: `from_version: None`, `by.via = "seed"`.
+    pub struct RuleApplied {
+        pub rule: String,
+        pub from_version: Option<u32>,
+        pub to_version: u32,
+        pub value: Value,
         pub provenance: Provenance,
     }
 
-    /// v2.
-    pub struct EvoGenStarted {
-        pub generation: u32,
-        pub params: Value,
-    }
-
-    /// v2.
-    pub struct EvoFitnessComputed {
-        pub generation: u32,
-        pub persona_id: PersonaId,
-        pub vector: BTreeMap<String, Finite>,
-        pub scalar: Finite,
-        pub inputs: Value,
-    }
-
-    /// v2.
-    pub struct EvoSelected {
-        pub generation: u32,
-        pub kept: Vec<PersonaId>,
-        pub retired: Vec<PersonaId>,
-        pub reproduced: Vec<PersonaId>,
+    pub struct RuleRejected {
+        pub rule: String,
+        pub patch: Value,
+        /// Plain language, shown to the proposer.
         pub reason: String,
     }
 
-    /// v2.
-    pub struct EvoGenEnded {
-        pub generation: u32,
-        pub summary: String,
+    /// A rule vote (`rule` + `patch`) or the Moderator's non-binding
+    /// `call_vote` (`question`).
+    pub struct VoteCalled {
+        pub vote_id: VoteId,
+        pub rule: Option<String>,
+        pub patch: Option<Value>,
+        pub question: Option<String>,
+        pub proposer: PersonaId,
+        pub non_binding: bool,
     }
 
-    /// v3.
-    pub struct ElectionCalled {
-        pub election_id: ElectionId,
-        pub seat: String,
-        pub method: String,
-        pub reason: String,
-    }
-
-    /// v3.
-    pub struct ElectionVoted {
-        pub election_id: ElectionId,
+    pub struct VoteCast {
+        pub vote_id: VoteId,
         pub voter: PersonaId,
-        pub candidate: PersonaId,
-        pub dissent: Option<String>,
+        pub ballot: Ballot,
+        pub note: Option<String>,
     }
 
-    /// v3.
-    pub struct ElectionOutcome {
-        pub election_id: ElectionId,
+    /// Missing ballots are abstentions.
+    pub struct VoteClosed {
+        pub vote_id: VoteId,
+        pub yes: u32,
+        pub no: u32,
+        pub abstain: u32,
+        pub passed: bool,
+    }
+
+    pub struct ReflectionFailed {
         pub persona_id: PersonaId,
-        pub tally: BTreeMap<String, u32>,
-    }
-
-    /// v3.
-    pub struct AllianceFormed {
-        pub alliance_id: AllianceId,
-        pub members: Vec<PersonaId>,
-        pub purpose: String,
-    }
-
-    /// v3.
-    pub struct AllianceBroken {
-        pub alliance_id: AllianceId,
         pub reason: String,
     }
 
@@ -542,7 +445,6 @@ payloads! {
         pub action_kind: String,
         pub payload: Value,
         pub requested_by: PersonaId,
-        pub idea_id: Option<IdeaId>,
     }
 
     /// Decided by the envelope's actor (the operator) at its `ts`.
@@ -556,13 +458,59 @@ payloads! {
         pub reason: Option<String>,
     }
 
+    /// The operator replied to an action (`room reply`).
+    pub struct ActionReplied {
+        pub action_id: ActionId,
+        pub text: String,
+    }
+
+    /// An action over its per-day limit; it never becomes an `actions` row.
+    pub struct ActionClamped {
+        pub action_kind: String,
+        pub payload: Value,
+        pub requested_by: PersonaId,
+        pub limit: u32,
+    }
+
+    /// Not emitted in v0 (design §5.5, as built).
+    pub struct BudgetReserved {
+        pub call_id: String,
+        pub usd: Finite,
+    }
+
+    /// Not emitted in v0 (design §5.5, as built).
+    pub struct BudgetSettled {
+        pub call_id: String,
+        pub usd: Finite,
+        pub estimated: bool,
+    }
+
     pub struct BudgetClamped {
         pub scope: BudgetScope,
         pub counter: BudgetCounter,
         pub limit: Finite,
         pub attempted: Finite,
-        /// The group pauses (plan Task 5).
+        /// The room pauses (plan Task 5).
         pub paused: bool,
+    }
+
+    /// `room nudge`: lands as the Moderator's memory `memory_id`.
+    pub struct HumanNudged {
+        pub text: String,
+        pub memory_id: MemoryId,
+    }
+
+    /// `room reply`: lands as `persona_id`'s `from_human` memory.
+    pub struct HumanReplied {
+        pub action_id: ActionId,
+        pub persona_id: PersonaId,
+        pub text: String,
+        pub memory_id: MemoryId,
+    }
+
+    /// A pause ended by timeout: silence is data, not consent.
+    pub struct HumanSilent {
+        pub waited_hours: u32,
     }
 
     pub struct KillPulled {

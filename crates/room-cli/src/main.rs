@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "room",
     version,
-    about = "Room: headless multi-agent ideation chamber"
+    about = "Room: headless multi-agent evolution room"
 )]
 #[command(arg_required_else_help = true)]
 struct Cli {
