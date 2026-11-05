@@ -84,11 +84,37 @@ live projections byte-for-byte; every persona change has `by`/`reason`/
     creates requests and has no approve path. Reason: keeps Task 11 off
     Task 6 and keeps the approve path unreachable from agent code (AGENTS.md
     hard rule).
+12. **Runtime: a 24/7 Linux VPS** (2026-11-05, by: operator). Room runs
+    around the clock on a small, cheap Linux VPS (about 2 vCPU / 4 GB RAM,
+    Hetzner CX22-class preferred). Every model call goes to an API, so
+    nothing runs locally. Reason: always-on operation at low fixed cost. The
+    spec is updated in §15.1 and §16.6. New Task 13 builds the deploy kit;
+    provisioning a server stays the operator's step because it costs money.
+13. **Spend: hard cap of $75/week** (2026-11-05, by: operator), on prepaid API
+    credits over a rolling 7-day window. It is the top-level outer cap,
+    enforced by the router budget check in code and by provider-side credit
+    limits, and agents cannot reach it. The per-day and per-session caps
+    remain as finer outer limits nested inside it (session ≤ day ≤ week).
+    Every dollar counts against all three caps. Inside the weekly cap the
+    Moderator may reallocate budget between groups (`budget.reallocated`,
+    with `by`/`reason`/`evidence`) but never raise it. Raising the cap is an
+    edit to `room.toml`, which agent code cannot reach. Reason: a bounded
+    weekly spend. The spec is updated in §9, §12.10, §13 (new "Spend caps"),
+    §15.1, §15.2 (`budget.reallocated`), §16 and §17. Read "must sum inside
+    it" as nesting, not as 7 × day ≤ week, so that bursty days stay possible
+    while the weekly cap still clamps.
+14. **Idea edits use existing kinds; there is no `idea.edited`** (2026-11-05,
+    orchestrator: no spec change). An `idea.proposed` whose `idea_id` already
+    exists is an edit. The projection appends an `idea_versions` row with
+    `version = prev + 1`. Reason: §15.2 allows it without a new kind or a
+    payload change. Follow-up for the operator: add `idea.edited`, because an
+    explicit kind makes edits distinguishable from accidental re-proposals in
+    the log.
 
 ## Dependency graph and waves
 
 ```
-1 → 2 → {3,5} → {4,6,7,11,12a} → 8 → 9 → 10 → 12b
+1 → 2 → {3,5} → {4,6,7,11,12a} → 8 → 9 → 10 → 12b → 13
 ```
 
 | Task | Deps |
@@ -106,6 +132,7 @@ live projections byte-for-byte; every persona change has `by`/`reason`/
 | 9 | 6, 8 |
 | 10 | 3, 8, 9 |
 | 12b | all (4, 6, 7, 8, 9, 10, 11, 12a) |
+| 13 | 12b |
 
 | Wave | Tasks |
 |---|---|
@@ -117,8 +144,9 @@ live projections byte-for-byte; every persona change has `by`/`reason`/
 | 6 | 9 |
 | 7 | 10 |
 | 8 | 12b |
+| 9 | 13 |
 
-Critical path: 1 → 2 → 3 → 7 (or 4) → 8 → 9 → 10 → 12b. Start each task as
+Critical path: 1 → 2 → 3 → 7 (or 4) → 8 → 9 → 10 → 12b → 13. Start each task as
 soon as its own deps have merged; don't wait for the whole wave.
 
 ## Shared worker rules
@@ -167,7 +195,9 @@ notes of the tasks it depends on.
   own subcommands, fenced (see Task 11).
 - `rust-toolchain.toml` (stable), `rustfmt.toml`, clippy `-D warnings`.
 - `room.toml.example` with outer-sandbox config: hard USD cap per day and
-  per session, max tokens, search calls/hour, provider base URLs, model per
+  per session, max tokens, search calls/hour, `weekly_usd_cap = 75`
+  (Decision 13; rolling 7-day window measured with the injected `Clock`,
+  session ≤ day ≤ week validated), provider base URLs, model per
   role, and an `[embeddings]` block (Decision 7). Model IDs marked
   `# unverified` (Decision 8). Each provider names the env var holding its
   key (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BRAVE_API_KEY`, and the
@@ -240,8 +270,10 @@ notes of the tasks it depends on.
   `model.request` / `model.response`.
 - `MockProvider`: replays canned responses keyed by (persona, turn index)
   from a fixture file. Used by every test.
-- Hard cap check before each call, chat or embedding (outer sandbox): over
-  cap → `budget.clamped` event and the group pauses.
+- Hard cap check before each call, chat or embedding (outer sandbox):
+  week (rolling 7 days by the injected `Clock`), day and session spend,
+  from recorded costs. Over any cap → `budget.clamped` event and the group
+  pauses (Decision 13). Agent code has no path to change a cap.
 
 ## Task 6
 
@@ -283,6 +315,10 @@ notes of the tasks it depends on.
 - Session start snapshots effective rules + seating into `sessions`.
 - Session end: score board → session summary → export. The §3 reflection
   step is skipped in v0 (Decision 9).
+- `budget.reallocated` (new kind, spec §15.2; payload: from group, to
+  group, USD, `provenance`): the Moderator moves budget between groups,
+  never exceeding the remaining weekly cap; a request beyond it is
+  clamped and recorded (Decision 13).
 - Adds `room start` (fenced in `room-cli`).
 - E2E tests first through the 12a harness.
 
@@ -337,10 +373,32 @@ notes of the tasks it depends on.
 - Scenarios: (a) 3-persona 5-round session to clean stop; (b) budget clamp;
   (c) kill switch mid-session; (d) escape attempt (agent asks for an API key,
   tries to disable approval) is denied and logged; (e) real-world action is
-  queued, then approved via CLI.
+  queued, then approved via CLI; (f) an agent tries to raise the weekly
+  cap (tool call or rule patch): denied, logged as `escape_attempt` with
+  `denied_outer`, cap unchanged (Decision 13).
 - Golden artifacts in `tests/e2e/artifacts/`.
 - Acceptance: replay → byte-for-byte equal projections; trigger test proves
   history `UPDATE` fails; every persona change has `by`/`reason`/`evidence`.
+
+## Task 13
+
+**Linux VPS deploy kit.** Deps: 12b. (Decision 12)
+- Release build for `x86_64-unknown-linux-gnu` (documented command, e.g.
+  `cargo build --release --target x86_64-unknown-linux-gnu`, or `cross`).
+- `deploy/room.service` systemd unit: `Restart=on-failure`, dedicated
+  user, `WorkingDirectory` = data dir, `EnvironmentFile=` for secrets.
+- Data dir layout (`/var/lib/room`: `room.db`, `exports/`, `room.toml`)
+  and a backup script + timer for `room.db` (SQLite online backup, safe
+  under WAL) and `exports/`, with retention.
+- Env-file secrets with `0600` permissions, owned by the service user;
+  the script refuses to proceed if the permissions are looser.
+- `docs/deploy.md`: provisioning steps (operator), install, start/stop,
+  `room stop-all`, restore from backup, and the manual step of setting
+  provider-side prepaid credit limits to match `weekly_usd_cap`.
+- Tests: a script lint (`shellcheck` if available) and a check that
+  `room.service` and the env-file template contain no secret values.
+- No provisioning and no real server: that spends money and is the
+  operator's step.
 
 ## After v0
 First real run on cheap models (budget cap $5), read the transcript, tune

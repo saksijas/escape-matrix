@@ -7,7 +7,7 @@ line under it. Actuals come from git timestamps, not memory.
 
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
-| v0 — headless backend, record everything | 13 | 0 | planned |
+| v0 — headless backend, record everything | 14 | 0 | in progress |
 | v1 — reflection, trials, escape log, replay | (not planned yet, ~8) | 0 | — |
 | v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
@@ -34,6 +34,17 @@ the default rates (single-task waves 25–50 min, large waves 1–1.75h, final
 review 1.5–2h), ×1.3 for Rust: ~9.5–16h active,
 ~11.5–21h with a 20–30% stall buffer. Calendar unchanged (~1 week including
 the first real session). See `docs/plans/v0-plan.md` Decisions.
+
+**2026-11-05 revised: Task 13 (Linux VPS deploy kit)** — 14 tasks and
+9 waves; the critical path grows by one step (… → 10 → 12b → 13). Reason:
+operator decisions 12 and 13. Room runs 24/7 on a small Linux VPS, so v0
+ships a deploy kit (systemd unit, backups, env-file secrets, docs). There is
+also a $75/week hard cap, which adds the weekly window to Task 5's cap check,
+`budget.reallocated` to Task 8, and one scenario to 12b. Task 13 is
+small-to-medium, adding +25–50 min (×1.3 Rust/infra → ~0.5–1.1h). The
+in-task additions add ~15–30 min. Revised total: ~10.5–18h active,
+~12.5–23.5h with the stall buffer. Server provisioning is the operator's
+step and is not included.
 
 Actual: —
 Gap / cause: —
