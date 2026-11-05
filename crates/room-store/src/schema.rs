@@ -126,6 +126,7 @@ CREATE TABLE personas (
     generation INTEGER NOT NULL,
     birth_day INTEGER,
     inherited_memory_ids TEXT NOT NULL,
+    tools_allowed TEXT NOT NULL, -- retarget Task 4 (D5): JSON array, fixed at birth
     session_id TEXT
 );
 

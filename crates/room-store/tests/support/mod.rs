@@ -83,6 +83,7 @@ pub fn born(id: &str) -> EventKind {
         parents: vec![],
         generation: 0,
         inherited_memory_ids: vec![],
+        tools_allowed: vec!["web_search".into()],
     })
 }
 
@@ -399,6 +400,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             parents: vec![p("skeptic"), p("revenue")],
             generation: 1,
             inherited_memory_ids: vec![MemoryId::new("mem_0001")],
+            tools_allowed: vec!["web_search".into(), "vote".into()],
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

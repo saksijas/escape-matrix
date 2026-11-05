@@ -103,6 +103,7 @@ fn smoke(h: &mut Harness) -> RoomId {
             parents: vec![],
             generation: 0,
             inherited_memory_ids: vec![],
+            tools_allowed: vec!["web_search".into()],
         }),
     );
     put(

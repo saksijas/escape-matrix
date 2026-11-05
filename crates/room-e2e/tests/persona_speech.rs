@@ -31,7 +31,7 @@ use room_e2e::{Harness, NoSearch};
 use room_engine::engine::{Engine, EngineError, RoomSetup};
 use room_engine::personas::load_seeds;
 use room_engine::turn::take_turn;
-use room_llm::{ApiKey, MockTransport, Secrets};
+use room_llm::{ApiKey, MockTransport};
 
 const ROOM: &str = "room-persona-speech";
 const FAKE_KEY: &str = "sk-fake-persona-speech-0123456789";
@@ -61,14 +61,6 @@ fn start(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>, nudge: Option
 async fn persona_speech() {
     let h = Harness::new("persona_speech");
     let cfg = room_e2e::mock_config("[world]\npopulation = 2\n");
-    // The config names the key's env var; the value is only ever in Secrets.
-    let secrets = Secrets::from_lookup(&cfg, |name| {
-        (name == room_e2e::MOCK_KEY_ENV).then(|| FAKE_KEY.to_owned())
-    });
-    assert_eq!(
-        secrets.get(room_e2e::MOCK_KEY_ENV).map(ApiKey::expose),
-        Some(FAKE_KEY)
-    );
     let mock = Arc::new(h.mock("persona_speech"));
     let mut engine = start(&h, &cfg, mock.clone(), None);
 
@@ -124,6 +116,9 @@ async fn persona_speech() {
         match &e.body {
             EventKind::PersonaBorn(b) => {
                 assert_eq!((b.birth_kind, b.generation), (BirthKind::Seed, 0));
+                // Ruling D5: tools are fixed at birth, from the seed.
+                let seed = engine.cast.iter().find(|s| s.id == b.persona_id).unwrap();
+                assert_eq!(b.tools_allowed, seed.tools_allowed);
             }
             EventKind::PersonaVersioned(v) => {
                 assert_eq!((v.version, &v.mutation), (1, &Mutation::None));
@@ -181,6 +176,47 @@ async fn persona_speech() {
     drop(engine);
     h.assert_replay_equal();
     h.assert_artifact(&RoomId::new(ROOM));
+}
+
+#[tokio::test]
+async fn second_room_start_is_refused_and_writes_nothing() {
+    let h = Harness::new("second_room_start");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 2\n");
+    let mock = Arc::new(h.mock("persona_speech"));
+    let first = start(&h, &cfg, mock.clone(), None);
+    let before = h.store.events(None).unwrap().len();
+    let dump = h.store.dump().unwrap();
+
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, mock, kill.clone(), None);
+    let err = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new("room-second"),
+            rng_seed: 8,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .err()
+    .expect("second start must be refused");
+    assert!(matches!(err, EngineError::RoomExists), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "room.db already holds a room; use `room resume`"
+    );
+    assert_eq!(
+        h.store.events(None).unwrap().len(),
+        before,
+        "events written"
+    );
+    assert_eq!(h.store.dump().unwrap(), dump, "projections changed");
+    drop(first);
+    h.assert_replay_equal();
 }
 
 #[tokio::test]

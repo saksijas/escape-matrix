@@ -39,6 +39,11 @@ pub enum EngineError {
     /// A budget wall clamped a call; `room.paused` was recorded.
     #[error("room paused: {reason}")]
     Paused { reason: String },
+    /// The store already holds a room (ruling D4). `personas.persona_id`
+    /// and `rules.rule_id` are global keys in v0, so a second room in one
+    /// DB would fail mid-start; nothing is written.
+    #[error("room.db already holds a room; use `room resume`")]
+    RoomExists,
     /// The cast cannot be drawn from these seeds and knobs.
     #[error("cannot seat the room: {0}")]
     Cast(String),
@@ -87,6 +92,26 @@ pub struct Engine {
     killed: bool,
 }
 
+/// A `rooms` row exists, or a cast member is already born in this DB.
+fn holds_a_room(store: &Store, cast: &[Seed]) -> Result<bool, StoreError> {
+    let conn = store.conn();
+    let rooms: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM rooms)", [], |r| r.get(0))?;
+    if rooms {
+        return Ok(true);
+    }
+    for seed in cast {
+        let born: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM personas WHERE persona_id = ?1)",
+            [seed.id.as_str()],
+            |r| r.get(0),
+        )?;
+        if born {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn seed_provenance(seed: &Seed) -> Provenance {
     Provenance {
         by: By {
@@ -111,6 +136,8 @@ impl Engine {
     /// Moderator is always fixed; Innovator is fixed unless
     /// `social.innovator_fixed = false`. Refuses a population below the
     /// fixed seats or above the library, and a library without a Moderator.
+    /// Refuses ([`EngineError::RoomExists`]) a store that already holds a
+    /// room or any cast persona, before writing anything (ruling D4).
     pub fn start(
         store: Store,
         cfg: &OuterConfig,
@@ -151,6 +178,10 @@ impl Engine {
             )));
         }
         let cast = draw_cast(&library, population, rng_seed);
+        // Ruling D4: refuse before appending anything.
+        if holds_a_room(&store, &cast)? {
+            return Err(EngineError::RoomExists);
+        }
 
         let mut engine = Engine {
             store,
@@ -258,6 +289,7 @@ impl Engine {
                 parents: vec![],
                 generation: 0,
                 inherited_memory_ids: vec![],
+                tools_allowed: seed.tools_allowed.clone(),
             }),
         ))?;
         let versioned = self.append(

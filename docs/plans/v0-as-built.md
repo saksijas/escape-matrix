@@ -832,10 +832,13 @@ Later draws should use `Rng::for_draw(rng_seed, &[purpose, day, round])`
   `RoomSetup { room_id, rng_seed, seeds: Vec<Seed>, nudge: Option<String> }`.
   Moderator is forced fixed; Innovator's `fixed` = `social.innovator_fixed`.
   Refuses (`Cast`) a library without moderator, or `population` below the
-  fixed count or above the library. Events, all with `session_id = room_id`,
+  fixed count or above the library. **Fix round 1 (ruling D4):** before
+  appending anything, refuses with `EngineError::RoomExists` ("room.db
+  already holds a room; use `room resume`") when the store has a `rooms`
+  row or any cast `persona_id` in `personas`; nothing is written. Events, all with `session_id = room_id`,
   envelope `day`/`round` null:
   1. `room.started { rng_seed, seating: [Seat { persona_id, version: 1 }] (cast order), rules: [RuleSnapshot { rule, version: 1, value }] (knobs.sandbox_rule_seeds()), config: cfg.snapshot() }` (actor `system/room`).
-  2. Per cast member: `persona.born { birth_kind: seed, generation 0, no parents }`
+  2. Per cast member: `persona.born { birth_kind: seed, generation 0, no parents, tools_allowed: seed.tools_allowed }`
      (`system/seed`) → `persona.versioned { v1, philosophy, mutation none, prev None, diff "", provenance { by: {system, seed, seed}, reason: "seed", evidence: ["seeds/personas/<id>.json"] } }`
      (caused by the birth) → `persona.seated { version 1, reason: "day-1 cast: fixed seat" | "day-1 cast: drawn" }`
      (`system/chair`, caused by the version) → with `seed_memories = rich`
@@ -845,7 +848,16 @@ Later draws should use `Rng::for_draw(rng_seed, &[purpose, day, round])`
   (+ current day/round), `append(NewEvent)`, `is_killed()`,
   `check_kill()` (once killed → `Err(Killed)` with no event; newly pulled
   → `kill.pulled { source: "kill_file" }` from `system/engine` once).
-- `EngineError::{Killed, Paused { reason }, Cast(String), UnknownPersona(PersonaId), Router(RouterError), Store(StoreError), Seed(SeedError)}`.
+- `EngineError::{Killed, Paused { reason }, RoomExists, Cast(String), UnknownPersona(PersonaId), Router(RouterError), Store(StoreError), Seed(SeedError)}`.
+
+**Fix round 1 (ruling D5): tools fixed at birth.** `PersonaBorn` gains
+`tools_allowed: Vec<String>` (last field), set from the seed at birth;
+`personas` gains `tools_allowed TEXT NOT NULL` (canonical JSON array; schema
+V1 edited in place, as Task 2 did, since no `room.db` exists). A persona is
+rebuilt from the event log alone (future `Engine::resume`), and an edited
+seed file never changes a living persona. Later births (child, clone,
+immigrant; plan Task 10) must set it too. Goldens regenerated, one field
+each: `all-kinds.jsonl`, `harness_smoke.e2e.jsonl`, `persona_speech.e2e.jsonl`.
 
 **`room_engine::turn`:** `async fn take_turn(engine: &mut Engine, persona_id: &PersonaId, slot: u32, challenge: Option<&PersonaId>) -> Result<TurnRecord, EngineError>`,
 `TurnRecord { turn_id: TurnId, persona_id, text, tool_calls: Vec<ToolCall> }`.
@@ -879,7 +891,10 @@ engine first), `Harness::kill_switch()` (`<tmp>/KILL`), `seeds_dir()`,
 (`fixtures/persona_speech.mock.json`: one `"key": "*"` entry, `"I am here."`;
 `artifacts/persona_speech.e2e.jsonl`, 11 events).
 
-**Tests:** 110 pass, 0 ignored. room-engine `personas.rs` (10):
+**Tests:** 111 pass, 0 ignored (110 at 5468469; fix round 1 added
+`second_room_start_is_refused_and_writes_nothing`; `persona_speech` asserts
+each birth's `tools_allowed` equals its seed's; room-store
+`born_persona_row_has_honest_columns` checks the new column). room-engine `personas.rs` (10):
 `thirty_two_seeds_load_and_validate` (also: exact six keys, no topic field,
 no account/key/link), `bad_seed_files_are_rejected`,
 `draw_cast_is_deterministic_and_keeps_fixed`,
@@ -896,6 +911,6 @@ room-core `knob_defaults_match_design` / `example_parses_with_knobs` updated
 for `Blank`.
 
 **Known limits for the next builders:** `personas.persona_id` and
-`rules.rule_id` are global primary keys, so a second room in the same DB
-cannot re-birth the same seed ids (v0 runs one room per DB; the CLI's
-`room start` must use a fresh DB, or a migration must key these by room).
+`rules.rule_id` are global primary keys, so v0 holds one room per DB:
+`Engine::start` refuses a second (`RoomExists`); continuing a room is
+`room resume`. Composite keys are v1.

@@ -348,11 +348,11 @@ fn persona_changes_row_from_versioned_diff() {
 fn born_persona_row_has_honest_columns() {
     let mut store = fresh();
     full_session(&mut store);
-    let row: (String, String, String, i64, Option<i64>, String) = store
+    let row: (String, String, String, i64, Option<i64>, String, String) = store
         .conn()
         .query_row(
-            "SELECT name, birth_kind, parents, generation, birth_day, inherited_memory_ids \
-             FROM personas WHERE persona_id = 'skeptic-ii'",
+            "SELECT name, birth_kind, parents, generation, birth_day, inherited_memory_ids, \
+             tools_allowed FROM personas WHERE persona_id = 'skeptic-ii'",
             [],
             |r| {
                 Ok((
@@ -362,6 +362,7 @@ fn born_persona_row_has_honest_columns() {
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
                 ))
             },
         )
@@ -375,6 +376,7 @@ fn born_persona_row_has_honest_columns() {
             1,
             Some(1),
             "[\"mem_0001\"]".into(),
+            "[\"web_search\",\"vote\"]".into(),
         )
     );
     // A seed born at first boot has no day.

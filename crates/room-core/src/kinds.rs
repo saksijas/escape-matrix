@@ -347,6 +347,10 @@ payloads! {
         pub parents: Vec<PersonaId>,
         pub generation: u32,
         pub inherited_memory_ids: Vec<MemoryId>,
+        /// retarget Task 4 (ruling D5): the tools this persona may call,
+        /// fixed at birth, so a persona is rebuilt from the event log alone
+        /// and an edited seed file never changes a living persona.
+        pub tools_allowed: Vec<String>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.

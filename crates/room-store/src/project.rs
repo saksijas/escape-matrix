@@ -222,6 +222,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("generation", int(p.generation))
                 .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
+                .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
                 .session(e),
         ],
         K::PersonaVersioned(p) => {

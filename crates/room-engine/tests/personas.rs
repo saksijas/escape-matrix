@@ -56,7 +56,7 @@ const PERSONA_TOOLS: [&str; 5] = [
 #[test]
 fn thirty_two_seeds_load_and_validate() {
     let seeds = load_seeds(&seeds_dir()).unwrap();
-    assert_eq!(seeds.len(), 32, "design §5.1: 31 library seeds + moderator");
+    assert_eq!(seeds.len(), 32, "30 library + Innovator + Moderator");
     let fixed: Vec<&str> = seeds
         .iter()
         .filter(|s| s.fixed)

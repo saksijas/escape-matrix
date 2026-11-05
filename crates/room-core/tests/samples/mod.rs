@@ -168,6 +168,7 @@ pub fn all() -> Vec<EventKind> {
             parents: vec![p("skeptic"), p("innovator")],
             generation: 1,
             inherited_memory_ids: vec![m("mem_0003")],
+            tools_allowed: vec!["web_search".into(), "vote".into()],
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
