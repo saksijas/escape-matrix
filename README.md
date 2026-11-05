@@ -825,7 +825,7 @@ From design §5 (the how):
 | Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
 | Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
-| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Tasks 6–12, 14 planned |
+| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Tasks 7–12, 14 planned |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 

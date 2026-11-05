@@ -36,7 +36,8 @@ pub enum EngineError {
     /// later turn returns this without calling the router.
     #[error("kill switch pulled")]
     Killed,
-    /// A budget wall clamped a call; `room.paused` was recorded.
+    /// A budget wall clamped a call; `room.paused` was recorded. Latches
+    /// (v0 Task 6): every later turn returns it without calling the router.
     #[error("room paused: {reason}")]
     Paused { reason: String },
     /// The store already holds a room (ruling D4). `personas.persona_id`
@@ -49,6 +50,10 @@ pub enum EngineError {
     Cast(String),
     #[error("{0} is not a living persona of this room")]
     UnknownPersona(PersonaId),
+    // v0 Task 6
+    /// A sandbox rule is missing or does not fit its schema.
+    #[error("rules: {0}")]
+    Rules(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -90,6 +95,9 @@ pub struct Engine {
     /// The whole seed library (immigrant births draw from it, plan Task 10).
     pub library: Vec<Seed>,
     killed: bool,
+    // v0 Task 6
+    /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
+    paused: Option<String>,
 }
 
 /// A `rooms` row exists, or a cast member is already born in this DB.
@@ -196,6 +204,7 @@ impl Engine {
             cast,
             library,
             killed: false,
+            paused: None,
         };
         let started = RoomStarted {
             rng_seed,
@@ -219,7 +228,10 @@ impl Engine {
                 .collect(),
             config: cfg.snapshot(),
         };
-        engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
+        let started =
+            engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
+        // v0 Task 6: the sandbox rules as rule.applied v1.
+        crate::rules::seed_rules(&mut engine, &started.id)?;
 
         for seed in engine.cast.clone() {
             engine.seat_seed(&seed)?;
@@ -271,6 +283,29 @@ impl Engine {
         });
         self.append(self.event_now(Actor::system("engine"), body))?;
         Err(EngineError::Killed)
+    }
+
+    // v0 Task 6
+    /// Whether a budget clamp paused this engine.
+    pub fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
+    /// The walls in front of every turn: the kill switch
+    /// ([`Engine::check_kill`]), then a latched budget pause (no event).
+    pub fn check_walls(&mut self) -> Result<(), EngineError> {
+        self.check_kill()?;
+        match &self.paused {
+            Some(reason) => Err(EngineError::Paused {
+                reason: reason.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// A budget clamp recorded `room.paused`.
+    pub(crate) fn mark_paused(&mut self, reason: String) {
+        self.paused = Some(reason);
     }
 
     /// The router saw the kill switch and recorded `kill.pulled`.

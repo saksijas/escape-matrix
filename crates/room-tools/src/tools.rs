@@ -53,7 +53,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         PROPOSE_RULE => (
             PROPOSE_RULE,
             "Propose a change to one of the room's rules (the table in your prompt). \
-             The room votes on it; if it passes it applies from the next round.",
+             The patch is {\"value\": <the rule's whole new value>}. The room votes on it; \
+             if it passes it applies from the next round.",
             object(
                 json!({
                     "rule": {"type": "string"},
@@ -65,7 +66,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         ),
         VOTE => (
             VOTE,
-            "Cast your ballot in an open vote.",
+            "Cast your ballot in an open vote (listed in your prompt).",
             object(
                 json!({
                     "vote_id": {"type": "string"},
@@ -108,7 +109,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
 pub fn example(name: &str) -> &'static str {
     match name {
         WEB_SEARCH => r#"{"query": "…"}"#,
-        PROPOSE_RULE => r#"{"rule": "…", "patch": {…}, "why": "…"}"#,
+        PROPOSE_RULE => r#"{"rule": "…", "patch": {"value": …}, "why": "…"}"#,
         VOTE => r#"{"vote_id": "…", "choice": "yes", "note": "…"}"#,
         CONTACT_USER => r#"{"subject": "…", "body": "…"}"#,
         CALL_VOTE => r#"{"question": "…"}"#,

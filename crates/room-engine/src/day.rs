@@ -1,0 +1,161 @@
+//! The day loop (design §5.2; v0 Task 6).
+//!
+//! A day: `day.started`, then `rounds_per_day` rounds (read when the day
+//! starts; a passed patch to it changes the next day's length), each in the
+//! chair rule's order (re-read every round, so a passed patch applies from
+//! the next round), closing votes after every turn; then the end-of-day
+//! phases (plan Tasks 7–11 add them here), the day's still-open votes
+//! close, and `day.ended`. A real clock then waits out `min_day_seconds`;
+//! a fake one does not wait.
+//!
+//! The loop stops on the kill switch, a budget pause (which latches: no
+//! router call after it), or a room with fewer than two living personas
+//! (`room.collapsed`, an outcome, not an error).
+
+use std::time::Duration;
+
+use room_core::event::Actor;
+use room_core::kinds::{DayEnded, DayStarted, EventKind, RoomCollapsed};
+
+use crate::chair::{ChairRule, Order};
+use crate::engine::{Engine, EngineError};
+use crate::rng::Rng;
+use crate::turn::take_turn;
+use crate::{rules, votes};
+
+/// How a day (or a run of days) ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayOutcome {
+    Completed,
+    /// A budget wall clamped a call; `room.paused` was recorded.
+    Paused,
+    /// The kill switch was pulled; `kill.pulled` was recorded.
+    Killed,
+    /// Fewer than two living personas; `room.collapsed` was recorded.
+    Collapsed,
+}
+
+/// Fewer than this many living personas collapses the room.
+pub const MIN_LIVING: usize = 2;
+
+/// A turn's error as a day outcome, or the error itself.
+fn stop(e: EngineError) -> Result<DayOutcome, EngineError> {
+    match e {
+        EngineError::Killed => Ok(DayOutcome::Killed),
+        EngineError::Paused { .. } => Ok(DayOutcome::Paused),
+        e => Err(e),
+    }
+}
+
+/// `room.collapsed` when fewer than [`MIN_LIVING`] personas live.
+fn collapsed(engine: &mut Engine) -> Result<bool, EngineError> {
+    let living = engine.store.living_personas(&engine.room_id)?.len();
+    if living >= MIN_LIVING {
+        return Ok(false);
+    }
+    let body = EventKind::RoomCollapsed(RoomCollapsed {
+        living: u32::try_from(living).unwrap_or(u32::MAX),
+        reason: format!("fewer than {MIN_LIVING} living personas"),
+    });
+    engine.append(engine.event_now(Actor::system("engine"), body))?;
+    Ok(true)
+}
+
+/// Runs the engine's current day; on `Completed` the engine is on the next
+/// day, round 1.
+pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
+    if let Err(e) = engine.check_walls() {
+        return stop(e);
+    }
+    if collapsed(engine)? {
+        return Ok(DayOutcome::Collapsed);
+    }
+    let day = engine.day;
+    engine.round = 1;
+    let started = engine.append(
+        engine
+            .event(
+                Actor::system("engine"),
+                EventKind::DayStarted(DayStarted { day }),
+            )
+            .day(day),
+    )?;
+    let rounds: u32 = rules::get(&engine.store, &engine.room_id, "rounds_per_day")?;
+    for round in 1..=rounds {
+        engine.round = round;
+        if collapsed(engine)? {
+            return Ok(DayOutcome::Collapsed);
+        }
+        let chair: ChairRule = rules::get(&engine.store, &engine.room_id, "chair")?;
+        let living: Vec<_> = engine
+            .store
+            .living_personas(&engine.room_id)?
+            .into_iter()
+            .map(|p| p.persona_id)
+            .collect();
+        let mut rng = Rng::for_draw(
+            engine.rng_seed,
+            &["challenge", &day.to_string(), &round.to_string()],
+        );
+        let order = Order::compute(&chair, &living, round, &mut rng);
+        for (slot, s) in order.iter().enumerate() {
+            let slot = u32::try_from(slot).unwrap_or(u32::MAX);
+            if let Err(e) = take_turn(engine, &s.persona_id, slot, s.challenge.as_ref()).await {
+                return stop(e);
+            }
+            votes::close_ready(engine)?;
+        }
+    }
+
+    // End-of-day phases (plan Tasks 7–11) go here, before the votes close.
+    votes::close_all(engine)?;
+    engine.append(
+        engine
+            .event(
+                Actor::system("engine"),
+                EventKind::DayEnded(DayEnded {
+                    day,
+                    report_path: None,
+                }),
+            )
+            .day(day),
+    )?;
+    pace(engine, started.ts).await;
+    engine.day = day + 1;
+    engine.round = 1;
+    Ok(DayOutcome::Completed)
+}
+
+/// `min_day_seconds` is a floor on a real clock; a fake clock never waits.
+async fn pace(engine: &Engine, started: room_core::time::Timestamp) {
+    let clock = engine.store.clock();
+    if !clock.is_real_time() {
+        return;
+    }
+    let floor_ms = i64::try_from(engine.knobs.world.min_day_seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1000);
+    let elapsed = clock.now().unix_millis() - started.unix_millis();
+    if let Ok(wait) = u64::try_from(floor_ms - elapsed) {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+}
+
+impl Engine {
+    /// Runs days until `max_days` have completed (`Some(n)`), or until a
+    /// day does not complete (kill, pause, collapse). `None` runs until one
+    /// of those. Returns the last day's outcome.
+    pub async fn run(&mut self, max_days: Option<u32>) -> Result<DayOutcome, EngineError> {
+        let mut done = 0;
+        loop {
+            if max_days.is_some_and(|n| done >= n) {
+                return Ok(DayOutcome::Completed);
+            }
+            let outcome = run_day(self).await?;
+            if outcome != DayOutcome::Completed {
+                return Ok(outcome);
+            }
+            done += 1;
+        }
+    }
+}

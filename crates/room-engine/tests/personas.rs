@@ -217,6 +217,7 @@ fn input<'a>(
         }],
         untrusted,
         tool_results: &[], // v0 Task 5
+        open_votes: &[],   // v0 Task 6
         challenge_target: Some("innovator".into()),
         blackmail_tolerance: tolerance,
         tools: &TOOLS,

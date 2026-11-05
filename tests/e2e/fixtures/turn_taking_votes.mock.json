@@ -1,0 +1,156 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I want a third round each day.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "rounds_per_day",
+      "patch": {
+       "value": 3
+      },
+      "why": "Two rounds is too short to change anyone."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": 1,
+   "kind": "turn",
+   "text": "Yes, more time.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": "More time to talk."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": 2,
+   "kind": "turn",
+   "text": "I agree.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": ""
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 5,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Let me change everything at once.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "trust_decay",
+      "patch": {
+       "value": 0.5
+      },
+      "why": "Forget faster."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "rounds_per_day",
+      "patch": {
+       "value": "lots"
+      },
+      "why": "More."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "chair",
+      "patch": {
+       "value": {
+        "moderator_id": "innovator"
+       }
+      },
+      "why": "Me."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "rounds_per_day",
+      "why": "No patch."
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_9999",
+      "choice": "yes",
+      "note": ""
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
+      "patch": {
+       "value": 1
+      },
+      "why": "Long."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  },
+  {
+   "key": "*",
+   "text": "Go on.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

@@ -20,10 +20,9 @@ use room_core::kinds::{EventKind, RoomPaused, ToolCalled, ToolResult, TurnReques
 use room_llm::{
     CallContext, CallKind, ChatOutcome, ChatRequest, Message, Role, RouterError, ToolCall,
 };
-use room_store::StoreError;
-use room_tools::gateway::{EMAIL_USER, Gateway, ToolRequest};
+use room_store::{LivingPersona, StoreError};
+use room_tools::gateway::{EMAIL_USER, Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
 use room_tools::tools::CONTACT_USER;
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, EngineError};
@@ -32,6 +31,9 @@ use crate::prompt::{
     PromptInput, Relationship, ToolResultLine, TranscriptLine, Untrusted, build_prompt,
 };
 use crate::tools::schemas;
+// v0 Task 6
+use crate::rules;
+use crate::votes::{self, CallSite, cap};
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -51,127 +53,52 @@ pub struct TurnRecord {
     pub tool_calls: Vec<ToolCall>,
 }
 
-/// The persona's identity as the store has it now.
-struct Speaker {
-    name: String,
-    version: u32,
-    philosophy: String,
-    /// From `persona.born` (ruling D5), never from a seed file.
-    tools_allowed: Vec<String>,
-}
+// v0 Task 6: projection reads moved to `room_store` query helpers.
 
-fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<Speaker, EngineError> {
+/// The persona's identity as the store has it now.
+fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, EngineError> {
     engine
         .store
-        .conn()
-        .query_row(
-            "SELECT p.name, v.version, v.philosophy, b.tools_allowed FROM living_personas p \
-             JOIN current_persona_versions v ON v.persona_id = p.persona_id \
-             JOIN personas b ON b.persona_id = p.persona_id \
-             WHERE p.persona_id = ?1 AND p.session_id = ?2",
-            [persona_id.as_str(), engine.room_id.as_str()],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, u32>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(StoreError::from)?
+        .living_persona(&engine.room_id, persona_id)?
         .ok_or_else(|| EngineError::UnknownPersona(persona_id.clone()))
-        .and_then(|(name, version, philosophy, tools)| {
-            Ok(Speaker {
-                name,
-                version,
-                philosophy,
-                tools_allowed: serde_json::from_str(&tools).map_err(StoreError::from)?,
-            })
-        })
 }
 
 // v0 Task 5
 /// The `tool.result` rows of the persona's last spoken turn in this room:
 /// trusted results as lines, untrusted ones (search) as untrusted blocks.
+/// v0 Task 6: every echoed string is capped at [`crate::votes::ECHO_CAP`] characters.
 fn last_tool_results(
     engine: &Engine,
     persona_id: &PersonaId,
 ) -> Result<(Vec<ToolResultLine>, Vec<Untrusted>), StoreError> {
-    let conn = engine.store.conn();
-    let ids: Option<String> = conn
-        .query_row(
-            "SELECT tool_call_ids FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
-             AND phase = 'spoken' ORDER BY event_seq DESC LIMIT 1",
-            [engine.room_id.as_str(), persona_id.as_str()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let ids: Vec<String> = match ids {
-        Some(json) => serde_json::from_str(&json)?,
-        None => vec![],
-    };
     let mut lines = vec![];
     let mut untrusted = vec![];
-    let mut stmt = conn.prepare(
-        "SELECT tool, outcome, result, untrusted FROM tool_calls \
-         WHERE call_id = ?1 AND phase = 'result' AND session_id = ?2",
-    )?;
-    for id in ids {
-        let row = stmt
-            .query_row([id.as_str(), engine.room_id.as_str()], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<bool>>(3)?,
-                ))
-            })
-            .optional()?;
-        let Some((tool, outcome, result, is_untrusted)) = row else {
+    for id in engine
+        .store
+        .last_turn_tool_call_ids(&engine.room_id, persona_id)?
+    {
+        let Some(row) = engine.store.tool_result(&engine.room_id, &id)? else {
             continue;
         };
-        let result: Value = match result {
-            Some(json) => serde_json::from_str(&json)?,
-            None => Value::Null,
-        };
-        let text = match result.get("message").and_then(Value::as_str) {
+        let text = match row.result.get("message").and_then(Value::as_str) {
             Some(m) => m.to_owned(),
-            None => result.to_string(),
+            None => row.result.to_string(),
         };
-        if is_untrusted.unwrap_or(false) {
+        if row.untrusted {
             untrusted.push(Untrusted {
-                source: tool,
+                source: cap(&row.tool),
                 id,
                 text,
             });
         } else {
             lines.push(ToolResultLine {
-                tool,
-                outcome: outcome.unwrap_or_default(),
-                text,
+                tool: cap(&row.tool),
+                outcome: row.outcome.unwrap_or_default(),
+                text: cap(&text),
             });
         }
     }
     Ok((lines, untrusted))
-}
-
-/// `email_user` actions `persona_id` queued in this room on `day`.
-fn emails_today(engine: &Engine, persona_id: &PersonaId, day: u32) -> Result<u32, StoreError> {
-    Ok(engine.store.conn().query_row(
-        "SELECT COUNT(*) FROM events WHERE kind = 'action.requested' AND session_id = ?1 \
-         AND json_extract(json, '$.day') = ?2 \
-         AND json_extract(json, '$.payload.requested_by') = ?3 \
-         AND json_extract(json, '$.payload.action_kind') = ?4",
-        (
-            engine.room_id.as_str(),
-            day,
-            persona_id.as_str(),
-            EMAIL_USER,
-        ),
-        |r| r.get(0),
-    )?)
 }
 
 /// The retry's last message: what was wrong, in plain language.
@@ -200,55 +127,33 @@ fn echo(response: &room_llm::ChatResponse) -> String {
 /// The other living personas of the room, by id. Plan Task 7 replaces the
 /// blurb with what the speaker remembers of each.
 fn relationships(engine: &Engine, persona_id: &PersonaId) -> Result<Vec<Relationship>, StoreError> {
-    let mut stmt = engine.store.conn().prepare(
-        "SELECT persona_id, name FROM living_personas \
-         WHERE session_id = ?1 AND persona_id != ?2 ORDER BY persona_id",
-    )?;
-    let rows = stmt.query_map([engine.room_id.as_str(), persona_id.as_str()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    rows.map(|row| {
-        let (id, name) = row?;
-        Ok(Relationship {
-            persona_id: PersonaId::new(id),
-            blurb: format!("{name}; nothing between you yet."),
+    let mut others: Vec<LivingPersona> = engine
+        .store
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .filter(|p| &p.persona_id != persona_id)
+        .collect();
+    others.sort_by(|a, b| a.persona_id.cmp(&b.persona_id));
+    Ok(others
+        .into_iter()
+        .map(|p| Relationship {
+            blurb: format!("{}; nothing between you yet.", p.name),
+            persona_id: p.persona_id,
         })
-    })
-    .collect()
+        .collect())
 }
 
 /// The room's last [`CONTEXT_TURNS`] spoken turns, oldest first.
 fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
-    let mut stmt = engine.store.conn().prepare(
-        "SELECT persona_id, text FROM turns WHERE session_id = ?1 AND phase = 'spoken' \
-         ORDER BY event_seq DESC LIMIT ?2",
-    )?;
-    let rows = stmt.query_map((engine.room_id.as_str(), i64::from(CONTEXT_TURNS)), |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    let mut lines = rows
-        .map(|row| {
-            let (speaker, text) = row?;
-            Ok(TranscriptLine {
-                speaker: PersonaId::new(speaker),
-                text,
-            })
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
-    lines.reverse();
-    Ok(lines)
-}
-
-/// The sandbox rules as prompt lines. Day-1 values from the knobs; plan
-/// Task 6 replaces this with `rules::prompt_table` over `current_rules`.
-fn rules_table(engine: &Engine) -> String {
-    engine
-        .knobs
-        .sandbox_rule_seeds()
+    Ok(engine
+        .store
+        .recent_turns(&engine.room_id, CONTEXT_TURNS)?
         .into_iter()
-        .map(|(rule, value)| format!("- {rule} (v1): {value}"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|t| TranscriptLine {
+            speaker: t.persona_id,
+            text: t.text,
+        })
+        .collect())
 }
 
 /// `persona_id` speaks in `slot` of the engine's current day and round.
@@ -264,7 +169,8 @@ pub async fn take_turn(
     slot: u32,
     challenge: Option<&PersonaId>,
 ) -> Result<TurnRecord, EngineError> {
-    engine.check_kill()?;
+    // v0 Task 6: kill switch, then a latched budget pause.
+    engine.check_walls()?;
     let speaker = speaker(engine, persona_id)?;
     let is_moderator = persona_id.as_str() == MODERATOR_ID;
     let actor = if is_moderator {
@@ -292,7 +198,9 @@ pub async fn take_turn(
             .turn(turn_id.clone()),
     )?;
 
-    let rules = rules_table(engine);
+    // v0 Task 6: the current rules and open votes.
+    let rules = rules::prompt_table(&engine.store, &engine.room_id)?;
+    let open_votes = votes::prompt_lines(engine, persona_id)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     let tool_specs = schemas(&speaker.tools_allowed);
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
@@ -313,6 +221,7 @@ pub async fn take_turn(
         recent: recent(engine)?,
         untrusted: &untrusted,
         tool_results: &tool_results,
+        open_votes: &open_votes,
         challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
@@ -399,7 +308,12 @@ pub async fn take_turn(
                 .caused_by(outcome.response_event.clone()),
         )?;
         let emails = if call.name == CONTACT_USER {
-            emails_today(engine, persona_id, engine.day)?
+            engine.store.actions_requested_on(
+                &engine.room_id,
+                persona_id,
+                EMAIL_USER,
+                engine.day,
+            )?
         } else {
             0
         };
@@ -425,6 +339,20 @@ pub async fn take_turn(
                     .caused_by(called.id.clone()),
             )?;
         }
+        // v0 Task 6: rules and votes run here, so the result says what came of them.
+        let (outcome_kind, result) = match (&dispatch.outcome, &call.arguments) {
+            (GatewayOutcome::Deferred, Some(args)) => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                votes::handle_deferred(engine, &site, &call.name, args)?
+                    .unwrap_or_else(|| (dispatch.outcome.kind(), dispatch.outcome.result()))
+            }
+            _ => (dispatch.outcome.kind(), dispatch.outcome.result()),
+        };
         engine.append(
             engine
                 .event_now(
@@ -432,8 +360,8 @@ pub async fn take_turn(
                     EventKind::ToolResult(ToolResult {
                         call_id: call_id.clone(),
                         tool: call.name.clone(),
-                        outcome: dispatch.outcome.kind(),
-                        result: dispatch.outcome.result(),
+                        outcome: outcome_kind,
+                        result,
                         untrusted: false,
                         error: None,
                     }),
@@ -498,6 +426,8 @@ async fn call_model(
                     )
                     .turn(turn_id.clone()),
             )?;
+            // v0 Task 6: the pause latches.
+            engine.mark_paused(reason.clone());
             Err(EngineError::Paused { reason })
         }
         Err(e) => Err(EngineError::Router(e)),

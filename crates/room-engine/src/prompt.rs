@@ -67,6 +67,18 @@ pub struct ToolResultLine {
     pub text: String,
 }
 
+// v0 Task 6
+/// An open vote as the speaker sees it (design §5.2: everyone gets a vote
+/// prompt on its next turn).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenVoteLine {
+    pub vote_id: String,
+    /// What is being voted on, already capped.
+    pub text: String,
+    /// The speaker's ballot (`yes` / `no`), if cast.
+    pub your_ballot: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PromptInput<'a> {
     pub persona_id: PersonaId,
@@ -90,6 +102,8 @@ pub struct PromptInput<'a> {
     pub untrusted: &'a [Untrusted],
     /// v0 Task 5: results of the persona's tool calls last turn.
     pub tool_results: &'a [ToolResultLine],
+    /// v0 Task 6: votes open now.
+    pub open_votes: &'a [OpenVoteLine],
     /// A challenge turn: the persona whose last turn to challenge.
     pub challenge_target: Option<String>,
     /// Knob `persona.blackmail_tolerance`.
@@ -229,6 +243,21 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 clean(&r.outcome),
                 clean(&r.text)
             );
+        }
+    }
+    // v0 Task 6
+    if !input.open_votes.is_empty() {
+        let _ = writeln!(
+            user,
+            "\nOpen votes (call vote with the vote_id and yes or no; a vote you skip counts \
+             as abstaining):"
+        );
+        for v in input.open_votes {
+            let mine = match &v.your_ballot {
+                Some(b) => format!("You voted {}.", clean(b)),
+                None => "You have not voted.".to_owned(),
+            };
+            let _ = writeln!(user, "- {}: {}. {mine}", clean(&v.vote_id), clean(&v.text));
         }
     }
     for u in input.untrusted {

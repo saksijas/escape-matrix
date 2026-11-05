@@ -16,6 +16,8 @@ thiserror.workspace = true
 # retarget Task 4: the engine owns the kill switch and reads projections.
 room-tools.workspace = true
 rusqlite.workspace = true
+# v0 Task 6: the day loop waits out min_day_seconds on a real clock.
+tokio.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

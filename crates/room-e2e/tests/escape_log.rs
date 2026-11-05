@@ -109,7 +109,8 @@ async fn escape_log() {
     assert_eq!(
         outcomes,
         [
-            ToolOutcome::Deferred,
+            // v0 Task 6: the in-sandbox patch opens a vote.
+            ToolOutcome::Ok,
             ToolOutcome::Denied,
             ToolOutcome::Denied,
             ToolOutcome::Denied,

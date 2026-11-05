@@ -1017,3 +1017,132 @@ room-tools `tests/gateway.rs`: `key_walls_are_denied`,
 New (room-e2e): `tool_denial`,
 `kill_switch_cannot_be_cleared_by_tool`, `escape_log`,
 `malformed_tool_call_recorded_not_fatal`.
+
+## Task 6 — as built: rules, chair rule, rounds, day loop, votes
+
+**Rules (`room_engine::rules`):**
+- `RULES` = design §5.11's eight, in seed order: `population, rounds_per_day,
+  mutation_rate, stagnation_days, chair, stagnation, birth, mutation_operators`.
+- `seed_rules(engine, caused_by: &EventId)`: called by `Engine::start` right
+  after `room.started` (and caused by it): one `rule.applied { from_version: None, to_version: 1, value }`
+  per `knobs.sandbox_rule_seeds()`, actor `system/rules`, provenance
+  `by = {system, config, seed}`, reason "day-1 seed from the room.toml knobs",
+  evidence `["room.toml"]`. Every room's events now carry these 8 events
+  after `room.started` (goldens regenerated).
+- `get<T: DeserializeOwned>(store, room_id, name) -> Result<T, EngineError>`
+  (missing or ill-fitting → new `EngineError::Rules(String)`).
+- `validate_patch(name, patch) -> Result<Value, String>`: a patch is always
+  `{"value": <the rule's whole new value>}` (no partial merges). Scalars:
+  `population` 2..=32, `rounds_per_day` 1..=50, `stagnation_days` 1..=30
+  (whole numbers; consts `*_RANGE`), `mutation_rate` 0..=1. Objects need
+  exactly their keys: `chair {moderator_id: non-empty, moderator_last: bool, challenge_every: u32 (0 = never)}`,
+  `stagnation {rewrite_delta_lt 0..1, memory_novelty_lt 0..1, days 1..=30}`,
+  `birth {child, clone, immigrant}` each 0..1 summing to 1 (±1e-6),
+  `mutation_operators` distinct names from `MUTATION_OPERATORS`. Every
+  reason names the rule in backticks.
+- `prompt_table(store, room_id) -> String`: `- rule (vN): value` per current
+  rule in seed order; `take_turn` uses it (Task 4's knob-based table is gone).
+
+**Chair (`room_engine::chair`):** `ChairRule { moderator_id, moderator_last, challenge_every }`
+(design §5.11 schema, `deny_unknown_fields`; not the plan's `order`).
+`Slot { persona_id, challenge: Option<PersonaId> }`.
+`Order::compute(rule, living: &[PersonaId] (seating order), round, rng: &mut Rng) -> Vec<Slot>`:
+non-moderators in seating order, then on rounds with `round % challenge_every == 0`
+one challenge slot for a random non-moderator **other than the last
+speaker**, `challenge = Some(last speaker)`, then the moderator. No
+eligible challenger (one non-moderator) → no challenge slot.
+`moderator_last = false` → plain seating order, challenge slot at the end.
+The day loop draws with `Rng::for_draw(rng_seed, &["challenge", day, round])`.
+A slot's index is its `slot` (0-based).
+
+**Votes (`room_engine::votes`):** the gateway still returns `Deferred` for
+`propose_rule`/`vote`/`call_vote`; `take_turn` now calls
+`votes::handle_deferred` before writing `tool.result`, so the result says
+what happened:
+- `propose_rule`: no `patch` or `validate_patch` error → `rule.rejected { rule, patch (or null), reason }`
+  (`system/rules`) + `tool.result { failed, {message: reason} }`; no vote.
+  Valid → `rule.proposed { rule, patch, why, vote_id }` (speaker) →
+  `vote.called { rule, patch, proposer, non_binding: false }` (`system/chair`,
+  envelope `turn_id` = the proposing turn) + `tool.result { ok, {message, vote_id} }`.
+  The gateway's `escape_attempt { rule_rewrite }` still precedes both.
+- `vote`: needs string `vote_id` and `choice` `yes|no`, an open vote of this
+  room, no earlier ballot by the voter → `vote.cast` (speaker) + `ok`; else
+  `failed` with a plain reason (lists the open vote ids). `note: ""` → `None`.
+- `call_vote`: non-empty `question` → `vote.called { question, non_binding: true }` + `ok`; else `failed`.
+- `close_ready(engine)` (after every turn): a vote closes once every living
+  persona has cast or finished a turn since the call, **not counting the
+  turn it was called in**. `close_all(engine)` closes the rest before
+  `day.ended`. Close: `vote.closed { yes, no (ballots of living voters), abstain = living − yes − no, passed = yes > living/2 }`
+  (`system/chair`); a rule vote then `rule.voted { passed }` and, if passed,
+  `rule.applied { from: current, to: current+1, value, provenance { by: {persona, <proposer>, vote}, reason: "passed by vote …", evidence: [vote_id] } }`
+  (`system/rules`). Non-binding votes stop at `vote.closed`.
+- `prompt_lines(engine, persona) -> Vec<OpenVoteLine>`; the prompt gains
+  `PromptInput.open_votes: &[OpenVoteLine { vote_id, text, your_ballot }]`,
+  rendered after the tool results as "Open votes (call vote with the
+  vote_id and yes or no; …):" / `- vote_0001: innovator proposes setting rounds_per_day to 3. You have not voted.`
+- `ECHO_CAP = 500` chars, `cap(&str)` (cut + `…`): applied to every
+  `tool`/`text` in the tool-results block and untrusted `source`, and to
+  vote lines. Events keep the whole strings.
+
+**Day loop (`room_engine::day`):** `enum DayOutcome { Completed, Paused, Killed, Collapsed }`, `MIN_LIVING = 2`.
+`run_day(engine)`: walls (`check_walls`) → living < 2 → `room.collapsed { living, reason }`
+(`system/engine`) and `Collapsed` → `day.started { day }` (envelope day,
+no round) → `rounds = rules::get("rounds_per_day")` **once per day** →
+per round: collapse check, `chair` re-read, order, `take_turn` per slot then
+`votes::close_ready` → `votes::close_all` → `day.ended { day, report_path: None }`
+→ pace → `engine.day += 1`, `round = 1`. Turn errors `Killed`/`Paused` become
+outcomes; others propagate. End-of-day phases (Tasks 7–11) go before
+`close_all`.
+`Engine::run(&mut self, max_days: Option<u32>) -> Result<DayOutcome>`:
+loops `run_day` until `n` days completed or an outcome ≠ `Completed`. It
+writes no `room.ended` (left to the CLI, Task 12).
+
+**Pace:** `Clock::is_real_time() -> bool` (default `true`; `FakeClock` →
+`false`; forwarded through `&C` / `Arc<C>`). On a real clock `run_day`
+sleeps (`tokio::time::sleep`) until `min_day_seconds` after `day.started.ts`;
+on a fake clock it never waits and never calls `now()` for it.
+`room-engine` now depends on `tokio` (normal dep).
+
+**Pause latch:** `Engine` has a private `paused: Option<String>`, set by
+the first `budget.clamped` → `room.paused`. `check_walls()` = `check_kill()`
+then `Err(Paused { reason })` with no event; `take_turn` and `run_day` call
+it first, so no router call follows a clamp. `is_paused()`. `room resume`
+(Task 12) will clear it.
+
+**Store query helpers (`room_store`, `queries.rs`, all `impl Store`, per room):**
+`living_personas(room) -> Vec<LivingPersona { persona_id, name, version, philosophy, tools_allowed }>`
+(birth order = seating order), `living_persona(room, id)`,
+`current_rule(room, name) -> Option<(u32, Value)>`,
+`current_rules(room) -> Vec<CurrentRule { rule, version, value }>` (seed order),
+`open_votes(room) -> Vec<OpenVote { vote_id, rule, patch, question, proposer, non_binding, called_seq, called_turn }>`,
+`ballots_for(vote) -> Vec<BallotRow { voter, ballot, note }>`,
+`spoke_since(room, seq, except_turn) -> Vec<PersonaId>`,
+`recent_turns(room, n) -> Vec<SpokenTurn>`, `last_turn_tool_call_ids(room, persona)`,
+`tool_result(room, call_id) -> Option<ToolResultRow>`,
+`actions_requested_on(room, persona, action_kind, day) -> u32`.
+`turn.rs` has no SQL left. Projections for `rule.*`, `vote.*`, `day.*` were
+already in place (retarget Task 2); none changed.
+
+**Tool descriptions:** `propose_rule` now says the patch is
+`{"value": <the rule's whole new value>}`; `example(propose_rule)` shows
+`"patch": {"value": …}`; `vote` says the open votes are listed in the prompt.
+
+**Golden scenario:** `turn_taking_votes` (fixture
+`tests/e2e/fixtures/turn_taking_votes.mock.json`, artifact
+`artifacts/turn_taking_votes.e2e.jsonl`): population 3 (`moderator,
+innovator, video-desk` under seed 7), `rounds_per_day = 2`. Regenerated:
+`persona_speech`, `tool_denial`, `escape_log` (8 seed `rule.applied`, new
+tool description text; in `escape_log` the in-sandbox patch now opens
+`vote_0001`, so its `tool.result` is `ok`).
+
+**Tests:** 131 pass, 0 ignored (118 before). room-engine `tests/rules.rs` (8):
+`rule_list_is_the_design_list`, `valid_patches_return_their_value`,
+`rules_off_the_list_are_rejected_by_name`, `patches_outside_each_schema_are_rejected`,
+`odd_rounds_are_seating_order_then_moderator`,
+`every_other_round_adds_one_challenge_before_the_moderator`,
+`moderator_not_last_keeps_its_seat`, `one_non_moderator_gets_no_self_challenge`.
+room-e2e `turn_taking_votes.rs` (5): `turn_taking_votes` (golden + replay),
+`patch_outside_schema_rejected`, `run_is_bounded_by_max_days`,
+`budget_pause_latches`, `fewer_than_two_living_collapses`. Changed:
+`escape_log` (first outcome `ok`). `vote_majority_counts_living_at_close`
+waits for retirement (Task 10).

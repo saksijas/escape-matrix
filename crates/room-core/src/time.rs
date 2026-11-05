@@ -63,6 +63,13 @@ impl<'de> Deserialize<'de> for Timestamp {
 /// injection; nothing else reads the system time.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
+
+    // v0 Task 6
+    /// Whether this clock follows real time. A day loop waits out
+    /// `min_day_seconds` only on a real clock; a fake one skips waiting.
+    fn is_real_time(&self) -> bool {
+        true
+    }
 }
 
 pub struct SystemClock;
@@ -104,16 +111,29 @@ impl Clock for FakeClock {
             .expect("fake clock overflow");
         now
     }
+
+    // v0 Task 6
+    fn is_real_time(&self) -> bool {
+        false
+    }
 }
 
 impl<C: Clock + ?Sized> Clock for &C {
     fn now(&self) -> Timestamp {
         (**self).now()
     }
+
+    fn is_real_time(&self) -> bool {
+        (**self).is_real_time()
+    }
 }
 
 impl<C: Clock + ?Sized> Clock for std::sync::Arc<C> {
     fn now(&self) -> Timestamp {
         (**self).now()
+    }
+
+    fn is_real_time(&self) -> bool {
+        (**self).is_real_time()
     }
 }

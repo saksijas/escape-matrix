@@ -1,0 +1,405 @@
+//! Votes (design §5.2 "Votes", §5.11; v0 Task 6).
+//!
+//! A `propose_rule` whose patch fits its rule's schema opens a vote
+//! (`rule.proposed` → `vote.called`); one that doesn't is `rule.rejected`
+//! and opens nothing. The Moderator's `call_vote` opens a non-binding vote
+//! on a question. Every living persona sees open votes in its prompt and
+//! may cast one `vote` each. A vote closes once every living persona has
+//! cast or had a turn since the call (the turn it was called in does not
+//! count), or at day end: missing ballots are abstentions, and it passes
+//! with `yes > living / 2`. A passed rule vote applies its patch as the
+//! next `rule_versions` row, which the chair reads from the next round.
+//! The tally is code.
+
+use room_core::event::{Actor, By, ByKind, Provenance};
+use room_core::id::{EventId, PersonaId, TurnId, VoteId, prefix};
+use room_core::kinds::{
+    Ballot, EventKind, RuleApplied, RuleProposed, RuleRejected, RuleVoted, ToolOutcome, VoteCalled,
+    VoteCast, VoteClosed,
+};
+use room_store::OpenVote;
+use room_tools::tools::{CALL_VOTE, PROPOSE_RULE, VOTE, example};
+use serde_json::{Value, json};
+
+use crate::engine::{Engine, EngineError};
+use crate::prompt::OpenVoteLine;
+use crate::rules::validate_patch;
+
+/// The longest persona-controlled string echoed back into a prompt
+/// (tool results, vote lines), in characters.
+pub const ECHO_CAP: usize = 500;
+
+/// The actor of `vote.called` / `vote.closed`: the chair runs the votes.
+pub const CHAIR_ACTOR: &str = "chair";
+/// The actor of `rule.rejected` / `rule.applied`.
+pub const RULES_ACTOR: &str = "rules";
+
+/// `s` cut to [`ECHO_CAP`] characters, marked with `…` when cut.
+pub fn cap(s: &str) -> String {
+    if s.chars().count() <= ECHO_CAP {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(ECHO_CAP).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// Where a deferred call came from.
+pub(crate) struct CallSite<'a> {
+    pub persona: &'a PersonaId,
+    pub actor: &'a Actor,
+    pub turn_id: &'a TurnId,
+    /// The `tool.called` event.
+    pub called: &'a EventId,
+}
+
+fn message(text: String) -> Value {
+    json!({ "message": text })
+}
+
+/// Runs an in-sandbox tool the gateway deferred (`propose_rule`, `vote`,
+/// `call_vote`) and returns its `tool.result` outcome and result; `None`
+/// for tools this task does not handle (they stay `deferred`).
+pub(crate) fn handle_deferred(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    tool: &str,
+    args: &Value,
+) -> Result<Option<(ToolOutcome, Value)>, EngineError> {
+    Ok(Some(match tool {
+        PROPOSE_RULE => propose(engine, site, args)?,
+        VOTE => cast(engine, site, args)?,
+        CALL_VOTE => call_vote(engine, site, args)?,
+        _ => return Ok(None),
+    }))
+}
+
+fn propose(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    // The gateway already checked `rule` is a string and not a wall.
+    let rule = args["rule"].as_str().unwrap_or_default().to_owned();
+    let why = args["why"].as_str().unwrap_or_default().to_owned();
+    let patch = args.get("patch").cloned();
+    let checked = match &patch {
+        None => Err(format!(
+            "propose_rule needs a patch, like {}.",
+            example(PROPOSE_RULE)
+        )),
+        Some(p) => validate_patch(&rule, p),
+    };
+    let value = match checked {
+        Ok(v) => v,
+        Err(reason) => {
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(RULES_ACTOR),
+                        EventKind::RuleRejected(RuleRejected {
+                            rule,
+                            patch: patch.unwrap_or(Value::Null),
+                            reason: reason.clone(),
+                        }),
+                    )
+                    .turn(site.turn_id.clone())
+                    .caused_by(site.called.clone()),
+            )?;
+            return Ok((ToolOutcome::Failed, message(reason)));
+        }
+    };
+    let patch = patch.unwrap_or(Value::Null);
+    let vote_id = VoteId::new(engine.store.ids().next_id(prefix::VOTE));
+    let proposed = engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::RuleProposed(RuleProposed {
+                    rule: rule.clone(),
+                    patch: patch.clone(),
+                    why,
+                    vote_id: vote_id.clone(),
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    engine.append(
+        engine
+            .event_now(
+                Actor::system(CHAIR_ACTOR),
+                EventKind::VoteCalled(VoteCalled {
+                    vote_id: vote_id.clone(),
+                    rule: Some(rule.clone()),
+                    patch: Some(patch),
+                    question: None,
+                    proposer: site.persona.clone(),
+                    non_binding: false,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(proposed.id),
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        json!({
+            "message": format!(
+                "Vote {vote_id} is open on your proposal to set {rule} to {value}. Everyone \
+                 living votes on their next turn; it passes if more than half of the living \
+                 vote yes, and applies from the next round."
+            ),
+            "vote_id": vote_id,
+        }),
+    ))
+}
+
+fn cast(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    let failed = |text: String| Ok((ToolOutcome::Failed, message(text)));
+    let (Some(vote_id), Some(choice)) = (args["vote_id"].as_str(), args["choice"].as_str()) else {
+        return failed(format!(
+            "vote needs a vote_id and a choice, like {}.",
+            example(VOTE)
+        ));
+    };
+    let ballot = match choice {
+        "yes" => Ballot::Yes,
+        "no" => Ballot::No,
+        other => return failed(format!("A vote is yes or no, not {other:?}.")),
+    };
+    let open = engine.store.open_votes(&engine.room_id)?;
+    let Some(vote) = open.iter().find(|v| v.vote_id.as_str() == vote_id) else {
+        let ids: Vec<&str> = open.iter().map(|v| v.vote_id.as_str()).collect();
+        return failed(if ids.is_empty() {
+            format!("There is no open vote {vote_id:?}; no vote is open now.")
+        } else {
+            format!(
+                "There is no open vote {vote_id:?}. Open votes: {}.",
+                ids.join(", ")
+            )
+        });
+    };
+    let ballots = engine.store.ballots_for(&vote.vote_id)?;
+    if ballots.iter().any(|b| &b.voter == site.persona) {
+        return failed(format!(
+            "You already voted in {vote_id}; a ballot cannot be changed."
+        ));
+    }
+    let vote_id = vote.vote_id.clone();
+    engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::VoteCast(VoteCast {
+                    vote_id: vote_id.clone(),
+                    voter: site.persona.clone(),
+                    ballot,
+                    note: args["note"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        json!({
+            "message": format!("Your {choice} in {vote_id} is counted."),
+            "vote_id": vote_id,
+        }),
+    ))
+}
+
+fn call_vote(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    let Some(question) = args["question"].as_str().filter(|q| !q.trim().is_empty()) else {
+        return Ok((
+            ToolOutcome::Failed,
+            message(format!(
+                "call_vote needs a question, like {}.",
+                example(CALL_VOTE)
+            )),
+        ));
+    };
+    let vote_id = VoteId::new(engine.store.ids().next_id(prefix::VOTE));
+    engine.append(
+        engine
+            .event_now(
+                Actor::system(CHAIR_ACTOR),
+                EventKind::VoteCalled(VoteCalled {
+                    vote_id: vote_id.clone(),
+                    rule: None,
+                    patch: None,
+                    question: Some(question.to_owned()),
+                    proposer: site.persona.clone(),
+                    non_binding: true,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        json!({
+            "message": format!(
+                "Vote {vote_id} is open on your question. It is non-binding: the result is \
+                 recorded and changes nothing by itself."
+            ),
+            "vote_id": vote_id,
+        }),
+    ))
+}
+
+/// Closes every open vote that every living persona has cast in or had a
+/// turn since (called after each turn).
+pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
+    let living: Vec<PersonaId> = engine
+        .store
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .map(|p| p.persona_id)
+        .collect();
+    for vote in engine.store.open_votes(&engine.room_id)? {
+        let spoke = engine.store.spoke_since(
+            &engine.room_id,
+            vote.called_seq,
+            vote.called_turn.as_deref(),
+        )?;
+        let ballots = engine.store.ballots_for(&vote.vote_id)?;
+        let done = living
+            .iter()
+            .all(|p| spoke.contains(p) || ballots.iter().any(|b| &b.voter == p));
+        if done {
+            close(engine, &vote, &living)?;
+        }
+    }
+    Ok(())
+}
+
+/// Closes every open vote (day end).
+pub fn close_all(engine: &mut Engine) -> Result<(), EngineError> {
+    let living: Vec<PersonaId> = engine
+        .store
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .map(|p| p.persona_id)
+        .collect();
+    for vote in engine.store.open_votes(&engine.room_id)? {
+        close(engine, &vote, &living)?;
+    }
+    Ok(())
+}
+
+fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(), EngineError> {
+    let ballots = engine.store.ballots_for(&vote.vote_id)?;
+    let counted = |b: &str| {
+        ballots
+            .iter()
+            .filter(|x| x.ballot == b && living.contains(&x.voter))
+            .count()
+    };
+    let n = |c: usize| u32::try_from(c).unwrap_or(u32::MAX);
+    let (yes, no) = (n(counted("yes")), n(counted("no")));
+    let total = n(living.len());
+    let abstain = total.saturating_sub(yes + no);
+    let passed = u64::from(yes) * 2 > u64::from(total);
+    let closed = engine.append(engine.event_now(
+        Actor::system(CHAIR_ACTOR),
+        EventKind::VoteClosed(VoteClosed {
+            vote_id: vote.vote_id.clone(),
+            yes,
+            no,
+            abstain,
+            passed,
+        }),
+    ))?;
+    let (Some(rule), Some(patch), false) = (&vote.rule, &vote.patch, vote.non_binding) else {
+        return Ok(());
+    };
+    let voted = engine.append(
+        engine
+            .event_now(
+                Actor::system(CHAIR_ACTOR),
+                EventKind::RuleVoted(RuleVoted {
+                    rule: rule.clone(),
+                    vote_id: vote.vote_id.clone(),
+                    passed,
+                }),
+            )
+            .caused_by(closed.id),
+    )?;
+    if !passed {
+        return Ok(());
+    }
+    // The schemas are fixed, so a patch valid at the call is valid now.
+    let value = validate_patch(rule, patch).map_err(EngineError::Rules)?;
+    let from = engine
+        .store
+        .current_rule(&engine.room_id, rule)?
+        .map(|(v, _)| v);
+    engine.append(
+        engine
+            .event_now(
+                Actor::system(RULES_ACTOR),
+                EventKind::RuleApplied(RuleApplied {
+                    rule: rule.clone(),
+                    from_version: from,
+                    to_version: from.map_or(1, |v| v + 1),
+                    value,
+                    provenance: Provenance {
+                        by: By {
+                            kind: ByKind::Persona,
+                            id: vote.proposer.to_string(),
+                            via: "vote".into(),
+                        },
+                        reason: format!(
+                            "passed by vote {}: {yes} yes, {no} no, {abstain} abstain of {total} living",
+                            vote.vote_id
+                        ),
+                        evidence: vec![vote.vote_id.to_string()],
+                    },
+                }),
+            )
+            .caused_by(voted.id),
+    )?;
+    Ok(())
+}
+
+/// The open votes as `persona` sees them in its prompt.
+pub fn prompt_lines(
+    engine: &Engine,
+    persona: &PersonaId,
+) -> Result<Vec<OpenVoteLine>, EngineError> {
+    let mut lines = vec![];
+    for vote in engine.store.open_votes(&engine.room_id)? {
+        let what = match (&vote.rule, &vote.patch, &vote.question) {
+            (Some(rule), Some(patch), _) => {
+                let value = patch.get("value").unwrap_or(patch);
+                format!("{} proposes setting {rule} to {value}", vote.proposer)
+            }
+            (_, _, Some(q)) => format!("{} asks (non-binding): {q}", vote.proposer),
+            _ => format!("{} called a vote", vote.proposer),
+        };
+        let mine = engine
+            .store
+            .ballots_for(&vote.vote_id)?
+            .into_iter()
+            .find(|b| &b.voter == persona);
+        lines.push(OpenVoteLine {
+            vote_id: vote.vote_id.to_string(),
+            text: cap(&what),
+            your_ballot: mine.map(|b| b.ballot),
+        });
+    }
+    Ok(lines)
+}

@@ -9,3 +9,8 @@ pub mod rng;
 pub mod turn;
 // v0 Task 5
 pub mod tools;
+// v0 Task 6
+pub mod chair;
+pub mod day;
+pub mod rules;
+pub mod votes;

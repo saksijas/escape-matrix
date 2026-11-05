@@ -6,6 +6,8 @@
 //! thread.
 
 mod project;
+// v0 Task 6
+mod queries;
 mod schema;
 
 use std::path::Path;
@@ -21,6 +23,8 @@ use room_core::kinds::{ActionApproved, ActionDenied, EventKind};
 use room_core::time::{Clock, SystemClock};
 
 pub use project::{Row, project};
+// v0 Task 6
+pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, ToolResultRow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
