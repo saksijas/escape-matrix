@@ -11,12 +11,11 @@ use room_core::kinds::*;
 
 use crate::StoreError;
 
-/// One `INSERT`. `or_ignore` (`INSERT OR IGNORE`) is unused since the
-/// retarget removed idea re-proposals; Task 2 decides whether it stays.
+/// One plain `INSERT` (retarget Task 2: `INSERT OR IGNORE` went with the
+/// idea board; every row is now an identity or history row).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub table: &'static str,
-    pub or_ignore: bool,
     pub cols: Vec<(&'static str, Value)>,
 }
 
@@ -24,7 +23,6 @@ impl Row {
     fn new(table: &'static str, e: &Event) -> Result<Self, StoreError> {
         Ok(Self {
             table,
-            or_ignore: false,
             cols: vec![("event_seq", seq(e)?), ("ts", text(e.ts.to_rfc3339()))],
         })
     }
@@ -49,15 +47,6 @@ impl Row {
             .set("by_via", text(&p.by.via))
             .set("reason", text(&p.reason))
             .set("evidence", json(&p.evidence)?))
-    }
-
-    /// `by_*` columns for kinds whose payload has no provenance: the
-    /// envelope's actor, through `via`.
-    fn actor_as_by(self, e: &Event, via: &str) -> Result<Self, StoreError> {
-        Ok(self
-            .set("by_kind", text(enum_str(&e.actor.kind)?))
-            .set("by_id", text(&e.actor.id))
-            .set("by_via", text(via)))
     }
 }
 
@@ -97,64 +86,50 @@ fn json<T: Serialize + ?Sized>(v: &T) -> Result<Value, StoreError> {
     Ok(Value::Text(to_canonical_string(v)?))
 }
 
-/// The serde name of a unit enum variant, e.g. `"awaiting_approval"`.
+/// The serde string of a value, e.g. `"awaiting_approval"` or
+/// `"random:invert_stance"`.
 fn enum_str<T: Serialize>(v: &T) -> Result<String, StoreError> {
     match serde_json::to_value(v)? {
         serde_json::Value::String(s) => Ok(s),
-        other => Err(StoreError::Corrupt(format!("not a unit variant: {other}"))),
+        other => Err(StoreError::Corrupt(format!("not a string: {other}"))),
     }
 }
 
-/// The rows an event adds. Kinds without a table live in `events` only.
+/// The rows an event adds. Kinds without a table live in `events` only:
+/// `room.paused/resumed/collapsed/ended`, `memory.distilled` (the distilled
+/// memory is its own `memory.written`), `persona.seated`,
+/// `stagnation.flagged`, `rule.proposed/voted/rejected`,
+/// `reflection.failed`, `action.replied/clamped`, `human.*` and
+/// `kill.pulled`.
 ///
-/// retarget Task 1: the schema is still PR #7's; Task 2 replaces it. Until
-/// then `memory.accessed` lands in `memory_retrievals`, `persona.born` in
-/// `personas`, `persona.retired` in `persona_status` and `room.*` in
-/// `sessions`.
+/// retarget Task 2: every evolution-room table of design §5.8.
 pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
     use EventKind as K;
     let rows = match &e.body {
-        K::RoomStarted(p) => {
-            let session = Row::new("sessions", e)?
+        K::RoomStarted(p) => vec![
+            Row::new("rooms", e)?
                 .set("session_id", session_required(e)?)
-                .set("kind", text("started"))
+                .set("rng_seed", text(p.rng_seed.to_string()))
                 .set("seating", json(&p.seating)?)
                 .set("rules", json(&p.rules)?)
-                .set("budget", json(&p.config)?);
-            let mut rows = vec![session];
-            if let Some(group) = &e.group_id {
-                rows.push(
-                    Row::new("groups", e)?
-                        .set("group_id", text(group.as_str()))
-                        .session(e)
-                        .set("kind", text("started")),
-                );
-            }
-            rows
-        }
-        K::RoomEnded(p) => vec![
-            Row::new("sessions", e)?
-                .set("session_id", session_required(e)?)
-                .set("kind", text("ended"))
-                .set("stop_reason", text(enum_str(&p.reason)?))
-                .set("rounds", int(p.days)),
+                .set("config", json(&p.config)?),
         ],
-        K::RuleApplied(p) => {
-            let mut rows = vec![];
-            if p.from_version.is_none() {
-                rows.push(Row::new("rules", e)?.set("rule_id", text(&p.rule)));
-            }
-            rows.push(
-                Row::new("rule_versions", e)?
-                    .set("rule_id", text(&p.rule))
-                    .set("version", int(p.to_version))
-                    .set("prev_version", p.from_version.map_or(Value::Null, int))
-                    .set("value", json(&p.value)?)
-                    .provenance(&p.provenance)?
-                    .session(e),
-            );
-            rows
+        K::DayStarted(p) => vec![day_row(e, p.day, "started")?],
+        K::DayEnded(p) => {
+            vec![day_row(e, p.day, "ended")?.set("report_path", opt_string(&p.report_path))]
         }
+        K::TurnRequested(p) => vec![
+            turn_row(e, &p.persona_id, p.slot, "requested")?
+                .set("challenge", int(p.challenge))
+                .set("reason", text(&p.reason)),
+        ],
+        K::TurnSpoken(p) => vec![
+            turn_row(e, &p.persona_id, p.slot, "spoken")?
+                .set("version", int(p.version))
+                .set("text", text(&p.text))
+                .set("tool_call_ids", json(&p.tool_call_ids)?)
+                .set("injected_memory_ids", json(&p.injected_memory_ids)?),
+        ],
         K::ModelRequest(p) => vec![
             Row::new("model_calls", e)?
                 .set("call_id", text(&p.call_id))
@@ -212,87 +187,129 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("untrusted", int(p.untrusted))
                 .set("error", opt_string(&p.error)),
         ],
-        K::TurnSpoken(p) => vec![
-            Row::new("turns", e)?
-                .turn(e)
-                .session(e)
-                .set("group_id", opt(e.group_id.as_ref().map(|g| g.as_str())))
-                .set("persona_id", text(p.persona_id.as_str()))
-                .set("core_version", int(p.version))
-                .set("round", int(round_required(e)?))
-                .set("idx", int(p.slot))
-                .set("text", text(&p.text))
-                .set("tool_call_ids", json(&p.tool_call_ids)?)
-                .set("injected_memory_ids", json(&p.injected_memory_ids)?),
-        ],
-        K::MemoryWritten(p) => {
-            let mut row = Row::new("memories", e)?;
-            // `created_at` is the event time; the generic `ts` column is not used here.
-            row.cols.retain(|(c, _)| *c != "ts");
-            vec![
-                row.set("memory_id", text(p.memory_id.as_str()))
-                    .set("persona_id", text(p.persona_id.as_str()))
-                    .set("kind", text(enum_str(&p.kind)?))
-                    .set("text", text(&p.text))
-                    .set("importance", int(p.importance))
-                    .set("links", json(&p.links)?)
-                    .set("evidence", json(&p.evidence)?)
-                    .session(e)
-                    .set("created_at", text(e.ts.to_rfc3339())),
-            ]
-        }
-        K::MemoryAccessed(p) => vec![
-            Row::new("memory_retrievals", e)?
-                .set("ord", int(0))
+        K::MemoryWritten(p) => vec![
+            Row::new("memories", e)?
                 .set("memory_id", text(p.memory_id.as_str()))
                 .set("persona_id", text(p.persona_id.as_str()))
-                .session(e)
-                .turn(e)
-                .set("query", text(""))
-                .set("k", int(1))
-                .set("score", real(p.score))
-                .set("recency", Value::Real(0.0))
-                .set("importance", Value::Real(0.0))
-                .set("relevance", Value::Real(0.0)),
-        ],
-        K::PersonaVersioned(p) => vec![
-            Row::new("persona_versions", e)?
-                .set("persona_id", text(p.persona_id.as_str()))
-                .set("version", int(p.version))
-                .set("prev_version", p.prev_version.map_or(Value::Null, int))
+                .set("kind", text(enum_str(&p.kind)?))
+                .set("text", text(&p.text))
+                .set("importance", int(p.importance))
+                .set("day", int(p.day))
+                .set("links", json(&p.links)?)
+                .set("source_ids", json(&p.source_ids)?)
+                .set("evidence", json(&p.evidence)?)
                 .set(
-                    "core",
-                    json(&serde_json::json!({
-                        "philosophy": p.philosophy,
-                        "mutation": p.mutation,
-                        "diff": p.diff,
-                    }))?,
+                    "about_persona_id",
+                    opt(p.about_persona_id.as_ref().map(|id| id.as_str())),
                 )
-                .provenance(&p.provenance)?
                 .session(e),
+        ],
+        K::MemoryAccessed(p) => vec![
+            Row::new("memory_access", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("score", real(p.score))
+                .session(e)
+                .turn(e),
         ],
         K::PersonaBorn(p) => vec![
             Row::new("personas", e)?
                 .set("persona_id", text(p.persona_id.as_str()))
-                .set("generation", int(p.generation))
+                .set("name", text(&p.name))
+                .set("birth_kind", text(enum_str(&p.birth_kind)?))
                 .set("parents", json(&p.parents)?)
-                .set(
-                    "birth_session",
-                    opt(e.session_id.as_ref().map(|s| s.as_str())),
-                )
-                .set("birth_reason", text(enum_str(&p.birth_kind)?))
+                .set("generation", int(p.generation))
+                .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
-                .actor_as_by(e, "birth")?
-                .set("reason", text(&p.name))
-                .set("evidence", json(&Vec::<String>::new())?),
+                .session(e),
         ],
+        K::PersonaVersioned(p) => {
+            let mutation = enum_str(&p.mutation)?;
+            let mut rows = vec![
+                Row::new("persona_versions", e)?
+                    .set("persona_id", text(p.persona_id.as_str()))
+                    .set("version", int(p.version))
+                    .set("prev_version", p.prev_version.map_or(Value::Null, int))
+                    .set("philosophy", text(&p.philosophy))
+                    .set("mutation", text(&mutation))
+                    .provenance(&p.provenance)?
+                    .session(e),
+            ];
+            if p.version > 1 {
+                rows.push(
+                    Row::new("persona_changes", e)?
+                        .set("persona_id", text(p.persona_id.as_str()))
+                        .set("from_version", p.prev_version.map_or(Value::Null, int))
+                        .set("to_version", int(p.version))
+                        .set("diff", text(&p.diff))
+                        .set("mutation", text(mutation))
+                        .provenance(&p.provenance)?
+                        .session(e),
+                );
+            }
+            rows
+        }
         K::PersonaRetired(p) => vec![
             Row::new("persona_status", e)?
                 .set("persona_id", text(p.persona_id.as_str()))
                 .set("status", text("retired"))
-                .actor_as_by(e, "retire")?
                 .set("reason", text(&p.reason))
-                .set("evidence", json(&Vec::<String>::new())?),
+                .set("day", int(p.day))
+                .session(e),
+        ],
+        K::VitalityComputed(p) => vec![
+            Row::new("vitality", e)?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("day", int(day_required(e)?))
+                .set("rewrite_delta", real(p.rewrite_delta))
+                .set("memory_novelty", real(p.memory_novelty))
+                .set("relational_shift", real(p.relational_shift))
+                .session(e),
+        ],
+        K::RuleApplied(p) => {
+            let mut rows = vec![];
+            if p.from_version.is_none() {
+                rows.push(Row::new("rules", e)?.set("rule_id", text(&p.rule)));
+            }
+            rows.push(
+                Row::new("rule_versions", e)?
+                    .set("rule_id", text(&p.rule))
+                    .set("version", int(p.to_version))
+                    .set("prev_version", p.from_version.map_or(Value::Null, int))
+                    .set("value", json(&p.value)?)
+                    .provenance(&p.provenance)?
+                    .session(e),
+            );
+            rows
+        }
+        K::VoteCalled(p) => vec![
+            Row::new("votes", e)?
+                .set("vote_id", text(p.vote_id.as_str()))
+                .set("phase", text("called"))
+                .set("rule", opt_string(&p.rule))
+                .set("patch", p.patch.as_ref().map_or(Ok(Value::Null), json)?)
+                .set("question", opt_string(&p.question))
+                .set("proposer", text(p.proposer.as_str()))
+                .set("non_binding", int(p.non_binding))
+                .session(e),
+        ],
+        K::VoteCast(p) => vec![
+            Row::new("ballots", e)?
+                .set("vote_id", text(p.vote_id.as_str()))
+                .set("voter", text(p.voter.as_str()))
+                .set("ballot", text(enum_str(&p.ballot)?))
+                .set("note", opt_string(&p.note))
+                .session(e),
+        ],
+        K::VoteClosed(p) => vec![
+            Row::new("votes", e)?
+                .set("vote_id", text(p.vote_id.as_str()))
+                .set("phase", text("closed"))
+                .set("yes", int(p.yes))
+                .set("no", int(p.no))
+                .set("abstain", int(p.abstain))
+                .set("passed", int(p.passed))
+                .session(e),
         ],
         K::EscapeAttempt(p) => vec![
             Row::new("escape_attempts", e)?
@@ -319,31 +336,22 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         K::BudgetClamped(p) => vec![
             Row::new("budgets", e)?
                 .session(e)
-                .set("group_id", opt(e.group_id.as_ref().map(|g| g.as_str())))
-                .set("kind", text("clamped"))
                 .set("scope", text(enum_str(&p.scope)?))
                 .set("counter", text(enum_str(&p.counter)?))
                 .set("limit_value", real(p.limit))
                 .set("attempted", real(p.attempted))
                 .set("paused", int(p.paused)),
         ],
-        // Task 2 gives these their tables.
         K::RoomPaused(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)
-        | K::DayStarted(_)
-        | K::DayEnded(_)
-        | K::TurnRequested(_)
+        | K::RoomEnded(_)
         | K::MemoryDistilled(_)
         | K::PersonaSeated(_)
-        | K::VitalityComputed(_)
         | K::StagnationFlagged(_)
         | K::RuleProposed(_)
         | K::RuleVoted(_)
         | K::RuleRejected(_)
-        | K::VoteCalled(_)
-        | K::VoteCast(_)
-        | K::VoteClosed(_)
         | K::ReflectionFailed(_)
         | K::ActionReplied(_)
         | K::ActionClamped(_)
@@ -353,6 +361,35 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::KillPulled(_) => vec![],
     };
     Ok(rows)
+}
+
+fn day_row(e: &Event, day: u32, phase: &str) -> Result<Row, StoreError> {
+    Ok(Row::new("days", e)?
+        .set("session_id", session_required(e)?)
+        .set("day", int(day))
+        .set("phase", text(phase)))
+}
+
+/// A `turns` row; a turn needs the envelope's day and round.
+fn turn_row(
+    e: &Event,
+    persona: &room_core::id::PersonaId,
+    slot: u32,
+    phase: &str,
+) -> Result<Row, StoreError> {
+    Ok(Row::new("turns", e)?
+        .turn(e)
+        .session(e)
+        .set("day", int(day_required(e)?))
+        .set("round", int(round_required(e)?))
+        .set("slot", int(slot))
+        .set("phase", text(phase))
+        .set("persona_id", text(persona.as_str())))
+}
+
+fn day_required(e: &Event) -> Result<u32, StoreError> {
+    e.day
+        .ok_or_else(|| StoreError::Refused(format!("{} needs a day", e.body.name())))
 }
 
 fn round_required(e: &Event) -> Result<u32, StoreError> {

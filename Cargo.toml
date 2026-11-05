@@ -7,6 +7,7 @@ members = [
     "crates/room-tools",
     "crates/room-engine",
     "crates/room-cli",
+    "crates/room-e2e", # retarget Task 2
 ]
 
 [workspace.package]

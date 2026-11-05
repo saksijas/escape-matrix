@@ -1,0 +1,21 @@
+[package]
+name = "room-e2e"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "End-to-end test harness; used by tests only, never by the room binary."
+
+[dependencies]
+room-core.workspace = true
+room-store.workspace = true
+room-llm.workspace = true
+tempfile = "3"
+similar = "2"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

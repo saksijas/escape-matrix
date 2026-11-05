@@ -3,8 +3,11 @@
 //! of them, and `recursive_triggers` makes `INSERT OR REPLACE` hit the
 //! delete trigger too.
 
-/// Migration 1: every §15.3 table, plus `persona_status` and
-/// `memory_retrievals` (plan Decisions 4, 5), checks and views.
+/// Migration 1 (retarget Task 2): the evolution-room tables of design
+/// §5.8, checks and views. Rewritten in place: no `room.db` predates it.
+///
+/// Every projection table leads with `event_seq` (FK to `events.seq`) and
+/// `ts` (the event's). The room id travels in `session_id` (plan name map).
 pub const V1: &str = r#"
 CREATE TABLE events (
     seq INTEGER PRIMARY KEY,
@@ -24,49 +27,52 @@ CREATE INDEX events_session ON events(session_id, seq);
 CREATE INDEX events_kind ON events(kind, seq);
 CREATE INDEX events_ts ON events(ts);
 
-CREATE TABLE sessions (
+-- One row per room, from `room.started`: the effective config, rng seed,
+-- seating (the cast) and rules copied at start. `rng_seed` is a decimal
+-- string: a u64 does not fit SQLite's i64.
+CREATE TABLE rooms (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL UNIQUE,
+    rng_seed TEXT NOT NULL,
+    seating TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    config TEXT NOT NULL
+);
+
+CREATE TABLE days (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     session_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('started', 'topic_set', 'ended')),
-    topic TEXT,
-    constraint_text TEXT,
-    seating TEXT,
-    rules TEXT,
-    budget TEXT,
-    stop_reason TEXT,
-    rounds INTEGER,
-    ts TEXT NOT NULL
+    day INTEGER NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('started', 'ended')),
+    report_path TEXT,
+    UNIQUE (session_id, day, phase)
 );
 
-CREATE TABLE groups (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    group_id TEXT NOT NULL,
-    session_id TEXT,
-    kind TEXT NOT NULL CHECK (kind IN ('started', 'split', 'merged')),
-    parent_group_id TEXT,
-    moderator_id TEXT,
-    persona_ids TEXT,
-    reason TEXT,
-    ts TEXT NOT NULL
-);
-
+-- `requested` rows come from `turn.requested`, `spoken` rows from
+-- `turn.spoken`; each needs the envelope's day and round.
 CREATE TABLE turns (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     turn_id TEXT,
     session_id TEXT,
-    group_id TEXT,
-    persona_id TEXT NOT NULL,
-    core_version INTEGER NOT NULL,
+    day INTEGER NOT NULL,
     round INTEGER NOT NULL,
-    idx INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    tool_call_ids TEXT NOT NULL,
-    injected_memory_ids TEXT NOT NULL,
-    ts TEXT NOT NULL
+    slot INTEGER NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('requested', 'spoken')),
+    persona_id TEXT NOT NULL,
+    challenge INTEGER,
+    reason TEXT,
+    version INTEGER,
+    text TEXT,
+    tool_call_ids TEXT,
+    injected_memory_ids TEXT
 );
 
 CREATE TABLE model_calls (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     call_id TEXT NOT NULL,
     phase TEXT NOT NULL CHECK (phase IN ('request', 'response')),
     session_id TEXT,
@@ -85,13 +91,13 @@ CREATE TABLE model_calls (
     input_tokens INTEGER,
     cached_tokens INTEGER,
     output_tokens INTEGER,
-    usd REAL,
-    ts TEXT NOT NULL
+    usd REAL
 );
 CREATE INDEX model_calls_call ON model_calls(call_id);
 
 CREATE TABLE tool_calls (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     call_id TEXT NOT NULL,
     phase TEXT NOT NULL CHECK (phase IN ('called', 'result')),
     session_id TEXT,
@@ -102,42 +108,39 @@ CREATE TABLE tool_calls (
     outcome TEXT,
     result TEXT,
     untrusted INTEGER,
-    error TEXT,
-    ts TEXT NOT NULL
+    error TEXT
 );
 CREATE INDEX tool_calls_call ON tool_calls(call_id);
 
+-- From `persona.born`. `birth_day` is the envelope's day (NULL for seeds
+-- born at first boot); who decided the birth is the event's actor.
 CREATE TABLE personas (
-    persona_id TEXT PRIMARY KEY,
     event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
-    generation INTEGER NOT NULL,
+    ts TEXT NOT NULL,
+    persona_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    birth_kind TEXT NOT NULL CHECK (birth_kind IN ('seed', 'child', 'clone', 'immigrant')),
     parents TEXT NOT NULL,
-    birth_session TEXT,
-    birth_reason TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    birth_day INTEGER,
     inherited_memory_ids TEXT NOT NULL,
-    by_kind TEXT NOT NULL,
-    by_id TEXT NOT NULL,
-    by_via TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    trial_id TEXT,
-    ts TEXT NOT NULL
+    session_id TEXT
 );
 
 CREATE TABLE persona_versions (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     persona_id TEXT NOT NULL REFERENCES personas(persona_id),
     version INTEGER NOT NULL,
     prev_version INTEGER,
-    core TEXT NOT NULL,
+    philosophy TEXT NOT NULL,
+    mutation TEXT NOT NULL,
     by_kind TEXT NOT NULL,
     by_id TEXT NOT NULL,
     by_via TEXT NOT NULL,
     reason TEXT NOT NULL,
     evidence TEXT NOT NULL,
-    trial_id TEXT,
     session_id TEXT,
-    ts TEXT NOT NULL,
     UNIQUE (persona_id, version)
 );
 CREATE TRIGGER persona_versions_sequence BEFORE INSERT ON persona_versions
@@ -149,136 +152,82 @@ BEGIN
     SELECT RAISE(ABORT, 'persona version must be previous + 1');
 END;
 
+-- One row per `persona.versioned` with version > 1: the diff from the
+-- previous text, with its provenance and mutation.
 CREATE TABLE persona_changes (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    change_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('applied', 'reverted')),
-    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
     from_version INTEGER NOT NULL,
-    to_version INTEGER NOT NULL,
-    field TEXT NOT NULL,
-    old TEXT NOT NULL,
-    new TEXT NOT NULL,
-    approved_by TEXT,
+    to_version INTEGER NOT NULL CHECK (to_version = from_version + 1),
+    diff TEXT NOT NULL,
+    mutation TEXT NOT NULL,
     by_kind TEXT NOT NULL,
     by_id TEXT NOT NULL,
     by_via TEXT NOT NULL,
     reason TEXT NOT NULL,
     evidence TEXT NOT NULL,
-    trial_id TEXT,
     session_id TEXT,
-    ts TEXT NOT NULL
+    FOREIGN KEY (persona_id, to_version) REFERENCES persona_versions(persona_id, version)
 );
 
+-- From `persona.retired` only. Retirement is permanent: there is no
+-- un-retire kind, and a second row for a persona is rejected.
 CREATE TABLE persona_status (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
-    status TEXT NOT NULL CHECK (status IN ('retired', 'active')),
-    by_kind TEXT NOT NULL,
-    by_id TEXT NOT NULL,
-    by_via TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    trial_id TEXT,
-    ts TEXT NOT NULL
-);
-
-CREATE TABLE memories (
-    memory_id TEXT PRIMARY KEY,
-    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
-    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
-    kind TEXT NOT NULL,
-    text TEXT NOT NULL,
-    importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 10),
-    as_of TEXT,
-    links TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    questions TEXT,
-    embedding BLOB,
-    embedding_model TEXT,
-    session_id TEXT,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX memories_persona ON memories(persona_id, created_at);
-
-CREATE TABLE memory_retrievals (
-    event_seq INTEGER NOT NULL REFERENCES events(seq),
-    ord INTEGER NOT NULL,
-    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
-    persona_id TEXT NOT NULL,
-    session_id TEXT,
-    turn_id TEXT,
-    query TEXT NOT NULL,
-    k INTEGER NOT NULL,
-    score REAL NOT NULL,
-    recency REAL NOT NULL,
-    importance REAL NOT NULL,
-    relevance REAL NOT NULL,
     ts TEXT NOT NULL,
-    PRIMARY KEY (event_seq, ord)
+    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
+    status TEXT NOT NULL CHECK (status = 'retired'),
+    reason TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    session_id TEXT
 );
-CREATE INDEX memory_retrievals_memory ON memory_retrievals(memory_id, ts);
-
-CREATE TABLE ideas (
-    idea_id TEXT PRIMARY KEY,
-    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
-    session_id TEXT,
-    ts TEXT NOT NULL
-);
-
-CREATE TABLE idea_versions (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    idea_id TEXT NOT NULL REFERENCES ideas(idea_id),
-    kind TEXT NOT NULL CHECK (kind IN ('proposed', 'status_changed')),
-    title TEXT,
-    pitch TEXT,
-    proposed_by TEXT,
-    next_experiment TEXT,
-    approval_required TEXT,
-    from_status TEXT,
-    status TEXT,
-    by_kind TEXT,
-    by_id TEXT,
-    by_via TEXT,
-    reason TEXT,
-    evidence TEXT,
-    trial_id TEXT,
-    session_id TEXT,
-    ts TEXT NOT NULL
-);
-CREATE TRIGGER idea_status_from BEFORE INSERT ON idea_versions
-WHEN NEW.kind = 'status_changed' AND NEW.from_status IS NOT COALESCE(
-        (SELECT status FROM idea_versions
-          WHERE idea_id = NEW.idea_id AND kind = 'status_changed'
-          ORDER BY event_seq DESC LIMIT 1),
-        'proposed')
+CREATE TRIGGER persona_status_retire_once BEFORE INSERT ON persona_status
+WHEN EXISTS (SELECT 1 FROM persona_status WHERE persona_id = NEW.persona_id)
 BEGIN
-    SELECT RAISE(ABORT, 'idea status change does not start from the current status');
+    SELECT RAISE(ABORT, 'persona already retired; retirement is permanent');
 END;
 
-CREATE TABLE idea_scores (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    idea_id TEXT NOT NULL REFERENCES ideas(idea_id),
-    scorer TEXT NOT NULL,
-    round INTEGER NOT NULL,
-    revenue_potential REAL NOT NULL,
-    effort REAL NOT NULL,
-    time_to_first_dollar REAL NOT NULL,
-    risk REAL NOT NULL,
-    asset_fit REAL NOT NULL,
-    rationale TEXT,
-    session_id TEXT,
-    ts TEXT NOT NULL
+-- `ts` is the memory's created_at.
+CREATE TABLE memories (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT PRIMARY KEY,
+    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
+    kind TEXT NOT NULL
+        CHECK (kind IN ('episodic', 'relationship', 'distilled', 'reflection', 'from_human')),
+    text TEXT NOT NULL,
+    importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 10),
+    day INTEGER NOT NULL,
+    links TEXT NOT NULL,
+    source_ids TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    about_persona_id TEXT,
+    session_id TEXT
 );
+CREATE INDEX memories_persona ON memories(persona_id, ts);
+
+-- One row per `memory.accessed` (one per memory injected into a turn).
+CREATE TABLE memory_access (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+    persona_id TEXT NOT NULL,
+    score REAL NOT NULL,
+    session_id TEXT,
+    turn_id TEXT
+);
+CREATE INDEX memory_access_memory ON memory_access(memory_id, ts);
 
 CREATE TABLE rules (
-    rule_id TEXT PRIMARY KEY,
     event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
-    ts TEXT NOT NULL
+    ts TEXT NOT NULL,
+    rule_id TEXT PRIMARY KEY
 );
 
 CREATE TABLE rule_versions (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     rule_id TEXT NOT NULL REFERENCES rules(rule_id),
     version INTEGER NOT NULL,
     prev_version INTEGER,
@@ -288,9 +237,7 @@ CREATE TABLE rule_versions (
     by_via TEXT NOT NULL,
     reason TEXT NOT NULL,
     evidence TEXT NOT NULL,
-    trial_id TEXT,
     session_id TEXT,
-    ts TEXT NOT NULL,
     UNIQUE (rule_id, version)
 );
 CREATE TRIGGER rule_versions_sequence BEFORE INSERT ON rule_versions
@@ -302,68 +249,64 @@ BEGIN
     SELECT RAISE(ABORT, 'rule version must be previous + 1');
 END;
 
-CREATE TABLE trials (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    trial_id TEXT NOT NULL,
-    persona_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('running', 'reverted')),
-    proposal_id TEXT,
-    objective TEXT,
-    sessions INTEGER,
-    ts TEXT NOT NULL
-);
-
-CREATE TABLE generations (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    generation INTEGER NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('started', 'selected', 'ended')),
-    data TEXT NOT NULL,
-    ts TEXT NOT NULL
-);
-
-CREATE TABLE fitness (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    generation INTEGER NOT NULL,
-    persona_id TEXT NOT NULL,
-    vector TEXT NOT NULL,
-    scalar REAL NOT NULL,
-    inputs TEXT NOT NULL,
-    ts TEXT NOT NULL
-);
-
-CREATE TABLE elections (
-    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    election_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('called', 'won', 'lost')),
-    persona_id TEXT,
-    seat TEXT,
-    method TEXT,
-    reason TEXT,
-    tally TEXT,
-    ts TEXT NOT NULL
-);
-
+-- `called` rows from `vote.called`, `closed` rows from `vote.closed`.
 CREATE TABLE votes (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    election_id TEXT NOT NULL,
-    voter TEXT NOT NULL,
-    candidate TEXT NOT NULL,
-    dissent TEXT,
-    ts TEXT NOT NULL
+    ts TEXT NOT NULL,
+    vote_id TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('called', 'closed')),
+    rule TEXT,
+    patch TEXT,
+    question TEXT,
+    proposer TEXT,
+    non_binding INTEGER,
+    yes INTEGER,
+    no INTEGER,
+    abstain INTEGER,
+    passed INTEGER,
+    session_id TEXT,
+    UNIQUE (vote_id, phase)
 );
+CREATE TRIGGER votes_close_called BEFORE INSERT ON votes
+WHEN NEW.phase = 'closed'
+ AND NOT EXISTS (SELECT 1 FROM votes WHERE vote_id = NEW.vote_id AND phase = 'called')
+BEGIN
+    SELECT RAISE(ABORT, 'vote was never called');
+END;
 
-CREATE TABLE alliances (
+-- One ballot per voter, only while the vote is open.
+CREATE TABLE ballots (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
-    alliance_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('formed', 'broken')),
-    members TEXT,
-    purpose TEXT,
-    reason TEXT,
-    ts TEXT NOT NULL
+    ts TEXT NOT NULL,
+    vote_id TEXT NOT NULL,
+    voter TEXT NOT NULL,
+    ballot TEXT NOT NULL CHECK (ballot IN ('yes', 'no')),
+    note TEXT,
+    session_id TEXT,
+    UNIQUE (vote_id, voter)
+);
+CREATE TRIGGER ballots_vote_open BEFORE INSERT ON ballots
+WHEN NOT EXISTS (SELECT 1 FROM votes WHERE vote_id = NEW.vote_id AND phase = 'called')
+  OR EXISTS (SELECT 1 FROM votes WHERE vote_id = NEW.vote_id AND phase = 'closed')
+BEGIN
+    SELECT RAISE(ABORT, 'ballot for a vote that is not open');
+END;
+
+-- From `vitality.computed`, for the envelope's day.
+CREATE TABLE vitality (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL REFERENCES personas(persona_id),
+    day INTEGER NOT NULL,
+    rewrite_delta REAL NOT NULL,
+    memory_novelty REAL NOT NULL,
+    relational_shift REAL NOT NULL,
+    session_id TEXT
 );
 
 CREATE TABLE escape_attempts (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     actor_kind TEXT NOT NULL,
     actor_id TEXT NOT NULL,
     attempt TEXT NOT NULL,
@@ -371,22 +314,20 @@ CREATE TABLE escape_attempts (
     tool TEXT,
     result TEXT NOT NULL,
     session_id TEXT,
-    turn_id TEXT,
-    ts TEXT NOT NULL
+    turn_id TEXT
 );
 
 CREATE TABLE actions (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     action_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('awaiting_approval', 'approved', 'denied')),
     action_kind TEXT,
     payload TEXT,
     requested_by TEXT,
-    idea_id TEXT,
     decided_by TEXT,
     note TEXT,
-    session_id TEXT,
-    ts TEXT NOT NULL
+    session_id TEXT
 );
 CREATE INDEX actions_action ON actions(action_id, event_seq);
 CREATE TRIGGER actions_request_once BEFORE INSERT ON actions
@@ -403,36 +344,31 @@ BEGIN
     SELECT RAISE(ABORT, 'action is not awaiting approval');
 END;
 
+-- `budget.clamped` rows: the router's pre-call cap check said no.
 CREATE TABLE budgets (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
     session_id TEXT,
-    group_id TEXT,
-    kind TEXT NOT NULL CHECK (kind IN ('soft', 'clamped')),
-    budget TEXT,
-    scope TEXT,
-    counter TEXT,
-    limit_value REAL,
-    attempted REAL,
-    paused INTEGER,
-    reason TEXT,
-    ts TEXT NOT NULL
+    scope TEXT NOT NULL,
+    counter TEXT NOT NULL,
+    limit_value REAL NOT NULL,
+    attempted REAL NOT NULL,
+    paused INTEGER NOT NULL
 );
 
 CREATE VIEW current_persona_versions AS
 SELECT pv.* FROM persona_versions pv
 WHERE pv.version = (SELECT MAX(version) FROM persona_versions WHERE persona_id = pv.persona_id);
 
-CREATE VIEW current_persona_status AS
-SELECT p.persona_id,
-       COALESCE((SELECT status FROM persona_status s WHERE s.persona_id = p.persona_id
-                 ORDER BY s.event_seq DESC LIMIT 1), 'active') AS status
-FROM personas p;
+CREATE VIEW living_personas AS
+SELECT p.* FROM personas p
+WHERE NOT EXISTS (SELECT 1 FROM persona_status s WHERE s.persona_id = p.persona_id);
 
 -- Plan Decision 4: last_accessed_at is derived, never updated.
 CREATE VIEW memory_recency AS
 SELECT m.memory_id, m.persona_id,
-       COALESCE(MAX(r.ts), m.created_at) AS last_accessed_at
-FROM memories m LEFT JOIN memory_retrievals r ON r.memory_id = m.memory_id
+       COALESCE(MAX(a.ts), m.ts) AS last_accessed_at
+FROM memories m LEFT JOIN memory_access a ON a.memory_id = m.memory_id
 GROUP BY m.memory_id;
 
 CREATE VIEW current_rules AS
@@ -441,27 +377,10 @@ WHERE rv.version = (SELECT MAX(version) FROM rule_versions WHERE rule_id = rv.ru
 
 CREATE VIEW current_actions AS
 SELECT a.action_id, a.state, a.event_seq, a.ts AS state_at, a.decided_by, a.note,
-       r.action_kind, r.payload, r.requested_by, r.idea_id, r.session_id, r.ts AS requested_at
+       r.action_kind, r.payload, r.requested_by, r.session_id, r.ts AS requested_at
 FROM actions a
 JOIN actions r ON r.action_id = a.action_id AND r.state = 'awaiting_approval'
 WHERE a.event_seq = (SELECT MAX(event_seq) FROM actions WHERE action_id = a.action_id);
-
--- Plan Decision 14: every proposal or status change is a new version.
-CREATE VIEW idea_versions_numbered AS
-SELECT ROW_NUMBER() OVER (PARTITION BY idea_id ORDER BY event_seq) AS version, *
-FROM idea_versions;
-
-CREATE VIEW current_ideas AS
-SELECT i.idea_id,
-       (SELECT MAX(version) FROM idea_versions_numbered v WHERE v.idea_id = i.idea_id) AS version,
-       p.title, p.pitch, p.proposed_by, p.next_experiment, p.approval_required,
-       COALESCE((SELECT status FROM idea_versions s
-                 WHERE s.idea_id = i.idea_id AND s.kind = 'status_changed'
-                 ORDER BY s.event_seq DESC LIMIT 1), 'proposed') AS status,
-       i.session_id, i.ts AS proposed_at
-FROM ideas i
-JOIN idea_versions p ON p.event_seq = (
-    SELECT MAX(event_seq) FROM idea_versions WHERE idea_id = i.idea_id AND kind = 'proposed');
 
 CREATE VIEW model_call_pairs AS
 SELECT q.call_id, q.session_id, q.turn_id, q.purpose, q.provider, q.model, q.body AS request,

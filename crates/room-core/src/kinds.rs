@@ -126,7 +126,8 @@ pub enum Mutation {
     None,
     SelfRewrite,
     Blend,
-    /// The random operator's name, e.g. `invert_stance`.
+    /// The random operator's name, e.g. `invert_stance`. Must be
+    /// non-empty: an empty name fails to serialise, so it is never recorded.
     Random(String),
 }
 
@@ -136,6 +137,10 @@ impl Serialize for Mutation {
             Self::None => s.serialize_str("none"),
             Self::SelfRewrite => s.serialize_str("self_rewrite"),
             Self::Blend => s.serialize_str("blend"),
+            // retarget Task 2: `random:` would never read back (replay).
+            Self::Random(op) if op.is_empty() => Err(serde::ser::Error::custom(
+                "mutation random needs an operator name",
+            )),
             Self::Random(op) => s.serialize_str(&format!("random:{op}")),
         }
     }

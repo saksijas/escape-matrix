@@ -11,7 +11,13 @@
 //! - An action is approved twice, approved after a denial, approved when it
 //!   was never requested, or approved by a non-operator.
 //! - `last_accessed_at` is UPDATEd instead of derived from access rows.
-//! - A retirement does not show in the current status.
+//! - A retired persona is retired again, un-retired, or still counted as
+//!   living.
+//! - A born persona's columns hold something other than what the birth
+//!   said (retarget Task 1's name-in-`reason` mapping).
+//! - A rewrite's diff and provenance are lost, or a v1 gets a change row.
+//! - An event that cannot be read back (`random:` with no operator) is
+//!   written.
 //! - Replay rebuilds projections that differ from the live ones, or the dump
 //!   is not deterministic.
 //! - WAL or foreign keys are not on; reopening re-runs migrations.
@@ -67,13 +73,8 @@ fn every_table_rejects_update_delete_and_replace() {
     let mut store = fresh();
     full_session(&mut store);
     let tables = store.table_names().unwrap();
-    assert!(tables.len() >= 25, "{tables:?}");
-    // retarget Task 1: nothing writes to the orphan tables any more, and a
-    // trigger cannot fire on zero rows. Task 2 drops them.
-    for table in tables
-        .iter()
-        .filter(|t| !ORPHAN_TABLES.contains(&t.as_str()))
-    {
+    assert_eq!(tables, TABLES, "migration 1 tables differ from design §5.8");
+    for table in &tables {
         let n = count(&store, &format!("SELECT COUNT(*) FROM {table}"));
         assert!(n > 0, "{table} has no rows; the scenario must cover it");
         for sql in [
@@ -224,18 +225,19 @@ fn memory_recency_is_derived_from_access_rows() {
 }
 
 #[test]
-fn retirement_shows_in_current_status() {
+fn living_personas_excludes_retired() {
     let mut store = fresh();
     full_session(&mut store);
-    let status: String = store
+    let mut stmt = store
         .conn()
-        .query_row(
-            "SELECT status FROM current_persona_status WHERE persona_id = 'revenue'",
-            [],
-            |r| r.get(0),
-        )
+        .prepare("SELECT persona_id FROM living_personas ORDER BY persona_id")
         .unwrap();
-    assert_eq!(status, "retired");
+    let living: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(living, ["skeptic", "skeptic-ii"]);
     let version: i64 = store
         .conn()
         .query_row(
@@ -245,6 +247,167 @@ fn retirement_shows_in_current_status() {
         )
         .unwrap();
     assert_eq!(version, 2);
+}
+
+#[test]
+fn retired_persona_cannot_be_retired_again_or_unretired() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    put(&mut store, persona_actor(), retired("revenue"));
+    // A second retirement is refused and writes nothing.
+    assert_refused(&mut store, retired("revenue"));
+    assert_refused(&mut store, retired("ghost"));
+    // No event kind un-retires; the table itself refuses every way back.
+    assert!(
+        !room_core::kinds::EventKind::NAMES
+            .iter()
+            .any(|k| k.contains("unretire") || k.contains("revert"))
+    );
+    for sql in [
+        "DELETE FROM persona_status WHERE persona_id = 'revenue'",
+        "UPDATE persona_status SET status = 'active'",
+        "INSERT INTO persona_status (event_seq, ts, persona_id, status, reason, day) \
+         VALUES (1, 'x', 'revenue', 'active', 'back', 1)",
+    ] {
+        assert!(store.conn().execute(sql, []).is_err(), "{sql}");
+    }
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM persona_status"), 1);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM living_personas"), 0);
+}
+
+#[test]
+fn persona_changes_row_from_versioned_diff() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM persona_changes"), 0);
+    let e = put(&mut store, persona_actor(), rewritten("skeptic", 2));
+    let row: (
+        i64,
+        String,
+        i64,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = store
+        .conn()
+        .query_row(
+            "SELECT event_seq, ts, from_version, to_version, diff, mutation, by_kind, \
+                 by_id, by_via, reason, evidence FROM persona_changes",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            e.seq as i64,
+            e.ts.to_rfc3339(),
+            1,
+            2,
+            "-I am skeptic, version 1.\n+I am skeptic, rewritten.\n".into(),
+            "self_rewrite".into(),
+            "persona".into(),
+            "skeptic".into(),
+            "reflection".into(),
+            "because".into(),
+            "[\"mem_0001\"]".into(),
+        )
+    );
+    let philosophy: String = store
+        .conn()
+        .query_row(
+            "SELECT philosophy FROM current_persona_versions WHERE persona_id = 'skeptic'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(philosophy, "I am skeptic, rewritten.");
+}
+
+#[test]
+fn born_persona_row_has_honest_columns() {
+    let mut store = fresh();
+    full_session(&mut store);
+    let row: (String, String, String, i64, Option<i64>, String) = store
+        .conn()
+        .query_row(
+            "SELECT name, birth_kind, parents, generation, birth_day, inherited_memory_ids \
+             FROM personas WHERE persona_id = 'skeptic-ii'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            "Skeptic II".into(),
+            "child".into(),
+            "[\"skeptic\",\"revenue\"]".into(),
+            1,
+            Some(1),
+            "[\"mem_0001\"]".into(),
+        )
+    );
+    // A seed born at first boot has no day.
+    let day: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT birth_day FROM personas WHERE persona_id = 'skeptic'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(day, None);
+    let room: (String, String) = store
+        .conn()
+        .query_row("SELECT session_id, rng_seed FROM rooms", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(room, (ROOM.into(), "7".into()));
+}
+
+#[test]
+fn unreadable_mutation_is_never_written() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    let mut body = rewritten("skeptic", 2);
+    if let EventKind::PersonaVersioned(v) = &mut body {
+        v.mutation = room_core::kinds::Mutation::Random(String::new());
+    }
+    assert_refused(&mut store, body);
+    let jsonl = room_core::event::write_jsonl(&store.events(None).unwrap()).unwrap();
+    assert_eq!(room_core::event::read_jsonl(&jsonl).unwrap().len(), 2);
 }
 
 #[test]

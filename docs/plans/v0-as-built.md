@@ -575,3 +575,78 @@ Changed: `every_table_rejects_update_delete_and_replace` skips
 `retirement_shows_in_current_status`; `memory_recency_is_derived_from_retrievals`
 → `memory_recency_is_derived_from_access_rows` (embedding check dropped).
 None ignored.
+
+## Retarget — Task 2: evolution-room schema; E2E harness
+
+Migration 1 (`crates/room-store/src/schema.rs`) was rewritten in place (no
+`room.db` existed). Task 1's interim mappings are gone: no table holds a
+value under another column's name. 20 tables, each with the generated
+`<t>_no_update` / `<t>_no_delete` triggers. Every projection table leads
+with `event_seq` (FK `events.seq`) and `ts` (event time). The room id is
+`session_id` in every table (plan name map).
+
+| Table | From | Columns after `event_seq, ts` | Checks |
+|---|---|---|---|
+| `events` | every event | unchanged | — |
+| `rooms` | `room.started` | `session_id UNIQUE, rng_seed TEXT (decimal u64), seating, rules, config` (JSON) | one per room; needs `session_id` |
+| `days` | `day.started` / `day.ended` | `session_id, day, phase (started\|ended), report_path` | `UNIQUE(session_id, day, phase)`; needs `session_id` |
+| `turns` | `turn.requested` / `turn.spoken` | `turn_id, session_id, day, round, slot, phase (requested\|spoken), persona_id, challenge, reason, version, text, tool_call_ids, injected_memory_ids` | refused without envelope `day` and `round` |
+| `model_calls`, `tool_calls` | `model.*`, `tool.*` | as built; `ts` moved to second column | as built |
+| `personas` | `persona.born` | `persona_id PK, name, birth_kind, parents (JSON), generation, birth_day (envelope day; NULL for first-boot seeds), inherited_memory_ids, session_id` | born once; `birth_kind` CHECK |
+| `persona_versions` | `persona.versioned` | `persona_id, version, prev_version, philosophy, mutation (design string), by_kind, by_id, by_via, reason, evidence, session_id` | `+1` trigger as built |
+| `persona_changes` | `persona.versioned` with `version > 1` | `persona_id, from_version, to_version, diff, mutation, by_*, reason, evidence, session_id` | `to = from + 1`; FK `(persona_id, to_version)` → `persona_versions` |
+| `persona_status` | `persona.retired` only | `persona_id, status ('retired'), reason, day, session_id` | trigger `persona_status_retire_once` rejects a second row per persona: no un-retire |
+| `memories` | `memory.written` | `memory_id PK, persona_id, kind, text, importance, day, links, source_ids, evidence, about_persona_id, session_id` (`ts` = created_at; no embedding) | `kind`, `importance 1..10` CHECKs |
+| `memory_access` | `memory.accessed` (renamed from `memory_retrievals`) | `memory_id, persona_id, score, session_id, turn_id` | FK `memories` |
+| `rules`, `rule_versions` | `rule.applied` | as built (minus `trial_id`) | `+1` trigger as built |
+| `votes` | `vote.called` / `vote.closed` | `vote_id, phase (called\|closed), rule, patch, question, proposer, non_binding, yes, no, abstain, passed, session_id` | `UNIQUE(vote_id, phase)`; close needs a call |
+| `ballots` | `vote.cast` | `vote_id, voter, ballot (yes\|no), note, session_id` | one per voter; vote must be open |
+| `vitality` | `vitality.computed` | `persona_id, day (envelope), rewrite_delta, memory_novelty, relational_shift, session_id` | refused without envelope `day` |
+| `escape_attempts`, `actions` | as built | `actions` drops `idea_id` | triggers as built |
+| `budgets` | `budget.clamped` only | `session_id, scope, counter, limit_value, attempted, paused` | — |
+
+**Dropped:** `sessions, groups, ideas, idea_versions, idea_scores, trials,
+generations, fitness, elections, alliances`, `memory_retrievals`; views
+`current_persona_status, idea_versions_numbered, current_ideas`.
+**Views:** `current_persona_versions`, `living_personas` (born, not
+retired), `memory_recency` (over `memory_access`, falls back to the
+memory's `ts`), `current_rules`, `current_actions`, `model_call_pairs`.
+
+**Events only (no table):** `room.paused/resumed/collapsed/ended`,
+`memory.distilled`, `persona.seated`, `stagnation.flagged`,
+`rule.proposed/voted/rejected`, `reflection.failed`,
+`action.replied/clamped`, `human.*`, `kill.pulled`.
+
+**Other changes:** `Row.or_ignore` removed (every insert is plain).
+`Mutation::Random("")` now fails to serialise (`random:` would not read
+back), so such an event is refused and writes nothing.
+
+**Harness (`crates/room-e2e`, tests only):**
+- `Harness { pub dir: TempDir, pub store: Store, pub clock: Arc<FakeClock>, pub ids: Arc<SeqIdGen> }`.
+- `Harness::new(scenario)`: file `room.db` (WAL) in the temp dir; clock
+  starts `2026-11-05T00:00:00.000Z`, steps 1000 ms (`START`, `STEP_MS`).
+- `.artifacts_dir(path)`: compare/write somewhere other than
+  `tests/e2e/artifacts` (the harness's own tests).
+- `mock(fixture) -> MockTransport` from `tests/e2e/fixtures/<fixture>.mock.json`.
+- `assert_artifact(&RoomId)`: `write_jsonl(store.session_events(room))`
+  vs `<scenario>.e2e.jsonl`; `ROOM_UPDATE_ARTIFACTS=1` writes it; otherwise a
+  missing file or mismatch panics with a unified diff (`-` committed,
+  `+` this run, via `similar`). `artifact_path()` names the file.
+- `assert_replay_equal()`: `rebuild(&store.events(None), None).dump() ==
+  store.dump()`, panicking with a diff.
+- Golden scenario `harness_smoke` (`tests/e2e/artifacts/harness_smoke.e2e.jsonl`,
+  fixture `harness_smoke.mock.json`). `artifact_written_then_matched` and
+  `artifact_mismatch_panics_with_diff` run it as a child process of the test
+  binary (env `ROOM_E2E_ARTIFACTS_DIR` → temp dir), because `set_var` is
+  `unsafe` and the workspace forbids unsafe code.
+
+**Tests:** 78 pass, 0 ignored. New: room-core
+`empty_random_operator_does_not_serialise`; room-store
+`retired_persona_cannot_be_retired_again_or_unretired`,
+`persona_changes_row_from_versioned_diff`, `living_personas_excludes_retired`
+(replaces `retirement_shows_in_current_status`),
+`born_persona_row_has_honest_columns`, `unreadable_mutation_is_never_written`;
+room-e2e `harness_smoke`, `artifact_written_then_matched`,
+`artifact_mismatch_panics_with_diff`. `every_table_rejects_update_delete_and_replace`
+now asserts the exact table list (`support::TABLES`) and covers every table;
+`ORPHAN_TABLES` is deleted. room-llm and room-engine needed no changes.

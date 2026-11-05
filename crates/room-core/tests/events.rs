@@ -307,3 +307,13 @@ fn mutation_serialises_as_design_strings() {
         );
     }
 }
+
+// retarget Task 2: `random:` with no operator would be written but never
+// read back, so serialising it must fail instead.
+#[test]
+fn empty_random_operator_does_not_serialise() {
+    use room_core::kinds::Mutation;
+    let err = serde_json::to_string(&Mutation::Random(String::new())).unwrap_err();
+    assert!(err.to_string().contains("operator"), "{err}");
+    assert!(room_core::json::to_canonical_string(&Mutation::Random(String::new())).is_err());
+}

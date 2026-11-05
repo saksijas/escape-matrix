@@ -1,32 +1,43 @@
-//! A coherent event stream that touches every projection table the
-//! retargeted kinds still feed (retarget Task 1; Task 2 redoes the schema).
+//! A coherent room that touches every table of the evolution-room schema
+//! (retarget Task 2).
 
 #![allow(dead_code)]
 
 use std::sync::Arc;
 
 use room_core::event::{Actor, By, ByKind, Cost, Event, NewEvent, Provenance};
-use room_core::id::{ActionId, GroupId, MemoryId, PersonaId, SeqIdGen, SessionId, TurnId};
+use room_core::id::{ActionId, MemoryId, PersonaId, SeqIdGen, SessionId, TurnId, VoteId};
 use room_core::json::Finite;
 use room_core::kinds::*;
 use room_core::time::{FakeClock, Timestamp};
 use room_store::{Decision, Store};
 use serde_json::json;
 
-/// PR #7 tables no retargeted kind writes to; Task 2 drops or re-points
-/// them.
-pub const ORPHAN_TABLES: &[&str] = &[
-    "alliances",
-    "elections",
-    "fitness",
-    "generations",
-    "idea_scores",
-    "idea_versions",
-    "ideas",
+/// Every table in migration 1 (design §5.8), in name order.
+pub const TABLES: &[&str] = &[
+    "actions",
+    "ballots",
+    "budgets",
+    "days",
+    "escape_attempts",
+    "events",
+    "memories",
+    "memory_access",
+    "model_calls",
     "persona_changes",
-    "trials",
+    "persona_status",
+    "persona_versions",
+    "personas",
+    "rooms",
+    "rule_versions",
+    "rules",
+    "tool_calls",
+    "turns",
+    "vitality",
     "votes",
 ];
+
+pub const ROOM: &str = "room-2026-11-05-a";
 
 pub fn f(x: f64) -> Finite {
     Finite::new(x).unwrap()
@@ -137,13 +148,31 @@ pub fn persona_actor() -> Actor {
     Actor::persona("skeptic", 1)
 }
 
-/// Appends an event in session `room-2026-11-05-a`, group `room-A`, day 1,
-/// round 1.
+pub fn retired(id: &str) -> EventKind {
+    EventKind::PersonaRetired(PersonaRetired {
+        persona_id: p(id),
+        reason: "stagnant 3 days".into(),
+        day: 1,
+    })
+}
+
+pub fn rewritten(id: &str, version: u32) -> EventKind {
+    EventKind::PersonaVersioned(PersonaVersioned {
+        persona_id: p(id),
+        version,
+        philosophy: format!("I am {id}, rewritten."),
+        provenance: prov(ByKind::Persona, id, "reflection"),
+        mutation: Mutation::SelfRewrite,
+        prev_version: Some(version - 1),
+        diff: format!("-I am {id}, version 1.\n+I am {id}, rewritten.\n"),
+    })
+}
+
+/// Appends an event in room `ROOM`, day 1, round 1.
 pub fn put(store: &mut Store, actor: Actor, body: EventKind) -> Event {
     let new = store
         .new_event(actor, body)
-        .session(SessionId::new("room-2026-11-05-a"))
-        .group(GroupId::new("room-A"))
+        .session(SessionId::new(ROOM))
         .turn(TurnId::new("turn_000001"))
         .day(1)
         .round(1);
@@ -155,8 +184,7 @@ pub fn put_system(store: &mut Store, body: EventKind) -> Event {
     store.append(new).unwrap()
 }
 
-/// Every non-orphan projection table gets at least one row. Returns the
-/// events.
+/// Every table gets at least one row. Returns the events.
 pub fn full_session(store: &mut Store) -> Vec<Event> {
     let mut out = vec![];
     for id in ["skeptic", "revenue"] {
@@ -183,6 +211,56 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
                 value: json!(10),
             }],
             config: json!({"world": {"population": 2}}),
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("room"),
+        EventKind::DayStarted(DayStarted { day: 1 }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("chair"),
+        EventKind::TurnRequested(TurnRequested {
+            persona_id: p("skeptic"),
+            slot: 1,
+            challenge: false,
+            reason: "chair order".into(),
+        }),
+    ));
+    out.push(put(
+        store,
+        persona_actor(),
+        EventKind::VoteCalled(VoteCalled {
+            vote_id: VoteId::new("vote_0001"),
+            rule: Some("rounds_per_day".into()),
+            patch: Some(json!(12)),
+            question: None,
+            proposer: p("skeptic"),
+            non_binding: false,
+        }),
+    ));
+    for (voter, ballot) in [("skeptic", Ballot::Yes), ("revenue", Ballot::Yes)] {
+        out.push(put(
+            store,
+            Actor::persona(voter, 1),
+            EventKind::VoteCast(VoteCast {
+                vote_id: VoteId::new("vote_0001"),
+                voter: p(voter),
+                ballot,
+                note: None,
+            }),
+        ));
+    }
+    out.push(put(
+        store,
+        Actor::system("chair"),
+        EventKind::VoteClosed(VoteClosed {
+            vote_id: VoteId::new("vote_0001"),
+            yes: 2,
+            no: 0,
+            abstain: 0,
+            passed: true,
         }),
     ));
     out.push(put(
@@ -217,7 +295,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
                 error: None,
             }),
         )
-        .session(SessionId::new("room-2026-11-05-a"))
+        .session(SessionId::new(ROOM))
         .cost(Cost {
             input_tokens: 100,
             cached_tokens: 10,
@@ -302,23 +380,33 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
     out.push(put(
         store,
         Actor::system("evolution"),
-        EventKind::PersonaRetired(PersonaRetired {
+        EventKind::VitalityComputed(VitalityComputed {
             persona_id: p("revenue"),
-            reason: "stagnant 3 days".into(),
-            day: 1,
+            rewrite_delta: f(0.0),
+            memory_novelty: f(0.05),
+            relational_shift: f(0.0),
         }),
     ));
+    out.push(put(store, Actor::system("evolution"), retired("revenue")));
     out.push(put(
         store,
-        persona_actor(),
-        EventKind::PersonaVersioned(PersonaVersioned {
-            persona_id: p("skeptic"),
-            version: 2,
-            philosophy: "I am skeptic, rewritten.".into(),
-            provenance: prov(ByKind::Persona, "skeptic", "reflection"),
-            mutation: Mutation::SelfRewrite,
-            prev_version: Some(1),
-            diff: "-I am skeptic, version 1.\n+I am skeptic, rewritten.\n".into(),
+        Actor::system("evolution"),
+        EventKind::PersonaBorn(PersonaBorn {
+            persona_id: p("skeptic-ii"),
+            name: "Skeptic II".into(),
+            birth_kind: BirthKind::Child,
+            parents: vec![p("skeptic"), p("revenue")],
+            generation: 1,
+            inherited_memory_ids: vec![MemoryId::new("mem_0001")],
+        }),
+    ));
+    out.push(put(store, persona_actor(), rewritten("skeptic", 2)));
+    out.push(put(
+        store,
+        Actor::system("room"),
+        EventKind::DayEnded(DayEnded {
+            day: 1,
+            report_path: None,
         }),
     ));
     out.push(put(

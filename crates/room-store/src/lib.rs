@@ -1,4 +1,5 @@
-//! SQLite store: migrations, append-only projections and replay (v0 Task 3).
+//! SQLite store: migrations, append-only projections and replay (v0 Task 3;
+//! evolution-room schema since retarget Task 2).
 //!
 //! `rusqlite` with bundled SQLite (as-built "Decisions for Wave 3"). The
 //! store is synchronous; async callers use `spawn_blocking` or a writer
@@ -346,8 +347,7 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
         let cols: Vec<&str> = row.cols.iter().map(|(c, _)| *c).collect();
         let marks: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
         let sql = format!(
-            "INSERT {}INTO {} ({}) VALUES ({})",
-            if row.or_ignore { "OR IGNORE " } else { "" },
+            "INSERT INTO {} ({}) VALUES ({})",
             row.table,
             cols.join(", "),
             marks.join(", ")
