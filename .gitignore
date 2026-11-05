@@ -1,0 +1,21 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Room runtime data (never commit recorded sessions or secrets)
+/room.db
+/room.db-*
+/exports/
+/logs/
+.env
+.env.*
+/secrets/
+
+# Agent scratch
+.claude/settings.local.json
+.claude/worktrees/
+.worktrees/
+.superpowers/sdd/
+
+# OS
+.DS_Store

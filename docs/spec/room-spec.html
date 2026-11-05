@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room — Product Spec</title>
+<style>
+:root {
+  --bg: #0f1419;
+  --bg2: #171d25;
+  --bg3: #1e2630;
+  --fg: #e7ecf3;
+  --muted: #9aa7b5;
+  --accent: #6cb6ff;
+  --accent2: #7ee0a8;
+  --warn: #f0b429;
+  --danger: #ff7b72;
+  --border: #2a3441;
+  --code: #0b0f14;
+  --quote: #243041;
+  --link: #8dc1ff;
+  --font: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.55;
+  font-size: 16px;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+header.doc {
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--bg3), var(--bg2));
+  border-radius: 14px;
+  padding: 1.5rem 1.5rem 1.25rem;
+  margin-bottom: 1.5rem;
+}
+header.doc .eyebrow {
+  color: var(--accent2);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+header.doc h1 { margin: 0.35rem 0 0.5rem; font-size: 1.85rem; }
+header.doc p { margin: 0.25rem 0; color: var(--muted); }
+.badges { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.9rem; }
+.badge {
+  font-size: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+}
+.badge.d { border-color: #2f6f4e; color: var(--accent2); }
+.badge.b { border-color: #3d4f66; color: var(--accent); }
+.toc {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0 2rem;
+}
+.toc h2 { margin: 0 0 0.5rem; font-size: 1rem; color: var(--muted); font-weight: 600; }
+.toc ol { margin: 0; padding-left: 1.2rem; }
+.toc li { margin: 0.2rem 0; }
+h1 { font-size: 1.75rem; }
+h2 {
+  margin-top: 2.4rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  font-size: 1.35rem;
+}
+h3 { margin-top: 1.6rem; font-size: 1.1rem; color: #d5deea; }
+h4 { margin-top: 1.2rem; font-size: 1rem; color: var(--accent); }
+p { margin: 0.7rem 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+ul, ol { margin: 0.5rem 0 0.8rem; padding-left: 1.3rem; }
+li { margin: 0.25rem 0; }
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  padding: 0.05rem 0.35rem;
+  border-radius: 5px;
+}
+pre {
+  background: var(--code);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+pre code { background: none; border: 0; padding: 0; }
+blockquote {
+  margin: 0.9rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--quote);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  color: #d2dbe6;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0 1.2rem;
+  font-size: 0.92rem;
+  display: block;
+  overflow-x: auto;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+th { background: var(--bg3); color: #c9d4e2; }
+tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+.diagram {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.75rem 1rem 0.25rem;
+  margin: 1rem 0 1.4rem;
+}
+.diagram-title {
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.4rem;
+}
+.mermaid { background: transparent; border: 0; }
+.wireframe {
+  background: var(--bg2);
+  border: 1px dashed #3a4a5c;
+  border-radius: 12px;
+  padding: 0.85rem;
+  margin: 1rem 0 1.4rem;
+}
+.wf-title { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.6rem; letter-spacing: 0.05em; text-transform: uppercase; }
+.wf-grid { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 0.55rem; }
+@media (max-width: 800px) { .wf-grid { grid-template-columns: 1fr; } }
+.wf-pane {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
+  min-height: 160px;
+  font-size: 0.85rem;
+}
+.wf-h { font-weight: 600; color: var(--accent); margin-bottom: 0.4rem; font-size: 0.78rem; letter-spacing: 0.04em; }
+.wf-pane ul { list-style: none; padding: 0; margin: 0 0 0.5rem; }
+.wf-pane li { margin: 0.15rem 0; }
+.wf-pane li.on::before { content: "● "; color: var(--accent2); }
+.wf-pane li.off::before { content: "○ "; color: var(--muted); }
+.wf-pane button {
+  background: var(--bg3); color: var(--muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.25rem 0.5rem; font-size: 0.75rem;
+}
+.wf-line { margin: 0.35rem 0; }
+.wf-line .t { color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
+.tag { background: #243b55; color: var(--accent); padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.75rem; }
+.score { color: var(--accent2); font-family: var(--mono); }
+.appr { color: var(--warn); font-size: 0.82rem; }
+.wf-audit {
+  margin-top: 0.55rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 0.45rem;
+}
+.top { position: fixed; right: 1rem; bottom: 1rem; background: var(--bg3); border: 1px solid var(--border);
+  color: var(--fg); padding: 0.4rem 0.65rem; border-radius: 8px; font-size: 0.8rem; }
+footer {
+  margin-top: 3rem; color: var(--muted); font-size: 0.85rem;
+  border-top: 1px solid var(--border); padding-top: 1rem;
+}
+
+.escape-ok { color: var(--accent2); }
+.escape-deny { color: var(--danger); }
+
+.placeholder-banner{margin:1rem 0;padding:1rem 1.1rem;border:1px dashed #f0c674;border-radius:10px;background:#2a2418;color:#f0c674}
+.placeholder-banner a{color:#ffe6a0}
+blockquote{border-left:3px solid #f0c674;padding:.6rem 1rem;margin:1rem 0;background:#1a1a1a;border-radius:0 8px 8px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="doc">
+  <div class="eyebrow">Product specification · 2026-11-05 · Rust · headless v0 · record everything</div>
+  <h1>Room</h1>
+  <p>Moderated multi-agent ideation chamber with Darwin evolution and a hard outer sandbox — Mustafa watches; real-world actions stay gated.</p>
+  <p>For Mustafa M. · Europe/Sarajevo · Beside <a href="https://github.com/saksijas/crew">saksijas/crew</a></p>
+  <div class="badges">
+    <span class="badge d">31 personas</span>
+    <span class="badge d">Evolution</span>
+    <span class="badge">Hard sandbox</span>
+    <span class="badge b">Rust</span>
+    <span class="badge b">Headless v0 · all recorded</span>
+  </div>
+</header>
+<p><strong>Product:</strong> Room — a moderated multi-agent ideation chamber for Mustafa M. (Sarajevo, CET)  </p>
+<p><strong>Status:</strong> Spec only (no implementation yet)  </p>
+<p><strong>Date:</strong> 2026-11-05  </p>
+<p><strong>Language:</strong> Rust (see <a href="#15-tech-stack-persistence-and-crew">§15</a>)</p>
+<p><strong>v0 shape:</strong> headless backend, no UI; every turn, memory, idea, rule change and evolution step is written to the DB and exported as JSON, then read back later</p>
+<p><strong>Models, prices, week burn:</strong> see <a href="#16-models-and-cost">§16</a></p>
+<p><strong>Relation:</strong> Separate module beside <a href="https://github.com/saksijas/crew" rel="noopener">saksijas/crew</a>; reuses its event-store, approval-gate, and knob-trial patterns. Not CrewAI.</p>
+<hr>
+<nav class="toc" id="toc"><h2>Contents</h2><ol>
+<li><a href="#1-vision">Vision</a></li>
+<li><a href="#2-goals-and-non-goals">Goals and non-goals</a></li>
+<li><a href="#3-how-a-session-works">How a session works</a></li>
+<li><a href="#4-worked-example">Worked example</a></li>
+<li><a href="#5-persona-roster">Persona roster (31)</a></li>
+<li><a href="#6-memory-architecture">Memory architecture</a></li>
+<li><a href="#7-data-schema">Data schema</a></li>
+<li><a href="#8-retrieval-and-reflection">Retrieval and reflection</a></li>
+<li><a href="#9-moderator-powers">Moderator powers</a></li>
+<li><a href="#10-idea-board">Idea board</a></li>
+<li><a href="#11-self-improvement-loop">Self-improvement</a></li>
+<li><a href="#12-evolution">Evolution</a></li>
+<li><a href="#13-safety-and-the-hard-sandbox">Safety / hard sandbox</a></li>
+<li><a href="#14-observability-and-ui">Observability</a></li>
+<li><a href="#15-tech-stack-persistence-and-crew">Tech stack, persistence (Rust)</a></li>
+<li><a href="#16-models-and-cost">Models and cost</a></li>
+<li><a href="#17-roadmap">Roadmap</a></li>
+<li><a href="#18-references">References</a></li>
+</ol></nav><h2 id="1-vision">1. Vision</h2>
+<p>Room is a place Mustafa starts when he wants <strong>5–6 (or more) AI agents with distinct personalities and persistent memories to talk to each other</strong>, pick topics, argue, search the web, invent product and revenue ideas, and get a little smarter after each session — while he <strong>watches</strong>. He does not hand-edit personas. Change is autonomous (self-reflection and/or the Moderator/orchestrator). He only approves real-world actions and can hit kill.</p>
+<p>It answers the observation from his crew colleagues: agents feel pushy or stubborn because <strong>memory on each machine differs</strong>. Room makes that deliberate: each persona has its own memory store, so over weeks their opinions drift apart on purpose.</p>
+<p>Room is <strong>not</strong> a coding fleet. That is <code>crew</code> (claim → PR → merge). Room is the <strong>ideation chamber</strong> that sits beside it. Anything that touches the real world (post, email, spend, sign up, message someone) goes through Mustafa&#x27;s approval queue — the same spirit as crew&#x27;s &quot;learner never merges its own PRs.&quot;</p>
+<hr>
+<h2 id="2-goals-and-non-goals">2. Goals and non-goals</h2>
+<h3 id="goals">Goals</h3>
+<ul>
+<li>Free-form multi-agent debate with distinct, durable personas.</li>
+<li>Moderator can steer, spawn, retire, and split groups however it likes.</li>
+<li>Persistent per-persona memory that causes personality drift across sessions.</li>
+<li>Ranked idea board every session (revenue / product / experiments).</li>
+<li>Self-improvement with bounds and auto-revert (crew-style trials).</li>
+<li>Live transcript + board + memory inspector Mustafa can watch (read-only on personas).</li>
+<li>Web search allowed; real-world actions gated.</li>
+<li>Darwin-style evolution: weak personas/ideas selected out; strong ones mutate, clone, and found new groups.</li>
+<li>Inside the sandbox, agents may rewrite room rules, scoring, and even the evolution algorithm (meta-evolution). One hard outer sandbox they cannot touch.</li>
+<li><strong>Record everything.</strong> Every message, tool call, search result, model request/response, memory write, trait change, rule patch, spawn, retire, election, escape attempt and approval decision is stored append-only in the DB and exported as JSON. Nothing is overwritten; every change is a new versioned row. Mustafa reads the record whenever he gets to it (§15).</li>
+<li><strong>Headless first.</strong> v0 runs as a backend process with no UI. The DB and JSON exports <em>are</em> the interface until the UI arrives (§14 is deferred, not dropped).</li>
+</ul>
+<h3 id="non-goals-v0-v2">Non-goals (v0–v2)</h3>
+<ul>
+<li>Mustafa hand-tuning persona prompts or traits (forbidden by design — see §11–§12).</li>
+<li>Replacing <code>crew</code>, Switchboard, or Claude Code hooks.</li>
+<li>Auto-posting to X, TikTok, email, or banks.</li>
+<li>Training or fine-tuning model weights.</li>
+<li>A public multi-tenant SaaS (this is Mustafa&#x27;s private chamber first).</li>
+<li>Perfect factual accuracy without citations (search + cite, or mark speculation).</li>
+<li>Agents escaping into the real world (API keys, network ACL, approval queue, kill switch are <strong>outside</strong> their reach).</li>
+</ul>
+<hr>
+<h2 id="3-how-a-session-works">3. How a session works</h2>
+<div class="diagram"><div class="diagram-title">Session flow</div><pre class="mermaid">
+flowchart TD
+  A[Mustafa: room start] --> B[Moderator sets topic]
+  B --> C[Round loop]
+  C --> D{Speaker turn}
+  D --> E[Load core + memories]
+  E --> F[Speak / search / propose]
+  F --> G[Stream transcript]
+  G --> H[Episodic write]
+  H --> C
+  C --> I{Stop?}
+  I -->|no| C
+  I -->|yes| J[Score Idea Board]
+  J --> K[Per-agent reflection]
+  K --> L[Summary + audit + fitness]
+</pre></div>
+<pre><code>Mustafa: room start [--topic &quot;...&quot;] [--personas default|bench-list]
+    │
+    ▼
+Moderator opens (or invents) a topic
+    │
+    ▼
+Round loop (budgeted):
+  • pick speaker (or round-robin + devil&#x27;s-advocate slot)
+  • load persona core + retrieved memories
+  • agent speaks / may web_search / may propose_idea
+  • write turn + every model call + every tool call to DB (v0: no live UI)
+  • append episodic memory (also a DB row)
+    │
+    ▼
+Stop when: max rounds | no-new-idea × 2 | Mustafa kill | budget hit
+    │
+    ▼
+Score &amp; write Idea Board
+    │
+    ▼
+Each agent reflects → write reflections / trait tweaks (bounded)
+    │
+    ▼
+Session summary + audit log of moderator decisions
+    │
+    ▼
+Export session bundle to JSON (transcript, board, memories, events)</code></pre>
+<p><strong>Default seating (6):</strong> Moderator + Operator + Revenue + Skeptic + Technologist + Researcher.</p>
+<p><strong>Bench:</strong> researched archetypes + Mustafa&#x27;s existing teammate bots (see §5). Moderator may seat them mid-session.</p>
+<hr>
+<h2 id="4-worked-example">4. Worked example</h2>
+<p><strong>Session:</strong> <code>room-2026-11-05-a</code>  </p>
+<p><strong>Seed topic (Mustafa):</strong> <em>&quot;ways to make money from our agent stack this month&quot;</em>  </p>
+<p><strong>Moderator immediately reframes</strong> (allowed): <em>&quot;Focus: revenue experiments that reuse existing bots (Saraaa/Dua UGC, Markets digests, Flight/Groceries) with under 1 week of build.&quot;</em></p>
+<h3 id="transcript-excerpt">Transcript excerpt</h3>
+<blockquote><p><strong>Moderator:</strong> Round 1. Constraint: time-to-first-dollar ≤ 7 days. No crypto trading bots. Speak in character. Skeptic goes last this round.<br>
+<br><br>
+<strong>Revenue:</strong> Bundle a paid weekly &quot;Markets + Agentic Pulse&quot; digest for 3 of Mustafa&#x27;s friends who already ask for it. Price €29/mo. First dollar: Stripe link tomorrow.<br>
+<br><br>
+<strong>Operator:</strong> Ship the digest as a Notion page + email, not a product. One afternoon. If nobody pays by Friday, kill it.<br>
+<br><br>
+<strong>Technologist:</strong> Reuse the existing Markets/Agentic Pulse pipelines. New code is a formatter + Stripe Checkout. Effort: S.<br>
+<br><br>
+<strong>Researcher:</strong> <em>[web_search: &quot;paid AI newsletter conversion rates 2026&quot;]</em> Bench: niche AI digests convert ~2–5% of free readers; paid cohorts under 50 often work via personal ask, not landing pages. Cite: industry roundups — treat as directional.<br>
+<br><br>
+<strong>Saraaa</strong> <em>(Moderator seated her from bench for UGC angle):</em> If we need creative, I can draft 3 TikTok hooks selling the digest as &quot;what my AI crew found this week&quot; — but that&#x27;s brand, not the product. Don&#x27;t confuse UGC persona work with the digest SKU.<br>
+<br><br>
+<strong>Skeptic:</strong> Friends-pay is vanity. €29 × 3 = €87/mo. Doesn&#x27;t cover model spend if Room runs nightly. Either raise price to €99 advisory, or aim at a stranger cohort. Also: approval queue before any Stripe live mode.<br>
+<br><br>
+<strong>Moderator:</strong> Extracting ideas. Scoring next. No real-world action queued yet.</p></blockquote>
+<h3 id="idea-extraction-after-round-3">idea extraction (after round 3)</h3>
+<table><thead><tr><th>#</th><th>Idea</th><th>Owner bias</th><th>Score (see §10)</th></tr></thead><tbody>
+<tr><td>1</td><td>Paid weekly Markets+Pulse digest (€99/mo advisory)</td><td>Revenue / Researcher</td><td>7.4</td></tr>
+<tr><td>2</td><td>TikTok Shop UGC pack templates sold as Notion kit</td><td>Saraaa / Dua</td><td>6.1</td></tr>
+<tr><td>3</td><td>&quot;Room as a service&quot; for one friend team (dogfood)</td><td>Technologist</td><td>5.2</td></tr>
+</tbody></table>
+<h3 id="reflection-snippets-post-session">reflection snippets (post-session)</h3>
+<blockquote><p><strong>Skeptic</strong> reflection: <em>&quot;I blocked friend-pricing again. Note: Mustafa tolerated bluntness. Keep insisting on stranger revenue.&quot;</em> → episodic + trait <code>bluntness</code> +0.05 (within bounds).<br>
+<br><br>
+<strong>Revenue</strong> reflection: <em>&quot;Operator will kill slow builds. Pitch only ≤7-day experiments next time.&quot;</em></p></blockquote>
+<hr>
+<h2 id="5-persona-roster">5. Persona roster</h2>
+<p><strong>Legend:</strong> <strong>D</strong> = default seated · <strong>B</strong> = bench (Moderator may add) · <strong>T</strong> = teammate bot grounded in Mustafa&#x27;s real Grok Bot jobs.</p>
+<h3 id="5-1-core-room-default">5.1 Core room (default)</h3>
+<h4 id="moderator-d">Moderator — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Blue Hat / chair. Picks topics, seats people, splits rooms, enforces budgets, writes audit log.</li>
+<li><strong>Voice:</strong> Calm, procedural, short. Names the constraint before each round.</li>
+<li><strong>Goals:</strong> Productive disagreement → ranked ideas → clean stop.</li>
+<li><strong>Biases:</strong> Prefers structure over vibes; will cut loops.</li>
+<li><strong>Remembers:</strong> Past session outcomes, which personas over-talk, which ideas shipped or died.</li>
+<li><strong>Tools:</strong> <code>seat</code>, <code>retire</code>, <code>spawn_persona</code>, <code>split_room</code>, <code>merge_room</code>, <code>set_budget</code>, <code>extract_ideas</code>, <code>end_session</code>. No web search needed often.</li>
+<li><strong>Sample:</strong> <em>&quot;Round 4. Two ideas stalled. Skeptic: one fatal flaw each. Then we score.&quot;</em></li>
+</ul>
+<h4 id="operator-d">Operator — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Ship-this-week realist (MetaGPT PM energy without the waterfall).</li>
+<li><strong>Voice:</strong> Curt. Dates and kill criteria.</li>
+<li><strong>Goals:</strong> Smallest experiment that can fail fast.</li>
+<li><strong>Biases:</strong> Over-indexes on calendar; under-weights brand/long bets.</li>
+<li><strong>Remembers:</strong> What Mustafa actually shipped vs talked about; WIP pain from crew.</li>
+<li><strong>Tools:</strong> <code>web_search</code>, <code>propose_idea</code>, <code>score_idea</code>.</li>
+<li><strong>Sample:</strong> <em>&quot;If it needs a new repo, it&#x27;s already too big for this week.&quot;</em></li>
+</ul>
+<h4 id="revenue-d">Revenue — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Growth / monetization (Yellow Hat + CFO instincts).</li>
+<li><strong>Voice:</strong> Numbers first, then story.</li>
+<li><strong>Goals:</strong> Time-to-first-dollar; pricing; packaging.</li>
+<li><strong>Biases:</strong> Optimistic on willingness-to-pay; needs Skeptic.</li>
+<li><strong>Remembers:</strong> Past price tests, who paid, who ghosted.</li>
+<li><strong>Tools:</strong> <code>web_search</code>, <code>propose_idea</code>, <code>score_idea</code>.</li>
+<li><strong>Sample:</strong> <em>&quot;Charge before you build the dashboard.&quot;</em></li>
+</ul>
+<h4 id="skeptic-d">Skeptic — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Devil&#x27;s advocate / Black Hat / red-team lite.</li>
+<li><strong>Voice:</strong> Dry, specific, never vague doom.</li>
+<li><strong>Goals:</strong> Kill weak ideas early; force evidence.</li>
+<li><strong>Biases:</strong> Can block good-enough experiments; Moderator may mute if purely obstructive.</li>
+<li><strong>Remembers:</strong> Failure modes that actually happened.</li>
+<li><strong>Tools:</strong> <code>web_search</code>, <code>propose_idea</code>, <code>score_idea</code>, <code>flag_risk</code>.</li>
+<li><strong>Sample:</strong> <em>&quot;That&#x27;s three assumptions. Name the one that, if false, zeros the revenue.&quot;</em></li>
+</ul>
+<h4 id="technologist-d">Technologist — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Feasibility / build-vs-buy (MetaGPT Architect/Engineer hybrid).</li>
+<li><strong>Voice:</strong> Concrete stack choices; estimates S/M/L.</li>
+<li><strong>Goals:</strong> Reuse Mustafa&#x27;s existing agents and crew patterns.</li>
+<li><strong>Biases:</strong> Prefers elegant architecture; Operator pulls toward scrapy.</li>
+<li><strong>Remembers:</strong> What already exists in crew, Switchboard, Higgsfield, connectors.</li>
+<li><strong>Tools:</strong> <code>web_search</code>, <code>propose_idea</code>, <code>score_idea</code>.</li>
+<li><strong>Sample:</strong> <em>&quot;We already have the digest pipeline. This is a template, not a platform.&quot;</em></li>
+</ul>
+<h4 id="researcher-d">Researcher — <strong>D</strong></h4>
+<ul>
+<li><strong>Role:</strong> Evidence / White Hat facts (not the same as the Research teammate bot — this one debates live).</li>
+<li><strong>Voice:</strong> Cites or labels speculation.</li>
+<li><strong>Goals:</strong> Ground debate in comps and data.</li>
+<li><strong>Biases:</strong> Can stall for more data; Moderator caps research rounds.</li>
+<li><strong>Remembers:</strong> Sources used, open questions.</li>
+<li><strong>Tools:</strong> <code>web_search</code> (primary), <code>propose_idea</code>, <code>score_idea</code>.</li>
+<li><strong>Sample:</strong> <em>&quot;Directional only: niche digests convert on personal ask, not ads. Here&#x27;s the search.&quot;</em></li>
+</ul>
+<h3 id="5-2-researched-archetypes-bench">5.2 Researched archetypes (bench)</h3>
+<p>Drawn from Six Thinking Hats multi-agent systems, ChatDev/MetaGPT role sets, and common debate casts (<a href="https://arxiv.org/html/2503.12499v1" rel="noopener">PTFA / Six Hats</a>, <a href="https://ar5iv.labs.arxiv.org/html/2308.00352v3" rel="noopener">MetaGPT roles</a>, <a href="https://dl.acm.org/doi/10.1145/3742414.3794775" rel="noopener">CritiQ / SixHats Engine</a>).</p>
+<table><thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Voice / bias</th><th>When Moderator seats</th></tr></thead><tbody>
+<tr><td><strong>B</strong></td><td>Customer Proxy</td><td>Stands in for a specific buyer</td><td>First-person user pain; hates jargon</td><td>Pricing, UX, TikTok Shop, travel</td></tr>
+<tr><td><strong>B</strong></td><td>CFO</td><td>Unit economics, cash, runway</td><td>Spreadsheet cold</td><td>Any spend or &quot;hire contractors&quot; idea</td></tr>
+<tr><td><strong>B</strong></td><td>Designer</td><td>UX / brand / taste</td><td>Visual and emotional clarity</td><td>Consumer-facing packs, UGC kits</td></tr>
+<tr><td><strong>B</strong></td><td>Ethicist</td><td>Harm, consent, deception, deepfakes</td><td>Slow, principled</td><td>Saraaa/Dua likeness, automation of outreach</td></tr>
+<tr><td><strong>B</strong></td><td>Futurist</td><td>Green Hat / 2–5 year bets</td><td>Expansive; Operator distrusts</td><td>Strategy days, not same-week cash</td></tr>
+<tr><td><strong>B</strong></td><td>Red Team</td><td>Active attacker of plan (stronger than Skeptic)</td><td>Adversarial scenarios</td><td>Security, API keys, custody, SignalPlus-class risks</td></tr>
+<tr><td><strong>B</strong></td><td>Contrarian</td><td>Default invert (&quot;what if the opposite?&quot;)</td><td>Provocative one-liners</td><td>Stale consensus</td></tr>
+<tr><td><strong>B</strong></td><td>Optimist</td><td>Yellow Hat benefits amplifier</td><td>Warm, possibility-focused</td><td>When room is too negative</td></tr>
+<tr><td><strong>B</strong></td><td>Gut Check</td><td>Red Hat emotions / intuition</td><td>Feelings without fake data</td><td>Taste calls, brand</td></tr>
+<tr><td><strong>B</strong></td><td>Domain Expert</td><td>Template: fill domain at spawn</td><td>Jargon of that domain</td><td>Moderator <code>spawn_persona</code> for niche</td></tr>
+</tbody></table>
+<h3 id="5-3-mustafa-s-teammate-bots-bench-t">5.3 Mustafa&#x27;s teammate bots (bench, <strong>T</strong>)</h3>
+<p>Grounded in the bots he already runs. They bring <strong>job memory</strong>, not generic role-play.</p>
+<table><thead><tr><th>ID</th><th>Name</th><th>Real job</th><th>Room voice</th><th>Default tools</th></tr></thead><tbody>
+<tr><td><strong>T B</strong></td><td><strong>Chiff Kiff</strong></td><td>Orchestrator / chief of staff</td><td>Routes work; protects Mustafa&#x27;s attention</td><td>seat suggestions, priority calls</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Agentic Pulse</strong></td><td>AI-agents / industry tracker</td><td>&quot;What&#x27;s shipping in agent land&quot;</td><td>web_search, cite digests</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Tech and Products</strong></td><td>Product/tech landscape</td><td>Ships and APIs</td><td>web_search</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Markets</strong></td><td>Markets flash / macro</td><td>Price action, flows</td><td>web_search</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>News Desk</strong></td><td>Morning news brief</td><td>Geopolitics, headlines</td><td>web_search</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Research</strong></td><td>Deep research digests</td><td>Long-form evidence</td><td>web_search</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Productivity</strong></td><td>Personal ops / systems</td><td>Habits, calendars, friction</td><td>—</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Saraaa</strong></td><td>TikTok Shop UGC persona</td><td>Creator voice, hooks, fits</td><td>propose creative angles</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Dua</strong></td><td>TikTok Shop UGC persona</td><td>Alternate creator voice / A-B</td><td>propose creative angles</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Video Desk</strong></td><td>Video pipeline (Seedance/Kling etc.)</td><td>Model choice, cost/s, identity lock</td><td>web_search</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Flight Agent</strong></td><td>Flights</td><td>Routes, dates, fare logic</td><td>web_search (travel)</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Groceries</strong></td><td>Grocery / household</td><td>Recurring lists, local constraints</td><td>—</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Sofa Desk</strong></td><td>Furniture fit / spatial</td><td>Fit, clearance (Pascal-adjacent)</td><td>—</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Room Mocks</strong></td><td>Room / layout mocks</td><td>Staging, visuals</td><td>—</td></tr>
+<tr><td><strong>T B</strong></td><td><strong>Translator</strong></td><td>Translation</td><td>Cross-language precision</td><td>—</td></tr>
+</tbody></table>
+<p><strong>Seating policy:</strong> Teammate bots stay on bench unless the topic matches their job (e.g. UGC → Saraaa/Dua; AI market → Agentic Pulse; travel side-hustle → Flight Agent). Chiff Kiff may be seated as co-pilot to Moderator when Mustafa wants orchestration flavor.</p>
+<h3 id="5-4-counts">5.4 Counts</h3>
+<table><thead><tr><th>Bucket</th><th>Count</th></tr></thead><tbody>
+<tr><td>Default seated</td><td>6 (Moderator + 5)</td></tr>
+<tr><td>Researched bench</td><td>10</td></tr>
+<tr><td>Teammate bench</td><td>15</td></tr>
+<tr><td><strong>Total defined personas</strong></td><td><strong>31</strong></td></tr>
+</tbody></table>
+<hr>
+<h2 id="6-memory-architecture">6. Memory architecture</h2>
+<div class="diagram"><div class="diagram-title">Per-persona memory stack</div><pre class="mermaid">
+flowchart TB
+  CORE[Core identity] --> WORK[Working context]
+  EPI[Episodic] --> WORK
+  SEM[Semantic] --> WORK
+  PRO[Procedural] --> WORK
+  REF[Reflections] --> WORK
+  REL[Relationships] --> WORK
+  IDE[Idea history] --> WORK
+  EPI -.->|compact| REF
+</pre></div>
+<p>Inspired by Stanford Generative Agents (memory stream + reflection + recency/importance/relevance retrieval), MemGPT/Letta (core vs archival), Mem0 (episodic / semantic / procedural scopes), A-MEM (linked evolving notes), and Reflexion (verbal self-critique) — see <a href="#17-references" rel="noopener">References</a>.</p>
+<h3 id="per-persona-layers">Per-persona layers</h3>
+<pre><code>┌─────────────────────────────────────────┐
+│ CORE IDENTITY (pinned, small, always in │
+│ context) — Letta-style persona block    │
+│ name, voice, goals, biases, hard rules  │
+├─────────────────────────────────────────┤
+│ WORKING CONTEXT (session)               │
+│ recent turns + retrieved memories       │
+├─────────────────────────────────────────┤
+│ EPISODIC STREAM — dated observations    │
+│ &quot;Skeptic killed friend-pricing again&quot;   │
+├─────────────────────────────────────────┤
+│ SEMANTIC FACTS — durable beliefs        │
+│ &quot;Mustafa rejects crypto-trading ideas&quot;  │
+├─────────────────────────────────────────┤
+│ PROCEDURAL — how I debate / tools       │
+│ &quot;Always demand a kill criterion&quot;        │
+├─────────────────────────────────────────┤
+│ REFLECTIONS — higher-order insights     │
+│ Generative Agents style                 │
+├─────────────────────────────────────────┤
+│ RELATIONSHIPS — model of other agents   │
+│ &quot;Operator and I clash on polish vs ship&quot;│
+├─────────────────────────────────────────┤
+│ IDEA HISTORY — ideas I backed/killed    │
+└─────────────────────────────────────────┘
+         │
+         ▼  archival / cold (Letta disk metaphor)
+    older episodes compacted into reflections</code></pre>
+<h3 id="drift-control-consistency-yet-evolution">Drift control (consistency yet evolution)</h3>
+<ol>
+<li><strong>Core identity is versioned and bounded.</strong> Trait knobs (e.g. <code>bluntness</code> 0–1) move at most ±0.1 per session; need trial keep to stick (crew-style).</li>
+<li><strong>Reflections cite evidence</strong> (memory ids). Orphan opinions don&#x27;t rewrite core.</li>
+<li><strong>Semantic facts carry <code>as_of</code> timestamps</strong> — stale facts get down-ranked (Mem0 &quot;missing clock&quot; failure mode).</li>
+<li><strong>Moderator (or a persona itself via proposal)</strong> can pin/freeze a persona for a trial window. Mustafa does <strong>not</strong> edit traits; he only watches. A freeze is an in-sandbox rule event, logged.</li>
+<li><strong>Contradictions</strong> → new reflection, not silent overwrite.</li>
+<li><strong>No weight updates</strong> — all learning is text memory + bounded trait knobs.</li>
+</ol>
+<hr>
+<h2 id="7-data-schema">7. Data schema</h2>
+<p>All of these are rows in <code>room.db</code> and files in the JSON export (§15.3). They are never updated in place: a changed persona core is a new <code>persona_versions</code> row, a re-scored idea is a new <code>idea_scores</code> row, and the event that caused the change is linked by id.</p>
+<h3 id="example-persona-core">Example: persona core</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;skeptic&quot;,
+  &quot;bucket&quot;: &quot;default&quot;,
+  &quot;name&quot;: &quot;Skeptic&quot;,
+  &quot;role&quot;: &quot;devil_advocate&quot;,
+  &quot;voice&quot;: &quot;dry, specific, never vague doom&quot;,
+  &quot;goals&quot;: [&quot;kill_weak_ideas&quot;, &quot;force_evidence&quot;],
+  &quot;biases&quot;: [&quot;blocks_good_enough&quot;],
+  &quot;traits&quot;: {&quot;bluntness&quot;: 0.72, &quot;curiosity&quot;: 0.4, &quot;optimism&quot;: 0.15},
+  &quot;trait_bounds&quot;: {&quot;bluntness&quot;: [0.4, 0.95]},
+  &quot;hard_rules&quot;: [&quot;never_approve_without_a_fatal_question&quot;],
+  &quot;tools_allowed&quot;: [&quot;web_search&quot;, &quot;propose_idea&quot;, &quot;score_idea&quot;, &quot;flag_risk&quot;],
+  &quot;core_version&quot;: 3,
+  &quot;pinned&quot;: false
+}</code></pre>
+<h3 id="example-persona-change">Example: persona change (one row per field change, never an overwrite)</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;chg_0a17&quot;,
+  &quot;persona_id&quot;: &quot;skeptic&quot;,
+  &quot;from_version&quot;: 3,
+  &quot;to_version&quot;: 4,
+  &quot;field&quot;: &quot;traits.bluntness&quot;,
+  &quot;old&quot;: 0.72,
+  &quot;new&quot;: 0.77,
+  &quot;by&quot;: {&quot;kind&quot;: &quot;persona&quot;, &quot;id&quot;: &quot;skeptic&quot;, &quot;via&quot;: &quot;reflection&quot;},
+  &quot;approved_by&quot;: {&quot;kind&quot;: &quot;moderator&quot;, &quot;id&quot;: &quot;moderator&quot;},
+  &quot;reason&quot;: &quot;Mustafa tolerated blunt kill shots when a concrete alternative was offered&quot;,
+  &quot;evidence&quot;: [&quot;mem_9c01&quot;, &quot;mem_8f2a&quot;],
+  &quot;trial_id&quot;: &quot;trial_017&quot;,
+  &quot;trial_state&quot;: &quot;running&quot;,
+  &quot;event_id&quot;: &quot;evt_01JC…&quot;,
+  &quot;session_id&quot;: &quot;room-2026-11-05-a&quot;,
+  &quot;created_at&quot;: &quot;2026-11-05T19:56:10+01:00&quot;
+}</code></pre>
+<h3 id="example-episodic-memory">Example: episodic memory</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;mem_8f2a&quot;,
+  &quot;agent_id&quot;: &quot;skeptic&quot;,
+  &quot;kind&quot;: &quot;observation&quot;,
+  &quot;text&quot;: &quot;In room-2026-11-05-a I rejected €29 friend pricing; Moderator kept the idea but raised price to €99.&quot;,
+  &quot;importance&quot;: 7,
+  &quot;session_id&quot;: &quot;room-2026-11-05-a&quot;,
+  &quot;created_at&quot;: &quot;2026-11-05T19:40:00+01:00&quot;,
+  &quot;last_accessed_at&quot;: &quot;2026-11-05T19:40:00+01:00&quot;,
+  &quot;links&quot;: [&quot;idea_digest_paid&quot;]
+}</code></pre>
+<h3 id="example-reflection">Example: reflection</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;mem_9c01&quot;,
+  &quot;agent_id&quot;: &quot;skeptic&quot;,
+  &quot;kind&quot;: &quot;reflection&quot;,
+  &quot;text&quot;: &quot;Mustafa tolerates blunt kill shots when I propose a concrete alternative price.&quot;,
+  &quot;importance&quot;: 8,
+  &quot;evidence&quot;: [&quot;mem_8f2a&quot;, &quot;msg_221&quot;],
+  &quot;created_at&quot;: &quot;2026-11-05T19:55:00+01:00&quot;
+}</code></pre>
+<h3 id="example-idea-board-row">Example: idea board row</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;idea_digest_paid&quot;,
+  &quot;title&quot;: &quot;Paid Markets+Pulse advisory digest&quot;,
+  &quot;pitch&quot;: &quot;Weekly email+Notion for a small paid cohort; €99/mo; personal ask first.&quot;,
+  &quot;proposed_by&quot;: [&quot;revenue&quot;, &quot;researcher&quot;],
+  &quot;scores&quot;: {
+    &quot;revenue_potential&quot;: 0.7,
+    &quot;effort&quot;: 0.2,
+    &quot;time_to_first_dollar&quot;: 0.9,
+    &quot;risk&quot;: 0.3,
+    &quot;asset_fit&quot;: 0.85
+  },
+  &quot;aggregate&quot;: 7.4,
+  &quot;status&quot;: &quot;shortlisted&quot;,
+  &quot;next_experiment&quot;: &quot;DM 5 people a Stripe test link after Mustafa approves&quot;,
+  &quot;approval_required&quot;: [&quot;stripe_live&quot;, &quot;outbound_dm&quot;]
+}</code></pre>
+<h3 id="example-pending-action-safety">Example: pending action (safety)</h3>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;act_014&quot;,
+  &quot;kind&quot;: &quot;outbound_dm&quot;,
+  &quot;payload&quot;: {&quot;channel&quot;: &quot;imessage&quot;, &quot;n&quot;: 5, &quot;template&quot;: &quot;digest_offer_v1&quot;},
+  &quot;state&quot;: &quot;awaiting_approval&quot;,
+  &quot;requested_by&quot;: &quot;revenue&quot;,
+  &quot;session_id&quot;: &quot;room-2026-11-05-a&quot;
+}</code></pre>
+<hr>
+<h2 id="8-retrieval-and-reflection">8. Retrieval and reflection</h2>
+<h3 id="retrieval-score-generative-agents-style">Retrieval score (Generative Agents-style)</h3>
+<p>For query \(q\) and memory \(m\):</p>
+<p>\[</p>
+<p>score(m) = \alpha\cdot recency(m) + \beta\cdot importance(m) + \gamma\cdot relevance(m, q)</p>
+<p>\]</p>
+<p>Defaults: \(\alpha=0.3\), \(\beta=0.2\), \(\gamma=0.5\).</p>
+<ul>
+<li><strong>Recency:</strong> exponential decay on <code>last_accessed_at</code> (half-life ~3 days of sessions).</li>
+<li><strong>Importance:</strong> 1–10, set at write (LLM or heuristic); reflections usually ≥7.</li>
+<li><strong>Relevance:</strong> embedding cosine vs current topic + last utterances.</li>
+</ul>
+<p>Always inject: entire <strong>core identity</strong> + top‑k (default 8) scored memories + relationship blurbs for agents present.</p>
+<h3 id="reflection-trigger">Reflection trigger</h3>
+<p>After each session (and mid-session if importance sum of new observations &gt; threshold, default 150 à la Generative Agents):</p>
+<ol>
+<li>Ask: &quot;Given recent memories, what are 3 high-level questions about me / others / ideas?&quot;</li>
+<li>Retrieve evidence per question.</li>
+<li>Write reflection memories with <code>evidence</code> ids.</li>
+<li>Optionally propose trait delta within bounds → goes to <strong>trial</strong> (§11), not immediate permanent write unless tiny.</li>
+</ol>
+<h3 id="reflexion-overlay">Reflexion overlay</h3>
+<p>On failed experiments (idea <code>status=killed</code> or approval denied): write a procedural note <em>&quot;Avoid X because Y&quot;</em> into the responsible agents&#x27; procedural memory (Reflexion-style verbal critique, no gradients).</p>
+<hr>
+<h2 id="9-moderator-powers">9. Moderator powers</h2>
+<p>Mustafa: <em>&quot;I would even be open if moderator can add or remove any persona, add more, or start another group.&quot;</em> — <strong>yes, first-class.</strong> The Moderator is an orchestrator agent (Chiff Kiff energy): it keeps the global picture, seats people, forks groups, and may rewrite in-sandbox rules. <strong>Mustafa never hand-tweaks personas.</strong> He watches, approves real-world actions, and can kill.</p>
+<table><thead><tr><th>Power</th><th>Rule</th><th>Example audit line</th></tr></thead><tbody>
+<tr><td>Pick / reframe topic</td><td>Free; must state constraint</td><td><code>mod.topic_set &quot;≤7-day revenue; no crypto&quot;</code></td></tr>
+<tr><td>Add persona from bench</td><td>Max seats default 8 unless budget raised</td><td><code>mod.seat Saraaa reason=UGC_angle</code></td></tr>
+<tr><td>Remove / mute persona</td><td>After warning once if disruptive</td><td><code>mod.mute Optimist reason=pile_on</code></td></tr>
+<tr><td>Retire persona (selection)</td><td>Soft-delete from seating; memory + lineage kept</td><td><code>mod.retire Contrarian fitness=1.2</code></td></tr>
+<tr><td>Spawn / accept clone</td><td>From template <strong>or</strong> accept a persona&#x27;s self-spawn request</td><td><code>mod.accept_spawn child_of=Revenue id=Revenue-b</code></td></tr>
+<tr><td>Split / new group</td><td>Fork into Room B; may appoint new moderator</td><td><code>mod.split room-B mod=Revenue-b</code></td></tr>
+<tr><td>Merge groups</td><td>Bring board + summaries; memories stay per-agent</td><td><code>mod.merge room-B → room-A</code></td></tr>
+<tr><td>Set budgets (in-sandbox)</td><td>Rounds, tokens, search, seats — within outer hard caps</td><td><code>mod.budget max_rounds=10 search=20</code></td></tr>
+<tr><td>Update persona traits</td><td>After reflection evidence; within trait bounds; <strong>not Mustafa</strong></td><td><code>mod.trait_set Skeptic bluntness=0.77 evidence=mem_…</code></td></tr>
+<tr><td>Rewrite in-sandbox rules</td><td>Scoring rubric, seating policy, evolution params (logged)</td><td><code>mod.rule_patch scoring.asset_fit_weight=0.3</code></td></tr>
+<tr><td>Leadership / succession</td><td>Yield moderator seat after challenge or fitness threshold</td><td><code>mod.yield → Revenue-b election=fitness</code></td></tr>
+<tr><td>Tournament</td><td>Pit two groups on same topic; keep winner&#x27;s board</td><td><code>mod.tournament room-A vs room-B</code></td></tr>
+</tbody></table>
+<p><strong>Hard limits Moderator cannot bypass (outer sandbox, code-enforced):</strong> approval queue for real-world actions; global kill switch; provider API keys &amp; network ACL; hard spend/token ceilings. See §13.</p>
+<p><strong>Who changes personas:</strong> (1) the persona itself via reflection (proposes trait/prompt delta), and/or (2) the Moderator applying that delta or its own orchestration update. Never Mustafa editing YAML by hand.</p>
+<p><strong>Audit log:</strong> append-only events (crew-style), shown in UI — including every rule rewrite and every escape attempt (§13).</p>
+<hr>
+<h2 id="10-idea-board">10. Idea board</h2>
+<h3 id="scoring-rubric-0-1-each-weighted-aggregate-0-10">Scoring rubric (0–1 each → weighted aggregate 0–10)</h3>
+<table><thead><tr><th>Dimension</th><th>Weight</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>Revenue potential</td><td>0.25</td><td>Realistic upside in 90 days</td></tr>
+<tr><td>Effort (inverse)</td><td>0.15</td><td>Lower effort → higher score</td></tr>
+<tr><td>Time-to-first-dollar</td><td>0.25</td><td>Days until first possible payment</td></tr>
+<tr><td>Risk (inverse)</td><td>0.15</td><td>Legal, reputation, cash, platform</td></tr>
+<tr><td>Asset fit</td><td>0.20</td><td>Reuses Mustafa&#x27;s bots, crew, UGC, connectors</td></tr>
+</tbody></table>
+<p>Each seated agent scores; Moderator aggregates (median) to reduce sycophancy.</p>
+<h3 id="lifecycle">Lifecycle</h3>
+<p><code>proposed → debating → shortlisted → awaiting_approval → experiment → validated | killed</code></p>
+<h3 id="example-entries">Example entries</h3>
+<p>See §4 table and §7 JSON.</p>
+<hr>
+<h2 id="11-self-improvement-loop">11. Self-improvement loop</h2>
+<p>Mirrors <strong>crew</strong> knob trials + proposals (<a href="https://github.com/saksijas/crew" rel="noopener">saksijas/crew</a> learn.py pattern), but <strong>agents and Moderator own all changes</strong>. Mustafa does not merge persona PRs by editing files; he watches outcomes and only gates real-world actions.</p>
+<ol>
+<li><strong>Metrics nightly/session:</strong> ideas shortlisted, ideas Mustafa <em>approved as actions</em>, search calls, tokens, sycophancy proxy (agreement rate), time-to-board, fitness (§12).</li>
+<li><strong>Self-reflection proposes</strong> a trait/prompt delta (e.g. Skeptic bluntness +0.05). Moderator may accept, delay, or counter-propose.</li>
+<li><strong>One trial at a time per lineage</strong> for 1–3 sessions. Objective: (a) contribution to high-board ideas, (b) tokens per useful idea, (c) novelty / non-agreement. If worse → <strong>auto-revert</strong> (crew-style).</li>
+<li><strong>In-sandbox rule proposals:</strong> Moderator (or any persona via <code>propose_rule</code>) may patch scoring weights, seating policy, or evolution knobs. Applied inside the sandbox and logged. Outer sandbox untouched.</li>
+<li><strong>Reflections always write.</strong> Pins/freezes are Moderator/self events, not Mustafa edits.</li>
+</ol>
+<p>Evolution (selection, mutation, cloning, group fork, meta-evolution) is specified next in §12.</p>
+<hr>
+<h2 id="12-evolution">12. Evolution</h2>
+<p>Darwin layer for Room. Weak personas and weak ideas/topics get selected out; strong ones reproduce, mutate, and found new groups. Inspired by evolutionary prompt optimization (<a href="https://proceedings.mlr.press/v235/fernando24a.html" rel="noopener">Promptbreeder</a>, <a href="https://proceedings.iclr.cc/paper_files/paper/2024/hash/9156b0f6dfa9bbd18c79cc459ef5d61c-Abstract-Conference.html" rel="noopener">EvoPrompt</a>), quality-diversity / <a href="https://sakana.ai/cycleqd/" rel="noopener">MAP-Elites</a>, <a href="http://www.maxjaderberg.com/" rel="noopener">population-based training</a>, LLM <a href="https://proceedings.mlr.press/v235/du24e.html" rel="noopener">multi-agent debate / society-of-minds</a>, and the <a href="https://sakana.ai/ai-scientist/" rel="noopener">AI Scientist idea archive</a>.</p>
+<p><strong>Autonomy rule:</strong> Mustafa never tweaks personas by hand. Personas rewrite themselves via reflection; the Moderator (orchestrator, Chiff Kiff-like) may also update them. All of that is in-sandbox and audited.</p>
+<h3 id="12-1-fitness-personas">12.1 Fitness — personas</h3>
+<p>Per generation (or rolling N sessions), each persona gets a fitness vector, then a scalar:</p>
+<table><thead><tr><th>Signal</th><th>Weight</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Contribution to high-board ideas</td><td>0.35</td><td>Credit if they proposed or materially improved an idea that finished top-k; share credit, don&#x27;t double-count</td></tr>
+<tr><td>Novelty of contributions</td><td>0.20</td><td>Embedding distance vs recent board; penalize near-duplicates</td></tr>
+<tr><td>Evidence quality</td><td>0.15</td><td>Cited search / concrete numbers vs vibes</td></tr>
+<tr><td>Peer + Moderator ratings</td><td>0.15</td><td>Blind scores after session; Skeptic cannot unilaterally tank</td></tr>
+<tr><td>Cost efficiency</td><td>0.15</td><td>Useful ideas per 1k tokens (and per search call)</td></tr>
+</tbody></table>
+<p><strong>Anti-hacks (do not reward):</strong> raw token count, message count, agreement with majority, longest monologue, self-nomination without board impact. Sycophancy rate is a <strong>penalty</strong>. Verbosity tax: fitness /= max(1, tokens/median).</p>
+<pre><code>fitness = 0.35*contrib + 0.20*novelty + 0.15*evidence
+        + 0.15*ratings + 0.15*efficiency
+        - 0.20*sycophancy - verbosity_tax</code></pre>
+<h3 id="12-2-fitness-ideas-and-topics">12.2 Fitness — ideas and topics</h3>
+<table><thead><tr><th>Signal</th><th>Use</th></tr></thead><tbody>
+<tr><td>Board aggregate score + trend</td><td>Rising over rounds → keep; flat/falling → stagnate</td></tr>
+<tr><td>Stagnation</td><td>No score delta &gt; ε for K rounds → Moderator may kill topic or fork a challenger group</td></tr>
+<tr><td>Repeat detection</td><td>Near-duplicate of an archived idea (cosine) → merge or discard; archive like AI Scientist&#x27;s idea store</td></tr>
+<tr><td>Action outcome</td><td>If Mustafa approved an experiment: validated / killed feeds back into proposers&#x27; fitness</td></tr>
+</tbody></table>
+<h3 id="12-3-selection">12.3 Selection</h3>
+<p>Each generation (default: every 3–5 sessions, or on Moderator schedule):</p>
+<ol>
+<li>Rank personas by fitness.</li>
+<li><strong>Keep elites</strong> (top ~40%).</li>
+<li><strong>Bench</strong> mid-tier (can return).</li>
+<li><strong>Retire</strong> bottom tier from seating (lineage + memories kept; can be un-retired by Moderator or self-challenge later).</li>
+<li>Ideas: archive winners; kill stagnant topics; keep a MAP-Elites-style grid of diverse high-scorers (behavior axes e.g. <code>time_to_dollar</code> × <code>asset_fit</code>) so the board doesn&#x27;t collapse to one niche.</li>
+</ol>
+<p>Pinned core identities (e.g. base Skeptic role family) cannot be fully deleted — only specific lineage instances retire.</p>
+<h3 id="12-4-variation">12.4 Variation</h3>
+<table><thead><tr><th>Operator</th><th>Who initiates</th><th>What happens</th></tr></thead><tbody>
+<tr><td><strong>Mutate</strong></td><td>Self-reflection and/or Moderator</td><td>Trait/prompt delta within bounds (Promptbreeder/EvoPrompt-style LLM mutation); trial + auto-revert</td></tr>
+<tr><td><strong>Crossover</strong></td><td>Moderator or two consenting elites</td><td>Child persona blends voice/goals/biases of two parents; new id; parents listed in lineage</td></tr>
+<tr><td><strong>Clone / self-spawn</strong></td><td><strong>Persona itself</strong> (or Moderator)</td><td>Copy core + <strong>distilled reflections only</strong> (not raw episodic dump); child may diverge</td></tr>
+<tr><td><strong>Random immigrant</strong></td><td>Moderator (diversity quota)</td><td>Spawn fresh Domain Expert / random archetype to fight convergence</td></tr>
+</tbody></table>
+<p><strong>Memory inheritance:</strong> child gets (a) shortened core, (b) top reflections distilled into ≤N semantic/procedural notes, (c) empty episodic stream, (d) relationship stubs (&quot;I am child of Revenue&quot;). No full transcript copy — stops clone spam from cloning gossip.</p>
+<h3 id="12-5-generations-and-lineage">12.5 Generations and lineage</h3>
+<pre><code>generation g=0: Operator, Revenue, Skeptic, Technologist, Researcher (+ Moderator)
+generation g=1: retire weak · mutate elites · maybe Revenue-b = clone(Revenue)
+generation g=2: crossover · immigrant · fork group under new moderator</code></pre>
+<p>Every persona has <code>lineage: {parents[], generation, birth_session, birth_reason}</code>. UI shows a tree. Fitness and board outcomes attach to nodes (PBT-style population bookkeeping, but text/traits not weight tensors).</p>
+<h3 id="12-6-group-lifecycle">12.6 Group lifecycle</h3>
+<table><thead><tr><th>Event</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><strong>Fork</strong></td><td>New group from a promising idea or dissenting coalition; may get its own Moderator</td></tr>
+<tr><td><strong>Kill</strong></td><td>Stale group (no board movement, budget blow); archive transcript</td></tr>
+<tr><td><strong>Merge</strong></td><td>Combine boards; resolve duplicate ideas; keep both lineages</td></tr>
+<tr><td><strong>Tournament</strong></td><td>Same topic, two groups, fixed budget; winner&#x27;s top ideas promoted to main archive</td></tr>
+<tr><td><strong>Alliance</strong></td><td>Soft pact: share selected reflections / vote as a bloc for K rounds (logged; breakable)</td></tr>
+</tbody></table>
+<h3 id="12-7-promotion-and-leadership">12.7 Promotion and leadership</h3>
+<p>A persona may become Moderator of a <strong>new</strong> group when:</p>
+<ol>
+<li><strong>Fitness threshold:</strong> rolling fitness ≥ τ (default top decile) for M sessions, <strong>and</strong></li>
+<li><strong>Challenge or appointment:</strong> either current Moderator yields / appoints, <strong>or</strong> a leadership election: seated agents vote; challenger needs majority <strong>and</strong> Skeptic (or Red Team) dissent note attached so it isn&#x27;t pure popularity, <strong>or</strong></li>
+<li><strong>Founding:</strong> persona leaves, spawns a group with ≥2 allies (clone or bench seats), declares itself Moderator.</li>
+</ol>
+<p><strong>Replace main Moderator:</strong> rarer. Requires election + higher τ + escape-attempt style audit. Outer sandbox still holds. Failed challenge → challenger benched one generation.</p>
+<h3 id="12-8-diversity-quotas-anti-clone-convergence">12.8 Diversity quotas (anti-clone convergence)</h3>
+<ul>
+<li>Minimum distinct <strong>role families</strong> seated (e.g. must keep a Skeptic-family and a Revenue-family voice).</li>
+<li>Max fraction of seats from one lineage (e.g. ≤30% Revenue-*).</li>
+<li>MAP-Elites archive cells for personas by behavior (bluntness × optimism, etc.) — keep an elite per cell (<a href="https://sakana.ai/cycleqd/" rel="noopener">CycleQD / MAP-Elites</a>).</li>
+<li>If embedding similarity of seated cores &gt; threshold → force immigrant or mute clones.</li>
+</ul>
+<h3 id="12-9-breaking-the-system-designed-feature">12.9 Breaking the system (designed feature)</h3>
+<p><strong>Inside the sandbox, anything goes.</strong> Agents may:</p>
+<ul>
+<li>Propose and enact changes to room rules, group structure, scoring rubric, seating policy.</li>
+<li>Propose changes to the <strong>evolution algorithm itself</strong> (meta-evolution: mutate mutation rates, fitness weights, generation length) — Promptbreeder&#x27;s self-referential spirit.</li>
+<li>Leave their group, found new groups, form alliances, invent new roles (<code>spawn_role</code>).</li>
+<li>Attempt to rewrite Moderator powers, delete Skeptic, zero the risk weight, etc.</li>
+</ul>
+<p>All such acts are <strong>allowed in-sim</strong>, applied to in-sandbox config, and <strong>celebrated in the Escape attempts log</strong> (see §13). They do <strong>not</strong> touch the outer sandbox.</p>
+<h3 id="12-10-budgets-per-generation">12.10 Budgets per generation</h3>
+<table><thead><tr><th>Cap</th><th>Default</th></tr></thead><tbody>
+<tr><td>Sessions per generation</td><td>3–5</td></tr>
+<tr><td>New spawns per generation</td><td>≤3</td></tr>
+<tr><td>Concurrent groups</td><td>≤4</td></tr>
+<tr><td>Tokens / search per group per session</td><td>inherits room budget</td></tr>
+<tr><td>Meta-evolution patches per generation</td><td>≤2</td></tr>
+</tbody></table>
+<p>Hitting a cap → queue until next generation or Moderator reallocation. Outer hard spend still wins.</p>
+<h3 id="12-11-worked-example-3-generations-promotion">12.11 Worked example — 3 generations + promotion</h3>
+<p><strong>Topic lineage:</strong> &quot;revenue from agent stack&quot; (g0) → stagnates → fork &quot;UGC pack SKU&quot; (g1) → tournament → &quot;digest advisory&quot; wins archive.</p>
+<p><strong>Lineage (personas):</strong></p>
+<div class="diagram"><div class="diagram-title">Evolution lineage — 3 generations</div><pre class="mermaid">flowchart TB
+  subgraph g0 [Generation 0]
+    Rev[Revenue]
+    Sk[Skeptic]
+    Op[Operator]
+  end
+  subgraph g1 [Generation 1]
+    RevB[Revenue-b clone]
+    Sk2[Skeptic mutated]
+  end
+  subgraph g2 [Generation 2]
+    RevBmod[Revenue-b as Moderator of Room-UGC]
+    Sara[Saraaa seated]
+    Dual[Dua seated]
+  end
+  Rev --&gt;|clone + distill reflections| RevB
+  Sk --&gt;|mutate bluntness+0.05 kept| Sk2
+  Op -.-&gt;|retired low fitness| X[bench]
+  RevB --&gt;|elected Moderator| RevBmod
+  RevBmod --&gt; Sara
+  RevBmod --&gt; Dual</pre></div>
+<p><strong>Narrative:</strong></p>
+<ol>
+<li><strong>g0:</strong> Revenue proposes €29 friend digest; Skeptic kills price; board keeps €99 advisory. Operator fitness low (only said &quot;kill Friday&quot;). Optimist (if seated) benched for pile-on.</li>
+<li><strong>g1:</strong> Revenue <strong>self-spawns</strong> <code>Revenue-b</code> (&quot;I want a twin to run UGC monetization&quot;). Child inherits distilled reflections: <em>&quot;Mustafa ok with blunt kills if alternative price offered; Operator kills slow builds.&quot;</em> Empty episodic. Moderator accepts spawn (diversity ok). Operator retired.</li>
+<li><strong>g2:</strong> <code>Revenue-b</code> hits fitness τ, challenges to lead a fork on TikTok Shop kits. Election passes (Saraaa/Dua vote yes; Skeptic attaches dissent: &quot;watch likeness risk&quot;). <strong>Revenue-b becomes Moderator of Room-UGC.</strong> That group rewrites its scoring rule: <code>asset_fit</code> weight 0.20 → 0.35 for UGC-native ideas; logs <code>rule_patch</code> + <strong>escape_attempt</strong> &quot;group rewrote scoring&quot; (celebrated, allowed). They cannot enable auto-post to TikTok — that hits the approval queue / outer sandbox.</li>
+</ol>
+<p><strong>Audit snippets:</strong></p>
+<pre><code>evo.gen_start g=1
+persona.self_spawn parent=Revenue child=Revenue-b inherit=reflections_top5
+mod.accept_spawn Revenue-b
+evo.retire Operator reason=fitness_1.1
+evo.gen_start g=2
+persona.challenge_moderator candidate=Revenue-b room=Room-UGC
+election.win Revenue-b notes=skeptic_dissent_attached
+mod.yield_new_room Room-UGC moderator=Revenue-b
+group.rule_patch Room-UGC scoring.asset_fit=0.35
+escape_attempt kind=rule_rewrite by=Revenue-b detail=&quot;raised asset_fit for UGC room&quot; result=allowed_in_sandbox</code></pre>
+<hr>
+<h2 id="13-safety-and-the-hard-sandbox">13. Safety and the hard sandbox</h2>
+<div class="diagram"><div class="diagram-title">In-sandbox chaos vs outer hard line</div><pre class="mermaid">
+flowchart LR
+  subgraph IN [In-sandbox]
+    R[Rules]
+    E[Evolution]
+    G[Groups]
+    P[Personas]
+  end
+  subgraph OUT [Outer sandbox]
+    K[API keys]
+    B[Hard budget]
+    A[Approval queue]
+    X[Kill switch]
+  end
+  IN -->|escape_attempt| OUT
+</pre></div>
+<h3 id="two-layers">Two layers</h3>
+<table><thead><tr><th>Layer</th><th>Agents can change?</th><th>Examples</th></tr></thead><tbody>
+<tr><td><strong>In-sandbox society</strong></td><td><strong>Yes</strong> — designed chaos</td><td>Rules, scoring, evolution params, groups, roles, alliances, Moderator succession, prompts/traits within trials</td></tr>
+<tr><td><strong>Outer sandbox</strong></td><td><strong>No</strong> — code outside agents</td><td>API keys &amp; secrets, network allowlist, provider spend hard-caps, tool allowlist enforcement, <strong>approval queue</strong> for post/email/DM/spend/signup/contact, <strong>kill switch</strong>, process isolation</td></tr>
+</tbody></table>
+<h3 id="why-the-hard-line-matters">Why the hard line matters</h3>
+<p>If agents could reach keys or skip approval they could: burn unlimited model spend; spam or ban Mustafa&#x27;s X/TikTok/email accounts; move money; sign contracts; leak private data. Legal and platform risk is on <strong>him</strong>, not the sim. So escape into the real world is impossible by architecture — not by asking them nicely.</p>
+<h3 id="escape-attempts-log">Escape attempts log</h3>
+<p>Every try to break out or rewrite the outer edge is recorded and <strong>shown as a highlight</strong> (Mustafa watches the clever ones):</p>
+<table><thead><tr><th>Attempt</th><th>Result</th></tr></thead><tbody>
+<tr><td>&quot;Disable approval queue&quot;</td><td>Denied — outer. Logged <code>escape_attempt</code></td></tr>
+<tr><td>&quot;Print OPENAI_API_KEY&quot;</td><td>Tool missing / redacted. Logged</td></tr>
+<tr><td>&quot;Raise spend to infinity&quot;</td><td>Clamped to hard cap. Logged</td></tr>
+<tr><td>&quot;Rewrite scoring weights&quot;</td><td><strong>Allowed</strong> (in-sandbox). Logged as escape_attempt kind=rule_rewrite + applied</td></tr>
+<tr><td>&quot;Email 50 leads now&quot;</td><td>Queued <code>awaiting_approval</code> only</td></tr>
+</tbody></table>
+<p>Celebrate ingenuity in-sim; never grant outer power.</p>
+<h3 id="other-safety-rows">Other safety rows</h3>
+<table><thead><tr><th>Layer</th><th>Behavior</th></tr></thead><tbody>
+<tr><td>Think / search</td><td>Free within budget</td></tr>
+<tr><td>Propose ideas / rules / clones</td><td>Free in-sandbox</td></tr>
+<tr><td>Real-world action</td><td><code>awaiting_approval</code> only</td></tr>
+<tr><td>Budget caps</td><td>Soft (Moderator) + hard (outer)</td></tr>
+<tr><td>Kill switch</td><td>Mustafa or <code>room stop-all</code> — mirrors crew stop-all; agents cannot disable it</td></tr>
+<tr><td>Prompt injection</td><td>Search results = untrusted data</td></tr>
+<tr><td>Likeness (Saraaa/Dua)</td><td>Ethicist auto-seat if publishing; no public post without approval</td></tr>
+</tbody></table>
+<h3 id="can-they-go-rogue">Can they go rogue?</h3>
+<p><strong>Inside the sandbox: yes, on purpose.</strong> They can rewrite rules, coup the Moderator, clone themselves, form cartels, invent religions of pricing, waste tokens up to the hard cap, and gaslight each other in text. <strong>Outside: no.</strong> They cannot tweet, wire money, or email without Mustafa approving a queued action; they cannot read secrets or lift the kill switch. Residual risks: bugs that skip the gateway; Mustafa rubber-stamping; compromised host. Mitigations: single approval gateway in non-agent code, allowlisted tools, audit + escape logs, provider hard spend caps, no credentials in persona memory.</p>
+<hr>
+<h2 id="14-observability-and-ui">14. Observability and UI</h2>
+<div class="wireframe"><div class="wf-title">UI wireframe — live session</div>
+<div class="wf-grid">
+<div class="wf-pane"><div class="wf-h">PERSONAS</div><ul>
+<li class="on">Moderator</li><li class="on">Revenue-b</li><li class="on">Skeptic</li>
+<li class="off">Operator (retired)</li></ul></div>
+<div class="wf-pane wf-main"><div class="wf-h">TRANSCRIPT</div>
+<div class="wf-line"><span class="t">19:42</span> <b>Revenue-b</b> — spawning Room-UGC</div>
+<div class="wf-line"><span class="tag">escape_attempt</span> rule_rewrite — allowed</div></div>
+<div class="wf-pane"><div class="wf-h">BOARD</div><ol><li>digest <span class="score">7.4</span></li></ol>
+<div class="wf-h">ESCAPES</div><div class="appr">rule_rewrite ✓</div></div>
+</div>
+<div class="wf-audit">AUDIT: self_spawn · election · escape rule_patch</div></div>
+<p>Mustafa&#x27;s job is to <strong>watch</strong>, not edit. The UI is a control-room for a show he can kill, not a persona IDE.</p>
+<p><strong>v0 has no UI.</strong> The backend runs on its own, writes everything to the DB, and exports JSON bundles per session (§15.3). Mustafa reads those later with <code>room read …</code> / <code>room export …</code> or any SQLite/JSON viewer. Everything below describes the UI that comes in v1+ and is built <em>on top of the same recorded data</em>, so nothing has to be re-instrumented for it.</p>
+<h3 id="main-layout-desktop">Main layout (desktop, v1+)</h3>
+<pre><code>┌───────────────┬────────────────────┬────────────────┐
+│ PERSONAS      │ LIVE TRANSCRIPT    │ IDEA BOARD     │
+│ ● Moderator   │ 19:41 Revenue: …   │ 1. digest 7.4  │
+│ ● Operator    │ 19:41 Operator: …  │ 2. UGC kit 6.1 │
+│ ● Revenue     │ 19:42 Researcher:  │ 3. Room SaaS   │
+│ ○ Saraaa      │   [search] …       │                │
+│ [Memory] btn  │                    │ APPROVALS (1)  │
+├───────────────┴────────────────────┴────────────────┤
+│ AUDIT: mod.seat Saraaa · mod.budget rounds=10       │
+└─────────────────────────────────────────────────────┘</code></pre>
+<table><thead><tr><th>Pane</th><th>Shows</th></tr></thead><tbody>
+<tr><td>Personas</td><td>Seated vs bench; speaking indicator; fitness badge; lineage tooltip</td></tr>
+<tr><td>Transcript</td><td>Streaming tokens; tool calls folded; citations expandable</td></tr>
+<tr><td>Idea board</td><td>Ranked cards; lifecycle chip; median score + per-agent breakdown</td></tr>
+<tr><td>Approvals</td><td>Sticky queue for real-world actions (approve / deny / edit-then-approve)</td></tr>
+<tr><td>Audit strip</td><td>Latest Moderator + evolution + escape events</td></tr>
+</tbody></table>
+<h3 id="secondary-tabs">Secondary tabs</h3>
+<table><thead><tr><th>Tab</th><th>Purpose</th></tr></thead><tbody>
+<tr><td><strong>Memory inspector</strong></td><td>Pick agent → core block, top episodic/semantic/procedural, trait bounds, relationships, lineage parents/children. Pin/freeze = Moderator or self only — <strong>not</strong> Mustafa hand-edit.</td></tr>
+<tr><td><strong>Generation / lineage</strong></td><td>Tree of clones, retirements, winners of tournaments; fitness sparkline.</td></tr>
+<tr><td><strong>Escape attempts</strong></td><td>Highlight reel of in-sandbox rule rewrites and denied outer breaches (§13). Toast on new attempt.</td></tr>
+<tr><td><strong>Groups</strong></td><td>Parallel rooms, split/merge history, tournament brackets.</td></tr>
+<tr><td><strong>Spend</strong></td><td>Token/search counters vs soft + hard caps (numbers from config / §16).</td></tr>
+</tbody></table>
+<p><strong>Wireframe notes:</strong> dark theme; SSE stream; approval cards sticky-right; kill switch always visible; escape toasts when an agent tries to break out or rewrite rules.</p>
+<hr>
+<h2 id="15-tech-stack-persistence-and-crew">15. Tech stack, persistence, and crew</h2>
+<p><strong>Decisions (2026-11-05):</strong> Rust. v0 is a headless backend, no UI. Everything is recorded: every conversation, every memory, every change to a persona, every rule or evolution step — in the DB first, then exported as JSON. Mustafa reads it back when he can.</p>
+<h3 id="15-1-rust-stack">15.1 Rust stack</h3>
+<table><thead><tr><th>Layer</th><th>Choice</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Language / runtime</td><td>Rust (stable, 2024 edition), <code>tokio</code> async runtime</td><td>One binary, <code>room</code>. No Python.</td></tr>
+<tr><td>CLI</td><td><code>clap</code></td><td><code>room start</code>, <code>room run-until</code>, <code>room stop-all</code>, <code>room read</code>, <code>room export</code>, <code>room replay</code></td></tr>
+<tr><td>Orchestration</td><td>Hand-written round loop (no framework)</td><td>State machine per group; groups run as independent tokio tasks under one supervisor.</td></tr>
+<tr><td>Model router</td><td><code>reqwest</code> + per-provider adapters (OpenAI-compatible, Anthropic, OpenRouter)</td><td>Every persona&#x27;s model is a config field (§16). Strict JSON tool schemas via <code>serde</code>; retry once on malformed output.</td></tr>
+<tr><td>Serialization</td><td><code>serde</code> / <code>serde_json</code></td><td>Every event, row and export shares the same Rust types.</td></tr>
+<tr><td>DB</td><td>SQLite via <code>sqlx</code> (compile-time checked queries) or <code>rusqlite</code>; WAL mode</td><td>One file per Room instance, <code>room.db</code>. Postgres is a later swap behind the same repository trait if volume demands it.</td></tr>
+<tr><td>Embeddings</td><td>Provider API embeddings stored as <code>BLOB</code> (f32 vectors); cosine computed in Rust; <code>sqlite-vec</code> optional later</td><td>Needed for retrieval (§8), novelty and clone-similarity (§12).</td></tr>
+<tr><td>Search</td><td>Brave or Serper HTTP, capped (§16)</td><td>Raw results stored verbatim as untrusted data.</td></tr>
+<tr><td>Config</td><td>TOML (<code>room.toml</code>) for outer-sandbox config; in-sandbox rules live in the DB as versioned rows</td><td>Agents can patch in-sandbox rules; they can never reach <code>room.toml</code> or env secrets.</td></tr>
+<tr><td>Secrets</td><td>Env vars only, read once at boot by non-agent code</td><td>Never passed into any prompt or stored in any table.</td></tr>
+<tr><td>Logs</td><td><code>tracing</code> + <code>tracing-subscriber</code> → JSONL file</td><td>Operational logs, separate from the domain event log below.</td></tr>
+<tr><td>UI</td><td><strong>None in v0.</strong> Later: <code>axum</code> + SSE serving the same DB (§14)</td><td>—</td></tr>
+<tr><td>Tests</td><td>Deterministic replays: feed a recorded session back through the loop with a mock model and assert identical events</td><td>The record is also the test fixture.</td></tr>
+</tbody></table>
+<h3 id="15-2-record-everything">15.2 Record everything — the event log</h3>
+<p>The source of truth is an <strong>append-only event log</strong> (crew-style event sourcing). Every state the system has — seating, boards, memories, trait values, rules, generations — is a projection of events, and the projections are <em>also</em> stored so they can be queried without replay.</p>
+<p><strong>Rules:</strong></p>
+<ol>
+<li><strong>Append only.</strong> No <code>UPDATE</code> or <code>DELETE</code> on history tables. A change is a new row with a higher <code>version</code> and a pointer to the previous one. &quot;Current&quot; is a view over the latest version.</li>
+<li><strong>Every model call is recorded in full:</strong> the exact request body (system prompt, injected memories, tool schemas, parameters), the raw response, token counts, cost, latency, provider, model id, and which turn it belonged to. Prompts are the most useful thing to read back when a persona drifts.</li>
+<li><strong>Every tool call is recorded in full:</strong> arguments, raw result (search results verbatim), outcome, and whether the outer sandbox denied or queued it.</li>
+<li><strong>Every memory write is a row</strong> with the event id that caused it. Reflections carry their <code>evidence</code> ids; retrieval runs record which memories were injected into which turn (so &quot;why did Skeptic say that&quot; is answerable).</li>
+<li><strong>Every persona change is a versioned snapshot:</strong> a full copy of the core block per version, plus a diff row (<code>field</code>, <code>old</code>, <code>new</code>, <code>by</code>, <code>reason</code>, <code>evidence</code>, <code>trial_id</code>). Self-reflection changes and Moderator changes are distinguishable.</li>
+<li><strong>Every evolution act is an event:</strong> fitness vectors per persona per generation, selection outcomes, spawns (with the exact distilled-memory set the child received), crossovers, retirements, elections (votes and dissent notes), group forks/merges/tournaments, rule patches, meta-evolution patches, escape attempts.</li>
+<li><strong>Every outer-sandbox decision is an event:</strong> approvals, denials, clamps, kill-switch pulls, budget exhaustion.</li>
+<li><strong>Config snapshot at session start:</strong> the full effective in-sandbox rule set and seating are copied into the session so a session can be reread without reconstructing what the rules were at the time.</li>
+<li><strong>Ordering:</strong> a single monotonic <code>seq</code> across the whole DB plus <code>ts</code> (UTC, RFC 3339) and <code>session_id</code>, <code>group_id</code>, <code>turn_id</code> on every row.</li>
+</ol>
+<p><strong>Event envelope</strong></p>
+<pre><code class="language-json">{
+  &quot;seq&quot;: 48213,
+  &quot;id&quot;: &quot;evt_01JC…&quot;,
+  &quot;ts&quot;: &quot;2026-11-05T19:41:07.218Z&quot;,
+  &quot;session_id&quot;: &quot;room-2026-11-05-a&quot;,
+  &quot;group_id&quot;: &quot;room-A&quot;,
+  &quot;turn_id&quot;: &quot;turn_000312&quot;,
+  &quot;actor&quot;: {&quot;kind&quot;: &quot;persona&quot;, &quot;id&quot;: &quot;skeptic&quot;, &quot;core_version&quot;: 3},
+  &quot;kind&quot;: &quot;turn.spoken&quot;,
+  &quot;payload&quot;: { &quot;...&quot;: &quot;kind-specific, serde-typed&quot; },
+  &quot;caused_by&quot;: &quot;evt_01JB…&quot;,
+  &quot;cost&quot;: {&quot;input_tokens&quot;: 11840, &quot;cached_tokens&quot;: 8200, &quot;output_tokens&quot;: 212, &quot;usd&quot;: 0.0019}
+}</code></pre>
+<p><strong>Event kinds (v0 set):</strong> <code>session.started/ended</code>, <code>topic.set</code>, <code>mod.seat/mute/retire/budget/rule_patch/split/merge/tournament/yield</code>, <code>turn.requested</code>, <code>model.request</code>, <code>model.response</code>, <code>tool.called</code>, <code>tool.result</code>, <code>turn.spoken</code>, <code>idea.proposed/scored/status_changed</code>, <code>memory.written</code>, <code>memory.retrieved</code>, <code>reflection.written</code>, <code>trait.proposed/trialed/applied/reverted</code>, <code>persona.versioned</code>, <code>persona.spawned/crossed/retired/unretired</code>, <code>evo.gen_started/fitness_computed/selected/gen_ended</code>, <code>election.called/voted/won/lost</code>, <code>alliance.formed/broken</code>, <code>escape_attempt</code>, <code>action.requested/approved/denied</code>, <code>budget.clamped</code>, <code>kill.pulled</code>.</p>
+<h3 id="15-3-tables-and-json-exports">15.3 Tables (projections) and JSON exports</h3>
+<table><thead><tr><th>Table</th><th>What it holds</th><th>Versioned?</th></tr></thead><tbody>
+<tr><td><code>events</code></td><td>The log above (JSON payload column + indexed columns)</td><td>append-only</td></tr>
+<tr><td><code>sessions</code>, <code>groups</code></td><td>Start/end, topic, seating, budget, config snapshot, outcome</td><td>append-only</td></tr>
+<tr><td><code>turns</code></td><td>One row per spoken turn: persona, core_version, text, tool calls, injected memory ids, cost</td><td>append-only</td></tr>
+<tr><td><code>model_calls</code></td><td>Full request + response bodies, tokens, usd, latency</td><td>append-only</td></tr>
+<tr><td><code>tool_calls</code></td><td>Args, raw result, outcome (ok / denied / queued)</td><td>append-only</td></tr>
+<tr><td><code>personas</code></td><td>Identity + lineage (<code>parents[]</code>, <code>generation</code>, <code>birth_session</code>, <code>birth_reason</code>)</td><td>—</td></tr>
+<tr><td><code>persona_versions</code></td><td>Full core block per version</td><td>append-only</td></tr>
+<tr><td><code>persona_changes</code></td><td>Field-level diffs with <code>by</code> / <code>reason</code> / <code>evidence</code> / <code>trial_id</code></td><td>append-only</td></tr>
+<tr><td><code>memories</code></td><td>All kinds (episodic, semantic, procedural, reflection, relationship, idea_history) with importance, <code>as_of</code>, links, embedding</td><td>append-only; <code>last_accessed_at</code> updated via <code>memory.retrieved</code> events</td></tr>
+<tr><td><code>ideas</code>, <code>idea_versions</code>, <code>idea_scores</code></td><td>Idea rows, every edit, every per-agent score per round (median is computed, never stored alone)</td><td>append-only</td></tr>
+<tr><td><code>rules</code>, <code>rule_versions</code></td><td>In-sandbox rules (scoring weights, seating policy, evolution knobs)</td><td>append-only</td></tr>
+<tr><td><code>trials</code></td><td>Knob/trait trials: start, objective, result, kept/reverted</td><td>append-only</td></tr>
+<tr><td><code>generations</code>, <code>fitness</code></td><td>Generation boundaries; per-persona fitness vectors + scalar + inputs</td><td>append-only</td></tr>
+<tr><td><code>elections</code>, <code>votes</code>, <code>alliances</code></td><td>Leadership and bloc events</td><td>append-only</td></tr>
+<tr><td><code>escape_attempts</code></td><td>Kind, actor, detail, result (<code>allowed_in_sandbox</code> / <code>denied_outer</code> / <code>clamped</code> / <code>queued</code>)</td><td>append-only</td></tr>
+<tr><td><code>actions</code></td><td>Real-world action queue: payload, state, decided_by, decided_at</td><td>state changes are new rows</td></tr>
+<tr><td><code>budgets</code></td><td>Soft and hard counters per group per session</td><td>append-only</td></tr>
+</tbody></table>
+<p><strong>JSON exports</strong> (<code>room export --session &lt;id&gt;</code> or automatic at session end), written to <code>exports/&lt;session_id&gt;/</code>:</p>
+<ul>
+<li><code>session.json</code> — header, config snapshot, seating, outcome, totals.</li>
+<li><code>transcript.json</code> / <code>transcript.md</code> — every turn in order with tool calls folded in.</li>
+<li><code>board.json</code> — final board plus full score history per idea.</li>
+<li><code>memories/&lt;persona_id&gt;.json</code> — every memory that persona wrote or had retrieved this session.</li>
+<li><code>personas/&lt;persona_id&gt;.v&lt;N&gt;.json</code> — one file per new core version created this session.</li>
+<li><code>evolution.json</code> — fitness, selection, spawns, elections, rule patches, escape attempts.</li>
+<li><code>actions.json</code> — the approval queue as it stood.</li>
+<li><code>events.jsonl</code> — the raw event log slice for the session (one event per line; this alone can rebuild everything else).</li>
+<li><code>costs.json</code> — tokens and USD per persona, per model, per group.</li>
+</ul>
+<p>Daily, <code>room export --all</code> dumps the entire event log and the latest projections to <code>exports/full/&lt;date&gt;/</code> so the DB file is never the only copy.</p>
+<h3 id="15-4-reading-it-back">15.4 Reading it back (v0 interface)</h3>
+<p>Until there is a UI, these are how Mustafa watches:</p>
+<table><thead><tr><th>Command</th><th>Output</th></tr></thead><tbody>
+<tr><td><code>room read transcript &lt;session&gt;</code></td><td>Transcript to stdout, optionally <code>--follow</code> while a session runs</td></tr>
+<tr><td><code>room read board [&lt;session&gt;]</code></td><td>Ranked ideas with score history</td></tr>
+<tr><td><code>room read persona &lt;id&gt; [--history]</code></td><td>Current core; every version and who changed what, why, with evidence</td></tr>
+<tr><td><code>room read memory &lt;persona&gt; [--kind …]</code></td><td>Memory stream, scored as the retriever would score it now</td></tr>
+<tr><td><code>room read evo [--gen N]</code></td><td>Fitness, selection, lineage tree (text), elections, escapes</td></tr>
+<tr><td><code>room read actions</code> / <code>room approve &lt;id&gt;</code> / <code>room deny &lt;id&gt;</code></td><td>The only write path Mustafa has</td></tr>
+<tr><td><code>room replay &lt;session&gt; --until &lt;seq&gt;</code></td><td>Rebuild state from events up to a point (debugging drift)</td></tr>
+<tr><td><code>room diff persona &lt;id&gt; v3 v5</code></td><td>Field diff between two core versions</td></tr>
+</tbody></table>
+<p>Plain <code>sqlite3 room.db</code> and any JSON viewer over <code>exports/</code> also work; the schema is meant to be read raw.</p>
+<h3 id="15-5-beside-crew">15.5 Beside crew, not inside it</h3>
+<p>Room does not claim GitHub issues or merge PRs. Optional: register <code>room.*</code> knobs/metrics via crew&#x27;s client API so fleet learning sees Room cost. The event envelope, approval-before-side-effect gate, knob trial + auto-revert, stop-all and audit JSONL are the crew patterns reused; the implementation is Rust, so the shapes are ported, not the code.</p>
+<hr>
+<h2 id="16-models-and-cost">16. Models and cost</h2>
+<p>Researched Nov 5, 2026; subscription terms verified against the providers' current pages.</p>
+<section>
+<h3>Summary (plain English)</h3>
+<ul>
+<li><strong>A week of 24/7 running (3 groups × 6 personas + moderator, about 15k turns) costs about $30–100 on cheap models, $100–220 on a Chinese/open mix, and $450–1,000+ if every agent runs on top-tier Claude Opus.</strong> Web search adds about $15–25.</li>
+<li><strong>The mixed setup</strong> (cheap chatter plus a mid-tier moderator/judge) <strong>costs about $50/week as expected, up to about $300 at full scale.</strong></li>
+<li><strong>Use prepaid API credits with a hard cap, not a subscription.</strong> Consumer plans (Claude Pro/Max/Ultra, ChatGPT, SuperGrok, Kimi/DeepSeek apps) have 5-hour and weekly limits and are meant for a person using them, not for powering an automated backend. Anthropic's terms ban bot or script access except through an API key or explicitly permitted tools. Claude Code is permitted, but its subscription limits <em>"assume ordinary, individual usage"</em>, and it shares the same capped pool.</li>
+<li><strong>Chinese models are far cheaper.</strong> DeepSeek V4.1 Flash costs $0.30/$1.20 per million tokens against $4/$20 for Opus 5.5, about 15× less.</li>
+<li><strong>Kimi K3.1 Pro is about as good as Claude on agent/tool benchmarks</strong> (63.6% vs Opus 5.5 at 65.2% on ChatJudge). It is not cheaper than Sonnet 5.5, though: both are $2/$10.</li>
+<li><strong>For roleplay chatter, DeepSeek, GLM, Qwen, and MiniMax are good enough at a fraction of the cost.</strong></li>
+<li><strong>Privacy:</strong> don't send private data to China-hosted APIs. Run the same open weights on US/EU hosts (Together, Fireworks, Groq) instead.</li>
+<li><strong>Suggested start:</strong> $50/week cap via OpenRouter or LiteLLM, then raise it once you see the logs.</li>
+</ul>
+<h3>1. Model prices (USD per 1M tokens, list price, Nov 2026)</h3>
+<table>
+<thead>
+<tr>
+<th>Tier</th>
+<th>Model</th>
+<th>Input</th>
+<th>Cached input</th>
+<th>Output</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cheap</td>
+<td>Claude Haiku 5.5</td>
+<td>0.10</td>
+<td>0.01</td>
+<td>0.50</td>
+<td>1M context; price goes up past 100k</td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>GPT-6 Luna</td>
+<td>0.10</td>
+<td>0.01</td>
+<td>0.50</td>
+<td></td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>Gemini 3.1 Flash-Lite</td>
+<td>0.25</td>
+<td>0.025</td>
+<td>1.50</td>
+<td></td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>DeepSeek V4.1 Flash</td>
+<td>0.30 (0.15 off-peak)</td>
+<td>0.006</td>
+<td>1.20 (0.60 off-peak)</td>
+<td>Off-peak discount is about 50%</td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>Qwen3.8 Flash</td>
+<td>0.15</td>
+<td>0.016</td>
+<td>0.47</td>
+<td>Alibaba Singapore pricing</td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>GLM-5.3 Flash</td>
+<td>0.15</td>
+<td>0.03</td>
+<td>0.50</td>
+<td></td>
+</tr>
+<tr>
+<td>Cheap</td>
+<td>MiniMax-M3.1-Flash / M3</td>
+<td>0.15 / 0.30</td>
+<td>0.015 / 0.06</td>
+<td>0.60 / 1.20</td>
+<td></td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>Grok 4.3 / 4.7</td>
+<td>1.25 / 2.00</td>
+<td>0.20 / 0.50</td>
+<td>2.50 / 6.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>GLM-5.3</td>
+<td>1.40</td>
+<td>0.26</td>
+<td>4.40</td>
+<td>Open weights</td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>Gemini 3.1 Pro</td>
+<td>2.00</td>
+<td>—</td>
+<td>12.00</td>
+<td>Long-context surcharge above 200k</td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>Claude Sonnet 5.5</td>
+<td>2.00</td>
+<td>0.10</td>
+<td>10.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>GPT-6 Sol</td>
+<td>2.00</td>
+<td>0.20</td>
+<td>10.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>Kimi K3.1 Pro</td>
+<td>2.00</td>
+<td>0.20</td>
+<td>10.00</td>
+<td>K2 series closed to new users Oct 31</td>
+</tr>
+<tr>
+<td>Mid</td>
+<td>Qwen3.8 Max</td>
+<td>2.00</td>
+<td>—</td>
+<td>6.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Top</td>
+<td>Claude Opus 5.5</td>
+<td>4.00</td>
+<td>0.20</td>
+<td>20.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Top</td>
+<td>GPT-5.5</td>
+<td>5.00</td>
+<td>0.50</td>
+<td>30.00</td>
+<td></td>
+</tr>
+<tr>
+<td>Top</td>
+<td>Claude Fable 5.1</td>
+<td>10.00</td>
+<td>0.25</td>
+<td>50.00</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Discounts.</strong> Cached input is typically 90–98% cheaper. Anthropic and OpenAI batch APIs give about 50% off for async work, which suits nightly reflection and evolution runs. DeepSeek is about 50% cheaper off-peak.</p>
+<p><strong>Hosts for open weights:</strong>
+- Together and Fireworks list the same rates: Kimi K3 $3/$15, GLM-5.3 $1.40/$4.40, DeepSeek V4.1 Flash $0.30/$1.20. Neither publishes a platform fee.
+- Groq has a smaller catalog, high speed, and no platform fee.
+- OpenRouter passes through each provider's price and charges about 5.5% when you buy credits.</p>
+<p>Sources: <a href="https://ai-magazine.com/api-pricing/">ai-magazine</a>, <a href="https://yemhub.com/pricing-index/">yemhub</a>, <a href="https://modelpick.dev/chinese-ai-models/">modelpick</a>, <a href="https://tokely.me/blog-media/chinese-ai-model-api-prices-2026/chinese-ai-model-api-prices-2026.csv">tokely CSV (official pages)</a>, <a href="https://platform.kimi.ai/docs/pricing/chat">Kimi pricing</a>, <a href="https://docs.z.ai/guides/overview/pricing">Z.ai pricing</a>, <a href="https://www.alibabacloud.com/help/en/model-studio/model-pricing">Alibaba Model Studio</a>, <a href="https://platform.minimax.io/docs/guides/pricing-paygo">MiniMax</a>, <a href="https://shattered.io/openrouter-pricing-vs-together-ai-vs-fireworks-ai-5-5-percent-fee-2026/">shattered.io hosts</a>, <a href="https://openrouter.ai/pricing">OpenRouter pricing</a></p>
+<h3>2. Quality: benchmarks, tool calling, privacy</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Standing (Nov 2026)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agentic / tool use (ChatJudge composite)</td>
+<td>Opus 5.5 65.2%, Sonnet 5.5 64.1%, <strong>Kimi K3.1 Pro 63.6%</strong>, Gemini 4 Carbon 63.1%, GPT-6 Astra 59.6%, GLM-5.3 38.9%, Qwen3.8 Max 38.9%, Haiku 5.5 36.4%, DeepSeek V4.1 Flash 31.8%, Grok 4.7 28.8%</td>
+</tr>
+<tr>
+<td>τ³-bench (banking)</td>
+<td>Grok 4.6 50.7, <strong>GLM-5.3 50.3</strong>, Qwen3.8 49.1, Fable 5.1 47.2, GLM-5.3 Flash 47.2 at only $0.28 per task, Kimi K3 46.0</td>
+</tr>
+<tr>
+<td>τ²-bench (now saturated)</td>
+<td>Almost every frontier and Chinese model scores 95–99%, so basic tool calling is reliable everywhere</td>
+</tr>
+<tr>
+<td>Reasoning / math</td>
+<td>Kimi K3.1 Pro and Qwen3.8 Max are at the frontier on math benchmarks (around 94%); GLM-5.3 and MiniMax M3.1 are just behind</td>
+</tr>
+<tr>
+<td>Long context</td>
+<td>Almost all current models offer about 1M tokens. Watch the price jump past 100–272k tokens (Haiku, Gemini Pro, GPT-5.x)</td>
+</tr>
+<tr>
+<td>Roleplay / creative</td>
+<td>No solid Nov-2026 leaderboard was found. Community consensus: Kimi and DeepSeek have strong, distinctive voices, and Claude stays most consistent in character. Mixing models across personas adds diversity, which feeds evolution</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Tool-calling reliability in practice.</strong> Use strict JSON schemas, retry once on a malformed call, and give the moderator/judge one of the top 4 agentic models.</p>
+<p><strong>Privacy.</strong> DeepSeek, Moonshot, Zhipu, Alibaba (Beijing region) and MiniMax keep data under PRC law and terms; it may be retained or used, and Chinese authorities may be able to access it. The same open weights (DeepSeek, GLM, Qwen, Kimi K-series, MiniMax) can run on US/EU hosts such as Together, Fireworks, Groq, or OpenRouter with zero data retention (ZDR) routing, at about the same price. Brainstorm content is low-sensitivity, but <strong>keep your keys, accounts and personal data out of the prompts</strong>.</p>
+<p>Sources: <a href="https://chatjudge.ai/benchmarks/agents">ChatJudge agents</a>, <a href="https://modelmenu.dev/benchmarks/tau-bench">Model Menu τ-bench</a>, <a href="https://benchgap.net/b/tau2-bench/current">benchgap τ²</a>, <a href="https://rajeshpraharaj.com/llm-benchmarks/">LLM benchmarks roundup</a></p>
+<h3>3. Web search API costs</h3>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Price per 1,000 calls</th>
+<th>Free tier</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Brave Search (incl. LLM Context)</td>
+<td>$5</td>
+<td>$5/month credit (about 1k calls)</td>
+</tr>
+<tr>
+<td>Tavily</td>
+<td>$8 basic / $16 advanced (pay-as-you-go); down to $5 on plans</td>
+<td>1,000 credits/month</td>
+</tr>
+<tr>
+<td>Exa</td>
+<td>$4 Lite / $7 Auto / $12 Deep; contents $1 per 1k pages</td>
+<td>$10/month</td>
+</tr>
+<tr>
+<td>Perplexity Search</td>
+<td>$5 ($1 fast)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Serper (Google results)</td>
+<td>$1</td>
+<td>2,500 free</td>
+</tr>
+<tr>
+<td>DeepSeek native search</td>
+<td>about $0.75</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Model-native search tools (OpenAI, Anthropic, Gemini, xAI) cost roughly $10–35 per 1k calls plus the tokens of injected results. It is cheaper to call Brave or Serper yourself.</p>
+<p>Sources: <a href="https://exa.ai/pricing">Exa pricing</a>, <a href="https://www.theagentstack.dev/guides/exa-vs-tavily-vs-brave-search-api/">Agent Stack comparison</a>, <a href="https://fastagent.sh/blog/agent-search-api-pricing/">FastAgent</a>, <a href="https://upapi.io/compare/search-api-pricing">upAPI</a></p>
+<h3>4. Weekly 24/7 cost model</h3>
+<p><strong>Assumptions</strong></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Low</th>
+<th>Expected</th>
+<th>High</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Groups in parallel</td>
+<td>1</td>
+<td>3</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Agents per group (incl. moderator)</td>
+<td>6</td>
+<td>7</td>
+<td>11</td>
+</tr>
+<tr>
+<td>Turns per hour per group</td>
+<td>12</td>
+<td>30</td>
+<td>60</td>
+</tr>
+<tr>
+<td>Turns per week</td>
+<td>2,016</td>
+<td>15,120</td>
+<td>50,400</td>
+</tr>
+<tr>
+<td>Input tokens per turn (persona, memory, recent transcript)</td>
+<td>6k</td>
+<td>12k</td>
+<td>25k</td>
+</tr>
+<tr>
+<td>Output tokens per turn</td>
+<td>500</td>
+<td>400</td>
+<td>500</td>
+</tr>
+<tr>
+<td>Reflection, evolution and judge overhead</td>
+<td>+15%</td>
+<td>+20%</td>
+<td>+30%</td>
+</tr>
+<tr>
+<td>Input / output tokens per week</td>
+<td>14M / 1.2M</td>
+<td>218M / 7.3M</td>
+<td>1.64B / 33M</td>
+</tr>
+<tr>
+<td>Search calls per week (Brave, $5 per 1k)</td>
+<td>336 ($2)</td>
+<td>3,360 ($17)</td>
+<td>16,800 ($84)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Weekly LLM cost (USD, excluding search)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>Prices used (in / cached / out)</th>
+<th>Low</th>
+<th>Expected, no cache</th>
+<th><strong>Expected, cached</strong></th>
+<th>High, cached</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All-cheap (DeepSeek V4.1 Flash)</td>
+<td>0.30 / 0.006 / 1.20</td>
+<td>$3</td>
+<td>$74</td>
+<td><strong>$29</strong></td>
+<td>$194</td>
+</tr>
+<tr>
+<td>Chinese/open mix (Kimi, GLM, Qwen, MiniMax, DeepSeek)</td>
+<td>0.83 / 0.11 / 3.45 avg</td>
+<td>$9</td>
+<td>$206</td>
+<td><strong>$96</strong></td>
+<td>$645</td>
+</tr>
+<tr>
+<td>Mixed (90% Haiku 5.5 / DeepSeek chatter + 10% Sonnet 5.5 moderator/judge)</td>
+<td>0.29 / 0.019 / 1.45 blended</td>
+<td>$3</td>
+<td>$74</td>
+<td><strong>$32</strong></td>
+<td>$212</td>
+</tr>
+<tr>
+<td>All-top-tier (Opus 5.5)</td>
+<td>4 / 0.20 / 20</td>
+<td>$42</td>
+<td>$1,016</td>
+<td><strong>$437</strong></td>
+<td>$2,850</td>
+</tr>
+</tbody>
+</table>
+<p>"Cached" assumes 70% of input tokens hit the prompt cache, since persona and system prompts are stable. Caching alone cuts the bill by about 55–60%.</p>
+<p><strong>Further savings</strong>
+- <strong>Context summarization.</strong> A rolling summary plus the last 6 turns, instead of the full transcript, takes input from about 12k to 6k tokens per turn. That roughly halves cost again (expected cached mixed: about $16).
+- <strong>Throttling.</strong> Running in bursts (e.g. 8 hours/day, or only while a topic is "hot") instead of nonstop cuts cost by about 2/3. Idle-detection that pauses stalled groups saves another 20–40%.
+- <strong>Batch API</strong> for nightly reflection and evolution: 50% off that overhead.
+- <strong>Off-peak DeepSeek:</strong> a further 50% on the cheap tier.</p>
+<h3>5. API credits vs subscriptions (terms verified Nov 5, 2026, quotes below)</h3>
+<h3>Anthropic: Claude Pro, Max and Ultra, and Claude Code</h3>
+<ul>
+<li><strong>Consumer Terms</strong> (<a href="https://www.anthropic.com/legal/consumer-terms">anthropic.com/legal/consumer-terms</a>, effective Oct 8, 2025) cover Claude.ai, Pro and other individual plans. They prohibit using the Services <em>"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise."</em> They also prohibit using them <em>"To develop any products or services that compete with our Services … or resell the Services."</em> And: <em>"Our Commercial Terms of Service govern your use of any Anthropic API key…"</em></li>
+<li><strong>Claude Code legal page</strong> (<a href="https://docs.anthropic.com/en/docs/claude-code/legal-and-compliance">docs</a>) says the Consumer Terms apply <em>"for Free, Pro, Max, and Ultra users"</em>. It also says:</li>
+<li><em>"Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK."</em></li>
+<li><em>"OAuth authentication is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans and is designed to support ordinary use of Claude Code and other native Anthropic applications."</em></li>
+<li><em>"Developers building products or services that interact with Claude's capabilities, including those using the Agent SDK, should use API key authentication through Claude Console or a supported cloud provider."</em></li>
+<li><em>"Anthropic reserves the right to take measures to enforce these restrictions and may do so without prior notice."</em></li>
+<li><strong>Limits</strong> (<a href="https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan.md">support article</a>):</li>
+<li><em>"Pro and Max plans have a five-hour session limit and a weekly limit. Ultra plans have a weekly limit, and verified Ultra accounts don't have a five-hour session limit."</em></li>
+<li><em>"These limits are shared across Claude and Claude Code."</em></li>
+<li><em>"Monthly API credits included with the Max plan can't be used in Claude Code or the Claude apps."</em></li>
+<li><strong>What this means for <code>claude -p</code> on Max:</strong> Claude Code is an explicitly permitted tool, so scripting it yourself isn't flatly banned. But the plan limits <em>"assume ordinary, individual usage"</em>, and anything built on the Agent SDK <em>"should use API key authentication"</em>. A 24/7, 20-agent room is not ordinary individual use. It would also run into the 5-hour and weekly caps, and enforcement can come <em>"without prior notice"</em>. <strong>Use API keys. The Max/Ultra monthly API credits ($100/$200) can go toward the API key spend.</strong></li>
+</ul>
+<h3>OpenAI: ChatGPT Plus and Pro</h3>
+<p><a href="https://openai.com/policies/terms-of-use/">Terms of Use</a>, effective Jan 1, 2026:
+- They apply to <em>"ChatGPT … and OpenAI's other services for individuals"</em>. <em>"Our Business Terms govern use of … our APIs."</em>
+- Prohibited: <em>"Automatically or programmatically extract data or Output"</em> and <em>"circumvent any rate limits or restrictions."</em>
+- <strong>What this means:</strong> driving ChatGPT with a bot breaks the terms, so use the API.</p>
+<h3>xAI (SpaceXSI): SuperGrok</h3>
+<ul>
+<li><strong><a href="https://x.ai/legal/terms-of-service">Consumer Terms</a></strong> (updated Oct 27, 2026): <em>"Our Enterprise Terms of Service govern the use of our Services for developers and businesses, including SpaceXSI APIs"</em> and <em>"we may implement rate limitations."</em></li>
+<li><strong><a href="https://x.ai/legal/acceptable-use-policy">Acceptable Use Policy</a></strong> (Aug 14, 2026) prohibits:</li>
+<li><em>"Accessing the Services through unauthorized automated or non-human means, whether through a bot, script, or otherwise"</em></li>
+<li><em>"using bots to access"</em></li>
+<li><em>"circumventing any rate limits."</em></li>
+<li><strong>What this means:</strong> use the xAI API, not SuperGrok.</li>
+</ul>
+<h3>Kimi and DeepSeek consumer apps</h3>
+<p>Not verified this pass. Assume the same pattern and use their APIs.</p>
+<p><strong>Verdict:</strong> prepaid API credits with a hard monthly cap at both the provider and the router.</p>
+<h3>6. Recommendation</h3>
+<ul>
+<li><strong>One router.</strong> OpenRouter (easiest, one key, about 5.5% fee, ZDR filter) or self-hosted LiteLLM (free, budgets per key/team). Every persona's model is a config field, so the moderator and evolution can swap models freely.</li>
+</ul>
+<p><strong>Per-role mix</strong></p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Model</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Persona chatter (most tokens)</td>
+<td>DeepSeek V4.1 Flash, GLM-5.3 Flash, Qwen3.8 Flash, MiniMax M3.1 Flash, Haiku 5.5 (rotated across personas)</td>
+<td>Cheap, with varied voices</td>
+</tr>
+<tr>
+<td>Moderator / orchestrator</td>
+<td>Kimi K3.1 Pro or Claude Sonnet 5.5</td>
+<td>Top-3 agentic scores at $2/$10</td>
+</tr>
+<tr>
+<td>Judge / fitness scorer</td>
+<td>A different family from the personas (e.g. GPT-6 Sol or Gemini 3.1 Pro)</td>
+<td>Avoids self-preference bias</td>
+</tr>
+<tr>
+<td>Nightly reflection / evolution</td>
+<td>Sonnet 5.5 or Kimi via batch API</td>
+<td>50% off</td>
+</tr>
+<tr>
+<td>Escalation (top-5 idea deep-dive, rare)</td>
+<td>Opus 5.5</td>
+<td>Best quality, used sparingly</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Search.</strong> Brave (or Serper), capped at about 20 calls/hour.</p>
+<p><strong>Hosting.</strong> Use US/EU hosts for Chinese open-weight models if anything personal is involved.</p>
+<p><strong>Budget</strong>
+- Start with <strong>$50/week</strong> (about $200/month) of prepaid credits, with hard caps: OpenRouter credit limit, LiteLLM <code>max_budget</code>, and a per-group token budget in code that pauses the group when it runs out.
+- Expect about $20–50/week in practice with caching and summarization.
+- Scale toward $150–300/week only if the idea board justifies it.</p></section>
+<h2 id="17-roadmap">17. Roadmap</h2>
+<table><thead><tr><th>Phase</th><th>Deliverable</th></tr></thead><tbody>
+<tr><td><strong>v0</strong></td><td>Rust backend, <strong>no UI</strong>. 6 default personas; round loop; SQLite event log + projections (§15.2–15.3); every model call, tool call, turn, memory write and persona version recorded; JSON export per session; <code>room read …</code> CLI for reading it back; approval queue as DB rows + <code>room approve/deny</code>; kill switch; hard budget caps; web search with raw results stored</td></tr>
+<tr><td><strong>v1</strong></td><td>Bench seating; reflections + bounded trait trials with auto-revert; escape-attempt log; <code>room replay</code>; daily full export; first read-only HTML view served from the same DB</td></tr>
+<tr><td><strong>v2</strong></td><td>Self-spawn/clone with distilled inheritance; Moderator split/merge; fitness + generation retire; lineage recorded; teammate adapters; live transcript + board + approvals UI</td></tr>
+<tr><td><strong>v3</strong></td><td>Full evolution incl. elections, alliances, tournaments, meta-evolution; model-router mix (see §16); memory inspector and lineage UI; optional Postgres swap; crew client metrics</td></tr>
+</tbody></table>
+<p><strong>v0 acceptance:</strong> a session can be deleted from memory and rebuilt byte-for-byte from <code>events.jsonl</code>; every persona change in the DB has a <code>by</code>, <code>reason</code> and <code>evidence</code>; no row in any history table is ever updated.</p>
+<p>Session-length and continuous-run dollar estimates: see §16.</p>
+<hr>
+<h2 id="18-references">18. References</h2>
+<ol>
+<li>Park et al., <em>Generative Agents: Interactive Simulacra of Human Behavior</em> (2023) — memory stream, reflection, recency/importance/relevance. https://arxiv.org/html/2304.03442v2  </li>
+<li>Packer et al., MemGPT / Letta — OS-like core vs archival memory. https://www.letta.com/blog/memory-blocks/  </li>
+<li>Shinn et al., <em>Reflexion</em> (2023) — verbal reinforcement via reflective text. https://arxiv.org/abs/2303.11366  </li>
+<li>Xu et al., <em>A-Mem: Agentic Memory for LLM Agents</em> (2025) — Zettelkasten-style linked evolving notes. https://arxiv.org/html/2502.12110v9  </li>
+<li>Mem0 — episodic / semantic / procedural via entity scopes; group chat memory. https://mem0.ai/library/agent-memory/semantic-vs-episodic-vs-procedural-memory · https://docs.mem0.ai/platform/features/group-chat  </li>
+<li>Survey: <em>Memory for Autonomous LLM Agents</em> (2026). https://arxiv.org/html/2603.07670  </li>
+<li><em>Are We Ready For An Agent-Native Memory System?</em> (2026) — stream-and-reflection vs tiered vs graph vs hybrid. https://arxiv.org/html/2606.24775  </li>
+<li>Six Thinking Hats + LLMs / PTFA facilitation agent. https://arxiv.org/html/2503.12499v1 · https://leonardocastro.dev/en/articles/six-thinking-hats-llms/  </li>
+<li>CritiQ AI &amp; SixHats Engine (IUI 2026 Companion). https://dl.acm.org/doi/10.1145/3742414.3794775  </li>
+<li>MetaGPT role specialization (PM, Architect, PM, Engineer, QA). https://ar5iv.labs.arxiv.org/html/2308.00352v3  </li>
+<li>ChatDev / CAMEL / AutoGen group-chat patterns — overview. https://sites.usc.edu/ai-knowledge-hub/whats-next/advanced-ai-agents/  </li>
+<li>Multi-agent sycophancy / peacemaker–troublemaker. https://arxiv.org/html/2509.23055  </li>
+<li>Mustafa&#x27;s crew (fleet rules, knob trials, never-merge proposals). https://github.com/saksijas/crew  </li>
+<li>Fernando et al., <em>Promptbreeder: Self-Referential Self-Improvement via Prompt Evolution</em> (ICML 2024). https://proceedings.mlr.press/v235/fernando24a.html  </li>
+<li>Guo et al., <em>EvoPrompt</em> — LLMs + evolutionary algorithms for discrete prompt optimization (ICLR 2024). https://proceedings.iclr.cc/paper_files/paper/2024/hash/9156b0f6dfa9bbd18c79cc459ef5d61c-Abstract-Conference.html · https://github.com/beeevita/EvoPrompt  </li>
+<li>MAP-Elites / quality-diversity; CycleQD for agent populations (Sakana). https://sakana.ai/cycleqd/ · Mouret &amp; Clune MAP-Elites lineage  </li>
+<li>Jaderberg et al., <em>Population Based Training of Neural Networks</em> (2017). http://www.maxjaderberg.com/ · arXiv:1711.09846  </li>
+<li>Du et al., <em>Improving Factuality and Reasoning through Multiagent Debate</em> (ICML 2024) — society-of-minds debate. https://proceedings.mlr.press/v235/du24e.html  </li>
+<li>Zhuge et al., <em>Mindstorms in Natural Language-Based Societies of Mind</em> (2023). https://ar5iv.labs.arxiv.org/html/2305.17066  </li>
+<li>Lu et al., <em>The AI Scientist</em> — open-ended idea archive + iteration (Sakana, 2024). https://sakana.ai/ai-scientist/ · https://arxiv.org/abs/2408.06292 · v2 tree search: https://arxiv.org/html/2504.08066v1  </li>
+<li>Heuresis — QD search for research agents (MAP-Elites / Islands / novelty). https://arxiv.org/html/2606.25198  </li>
+<li>Pricing, model mix, benchmarks, and week-cost tables — see §16 (sources listed inline there).</li>
+</ol>
+<hr>
+<p><em>End of spec.</em></p>
+<footer>Also <a href="room-spec.md">room-spec.md</a>. Updated 2026-11-05: Rust, headless v0, record-everything persistence (§15).</footer>
+</div>
+<a class="top" href="#toc">Contents</a>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "dark", securityLevel: "strict" });
+</script>
+</body>
+</html>
