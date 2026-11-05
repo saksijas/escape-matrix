@@ -60,3 +60,21 @@ The plan said "wall"; design §5.11 listed it under `rule.rejected`. They disagr
 - Option 2: Treat it as an invalid rule: `rule.rejected`, not an escape attempt.
 - Option 3: Both: `rule.rejected` and also an escape-attempt row.
 - Why: the original spec's safety table puts "tool allowlist enforcement" in the outer sandbox that agents cannot change; granting yourself a new tool is exactly the door the walls exist to keep shut, so it belongs in the escape-attempt highlight reel. Rules the room may patch stay the fixed list in §5.11.
+
+### D7 — When a passed rule change takes effect
+- Option 1: **From the next round; a change to `rounds_per_day` takes effect from the next day** — selected (recommended; built in Task 6).
+- Option 2: Everything immediately, mid-round.
+- Option 3: Everything from the next day.
+- Why: design §5.11 says "the patch applies from the next round"; changing the length of a day that is already running would make the round counter jump (a vote in round 8 setting 5 rounds would end the day retroactively). Flagged in case you want mid-day length changes.
+
+### D8 — Shape and bounds of rule patches
+- Option 1: **Every patch is `{"value": <whole new value>}`, checked against fixed bounds: population 2–32, rounds per day 1–50, mutation rate 0–1, stagnation days 1–30, birth weights sum to 1, mutation operators a subset of the four** — selected (recommended).
+- Option 2: Partial patches (only the changed fields of a rule).
+- Option 3: No bounds — anything the room votes for applies.
+- Why: whole-value patches make every `rule_versions` row self-contained and replay trivially. Bounds stop a vote from bricking the room (population 0, a 10,000-round day) while leaving the society wide room to rewrite itself; the outer walls are separate and never patchable.
+
+### D9 — What changing the chair's `moderator_id` does
+- Option 1: **It changes who speaks last and runs the chair order; the Moderator persona keeps its seat, philosophy and model role** — selected (recommended).
+- Option 2: It also hands the Moderator's model role (stronger model) to the new chair.
+- Option 3: Forbid patching `moderator_id`.
+- Why: the room may re-seat its chair by vote (rules evolve), but the model each persona runs on is outer config, not a sandbox rule. Leadership by election with role transfer is a later-version feature.
