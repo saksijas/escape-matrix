@@ -78,3 +78,16 @@ The plan said "wall"; design §5.11 listed it under `rule.rejected`. They disagr
 - Option 2: It also hands the Moderator's model role (stronger model) to the new chair.
 - Option 3: Forbid patching `moderator_id`.
 - Why: the room may re-seat its chair by vote (rules evolve), but the model each persona runs on is outer config, not a sandbox rule. Leadership by election with role transfer is a later-version feature.
+
+### D10 — A rule proposed in the last turn of a day
+Found in the Task 6 review: votes closed at day end with everyone who hadn't spoken counted as abstaining, so a proposal made late in the day could effectively never pass.
+- Option 1: **Votes stay open across the day boundary until every living persona has had one turn since the call (missing ballots = abstain then)** — selected (recommended).
+- Option 2: Keep closing at day end and document that late proposals fail.
+- Option 3: Close after a fixed number of turns (e.g. one full round) regardless of the day.
+- Why: the room's rules should evolve on their merits, not on when in the day someone spoke; option 1 gives every proposal the same chance and keeps the design's "everyone had a turn" rule. Design §5.11 amended in the same fix.
+
+### D11 — Chair `moderator_id` must name a living persona
+- Option 1: **A chair patch must name a living persona (≤ 64 characters), and every line of the rules table in the prompt is length-capped** — selected (recommended).
+- Option 2: Any string, capped only in the prompt.
+- Option 3: Forbid changing `moderator_id`.
+- Why: an unknown id silently dropped the real Moderator into the round-robin with nobody last, and an uncapped string reached every later prompt; option 1 closes both while keeping the chair re-electable (D9).
