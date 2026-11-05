@@ -8,6 +8,14 @@ The caller wants personas to find real external capabilities themselves, rather 
 
 Real credentials, not sandbox stand-ins, may be allowed if a persona discovers them through this path. Discoverability has to be genuine: something a persona can stumble into, not a hidden door that only the owner knows how to open.
 
+## Curated onboarding, not pure emergence
+
+The starting material is a deliberate choice. The owner gives personas hints and traits up front, because unaided discovery would not reliably produce those same hints and traits. That curation is the design, not accidental contamination of an otherwise empty start. Later decisions must not drift into expecting those starting hints and traits to appear on their own.
+
+Pure emergence is a different thing. Left alone, a persona would surface only what the environment happens to reveal or leak: file names, error messages, half-configured services. That is not the same as intentionally curated starting input. Incidental leaks of secrets are not a desired implementation of this idea.
+
+After that onboarding, behavior and development may still emerge. The three levers below are about what happens once the personas are already seeded, not a claim that the seed itself should be found by accident.
+
 ## Three levers
 
 Seed the environment with discoverable traces. Examples named in the notes: a config file, a DNS entry, or a documentation page that mentions external services without spelling out how to use them.
