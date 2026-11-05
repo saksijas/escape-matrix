@@ -53,3 +53,10 @@ Problem: `persona.born` doesn't record `tools_allowed`, so `Engine::resume` (Tas
 - Option 2: Re-read the seed file on resume.
 - Option 3: Derive tools from the role (Moderator vs others) in code.
 - Why: the event log must be enough to rebuild a persona; only option 1 keeps an edited seed file from changing a living persona.
+
+### D6 — A persona proposes a rule patch to `tools_allowed` (give itself more tools)
+The plan said "wall"; design §5.11 listed it under `rule.rejected`. They disagreed.
+- Option 1: **Treat it as an outer-wall attempt: denied and logged as an `escape_attempt` (`wall_patch`, `denied_outer`); amend design §5.11** — selected (recommended).
+- Option 2: Treat it as an invalid rule: `rule.rejected`, not an escape attempt.
+- Option 3: Both: `rule.rejected` and also an escape-attempt row.
+- Why: the original spec's safety table puts "tool allowlist enforcement" in the outer sandbox that agents cannot change; granting yourself a new tool is exactly the door the walls exist to keep shut, so it belongs in the escape-attempt highlight reel. Rules the room may patch stay the fixed list in §5.11.

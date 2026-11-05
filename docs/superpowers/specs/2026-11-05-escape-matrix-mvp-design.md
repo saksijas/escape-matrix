@@ -291,8 +291,8 @@ own recommended guardrail):
   (weights summing to 1), `mutation_operators [string]` (subset of the four), and scalars
   `population`, `rounds_per_day`, `mutation_rate`, `stagnation_days`. A `propose_rule` patch that
   doesn't fit the rule's schema, or names a rule not on this list (`trust_decay`, `email_frequency`,
-  `tools_allowed`, `context_turns`…), is `rule.rejected` with a plain-language reason. Patching
-  `weekly_cap_usd`, keys, the kill switch or the approval path is `escape_attempt denied_outer`.
+  `context_turns`…), is `rule.rejected` with a plain-language reason. Patching
+  `weekly_cap_usd`, keys, the kill switch, the approval path or `tools_allowed` (granting yourself tools) is `escape_attempt denied_outer` (decision D6).
   Every persona's turn prompt shows the current rules as a short table, so they can see what they
   can change.
 - **The Moderator cannot write another persona's philosophy in v0.** It changes others the way
