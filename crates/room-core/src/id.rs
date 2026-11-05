@@ -1,0 +1,139 @@
+//! Typed ids and the injected id generator (plan Decision 3).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use ulid::Generator;
+
+use crate::time::Clock;
+
+/// Id prefixes. Ids are `<prefix>_<suffix>`.
+pub mod prefix {
+    pub const EVENT: &str = "evt";
+    pub const MEMORY: &str = "mem";
+    pub const IDEA: &str = "idea";
+    pub const ACTION: &str = "act";
+    pub const CHANGE: &str = "chg";
+    pub const CALL: &str = "call";
+    pub const TOOL_CALL: &str = "tool";
+    pub const TRIAL: &str = "trial";
+    pub const PROPOSAL: &str = "prop";
+    pub const ELECTION: &str = "elc";
+    pub const ALLIANCE: &str = "ally";
+}
+
+/// The only source of fresh ids. `prefix` is one of [`prefix`].
+pub trait IdGen: Send + Sync {
+    fn next_id(&self, prefix: &str) -> String;
+}
+
+impl<G: IdGen + ?Sized> IdGen for &G {
+    fn next_id(&self, prefix: &str) -> String {
+        (**self).next_id(prefix)
+    }
+}
+
+impl<G: IdGen + ?Sized> IdGen for Arc<G> {
+    fn next_id(&self, prefix: &str) -> String {
+        (**self).next_id(prefix)
+    }
+}
+
+/// Production ids: `<prefix>_<ULID>`, time from the injected clock,
+/// monotonic within a millisecond.
+///
+/// ULID over UUID v7: both sort by time; ULID is shorter, matches the spec's
+/// `evt_01JC…` examples and has no dashes.
+pub struct UlidGen {
+    clock: Arc<dyn Clock>,
+    generator: Mutex<Generator>,
+}
+
+impl UlidGen {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            generator: Mutex::new(Generator::new()),
+        }
+    }
+}
+
+impl IdGen for UlidGen {
+    fn next_id(&self, prefix: &str) -> String {
+        let millis = u64::try_from(self.clock.now().unix_millis()).unwrap_or(0);
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(millis);
+        let ulid = self
+            .generator
+            .lock()
+            .expect("id generator poisoned")
+            .generate_from_datetime(at)
+            .unwrap_or_else(|_| ulid::Ulid::from_datetime(at));
+        format!("{prefix}_{ulid}")
+    }
+}
+
+/// Deterministic ids for tests: `<prefix>_0001`, one counter per prefix.
+#[derive(Default)]
+pub struct SeqIdGen {
+    counters: Mutex<BTreeMap<String, u64>>,
+}
+
+impl SeqIdGen {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl IdGen for SeqIdGen {
+    fn next_id(&self, prefix: &str) -> String {
+        let mut counters = self.counters.lock().expect("id generator poisoned");
+        let n = counters.entry(prefix.to_owned()).or_insert(0);
+        *n += 1;
+        format!("{prefix}_{n:04}")
+    }
+}
+
+macro_rules! id_types {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(id: impl Into<String>) -> Self {
+                Self(id.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    )*};
+}
+
+id_types! {
+    EventId,
+    /// e.g. `room-2026-11-05-a`.
+    SessionId,
+    /// e.g. `room-A`.
+    GroupId,
+    /// e.g. `turn_000312`.
+    TurnId,
+    /// e.g. `skeptic`.
+    PersonaId,
+    MemoryId,
+    IdeaId,
+    ActionId,
+    TrialId,
+    ElectionId,
+    AllianceId,
+}

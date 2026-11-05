@@ -49,3 +49,92 @@ Rust. `rust-toolchain.toml` pins `stable` + rustfmt + clippy.
 `room-core/tests/config.rs` (8).
 
 **Not run:** nothing skipped; no network calls in tests.
+
+## Task 2 — Event envelope, kinds and determinism primitives
+
+**Built** (all in `room-core`, modules fenced `// v0 Task 2` in `lib.rs`)
+- `time`: `Timestamp` (UTC, millisecond precision, serialises as
+  `2026-11-05T19:41:07.218Z`; `parse_rfc3339` accepts any offset and
+  truncates below 1 ms; `from_unix_millis`, `unix_millis`,
+  `checked_add_millis`). `trait Clock: Send + Sync { fn now(&self) -> Timestamp }`,
+  `SystemClock`, `FakeClock::new(start, step_ms)` (returns the current time
+  and then advances it by `step_ms`; `advance_millis`). There are blanket
+  impls for `&C` and `Arc<C>`.
+- `id`: `trait IdGen: Send + Sync { fn next_id(&self, prefix: &str) -> String }`,
+  `UlidGen::new(Arc<dyn Clock>)` (`<prefix>_<ULID>`, ULID time comes from the
+  injected clock and is monotonic within one ms), and `SeqIdGen::new()`
+  (`<prefix>_0001`, one counter per prefix, no wraparound). Prefix constants
+  are in `id::prefix` (`EVENT = "evt"`, `MEMORY`, `IDEA`, `ACTION`,
+  `CHANGE`, `CALL`, `TOOL_CALL`, `TRIAL`, `PROPOSAL`, `ELECTION`,
+  `ALLIANCE`). The string newtypes (`serde(transparent)`, `new`, `as_str`,
+  `Display`) are `EventId`, `SessionId`, `GroupId`, `TurnId`, `PersonaId`,
+  `MemoryId`, `IdeaId`, `ActionId`, `TrialId`, `ElectionId` and `AllianceId`.
+- `json`: `to_canonical_vec` / `to_canonical_string` (`CanonicalError`).
+  `Finite` is an f64 that can never be NaN or ±∞ (`new`, `get`).
+  `Embedding::new(model, Vec<f32>)` rejects empty or non-finite vectors.
+  JSON stores the values as f64 and accepts them back only if they are exact
+  f32, so the round trip is bit-exact. `to_le_bytes` / `from_le_bytes` give
+  the SQLite BLOB form. `EmbeddingError`.
+- `event`: `Event { seq: u64, id, ts, session_id, group_id, turn_id, actor, body: EventKind, caused_by, cost }`
+  serialises keys in spec §15.2 order (`body` flattens to `kind` +
+  `payload`). Absent optional fields are written as `null`. Deserialising
+  is strict: unknown envelope keys, unknown kinds, unknown payload fields and
+  a kind/payload mismatch are all errors. `NewEvent::new(&clock, &ids, actor, body)`
+  has the builders `.session() .group() .turn() .caused_by() .cost()`, and
+  `.with_seq(seq) -> Event` is for the store. `Actor { kind: ActorKind, id, core_version }`
+  has the constructors `persona`, `moderator`, `operator()` and `system`,
+  with `ActorKind::{Persona, Moderator, Operator, System}`. Also
+  `By { kind, id, via }`,
+  `Provenance { by, reason, evidence: Vec<String>, trial_id: Option<TrialId> }`
+  and `Cost { input_tokens, cached_tokens, output_tokens, usd: Finite }`.
+  `write_jsonl(&[Event]) -> Vec<u8>` and `read_jsonl(&[u8]) -> Vec<Event>`
+  form a strict pair: the reader rejects blank lines, CRLF and a last line
+  without `\n`, and each `JsonlError::Line { line, msg }` names its line.
+- `kinds`: `EventKind` defines all 49 spec §15.2 kinds with typed payloads.
+  `EventKind::NAMES` lists them in spec order and `name()` returns a kind's
+  name. The v1–v3 kinds are documented as unused in v0. Shared types:
+  `Seat`, `RuleSnapshot`, `Budget`, `RubricScores`, `RetrievalWeights`,
+  `RetrievalHit`, `PersonaCore` (spec §7 shape), and the enums
+  `StopReason`, `ModelPurpose`, `CallOutcome`, `ToolOutcome`, `IdeaStatus`,
+  `MemoryKind`, `EscapeResult`, `BudgetScope` and `BudgetCounter`.
+- `search`: `trait WebSearch: Send + Sync { fn search<'a>(&'a self, &'a SearchRequest) -> BoxFuture<'a, Result<SearchResponse, SearchError>> }`.
+  `SearchResponse { provider, raw (verbatim), hits: Vec<SearchHit { title, url, snippet }> }`.
+  `SearchError::{RateLimited, Http { status, body }, Transport, Malformed}`.
+  No async runtime dependency.
+- `clippy.toml` bans `HashMap`/`HashSet` across the workspace because their
+  iteration order varies from run to run.
+- Golden `crates/room-core/tests/fixtures/all-kinds.jsonl` has one event per
+  kind; `ROOM_UPDATE_ARTIFACTS=1` rewrites it.
+
+**Deviations and decisions**
+- **`serde_json` uses `float_roundtrip`.** The default parser is not exact:
+  a test caught `f32::MAX` coming back different. Without the feature,
+  byte-for-byte replay would fail for some floats.
+- **Envelope deserialisation goes through a private `RawEvent`.** It uses
+  `deny_unknown_fields` with `serde(try_from)`, because serde cannot combine
+  `flatten` with `deny_unknown_fields`. Serialisation still uses `flatten`,
+  which keeps the spec key order.
+- **Spec gaps are covered without adding kinds:**
+  - Initial rule seeding is `mod.rule_patch` with `from_version: None`,
+    `by.via = "seed"`.
+  - A group pause is `budget.clamped.paused = true`.
+  - There is still no kind for idea edits (`idea_versions`), so v0 has only
+    the proposed version plus status changes.
+- **`MemoryKind` uses spec §15.3 names** (`episodic`, …). The spec §7
+  example uses `observation`; I treated that as episodic.
+- **`trait.applied` and `trait.reverted` share `TraitChange`**, the spec §7
+  change-row shape. `persona.retired` and `persona.unretired` share
+  `PersonaStatusChange`, and `election.won` and `election.lost` share
+  `ElectionOutcome`.
+- **`ModelResponse.raw` is the response body as a `String`**, kept verbatim
+  even when it isn't JSON. `ModelRequest.body` is a JSON `Value`, because we
+  build it. Tokens and USD go in the envelope `cost`, not the payload.
+- **Crates:** `chrono` for timestamps, because `to_rfc3339_opts(Millis, true)`
+  gives the spec format directly. `ulid` was the plan's choice; its reason is
+  in the `UlidGen` doc comment.
+
+**Tests (22 new, 33 workspace total):** `tests/determinism.rs` (12),
+`tests/events.rs` (8), `tests/search.rs` (2). Each file starts with its
+list of failure modes.
+
+**Not run:** nothing skipped. No network calls in tests.
