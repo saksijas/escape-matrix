@@ -678,11 +678,14 @@ async fn mock_exact_beats_wildcard() {
     )
     .unwrap();
     let exact = key("skeptic", 2, 3, 1, CallKind::Turn);
-    // Exact entries first, in fixture order.
+    // Exact entries first, in fixture order; the last one is sticky.
     assert_eq!(mock_text(&mock, &exact).await, "exact 1");
     assert_eq!(mock_text(&mock, &exact).await, "exact 2");
-    // Then the entry with fewer wildcards.
-    assert_eq!(mock_text(&mock, &exact).await, "skeptic turn");
+    assert_eq!(mock_text(&mock, &exact).await, "exact 2");
+    // Without an exact entry, the one with fewer wildcards wins.
+    let other_round = key("skeptic", 2, 4, 1, CallKind::Turn);
+    assert_eq!(mock_text(&mock, &other_round).await, "skeptic turn");
+    assert_eq!(mock_text(&mock, &other_round).await, "skeptic turn");
     // A different kind or persona never matches the skeptic-turn entry.
     assert_eq!(
         mock_text(&mock, &key("skeptic", 2, 3, 1, CallKind::Challenge)).await,
@@ -692,10 +695,34 @@ async fn mock_exact_beats_wildcard() {
         mock_text(&mock, &key("optimist", 1, 1, 0, CallKind::Turn)).await,
         "any 2"
     );
-    // Every entry is used once.
-    let err = mock.send(&exact, &chat_http()).await.unwrap_err();
-    assert!(err.0.starts_with("no fixture for"), "{err}");
-    assert_eq!(mock.calls(), 6);
+    assert_eq!(
+        mock_text(&mock, &key("optimist", 1, 2, 0, CallKind::Vote)).await,
+        "any 2"
+    );
+    assert_eq!(mock.calls(), 8);
+}
+
+#[tokio::test]
+async fn one_star_entry_answers_every_call() {
+    let mock =
+        MockTransport::from_fixture_json(r#"{"chat": [{"key": "*", "text": "I am here."}]}"#)
+            .unwrap();
+    for k in [
+        key("innovator", 1, 1, 0, CallKind::Turn),
+        key("moderator", 1, 2, 3, CallKind::Challenge),
+        key("skeptic", 4, 10, 1, CallKind::Reflect),
+        CallKey::default(),
+    ] {
+        assert_eq!(mock_text(&mock, &k).await, "I am here.", "{k}");
+    }
+    // The shorthand means all five parts are "*"; mixing is refused.
+    assert!(
+        MockTransport::from_fixture_json(
+            r#"{"chat": [{"key": "*", "persona": "a", "text": "x"}]}"#
+        )
+        .is_err()
+    );
+    assert!(MockTransport::from_fixture_json(r#"{"chat": [{"key": "a", "text": "x"}]}"#).is_err());
 }
 
 #[test]
@@ -866,7 +893,7 @@ async fn budget_wall_clamps_before_send() {
 async fn cost_pressure_is_the_daily_soft_cap() {
     let mut r = rig_full(caps(), Some(1.0), FIXTURE);
     spend(&mut r, 0.9999, None);
-    assert_clamped(&mut r, BudgetScope::Day).await;
+    assert_clamped(&mut r, BudgetScope::DaySoft).await;
     let events = all_events(&r.store);
     let EventKind::BudgetClamped(c) = &events.last().unwrap().body else {
         panic!()
@@ -877,6 +904,30 @@ async fn cost_pressure_is_the_daily_soft_cap() {
         .chat(&mut r.store, &ctx(1), "persona", request())
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn hard_daily_ceiling_is_day_not_day_soft() {
+    // Soft cap set, but the spend crosses the hard ceiling too: Day.
+    let mut r = rig_full(
+        Caps {
+            usd_per_session: 5.0,
+            ..caps()
+        },
+        Some(1.0),
+        FIXTURE,
+    );
+    spend(&mut r, 4.9999, None);
+    assert_clamped(&mut r, BudgetScope::Day).await;
+    let events = all_events(&r.store);
+    let EventKind::BudgetClamped(c) = &events.last().unwrap().body else {
+        panic!()
+    };
+    assert_eq!(c.limit.get(), 5.0, "the hard ceiling");
+    assert_eq!(
+        serde_json::to_value(BudgetScope::DaySoft).unwrap(),
+        json!("day_soft")
+    );
 }
 
 /// Answers every call with the key in the error and the body.
@@ -1098,7 +1149,7 @@ async fn router_from_config_selects_mock_scheme() {
         matches!(
             err,
             RouterError::Clamped {
-                scope: BudgetScope::Day,
+                scope: BudgetScope::DaySoft,
                 ..
             }
         ),

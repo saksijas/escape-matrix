@@ -686,10 +686,13 @@ than not-found), `clear_for_start() -> io::Result<()>` (absent is fine; only
 `room start` calls it).
 
 **Router (`room_llm`):**
-- `RouterConfig` gains `day_soft_cap_usd: Option<f64>` (the 24 h check uses
-  `min(soft, caps.usd_per_day)`; `budget.clamped.limit` records the value
-  used) and `kill: Arc<KillSwitch>`. `Router::new(cfg, prices, backends)`
-  is otherwise unchanged.
+- `RouterConfig` gains `day_soft_cap_usd: Option<f64>` and
+  `kill: Arc<KillSwitch>`. `Router::new(cfg, prices, backends)` is otherwise
+  unchanged. Both daily caps use the rolling 24 h window. Over the hard
+  `caps.usd_per_day` → `budget.clamped { scope: day }`; over only the soft
+  cap (when it is below the ceiling) → new `BudgetScope::DaySoft`
+  (`day_soft`), so the engine can tell "pause until the window has room"
+  from the hard ceiling (fix round 1; design §5.11 amended).
 - Each attempt: kill check → cap check → send. Pulled: appends `kill.pulled { source: "kill_file", reason: None }`
   from `Actor::system("router")` (session/turn/day/round from the context)
   and returns `RouterError::Killed`; nothing is sent. New variants
@@ -728,19 +731,24 @@ than not-found), `clear_for_start() -> io::Result<()>` (absent is fine; only
   collision) and are left off when their key is missing.
 
 **Mock fixture (`MockFixture`):** `{"chat": [{"persona", "day", "round", "slot", "kind", "text"?, "tool_calls"?, "usage"?, "status"?, "raw"?}]}`;
-all five key parts required, each a value or `"*"` (`KeyPart<T>::{Any, Is(T)}`).
-A call takes the matching entry with the fewest wildcards, ties to the
-earlier one; entries with the same pattern queue in order; each entry is
-served once. Missing → `TransportError("no fixture for persona=<p> day=<d> round=<r> slot=<s> kind=<k>")`.
+all five key parts required, each a value or `"*"` (`KeyPart<T>::{Any, Is(T)}`),
+or `"key": "*"` alone as shorthand for five `"*"`s (mixing is refused).
+A call takes the matching pattern with the fewest wildcards, ties to the
+earlier one; entries with the same pattern are served in order and the
+last one is sticky (answers every later call), so one `"*"` entry can
+carry a whole run (fix round 1). Missing → `TransportError("no fixture for persona=<p> day=<d> round=<r> slot=<s> kind=<k>")`.
 
 **Harness (`room-e2e`):** `Harness` field order puts `dir` last so the
 store closes before the temp dir is removed. `tempfile`, `similar` are
 workspace deps. `ROOM_E2E_ARTIFACTS_DIR` is honoured by `harness_smoke` only
-with `ROOM_E2E_CHILD_TOKEN` = the test file's sentinel and only for a dir
-under the system temp dir. New golden scenario `budget_wall`
+with `ROOM_E2E_CHILD_TOKEN` = the test file's sentinel; with the token set,
+a dir that is missing or outside the system temp dir panics the child
+instead of falling back to the committed artifacts (fix round 1). New golden scenario `budget_wall`
 (`tests/e2e/fixtures/budget_wall.mock.json`, `artifacts/budget_wall.e2e.jsonl`).
 
-**Tests:** 98 pass, 0 ignored. New: room-core `knob_defaults_match_design`,
+**Tests:** 101 pass, 0 ignored (98 at d439103; fix round 1 added
+`one_star_entry_answers_every_call`, `hard_daily_ceiling_is_day_not_day_soft`,
+`rejected_child_dir_fails_instead_of_writing_committed`). New: room-core `knob_defaults_match_design`,
 `example_parses_with_knobs`, `cost_pressure_above_daily_cap_rejected`,
 `knob_ranges_are_checked`, `sandbox_rule_seeds_follow_knobs_and_design`,
 `cost_estimated_flag_round_trips_and_defaults_false`; room-tools

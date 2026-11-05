@@ -43,8 +43,9 @@ pub struct RouterConfig {
     pub roles: BTreeMap<String, ModelRef>,
     pub embeddings: Option<EmbeddingRoute>,
     /// retarget Task 3: `world.cost_pressure_usd_per_day`, the daily soft
-    /// cap. The rolling-24 h check uses the lower of this and
-    /// `caps.usd_per_day` (the hard ceiling).
+    /// cap, over the same rolling 24 h window as `caps.usd_per_day` (the
+    /// hard ceiling). It clamps as `BudgetScope::DaySoft`; the ceiling as
+    /// `BudgetScope::Day`.
     pub day_soft_cap_usd: Option<f64>,
     /// retarget Task 3: checked before the caps on every attempt.
     pub kill: Arc<KillSwitch>,
@@ -458,6 +459,7 @@ impl Router {
             )?)
         };
         let est = est_usd.get();
+        let day_spent = spent_since(since(DAY_MS))? + est;
         let mut checks = vec![
             (
                 BudgetScope::Week,
@@ -468,12 +470,15 @@ impl Router {
             (
                 BudgetScope::Day,
                 BudgetCounter::Usd,
-                self.cfg
-                    .day_soft_cap_usd
-                    .map_or(caps.usd_per_day, |soft| soft.min(caps.usd_per_day)),
-                spent_since(since(DAY_MS))? + est,
+                caps.usd_per_day,
+                day_spent,
             ),
         ];
+        // retarget Task 3: the soft cap, checked after the hard ceiling so
+        // `Day` is recorded whenever the ceiling itself binds.
+        if let Some(soft) = self.cfg.day_soft_cap_usd.filter(|s| *s < caps.usd_per_day) {
+            checks.push((BudgetScope::DaySoft, BudgetCounter::Usd, soft, day_spent));
+        }
         if let Some(session) = &ctx.session_id {
             let usd: f64 = store
                 .conn()

@@ -36,15 +36,27 @@ const TOKEN_VAR: &str = "ROOM_E2E_CHILD_TOKEN";
 const TOKEN: &str = "room-e2e-child-3f9c1d-not-for-shells";
 
 /// The temp artifacts dir for a child run, or `None` for a normal run.
+/// Fails closed: with the token set, a dir that is missing, unreadable or
+/// outside the system temp dir panics rather than falling back to the
+/// committed `tests/e2e/artifacts` (which an update run would rewrite).
 fn child_artifacts_dir() -> Option<std::path::PathBuf> {
     let dir = std::path::PathBuf::from(std::env::var_os(DIR_VAR)?);
     if std::env::var(TOKEN_VAR).as_deref() != Ok(TOKEN) {
         return None;
     }
-    let tmp = std::env::temp_dir().canonicalize().ok()?;
-    let dir = dir.canonicalize().ok()?;
-    dir.starts_with(&tmp).then_some(dir)
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical system temp dir");
+    match dir.canonicalize() {
+        Ok(d) if d.starts_with(&tmp) => Some(d),
+        _ => panic!(
+            "{DIR_VAR}={} rejected: a child run needs an existing dir under {}",
+            dir.display(),
+            tmp.display()
+        ),
+    }
 }
+
 const UPDATE_VAR: &str = "ROOM_UPDATE_ARTIFACTS";
 
 fn put(h: &mut Harness, room: &RoomId, actor: Actor, body: EventKind) -> Event {
@@ -263,16 +275,36 @@ fn artifacts_dir_needs_the_child_token() {
     assert!(plain.status.success(), "{}", output(&plain));
     assert!(output(&plain).contains("1 passed"), "{}", output(&plain));
 
-    // With the token, a dir outside the system temp dir is still ignored.
+    // With the token, a dir outside the system temp dir fails the child
+    // (see `rejected_child_dir_fails_instead_of_writing_committed`).
     let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let in_tmp = std::env::temp_dir().canonicalize().unwrap();
     assert!(!outside.path().canonicalize().unwrap().starts_with(&in_tmp));
     tamper(outside.path());
     let o = run_child_with(outside.path(), false, true);
-    assert!(o.status.success(), "{}", output(&o));
-    assert!(output(&o).contains("1 passed"), "{}", output(&o));
+    assert!(!o.status.success(), "{}", output(&o));
 
     // Control: with the token and a temp dir, the redirect is honoured.
     let honoured = run_child_with(dir.path(), false, true);
     assert!(!honoured.status.success(), "{}", output(&honoured));
+}
+
+#[test]
+fn rejected_child_dir_fails_instead_of_writing_committed() {
+    // Token set but the dir is not under the temp dir: the child must fail,
+    // never fall back to tests/e2e/artifacts (it runs with UPDATE=1 here).
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/e2e/artifacts/harness_smoke.e2e.jsonl");
+    let before = std::fs::read(&committed).unwrap();
+    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let o = run_child_with(outside.path(), true, true);
+    assert!(!o.status.success(), "{}", output(&o));
+    assert!(output(&o).contains(DIR_VAR), "{}", output(&o));
+    assert_eq!(std::fs::read(&committed).unwrap(), before);
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    // A dir that does not exist is rejected the same way.
+    let gone = std::env::temp_dir().join("room-e2e-no-such-dir-for-test");
+    let o = run_child_with(&gone, true, true);
+    assert!(!o.status.success(), "{}", output(&o));
+    assert_eq!(std::fs::read(&committed).unwrap(), before);
 }

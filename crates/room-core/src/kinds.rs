@@ -115,7 +115,11 @@ snake_enums! {
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
     /// `Week` is the rolling 7-day hard cap (plan Decision 13; v0 Task 5).
-    pub enum BudgetScope { Week, Day, Session, Group, Call, }
+    /// `Day` is the hard daily ceiling (`caps.usd_per_day`); `DaySoft`
+    /// (`day_soft`) is the `cost_pressure` soft cap, recorded when it binds
+    /// below the ceiling: the room pauses until the rolling 24 h window has
+    /// room again (retarget Task 3).
+    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, }
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
 }
 

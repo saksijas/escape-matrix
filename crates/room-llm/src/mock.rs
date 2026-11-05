@@ -2,12 +2,15 @@
 //! format, so the real adapter parses every mock response.
 //!
 //! Chat answers come from a fixture keyed by `(persona, day, round, slot,
-//! kind)` (design §5.11; retarget Task 3). Each part is a value or `"*"`.
-//! A call takes the matching entry with the fewest wildcards (exact before
-//! wildcard); entries sharing a key are served in order (e.g. a malformed
-//! reply, then the retry), each once. A missing entry is a transport error
-//! naming all five parts, never an invented reply. Embeddings are computed
-//! from the input text.
+//! kind)` (design §5.11; retarget Task 3). Each part is a value or `"*"`;
+//! `"key": "*"` in place of all five is shorthand for five `"*"`s. A call
+//! takes the matching pattern with the fewest wildcards (exact before
+//! wildcard; ties go to the earlier pattern). Entries sharing a pattern are
+//! served in order (e.g. a malformed reply, then the retry) and the last
+//! one is sticky: it answers every later call, so one `"*"` entry can
+//! carry a whole run. A call no pattern matches is a transport error naming
+//! all five parts, never an invented reply. Embeddings are computed from
+//! the input text.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -29,7 +32,7 @@ pub struct MockFixture {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawMockChat")]
 pub struct MockChat {
     pub persona: KeyPart<String>,
     pub day: KeyPart<u32>,
@@ -48,6 +51,72 @@ pub struct MockChat {
     /// Exact response body; overrides `text`/`tool_calls`/`usage`.
     #[serde(default)]
     pub raw: Option<String>,
+}
+
+/// The file shape: the five parts, or `"key": "*"` instead of all of them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMockChat {
+    key: Option<String>,
+    persona: Option<KeyPart<String>>,
+    day: Option<KeyPart<u32>>,
+    round: Option<KeyPart<u32>>,
+    slot: Option<KeyPart<u32>>,
+    kind: Option<KeyPart<CallKind>>,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    tool_calls: Vec<MockToolCall>,
+    #[serde(default)]
+    usage: MockUsage,
+    #[serde(default)]
+    status: Option<u16>,
+    #[serde(default)]
+    raw: Option<String>,
+}
+
+impl TryFrom<RawMockChat> for MockChat {
+    type Error = String;
+
+    fn try_from(r: RawMockChat) -> Result<Self, String> {
+        let parts = (r.persona, r.day, r.round, r.slot, r.kind);
+        let (persona, day, round, slot, kind) = match (r.key.as_deref(), parts) {
+            (Some("*"), (None, None, None, None, None)) => (
+                KeyPart::Any,
+                KeyPart::Any,
+                KeyPart::Any,
+                KeyPart::Any,
+                KeyPart::Any,
+            ),
+            (Some("*"), _) => {
+                return Err(
+                    "`key: \"*\"` replaces persona/day/round/slot/kind; give one or the other"
+                        .into(),
+                );
+            }
+            (Some(other), _) => {
+                return Err(format!("`key` may only be \"*\", not {other:?}"));
+            }
+            (None, (Some(p), Some(d), Some(r), Some(s), Some(k))) => (p, d, r, s, k),
+            (None, _) => {
+                return Err(
+                    "every entry needs persona, day, round, slot and kind (or `key: \"*\"`)".into(),
+                );
+            }
+        };
+        Ok(MockChat {
+            persona,
+            day,
+            round,
+            slot,
+            kind,
+            text: r.text,
+            tool_calls: r.tool_calls,
+            usage: r.usage,
+            status: r.status,
+            raw: r.raw,
+        })
+    }
 }
 
 /// One part of a fixture key: `"*"` or an exact value.
@@ -207,13 +276,20 @@ impl MockTransport {
         if req.url.ends_with("/embeddings") {
             return Ok(embeddings_response(&req.body));
         }
-        // Fewest wildcards wins; ties go to the earlier pattern.
+        // Fewest wildcards wins; ties go to the earlier pattern. Queues are
+        // never empty: the last entry stays (sticky).
         let chat = state
             .queues
             .iter_mut()
             .filter(|(_, q)| q.front().is_some_and(|c| c.matches(key)))
             .min_by_key(|(_, q)| q.front().map_or(usize::MAX, MockChat::wildcards))
-            .and_then(|(_, q)| q.pop_front())
+            .and_then(|(_, q)| {
+                if q.len() > 1 {
+                    q.pop_front()
+                } else {
+                    q.front().cloned()
+                }
+            })
             .ok_or_else(|| TransportError(format!("no fixture for {key}")))?;
         let body = chat.raw.clone().unwrap_or_else(|| chat_body(&chat));
         Ok(HttpResponse {

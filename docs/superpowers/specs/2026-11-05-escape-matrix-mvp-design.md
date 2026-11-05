@@ -307,7 +307,9 @@ own recommended guardrail):
 - **Votes** close after every living persona has had one turn since the call (or at day end);
   missing ballots are abstentions; passing needs yes > half of the living at close; the patch
   applies from the next round.
-- **`cost_pressure` day** = the real calendar day in Europe/Sarajevo, like the week.
+- **`cost_pressure` day** = a rolling 24 h window (as built; stricter than a calendar day), like the
+  rolling 7-day week. Crossing it is recorded as `budget.clamped { scope: day_soft }` (the hard
+  `caps.usd_per_day` ceiling records `day`); the room pauses until the window has room again.
 - **`room replay`** writes only into a new DB file, never the live one, so it can't act as a revert.
 - **RNG**: each draw seeds from `hash(rng_seed, day, round, purpose)`, so a restart needs no saved
   RNG state and replays draw the same.
