@@ -156,3 +156,114 @@ list of failure modes.
 - **`seq`:** an SQLite `INTEGER PRIMARY KEY` (i64) that maps to
   `Event.seq: u64`. Convert with `u64::try_from` and fail loudly, never
   `as`.
+
+## Task 3 — SQLite store, migrations, append-only guarantees
+
+**Built** (`room-store`, rusqlite 0.41 with `bundled`)
+- `Store::open(path, Arc<dyn Clock>, Arc<dyn IdGen>)`: file DB in WAL mode,
+  errors if WAL isn't granted. `Store::open_in_memory(clock, ids)`. Both set
+  `foreign_keys`, `recursive_triggers` and `busy_timeout = 5000`, then run
+  migrations tracked by `PRAGMA user_version`. Reopening doesn't rerun
+  them.
+- `conn() -> &Connection` gives read access for queries; the triggers
+  reject history writes. Also `clock()`, `ids()`, and
+  `new_event(actor, body) -> NewEvent` (stamped by the injected clock and
+  ids), plus `last_seq() -> u64`.
+- `append(NewEvent) -> Result<Event, StoreError>` assigns `seq = max + 1`.
+  In one transaction it runs the identity checks, writes the `events` row
+  (`json` = the canonical event line) and inserts the projection rows. Any
+  failure rolls everything back, so a refusal writes nothing.
+- `import(&Event)` is for replay. It keeps the event's `seq`, `id` and
+  `ts`. The `seq` must be above every stored one; gaps are allowed for
+  session slices.
+- `events(until: Option<u64>) -> Vec<Event>` and
+  `session_events(&SessionId) -> Vec<Event>`.
+- `decide_action(&ActionId, Decision::{Approve, Deny}, note) -> Event`
+  (plan Decision 11). The operator is always the actor. The event joins the
+  request's session, and `caused_by` is the `action.requested` event.
+  `StoreError::Refused` if the action is unknown or not
+  `awaiting_approval`.
+- `rebuild(&[Event], until: Option<u64>) -> Store` builds a fresh
+  in-memory store from events.
+- `dump() -> String`: for every table in name order it writes
+  `# <table>`, then each row as a canonical JSON array, ordered by all
+  columns. Blobs are written as `x'hex'`.
+- `table_names() -> Vec<String>`.
+- `project(&Event) -> Result<Vec<Row>, StoreError>` is public and pure.
+  `Row { table, or_ignore, cols: Vec<(&str, rusqlite Value)> }`.
+- `StoreError::{Sqlite, Canonical, Json, Refused(String), Corrupt(String)}`.
+
+**Schema** (`src/schema.rs`, migration 1). There are 26 tables. Every one
+gets `<t>_no_update` / `<t>_no_delete` triggers, generated in the migration
+for each table that lacks them, so a new table can't miss its triggers.
+Projection tables start with `event_seq` (the FK to `events.seq`) and `ts`.
+- `events(seq PK, id UNIQUE, ts, session_id, group_id, turn_id, actor_kind, actor_id, kind, caused_by, usd, json)`.
+  It is indexed on session, kind and ts. `usd` plus `ts` are what Task 5's
+  rolling-window cap check sums over.
+- `sessions` has one row per `session.started`, `topic.set` and
+  `session.ended` (`kind`). `groups` gets rows from started, split and
+  merged. `budgets` gets `soft` rows (from `session.started`,
+  `mod.budget`) and `clamped` rows (from `budget.clamped`).
+- `turns`, `model_calls` and `tool_calls` hold one row per event, with
+  `phase` set to request/response or called/result. Pairs are joined by
+  `call_id`, and the `model_call_pairs` view does that join.
+- `personas` is insert-only (PK `persona_id`, from `persona.spawned`).
+  `persona_versions` has a trigger requiring `version = max + 1` and
+  `prev_version = max`. `persona_changes` comes from
+  `trait.applied`/`trait.reverted`. `persona_status` comes from
+  `persona.retired` / `persona.unretired`.
+- `memories` uses PK `memory_id`; `created_at` is the event `ts` and the
+  embedding is stored as an LE f32 BLOB plus `embedding_model`.
+  `reflection.written` is stored as kind `reflection`.
+  `memory_retrievals(event_seq, ord)` has one row per hit and an FK to
+  `memories`.
+- `ideas` holds the idea's identity, inserted with `OR IGNORE` on every
+  `idea.proposed`. `idea_versions` holds proposed and status_changed rows,
+  with a trigger requiring `from_status` = the current status. `idea_scores`
+  has one row per scorer per round.
+- `rules` rows are written only when `from_version` is NULL.
+  `rule_versions` has the same `+1` trigger as personas.
+- The v1–v3 tables are `trials`, `generations`, `fitness`, `elections`,
+  `votes` and `alliances`.
+- `escape_attempts` takes its actor from the envelope.
+- `actions` has one row per state change. Triggers enforce "request once"
+  and "decide only from `awaiting_approval`".
+- Views: `current_persona_versions`, `current_persona_status`,
+  `memory_recency` (Decision 4), `current_rules`, `current_actions`,
+  `idea_versions_numbered`, `current_ideas` and `model_call_pairs`.
+- These kinds have no table and live in `events` only: `turn.requested`,
+  `mod.seat`, `mod.mute`, `mod.retire`, `mod.tournament`, `mod.yield`,
+  `trait.proposed`, `persona.crossed` and `kill.pulled`.
+
+**Deviations and decisions**
+- **Idea version numbers are computed in a view.** `idea_versions_numbered`
+  numbers rows with `ROW_NUMBER()` in `event_seq` order, so no `version`
+  column is stored. Reason: a re-proposal (Decision 14) carries no version,
+  and SQLite triggers can't set `NEW.version`.
+- **`append` is the only write path for every caller, CLI included.** Two
+  checks happen in Rust: `action.approved` and `action.denied` must come
+  from `ActorKind::Operator`, and session-scoped kinds must carry a
+  `session_id`. Every other check is an SQL constraint or trigger, so
+  replay enforces them too.
+- **`persona.versioned` writes only the snapshot.** The field-level diff
+  rows in `persona_changes` come from `trait.applied` and
+  `trait.reverted`. A pure projection can't diff against the previous
+  version.
+- **`INSERT OR REPLACE` is blocked.** `recursive_triggers = ON` makes the
+  delete inside a REPLACE fire the no-delete trigger.
+
+**Tests (11, `tests/store.rs`, with `tests/support` building one session
+that fills every table):**
+- WAL, foreign keys and reopen.
+- Every table rejects UPDATE, DELETE and REPLACE.
+- `seq` is monotonic and the event is stored in canonical form.
+- Identity and version refusals write nothing.
+- An idea re-proposal becomes a new version.
+- An action is decided once, by the operator only.
+- `memory_recency` is derived.
+- `persona_status` follows retire and unretire.
+- A full replay dump is byte-identical to the live store.
+- A replay with `--until` matches the live state at that point.
+- Import rejects out-of-order `seq`.
+
+**Not run:** nothing skipped.
