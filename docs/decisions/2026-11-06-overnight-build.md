@@ -39,3 +39,17 @@ Build: plan `docs/plans/v0-plan.md` (14 tasks), design `docs/superpowers/specs/2
 - Option 3: Stop after v0 and wait for you.
 - Why: you asked for specs and plans ready when you wake; building v1 without you having read its design would skip your approval of the design (the brainstorming gate), so only docs.
 - Starting scope for v1 (from design §6 and PR #8): parallel rooms on one shared budget reservation; real email for approved `email_user` and the daily report; embedding retrieval; drift auditor for distilled notes; shared commons + seeded environment traces (no topic seeds — 0.4a still holds); read-only HTML view; `room read --follow`; relationship shape (competence vs liking, differing memories, no inherited grudges, repair) as a design question to settle.
+
+### D4 — Second `room start` on a database that already holds a room
+Problem (Task 4 review): persona and rule ids are global keys, so a second `room start` on the same `room.db` writes `room.started`, then fails on the first birth — leaving a half-started room forever in the append-only log. On the VPS, `room start` under systemd `Restart=on-failure` could hit this.
+- Option 1: **Refuse up front: `Engine::start` checks before appending anything and errors "room.db already holds a room; use `room resume`"; composite keys `(room, persona)` / `(room, rule)` move to v1 with parallel rooms** — selected (recommended).
+- Option 2: Switch to composite keys now so many rooms can share one DB.
+- Option 3: One database file per room.
+- Why: v0 is one room (`room_cap = 1`), so the bug only needs to fail cleanly; composite keys are real v1 work next to the shared budget reservation. Room-scoped ids would leak into every prompt and export; one DB per room breaks the shared $75 weekly cap, which is summed across one DB.
+
+### D5 — Where a persona's tool list lives after birth
+Problem: `persona.born` doesn't record `tools_allowed`, so `Engine::resume` (Task 8) would have to re-read seed files — and an edited seed file would then silently change a persona that already exists (you never edit personas).
+- Option 1: **Record `tools_allowed` in `persona.born` now** — selected (recommended).
+- Option 2: Re-read the seed file on resume.
+- Option 3: Derive tools from the role (Moderator vs others) in code.
+- Why: the event log must be enough to rebuild a persona; only option 1 keeps an edited seed file from changing a living persona.
