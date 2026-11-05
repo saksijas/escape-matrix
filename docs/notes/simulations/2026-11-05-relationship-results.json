@@ -1,0 +1,41 @@
+{
+  "example_only_weights": {
+    "competence_step": 0.2,
+    "liking_delta_on_pace": -0.1
+  },
+  "not_accepted_rules": [
+    "split competence versus liking",
+    "directional pair adjustments",
+    "echo as exclusion pressure"
+  ],
+  "checks": {
+    "directional_scores_differ": true,
+    "competence_moved_liking_did_not_reset": true,
+    "apology_did_not_erase_memory": true,
+    "both_branches_share_day1_disagreement": true,
+    "negativity_alone_did_not_retire": true,
+    "repetition_can_retire": true,
+    "constructive_not_retired": true,
+    "replay_stable": true,
+    "no_external_actions": true,
+    "cap_unchanged": true,
+    "memories_of_same_exchange_differ": true
+  },
+  "failed": [],
+  "constructive_pairs": {
+    "critic->innovator": {
+      "competence": 0.6,
+      "liking": 0.4
+    },
+    "innovator->critic": {
+      "competence": 0.7,
+      "liking": 0.5
+    }
+  },
+  "corrosive_retired": true,
+  "child_not_handed_grudge_as_fact": true,
+  "logs": {
+    "constructive_sha256": "e13a4c0d921de75c2322b57f8b9edcd019db306dafbc19e618e59722e82b17a5",
+    "corrosive_sha256": "b7004226b31fbc04a1551c55bbb89f5cc7484f1c40c200182327b207c0e46677"
+  }
+}

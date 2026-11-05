@@ -99,3 +99,5 @@ What a one-room plan does not show, and what breaks if you pretend it does:
 - The 5 percent mutation, 3-day stagnation, population 5, retention, trust decay, and email frequency are proposals to calibrate. This mock cannot tell you if a real model would look alive.
 
 Worth building as an experiment in one room, with mock calls first and the walls in front of any paid day. Not worth treating these defaults, or this scripted dialogue, as evidence of a compelling society.
+
+A later scripted continuation, about a negative persona and the relation between two seats, is in `docs/notes/2026-11-05-relationship-simulation.md`. The day-3 retirement above was a scripted inert seat. It is not evidence that negativity fails.
