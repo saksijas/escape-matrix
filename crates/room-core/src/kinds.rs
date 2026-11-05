@@ -124,7 +124,8 @@ snake_enums! {
     }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
-    pub enum BudgetScope { Day, Session, Group, Call, }
+    /// `Week` is the rolling 7-day hard cap (plan Decision 13; v0 Task 5).
+    pub enum BudgetScope { Week, Day, Session, Group, Call, }
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
 }
 

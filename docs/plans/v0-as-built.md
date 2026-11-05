@@ -267,3 +267,110 @@ that fills every table):**
 - Import rejects out-of-order `seq`.
 
 **Not run:** nothing skipped.
+
+## Task 5 — Model router, embedder and mock provider
+
+**Built** (`room-llm`, which depends on `room-core` and `room-store`)
+- `Router::new(RouterConfig { caps: Caps, roles: BTreeMap<role, ModelRef>, embeddings: Option<EmbeddingRoute { provider, model, dimensions }> }, PriceTable, BTreeMap<provider, Backend { adapter: Arc<dyn Adapter>, transport: Arc<dyn HttpTransport>, base_url, key: Option<ApiKey> }>)`.
+  `caps()` is read-only, so caps can't be changed after construction.
+- `Router::chat(&self, &mut Store, &CallContext, role, ChatRequest) -> Result<ChatOutcome { response, request_event, response_event }, RouterError>`
+  and `Router::embed(&self, &mut Store, &CallContext, &[String]) -> Result<EmbedOutcome { embeddings: Vec<Embedding>, .. }, RouterError>`.
+  `CallContext { actor, session_id, group_id, turn_id, caused_by, persona, turn_index }`.
+  Each call runs these steps:
+  1. Resolve the role, the price and the backend. If any of them is
+     missing, return an error and write nothing. An unpriced model is
+     refused, because its spend could not be capped.
+  2. Clamp `max_tokens` to `caps.max_tokens_per_call`.
+  3. Check the hard caps. The estimate is the request body in bytes / 3 as
+     input tokens, plus `max_tokens` as output, priced. The checks are
+     rolling 7-day USD (`BudgetScope::Week`), rolling 24 h USD, session USD
+     and session tokens, each summed from recorded events and model calls.
+     Over a cap, it appends `budget.clamped { paused: true }` from
+     `Actor::system("router")`, returns `RouterError::Clamped { scope, counter }`
+     and sends nothing.
+  4. Append `model.request` with headers redacted and the exact body.
+  5. Send.
+  6. Append `model.response`: the raw body, the outcome, the status, the
+     latency from the injected clock, and `caused_by` set to the request.
+     The cost goes in the envelope when usage is known.
+  7. On a malformed body, retry once, re-checking the caps and recording
+     the retry. The second malformed body returns `RouterError::Malformed`.
+     HTTP ≥ 400 returns `Http { status }`, and a transport failure returns
+     `Transport`. Both are recorded.
+  `RouterError::{UnknownRole, UnknownProvider, NoPrice, Adapter, Clamped, Http, Transport, Malformed, Store, Cost}`.
+- `Adapter` is a trait of pure build and parse functions:
+  `chat_request`, `parse_chat`, `embed_request`, `parse_embeddings`.
+  `OpenAiCompatible` uses `/chat/completions` and `/embeddings`, with
+  Bearer auth. `Anthropic` uses `/v1/messages` with `x-api-key` and
+  `anthropic-version: 2023-06-01`. Anthropic embeddings return
+  `AdapterError::Unsupported`.
+  `Usage { input_tokens (includes cached), cached_tokens, output_tokens }`.
+  Anthropic's input is `input_tokens + cache_read + cache_creation`.
+- Types: `ChatRequest { system, messages: Vec<Message { role: Role::{User, Assistant}, content }>, tools: Vec<ToolSpec { name, description, parameters }>, max_tokens, temperature: Option<Finite> }`
+  and `ChatResponse { text, tool_calls: Vec<ToolCall { id, name, raw_arguments, arguments: Option<Value> }>, usage, stop_reason }`.
+  `arguments` is `None` when the model sent invalid JSON; Task 6 handles
+  the retry.
+- `HttpTransport::send(&CallKey { persona, turn_index }, &HttpRequest) -> BoxFuture<Result<HttpResponse, TransportError>>`.
+  `redact(headers, secrets)` replaces the auth headers, and any header
+  value containing a key, with `[redacted]`.
+- `MockTransport` (the plan's `MockProvider`):
+  `MockTransport::from_fixture_json(&str)` / `new(MockFixture)`, plus
+  `calls()` and `last_request()`. The fixture format is
+  `{"chat": [{"persona", "turn", "text", "tool_calls": [{"name", "arguments"}], "usage": {"input", "cached", "output"}, "status"?, "raw"?}]}`.
+  Entries that share a (persona, turn) key are served in order. A missing
+  fixture is a transport error, so the mock never makes up a reply.
+  Replies use OpenAI format, so every test runs the real parser.
+  `/embeddings` requests are answered with `mock_embedding(text, dims)`, a
+  deterministic FNV-based unit vector.
+- `ApiKey` (`Debug` prints `ApiKey([redacted])`; `expose()`) and
+  `Secrets::from_env(&OuterConfig)` / `from_lookup(cfg, fn)`. They read only
+  the env var names that `room.toml` lists, and `get(env_name)` returns
+  the key.
+- `PriceTable::from_json`, `get(provider, model)`, `entries()`, and
+  `Price::usd(&Usage) -> Finite`, which prices uncached input, cached input
+  and output separately. `seeds/prices.json` has the 17 spec §16 rows
+  (19 models), plus `claude-haiku-4-5` and `text-embedding-3-small`. Every
+  entry has `"verified": false`.
+- `room-core`: added `BudgetScope::Week` (fenced v0 Task 5).
+
+**Deviations and decisions**
+- **No real HTTP transport yet.** `reqwest` 0.13's rustls backend pulls in
+  aws-lc-rs (cmake plus a C toolchain), a risk for the Linux build and
+  unneeded for tests. Adapters and the transport trait are complete. The
+  reqwest transport and `Router::from_config` move to Task 8, where
+  `room start` first needs them. Recorded as a follow-up.
+- **Task 5 now depends on Task 3**, because the router records calls and
+  sums spend from the store. Task 3 had already landed, so the waves are
+  unchanged.
+- **The day cap is a rolling 24 h window, not the UTC calendar day.** It
+  matches the weekly window and is never looser.
+- **Failed calls (malformed, HTTP error, transport) record no cost**,
+  because their usage is unknown. Provider-side credit limits catch any
+  unrecorded billing. Follow-up: estimate the cost of failed calls.
+- **`claude-haiku-4-5` is priced at Haiku 4.5's list price ($1/$5).** The
+  spec's "Haiku 5.5" price ($0.10/$0.50) would undercount spend if the ID
+  maps to the 4.5 model, so the cap errs high, not low.
+- **Embeddings are priced under `openai/text-embedding-3-small`.** When
+  Task 8 builds routes from config, the embeddings backend must be named
+  `openai`, or the price row renamed.
+- **No retry or backoff on HTTP 429 or 5xx.** The error is recorded and
+  returned. Follow-up.
+
+**Tests (16, `tests/router.rs`):**
+- A call is recorded, priced and linked.
+- Tool calls are parsed.
+- Secrets never reach the store (checked by searching the full dump).
+- A malformed response is retried exactly once.
+- HTTP and transport errors are recorded.
+- Weekly, daily and session caps each clamp, record `budget.clamped` and
+  don't call the provider. Spend outside the window doesn't count.
+- `max_tokens` is clamped.
+- An unknown role or price writes nothing.
+- Embeddings are deterministic, recorded and priced.
+- Anthropic and OpenAI shapes and usage mapping.
+- `Secrets` come only from the named env vars.
+- The seed price table loads and every entry is unverified.
+- The mock embedding has unit length.
+
+**Not run:** no live provider tests. None exist; `tests/live` is for
+later.

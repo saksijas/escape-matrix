@@ -28,6 +28,8 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 ulid = "1"
 # Store: synchronous, bundled SQLite (as-built "Decisions for Wave 3").
 rusqlite = { version = "0.41", features = ["bundled"] }
+room-store = { path = "crates/room-store" }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
