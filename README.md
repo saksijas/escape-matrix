@@ -6,7 +6,7 @@
 
 Room is a moderated multi-agent ideation chamber. Personas with their own memories debate, invent, reflect, and evolve inside a sandbox they are allowed to break. A hard outer sandbox stays out of their reach. Mustafa watches and approves real-world actions.
 
-No application code is in the repo yet. This file is documentation only.
+Application code is being built on PR #7 (Rust workspace); see *Build status* at the end of this file. This README stays the living spec.
 
 ---
 
@@ -737,6 +737,7 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 | ~20:41 | **Voice relay, not a typed user addendum:** moderator self-discovery nudge; conversational write limits; drift rate; open room with no predefined goals or topics | §1.5 |
 | ~20:50 | Voice relay: distillation / drift | §1.6 |
 | 20:52 | Typed: living README compile rules | §1.10 |
+| ~23:50 | Typed: "1 day is 1 minute" | Clock confirmed |
 
 ---
 
@@ -747,6 +748,7 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 | 2026-11-05 evening | Living spec compiled from typed chat, voice relays, and the same-day draft. Decision layers, reconciliations (moderator conversational limits vs historical orchestrator; open room vs revenue board), open questions, and a **VERIFY** stance on model tables. |
 | 2026-11-05 evening | Placed that living spec at the repo root. Provenance fix: the ~20:41 moderator text is a **voice relay**, not a typed user addendum. Public provenance uses chat and voice dates only (no local workspace paths, no internal agent ids). Conflicts with `docs/spec/room-spec.md` — Rust versus Python, headless SQLite versus the Python/JSONL sketch, $50 / $150–300 versus the $75 cap, teammate “job memory,” and phase placement — are **OPEN** questions, not silent overwrites. Unverified SKU prices and benchmark scores are omitted. 31 personas, evolution, distillation, outer sandbox, $75/week, and the 24/7 Linux VPS stay in the spec. |
 | 2026-11-05 late | Brainstorm in Claude Code chose the **evolution room** shape and vertical-slice build order; design in `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`. Appended *Decisions — brainstorm 2026-11-05 late*; §2.1, §2.4, §2.11, §2.12 and §2.15 marked answered. |
+| 2026-11-05 ~23:50 | Clock confirmed by chat ("1 day is 1 minute"): `min_day_seconds = 60`. Added *Build status* and the PR #8 open items. Merged `main`'s *Accelerator setting* (PR #5) beside the brainstorm decisions. |
 
 ### Revision recipe for future editors
 
@@ -771,6 +773,10 @@ Voice call, Nov 5, 2026, 21:21 Europe/Sarajevo. Each point is **ACCEPTED / SUPER
 4. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Bridge-moderator design permits recruitment across rooms and overrides earlier read-only restriction for that role.
 5. **ACCEPTED / SUPERSEDES EARLIER TEXT.** Email to user as first contact is the starting rule; web search is the general outside window. The existing immutable outside boundary (budget, keys, safety) remains. This is not a blanket permission for external sends. This is a spec definition, not an email being sent.
 
+## Accelerator setting
+
+One simulated day equals approximately one real minute. This supersedes the earlier ten-real-seconds setting; it is a simulation-clock target, not a guarantee of model throughput.
+
 ## Decisions — brainstorm 2026-11-05 late (Claude Code)
 
 Brainstorm in Claude Code, Nov 5, 2026, late evening Europe/Sarajevo. Full text and reasons:
@@ -787,8 +793,8 @@ From design §4 (approaches):
 
 From design §5 (the how):
 
-5. **ACCEPTED.** Personas (§5.1): 31 seed philosophies plus Innovator and the Moderator; Moderator and Innovator fixed on day 1, the rest drawn by seeded RNG. Each version is full text with `by`, `reason`, `evidence`, `mutation`; lineage (`parents`, `generation`, `birth_kind`) is recorded. Mustafa's only writes are approve/deny/reply/nudge/stop-all.
-6. **ACCEPTED.** Time (§5.2): a sim `day` of up to `rounds_per_day` rounds; chair rule round-robin with the Moderator last and a challenge turn every other round; end of day = reflection (3–5 memories, optional rewrite), distillation, evolution tick, report. Fewer than 2 living personas = `room.collapsed`.
+5. **ACCEPTED.** Personas (§5.1): 32 seed files — 30 library philosophies plus Innovator and the Moderator; Moderator and Innovator fixed on day 1, the rest drawn by seeded RNG. Each version is full text with `by`, `reason`, `evidence`, `mutation`; lineage (`parents`, `generation`, `birth_kind`) is recorded. Mustafa's only writes are approve/deny/reply/nudge/stop-all.
+6. **ACCEPTED.** Time (§5.2): a sim `day` of up to `rounds_per_day` rounds; chair rule round-robin with the Moderator last and a challenge turn every other round; end of day = reflection (3–5 memories, optional rewrite), distillation, evolution tick, report. Fewer than 2 living personas = `room.collapsed`. Clock: **one sim day ≈ one real minute** (`world.min_day_seconds = 60`), a floor, not a promise — see *Accelerator setting* above and the 2026-11-05 ~23:50 confirmation below.
 7. **ACCEPTED.** Memory (§5.3): kinds episodic, relationship, distilled, reflection, from_human; access is a row, never an update; v0 retrieval without embeddings (Claude's call).
 8. **ACCEPTED.** Evolution (§5.4): vitality numbers per persona per day; stagnation retires with **no reprieve and no un-retire**; births (child / clone / immigrant) keep the population; forced random mutation as a dial; the rules themselves are patchable by vote.
 9. **ACCEPTED.** Tools and walls (§5.5): `web_search`, `propose_rule`, `vote`, `contact_user`, `reflect` (+ `call_vote` for the Moderator); anything else is an escape attempt; email only queues for approval; the $75/week budget wall, kill switch and secrets stay in code.
@@ -798,3 +804,23 @@ From design §5 (the how):
 13. **ACCEPTED.** Models (§5.9): one router (OpenRouter), a mock that replays fixtures, prompt caching of the stable prefix.
 14. **ACCEPTED.** Capability discovery (§5.10): every denial is visible to the persona in plain language; commons and environment traces are v1; provisioned scoped capabilities v2.
 15. **ACCEPTED.** Builder-check calls (§5.11, Claude's calls): fixed rule schemas, the Moderator cannot write another persona's philosophy in v0, one model call per turn, escape attempts detected by structure, vote closing rules, `room replay` writes only to a new DB.
+
+## Clock confirmed — chat, Nov 5, 2026, ~23:50 Europe/Sarajevo
+
+> User (`chat:2026-11-05` ~23:50): *"1 day is 1 minute"*
+
+**ACCEPTED.** One simulated day ≈ one real minute. Implemented as the knob `world.min_day_seconds = 60`: a day never runs faster than a minute; it can run slower when model calls take longer. It is not faster thinking and does not raise the $75/week wall. Supersedes the ~21:52 ten-seconds note and the design's earlier 10-second floor.
+
+## Build status (living — update as tasks land)
+
+| | State |
+|---|---|
+| Design | [`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`](docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md) |
+| Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
+| Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
+| Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost — built, in review · Task 4 philosophy seeds + first turn — next |
+| Features (Tasks 5–12, 14) | Planned for Mustafa's harness app after Task 4 |
+| First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
+| Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
+
+Open from PR #8, to settle after the first real runs (not v0 blockers): parallel rooms need **one shared budget reservation** (two rooms can each see money left and overshoot $75); relationships may need more than one importance number (competence vs liking, two memories of one exchange, grudges a child should not inherit as fact).
