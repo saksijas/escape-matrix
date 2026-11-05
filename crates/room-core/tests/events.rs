@@ -62,8 +62,6 @@ const DESIGN_KINDS: &[&str] = &[
     "action.denied",
     "action.replied",
     "action.clamped",
-    "budget.reserved",
-    "budget.settled",
     "budget.clamped",
     "human.nudged",
     "human.replied",

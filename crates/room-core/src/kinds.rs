@@ -1,9 +1,9 @@
 //! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
 //!
 //! The evolution room has no idea board, no trait trials and no way back:
-//! there is no revert, no un-retire and no reprieve kind. `budget.reserved`
-//! and `budget.settled` are in the §5.8 list but v0 does not emit them; the
-//! as-built router checks caps before each call instead (design §5.5).
+//! there is no revert, no un-retire and no reprieve kind. There is no
+//! budget reservation either: the as-built router checks caps before each
+//! call (design §5.5).
 //!
 //! Every float is a [`Finite`]; every payload rejects unknown fields.
 
@@ -75,8 +75,6 @@ event_kinds! {
     ActionDenied(ActionDenied) = "action.denied",
     ActionReplied(ActionReplied) = "action.replied",
     ActionClamped(ActionClamped) = "action.clamped",
-    BudgetReserved(BudgetReserved) = "budget.reserved",
-    BudgetSettled(BudgetSettled) = "budget.settled",
     BudgetClamped(BudgetClamped) = "budget.clamped",
     HumanNudged(HumanNudged) = "human.nudged",
     HumanReplied(HumanReplied) = "human.replied",
@@ -470,19 +468,6 @@ payloads! {
         pub payload: Value,
         pub requested_by: PersonaId,
         pub limit: u32,
-    }
-
-    /// Not emitted in v0 (design §5.5, as built).
-    pub struct BudgetReserved {
-        pub call_id: String,
-        pub usd: Finite,
-    }
-
-    /// Not emitted in v0 (design §5.5, as built).
-    pub struct BudgetSettled {
-        pub call_id: String,
-        pub usd: Finite,
-        pub estimated: bool,
     }
 
     pub struct BudgetClamped {

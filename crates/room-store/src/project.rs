@@ -347,8 +347,6 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::ReflectionFailed(_)
         | K::ActionReplied(_)
         | K::ActionClamped(_)
-        | K::BudgetReserved(_)
-        | K::BudgetSettled(_)
         | K::HumanNudged(_)
         | K::HumanReplied(_)
         | K::HumanSilent(_)

@@ -2,8 +2,11 @@
 
 ## State
 
-- **Spec complete**, no code. `docs/spec/room-spec.md` is the source of truth
-  (HTML twin beside it; keep both in sync when the spec changes).
+- **Code:** PR #7's foundation (workspace, event envelope, SQLite store with
+  append-only triggers and replay, model router with hard caps, mock, seeds,
+  prompt builder) is in; retargeting it to the evolution room is in progress
+  (`docs/plans/v0-plan.md` Tasks 1–4; Task 1 done). Source of truth:
+  `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`.
 - **Decisions fixed:** Rust; v0 headless (no UI); record everything
   append-only in SQLite + JSON exports; outer sandbox enforced in code;
   Mustafa never edits personas. See `CLAUDE.md`.

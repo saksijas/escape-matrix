@@ -257,15 +257,6 @@ pub fn all() -> Vec<EventKind> {
             requested_by: p("innovator"),
             limit: 1,
         }),
-        K::BudgetReserved(BudgetReserved {
-            call_id: "call_0001".into(),
-            usd: f(0.004),
-        }),
-        K::BudgetSettled(BudgetSettled {
-            call_id: "call_0001".into(),
-            usd: f(0.0019),
-            estimated: false,
-        }),
         K::BudgetClamped(BudgetClamped {
             scope: BudgetScope::Week,
             counter: BudgetCounter::Usd,

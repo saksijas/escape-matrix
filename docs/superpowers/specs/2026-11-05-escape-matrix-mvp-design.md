@@ -245,15 +245,16 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 ### 5.8 Record, export, read back
 - Event envelope as spec §15.2 (`seq, id ULID, ts, room_id, day, round, turn_id, actor, kind,
   payload, caused_by, cost`). `events.jsonl` alone rebuilds every projection.
+  As built: the room id travels in `session_id`; `day` and `round` follow `turn_id` (plan name map).
 - **v0 event kinds**: `room.started/paused/resumed/collapsed/ended`, `day.started/ended`,
   `turn.requested/spoken`, `model.request/response`, `tool.called/result`, `memory.written`,
   `memory.accessed`, `memory.distilled`, `persona.seated/versioned/retired/born`,
   `vitality.computed`, `stagnation.flagged`, `rule.proposed/voted/applied/rejected`,
   `vote.called/cast/closed`, `reflection.failed`, `escape_attempt`, `action.requested/approved/denied/replied/clamped`,
-  `budget.reserved/settled/clamped`, `human.nudged/replied/silent`, `kill.pulled`.
+  `budget.clamped`, `human.nudged/replied/silent`, `kill.pulled`.
 - **v0 tables**: `events, rooms, days, turns, model_calls, tool_calls, personas, persona_versions,
   persona_changes, memories, memory_access, rules, rule_versions, votes, ballots, vitality,
-  escape_attempts, actions, budget_ledger`. All append-only with `RAISE(ABORT)` triggers on
+  escape_attempts, actions, budgets`. All append-only with `RAISE(ABORT)` triggers on
   `UPDATE`/`DELETE`; `current_*` views. Dropped from the spec's list: `ideas*, trials,
   generations, fitness, elections, alliances` (v2+/never).
 - **Exports** `exports/<room_id>/`: `room.json`, `transcript.{json,md}`, `personas/<id>.v<N>.json`,

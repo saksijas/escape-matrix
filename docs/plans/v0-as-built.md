@@ -464,7 +464,8 @@ ALLIANCE`; adds `ROOM = "room"`, `VOTE = "vote"`. Newtypes `RoomId`,
 `VoteId` replace `IdeaId, TrialId, ElectionId, AllianceId`. `SessionId` stays
 (name map: it carries the room id).
 
-**`EventKind::NAMES`** = design §5.8 in order (43 kinds):
+**`EventKind::NAMES`** = design §5.8 in order (41 kinds; §5.8 was corrected
+in fix round 1 to drop `budget.reserved/settled`, which §5.5 replaced):
 `room.started, room.paused, room.resumed, room.collapsed, room.ended,
 day.started, day.ended, turn.requested, turn.spoken, model.request,
 model.response, tool.called, tool.result, memory.written, memory.accessed,
@@ -473,13 +474,14 @@ persona.born, vitality.computed, stagnation.flagged, rule.proposed,
 rule.voted, rule.applied, rule.rejected, vote.called, vote.cast,
 vote.closed, reflection.failed, escape_attempt, action.requested,
 action.approved, action.denied, action.replied, action.clamped,
-budget.reserved, budget.settled, budget.clamped, human.nudged,
+budget.clamped, human.nudged,
 human.replied, human.silent, kill.pulled`.
 
 **Removed kinds:** `session.started/ended` (→ `room.*`), `topic.set`, all
 `mod.*` (rule seeding → `rule.applied`, `by.via = "seed"`), `idea.*`,
 `trait.*`, `persona.spawned` (→ `persona.born`), `persona.crossed`,
-`persona.unretired`, `reflection.written` (→ `memory.written` kind
+`persona.unretired`, `budget.reserved/settled` (never added; the router
+checks caps before each call), `reflection.written` (→ `memory.written` kind
 `reflection`), `memory.retrieved` (→ `memory.accessed`, one per injected
 memory), `evo.*`, `election.*`, `alliance.*`. Also removed: `PersonaCore`
 (moved to room-engine, below), `Budget`, `PersonaStatusChange`,
@@ -518,8 +520,6 @@ memory), `evo.*`, `election.*`, `alliance.*`. Also removed: `PersonaCore`
 | `action.requested` | `{ action_id, action_kind, payload, requested_by }` (no `idea_id`) |
 | `action.replied` | `{ action_id, text }` |
 | `action.clamped` | `{ action_kind, payload, requested_by, limit: u32 }` |
-| `budget.reserved` | `{ call_id, usd }` — not emitted in v0 |
-| `budget.settled` | `{ call_id, usd, estimated: bool }` — not emitted in v0 |
 | `human.nudged` | `{ text, memory_id }` |
 | `human.replied` | `{ action_id, persona_id, text, memory_id }` |
 | `human.silent` | `{ waited_hours: u32 }` |
