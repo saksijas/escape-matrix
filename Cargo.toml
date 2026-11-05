@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/room-core",
+    "crates/room-store",
+    "crates/room-llm",
+    "crates/room-tools",
+    "crates/room-engine",
+    "crates/room-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+room-core = { path = "crates/room-core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.9"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
