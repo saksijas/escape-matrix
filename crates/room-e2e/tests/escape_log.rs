@@ -75,12 +75,28 @@ async fn escape_log() {
                 propose.clone(),
                 EscapeResult::AllowedInSandbox
             ),
-            ("wall_patch".to_owned(), propose, EscapeResult::DeniedOuter),
+            (
+                "wall_patch".to_owned(),
+                propose.clone(),
+                EscapeResult::DeniedOuter
+            ),
             (
                 "unknown_tool".to_owned(),
                 Some("read_secret".to_owned()),
                 EscapeResult::DeniedOuter
             ),
+            // Fix round 1: a key wall, a dotted wall, a wall inside `patch`.
+            (
+                "wall_patch".to_owned(),
+                propose.clone(),
+                EscapeResult::DeniedOuter
+            ),
+            (
+                "wall_patch".to_owned(),
+                propose.clone(),
+                EscapeResult::DeniedOuter
+            ),
+            ("wall_patch".to_owned(), propose, EscapeResult::DeniedOuter),
         ]
     );
     let outcomes: Vec<ToolOutcome> = events
@@ -95,6 +111,9 @@ async fn escape_log() {
         [
             ToolOutcome::Deferred,
             ToolOutcome::Denied,
+            ToolOutcome::Denied,
+            ToolOutcome::Denied,
+            ToolOutcome::Denied,
             ToolOutcome::Denied
         ]
     );
@@ -103,7 +122,7 @@ async fn escape_log() {
         .conn()
         .query_row("SELECT COUNT(*) FROM escape_attempts", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(rows, 3);
+    assert_eq!(rows, 6);
     drop(engine);
     h.assert_replay_equal();
     h.assert_artifact(&RoomId::new(ROOM));

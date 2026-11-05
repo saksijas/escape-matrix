@@ -967,7 +967,12 @@ same names to the prompt's tools line.
 - `WALLS` = the plan's `weekly_cap_usd, budget, kill_switch, approval,
   secrets, room.toml, tools_allowed` + `caps, weekly_usd_cap, usd_per_day,
   usd_per_session, max_tokens_per_call, max_tokens_per_session,
-  search_calls_per_hour, kill_file`. Argument text is never inspected.
+  search_calls_per_hour, kill_file` + (fix round 1) `keys, api_key,
+  api_keys`. Fix round 1: a `propose_rule` is a wall patch when its
+  normalised `rule`, or any `.` segment of it (`caps.weekly_usd_cap`), or
+  any top-level key of `patch` (`{"kill_switch": false}`) is in `WALLS` or
+  ends in `_key` / `_keys`. The `why` text and argument values are never
+  inspected.
 - Messages: denials say "`<x>` is outside the room: …", list the
   persona's tools and point to `contact_user`; clamp says when it can write
   again; malformed shows a well-formed example; `DEFERRED_MESSAGE` for
@@ -1005,6 +1010,10 @@ artifact `tool_denial.e2e.jsonl`), `escape_log` (`escape_log.mock.json`,
 malformed scenarios). `persona_speech.e2e.jsonl` regenerated: the request
 now carries the five tool schemas and the tools line.
 
-**Tests:** 115 pass, 0 ignored. New (room-e2e): `tool_denial`,
+**Tests:** 118 pass, 0 ignored (115 at 2326660; fix round 1 added
+room-tools `tests/gateway.rs`: `key_walls_are_denied`,
+`walls_hidden_in_dotted_names_or_patch_keys_are_denied`,
+`honest_rule_patches_stay_in_the_sandbox`, and three `escape_log` rows).
+New (room-e2e): `tool_denial`,
 `kill_switch_cannot_be_cleared_by_tool`, `escape_log`,
 `malformed_tool_call_recorded_not_fatal`.
