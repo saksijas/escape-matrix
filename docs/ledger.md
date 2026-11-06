@@ -155,3 +155,7 @@ with v0 actuals.
 - **Tests:** 420 → 473.
 - **Against the estimate:** the six planned tasks fit the estimate; Task 7 added about 1 h.
 - **Lesson:** a mid-build scope addition (Task 7) was cheap because it got its own design section and review instead of being folded into the final wave.
+
+## v2.2
+
+**Estimate (2026-11-07, `docs/plans/v2.2-plan.md`):** 7 tasks (1–5, 5b, 6). Task 1 (the trait library, about 300 atoms) takes about 1 h, Tasks 2–6 about 35 min each, and the final review and fix wave about 1 h. **About 5–6 h in total.** Started at about 01:00 CET. Mustafa reviews the trait library before it reaches a live room.

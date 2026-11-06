@@ -41,6 +41,13 @@ Mustafa wants character to work like human genes:
 | G15 | **Prompts.** Personas never see trait ids, kinds, sources or strengths. They see only their own philosophy, as today. A test greps every prompt for atom ids and source names, as D46 does for model ids. |
 | G16 | **Reports.** The daily report gains a `## Traits` section: atoms alive (expressed and hidden), strength changes that day, the most-spread atoms, sources by living share, and recessive traits that resurfaced today ("Machiavelli's belief came back in Kestrel from grandparent Innovator"). The web lineage page shows each node's expressed traits. |
 
+## 3b. Builder calls after v2.1 (2026-11-07)
+
+| # | Call |
+|---|---|
+| G18 | **The speaking allowance under beats.** v2.1 removed extra turns (`ask_floor`): every persona is asked once per beat. So the scarce speaking time of G17 becomes **beats you may speak in**. Each persona may speak in at most `speak_beats` beats a day (default 6 of `rounds_per_day` 10). Silence doesn't use one up. `give_floor {to}` hands one of today's remaining beats to another living persona, who can receive at most 3 a day. Everything is recorded, and unused beats expire at the end of the day. A persona with none left is not called. It still hears everything in its next called beat, and it is shown in the transcript as `· <Name> has no voice left today`. That also saves cost. The allowance is a room rule, so the room can vote to change it. |
+| G19 | **Wants without the old chair.** The `wants` atom is shown inside the philosophy text and is never labelled. Recessive wants stay silent, as G16's "My call" says. |
+
 ## 4. Walls (unchanged)
 - Caps and the gate.
 - The kill switch.
