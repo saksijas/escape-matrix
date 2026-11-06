@@ -261,3 +261,26 @@ One sim day ≈ one real minute, so anything that touches you must run on the re
 - Option 2: Audit copies independently; author not told.
 - Option 3: Quarantine only the original.
 - Why: a copy has no sources of its own; a corrupted fact shouldn't survive by being inherited; telling the author turns a correction into experience it can evolve from — but you may prefer silence.
+
+## Final v0 review fixes
+
+### D38 — The leftover "session" caps (final review, Critical)
+PR #7 capped USD and tokens per *session*, and in v0 a session is the room's whole life: with the example's 400k tokens / $2 the first paid run would stop for good within ~10–20 real minutes.
+- Option 1: **Make the per-session caps optional and absent by default (not checked when absent); drop the `session ≤ day` rule; the v0 walls are the $75 week, the daily hard cap and the daily soft cap, as designed. (v1 adds a per-room-per-real-day cap, D34.)** — selected (recommended).
+- Option 2: Reinterpret them as per-room-per-real-day caps now.
+- Option 3: Keep them and raise the defaults.
+- Why: the design never asked for lifetime caps; any lifetime number eventually kills a room that's meant to run for weeks. Option 2 is v1's job with parallel rooms.
+
+### D39 — Short provider outages (final review, Important)
+A 429/5xx/timeout ended the run (exit 1), and systemd's start limit (5 in 10 min) then left the service dead.
+- Option 1: **Retry transient failures in the router with exponential backoff (honouring `Retry-After`), up to ~10 minutes per call, re-checking the kill switch and the caps before every attempt; and loosen the unit (`RestartSec=60`, `StartLimitBurst=20`)** — selected (recommended).
+- Option 2: Treat a transport error like a budget pause and wait indefinitely.
+- Option 3: Only loosen the systemd limits.
+- Why: brief outages are normal on any provider; retries inside the walls keep the room alive without ever bypassing a cap, and the bounded window still surfaces a real outage.
+
+### D40 — The rolling day summary (final review, Important)
+The design promised each turn "the last turns plus a rolling day summary"; the summary was never built, so a speaker saw at most the previous round.
+- Option 1: **A code-built summary (no model call): one capped one-line entry per earlier turn of the day not already in the recent turns, fed to the prompt and the retrieval query** — selected (recommended).
+- Option 2: A model-written summary after each round.
+- Option 3: Raise the number of recent turns instead.
+- Why: free, deterministic and replayable; a model summary costs a call per round and adds a second voice to the room's memory.
