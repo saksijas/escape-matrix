@@ -14,3 +14,7 @@ pub mod chair;
 pub mod day;
 pub mod rules;
 pub mod votes;
+// v0 Task 7
+pub mod memory;
+pub mod reflect;
+pub mod retrieval;

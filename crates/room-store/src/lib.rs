@@ -25,6 +25,8 @@ use room_core::time::{Clock, SystemClock};
 pub use project::{Row, project};
 // v0 Task 6
 pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, ToolResultRow};
+// v0 Task 7
+pub use queries::{DayTurn, Memory};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

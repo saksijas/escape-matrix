@@ -4,7 +4,8 @@
 //! itself. Every helper is scoped to one room (`session_id`) and returns
 //! rows in a fixed order, so callers stay deterministic.
 
-use room_core::id::{PersonaId, RoomId, VoteId};
+use room_core::id::{MemoryId, PersonaId, RoomId, VoteId};
+use room_core::kinds::MemoryKind;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
@@ -67,6 +68,86 @@ pub struct ToolResultRow {
     pub outcome: Option<String>,
     pub result: Value,
     pub untrusted: bool,
+}
+
+// v0 Task 7
+/// One `memories` row (design §5.3). `day` is the sim day it was written
+/// (0 = seed); `ts` is its created_at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Memory {
+    pub memory_id: MemoryId,
+    pub persona_id: PersonaId,
+    pub kind: MemoryKind,
+    pub text: String,
+    pub importance: u8,
+    pub day: u32,
+    pub links: Vec<String>,
+    pub source_ids: Vec<MemoryId>,
+    pub evidence: Vec<String>,
+    pub about_persona_id: Option<PersonaId>,
+}
+
+// v0 Task 7
+/// One spoken turn of a day, with the id of its `turn.spoken` event (what
+/// a reflection may cite as evidence).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayTurn {
+    pub event_id: String,
+    pub persona_id: PersonaId,
+    pub round: u32,
+    pub text: String,
+}
+
+// v0 Task 7
+const MEMORY_COLS: &str = "memory_id, persona_id, kind, text, importance, day, links, \
+     source_ids, evidence, about_persona_id";
+
+// v0 Task 7
+type MemoryCols = (
+    String,
+    String,
+    String,
+    String,
+    u8,
+    u32,
+    String,
+    String,
+    String,
+    Option<String>,
+);
+
+// v0 Task 7
+fn memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCols> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+        r.get(9)?,
+    ))
+}
+
+// v0 Task 7
+fn memory_from(
+    (id, persona, kind, text, importance, day, links, sources, evidence, about): MemoryCols,
+) -> Result<Memory, StoreError> {
+    Ok(Memory {
+        memory_id: MemoryId::new(id),
+        persona_id: PersonaId::new(persona),
+        kind: serde_json::from_value(Value::String(kind))?,
+        text,
+        importance,
+        day,
+        links: serde_json::from_str(&links)?,
+        source_ids: serde_json::from_str(&sources)?,
+        evidence: serde_json::from_str(&evidence)?,
+        about_persona_id: about.map(PersonaId::new),
+    })
 }
 
 const LIVING: &str = "SELECT p.persona_id, p.name, v.version, v.philosophy, p.tools_allowed \
@@ -324,6 +405,96 @@ impl Store {
              AND json_extract(json, '$.payload.requested_by') = ?3 \
              AND json_extract(json, '$.payload.action_kind') = ?4",
             (room.as_str(), day, persona.as_str(), action_kind),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v0 Task 7
+    /// Every memory of `persona`, oldest first (persona ids are global in
+    /// v0: one room per DB).
+    pub fn memories_for(&self, persona: &PersonaId) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 ORDER BY event_seq"
+        ))?;
+        let rows = stmt.query_map([persona.as_str()], memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    // v0 Task 7
+    /// The envelope `day` of the latest `memory.accessed` of `memory`, or
+    /// `None` if it was never injected. Recency comes from access rows;
+    /// the memory row is never updated (design §5.3).
+    pub fn last_access_day(&self, memory: &MemoryId) -> Result<Option<u32>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(json_extract(e.json, '$.day')) FROM memory_access a \
+             JOIN events e ON e.seq = a.event_seq WHERE a.memory_id = ?1",
+            [memory.as_str()],
+            |r| r.get(0),
+        )?)
+    }
+
+    // v0 Task 7
+    /// `owner`'s `relationship` memories about `about`, newest first.
+    pub fn relationships_about(
+        &self,
+        owner: &PersonaId,
+        about: &PersonaId,
+    ) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 \
+             AND kind = 'relationship' AND about_persona_id = ?2 ORDER BY event_seq DESC"
+        ))?;
+        let rows = stmt.query_map([owner.as_str(), about.as_str()], memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    // v0 Task 7
+    /// The last sim day `persona` finished a turn, or `None`.
+    pub fn last_spoke_day(&self, persona: &PersonaId) -> Result<Option<u32>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(day) FROM turns WHERE persona_id = ?1 AND phase = 'spoken'",
+            [persona.as_str()],
+            |r| r.get(0),
+        )?)
+    }
+
+    // v0 Task 7
+    /// The room's spoken turns on `day`, in order.
+    pub fn turns_on(&self, room: &RoomId, day: u32) -> Result<Vec<DayTurn>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT e.id, t.persona_id, t.round, t.text FROM turns t \
+             JOIN events e ON e.seq = t.event_seq \
+             WHERE t.session_id = ?1 AND t.day = ?2 AND t.phase = 'spoken' ORDER BY t.event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok(DayTurn {
+                event_id: r.get(0)?,
+                persona_id: PersonaId::new(r.get::<_, String>(1)?),
+                round: r.get(2)?,
+                text: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v0 Task 7
+    /// Whether `id` names a memory or an event of this room (what a
+    /// reflection's `evidence` may cite).
+    pub fn is_evidence(&self, room: &RoomId, id: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM memories WHERE memory_id = ?1 AND session_id = ?2) \
+             OR EXISTS (SELECT 1 FROM events WHERE id = ?1 AND session_id = ?2)",
+            [id, room.as_str()],
+            |r| r.get(0),
+        )?)
+    }
+
+    // v0 Task 7
+    /// Whether `persona` was ever born in this room (living or retired).
+    pub fn persona_in_room(&self, room: &RoomId, persona: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM personas WHERE persona_id = ?1 AND session_id = ?2)",
+            [persona, room.as_str()],
             |r| r.get(0),
         )?)
     }

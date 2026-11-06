@@ -42,6 +42,47 @@ fn object(properties: Value, required: &[&str]) -> Value {
     })
 }
 
+// v0 Task 7
+/// Fewest and most memories one reflection writes (design §5.2).
+pub const REFLECT_MIN: usize = 3;
+pub const REFLECT_MAX: usize = 5;
+/// The memory kinds a reflection may write (design §5.3).
+pub const REFLECT_KINDS: &[&str] = &["episodic", "relationship", "reflection"];
+
+// v0 Task 7
+fn reflect_schema() -> Value {
+    let memory = object(
+        json!({
+            "kind": {"type": "string", "enum": REFLECT_KINDS},
+            "text": {"type": "string"},
+            "importance": {"type": "integer", "minimum": 1, "maximum": 10},
+            "about_persona_id": {"type": "string"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+        }),
+        &["kind", "text", "importance"],
+    );
+    let rewrite = object(
+        json!({
+            "text": {"type": "string"},
+            "reason": {"type": "string"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+        }),
+        &["text", "reason", "evidence"],
+    );
+    object(
+        json!({
+            "memories": {
+                "type": "array",
+                "items": memory,
+                "minItems": REFLECT_MIN,
+                "maxItems": REFLECT_MAX,
+            },
+            "rewrite_philosophy": rewrite,
+        }),
+        &["memories"],
+    )
+}
+
 /// The registered tool `name`, or `None` for anything else.
 pub fn definition(name: &str) -> Option<ToolDef> {
     let (name, description, parameters) = match name {
@@ -90,11 +131,12 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             "Call a non-binding vote of the room on a question.",
             object(json!({"question": {"type": "string"}}), &["question"]),
         ),
+        // v0 Task 7: offered only in the end-of-day reflection call.
         REFLECT => (
             REFLECT,
-            "Reflect on your day. The room asks you to reflect at the end of each day; \
-             a call during a turn is noted and nothing else happens.",
-            object(json!({}), &[]),
+            "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
+             rewrite your philosophy. Memories are yours alone; a rewrite is permanent.",
+            reflect_schema(),
         ),
         _ => return None,
     };
@@ -113,6 +155,10 @@ pub fn example(name: &str) -> &'static str {
         VOTE => r#"{"vote_id": "…", "choice": "yes", "note": "…"}"#,
         CONTACT_USER => r#"{"subject": "…", "body": "…"}"#,
         CALL_VOTE => r#"{"question": "…"}"#,
+        // v0 Task 7
+        REFLECT => {
+            r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …3 to 5 in all]}"#
+        }
         _ => "{}",
     }
 }

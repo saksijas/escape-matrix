@@ -1,0 +1,358 @@
+//! Run-harness checkpoint *memory writes* (plan Task 7; design §5.2 end of
+//! day, §5.3).
+//!
+//! Ways it can fail, each covered below:
+//! - Reflection writes memories during the day, after `day.ended`, with
+//!   the wrong `day` or persona, or writes a number outside 3–5 (Review
+//!   Focus 3: 2 then 6 → retried once, then `reflection.failed`, nothing
+//!   written).
+//! - A reflection memory cites evidence that does not exist; a
+//!   relationship memory is about nobody.
+//! - `rewrite_philosophy` is applied here (Task 8 owns it) instead of being
+//!   recorded as deferred.
+//! - `reflect` is still offered on ordinary turns, or a `reflect` call in
+//!   a turn does anything but count as an unknown tool.
+//! - A blank room injects memories it does not have; a later turn does not
+//!   inject what was written, records no `memory.accessed` per injected
+//!   memory, or the relationship blurb ignores what the speaker remembers.
+//! - Live projections differ from their replay.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use room_core::config::OuterConfig;
+use room_core::event::Event;
+use room_core::id::{PersonaId, RoomId, SessionId};
+use room_core::kinds::{EscapeResult, EventKind, MemoryKind, ToolOutcome};
+use room_e2e::{Harness, NoSearch};
+use room_engine::day::DayOutcome;
+use room_engine::engine::{Engine, RoomSetup};
+use room_engine::personas::load_seeds;
+use room_engine::turn::take_turn;
+use room_llm::MockTransport;
+use serde_json::Value;
+
+const ROOM: &str = "room-memory-writes";
+
+fn start(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(cfg, mock, kill.clone(), None);
+    Engine::start(
+        h.open_store(),
+        cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap()
+}
+
+fn cfg() -> OuterConfig {
+    room_e2e::mock_config("[world]\npopulation = 2\nrounds_per_day = 1\n")
+}
+
+fn events(h: &Harness) -> Vec<Event> {
+    h.store.session_events(&SessionId::new(ROOM)).unwrap()
+}
+
+fn seq_of(ev: &[Event], pred: impl Fn(&Event) -> bool) -> Vec<u64> {
+    ev.iter().filter(|e| pred(e)).map(|e| e.seq).collect()
+}
+
+/// The tool names sent with a model request.
+fn tools_of(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn memory_writes() {
+    let h = Harness::new("memory_writes");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+
+    // Blank start: nothing to inject on day 1.
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::MemoryAccessed(_)))
+    );
+
+    let written: Vec<(&Event, &room_core::kinds::MemoryWritten)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::MemoryWritten(m) => Some((e, m)),
+            _ => None,
+        })
+        .collect();
+    let mine: Vec<_> = written
+        .iter()
+        .filter(|(_, m)| m.persona_id.as_str() == "innovator")
+        .collect();
+    assert_eq!(mine.len(), 4);
+    assert_eq!(
+        written
+            .iter()
+            .filter(|(_, m)| m.persona_id.as_str() == "moderator")
+            .count(),
+        3
+    );
+    let last_turn = *seq_of(&ev, |e| matches!(e.body, EventKind::TurnSpoken(_)))
+        .last()
+        .unwrap();
+    let ended = seq_of(&ev, |e| matches!(e.body, EventKind::DayEnded(_)))[0];
+    for (e, m) in &written {
+        assert_eq!(m.day, 1);
+        assert_eq!(e.day, Some(1));
+        assert!(
+            e.seq > last_turn && e.seq < ended,
+            "inside the reflection phase"
+        );
+        assert_eq!(e.actor.id, m.persona_id.as_str(), "written by the persona");
+    }
+    // Evidence: unknown ids are dropped; known memory or event ids kept.
+    assert_eq!(mine[0].1.evidence, ["evt_0001"]);
+    assert!(mine[2].1.evidence.is_empty());
+    assert_eq!(mine[1].1.kind, MemoryKind::Relationship);
+    assert_eq!(
+        mine[1].1.about_persona_id.as_ref().map(|p| p.as_str()),
+        Some("moderator")
+    );
+
+    // The reflect call is a tool call; its rewrite is deferred (Task 8).
+    let results: Vec<(&str, ToolOutcome)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "reflect" => {
+                Some((e.actor.id.as_str(), r.outcome))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("gateway", ToolOutcome::Deferred),
+            ("gateway", ToolOutcome::Ok)
+        ]
+    );
+    assert!(!ev.iter().any(|e| matches!(
+        &e.body,
+        EventKind::PersonaVersioned(v) if v.version > 1
+    )));
+
+    // Turns are not offered reflect; the reflection call is offered only it.
+    for e in &ev {
+        if let EventKind::ModelRequest(r) = &e.body {
+            let tools = tools_of(&r.body);
+            if e.turn_id.is_some() {
+                assert!(!tools.contains(&"reflect".to_owned()), "{tools:?}");
+                assert!(!tools.is_empty());
+            } else {
+                assert_eq!(tools, ["reflect"]);
+            }
+        }
+    }
+
+    // Day 2: what was written is retrieved and injected, one access row each.
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let mut accessed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for e in &ev {
+        if let EventKind::MemoryAccessed(a) = &e.body {
+            assert_eq!(e.day, Some(2));
+            let turn = e.turn_id.as_ref().expect("access names its turn");
+            accessed
+                .entry(turn.to_string())
+                .or_default()
+                .push(a.memory_id.to_string());
+        }
+    }
+    let day2: Vec<&Event> = ev
+        .iter()
+        .filter(|e| e.day == Some(2) && matches!(e.body, EventKind::TurnSpoken(_)))
+        .collect();
+    assert_eq!(day2.len(), 2);
+    for e in &day2 {
+        let EventKind::TurnSpoken(t) = &e.body else {
+            unreachable!()
+        };
+        let turn = e.turn_id.as_ref().unwrap().to_string();
+        let ids: Vec<String> = t
+            .injected_memory_ids
+            .iter()
+            .map(|m| m.to_string())
+            .collect();
+        assert!(!ids.is_empty());
+        assert_eq!(
+            accessed[&turn], ids,
+            "one memory.accessed per injected memory"
+        );
+        // Every injected memory is the speaker's own.
+        for (_, m) in &written {
+            if ids.contains(&m.memory_id.to_string()) {
+                assert_eq!(m.persona_id, t.persona_id);
+            }
+        }
+    }
+    // The innovator's day-2 prompt shows its memories and what it
+    // remembers of the moderator.
+    let prompt = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ModelRequest(r)
+                if e.day == Some(2) && e.actor.id == "innovator" && e.turn_id.is_some() =>
+            {
+                r.body["messages"][1]["content"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(prompt.contains("What you remember:"), "{prompt}");
+    assert!(prompt.contains("Speaking first sets the tone of the room."));
+    assert!(
+        prompt.contains("- moderator: Moderator. You remember: The moderator closes every round"),
+        "{prompt}"
+    );
+
+    drop(engine);
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn reflect_count_outside_range_rejected() {
+    let h = Harness::new("reflect_out_of_range");
+    let cfg = cfg();
+    let mock = Arc::new(h.mock("memory_writes"));
+    let mut engine = start(&h, &cfg, mock);
+    // Fixture day 3: the innovator returns 2 memories, then 6.
+    engine.day = 3;
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let failed: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ReflectionFailed(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].persona_id.as_str(), "innovator");
+    assert!(failed[0].reason.contains('6'), "{}", failed[0].reason);
+    assert!(!ev.iter().any(|e| matches!(
+        &e.body,
+        EventKind::MemoryWritten(m) if m.persona_id.as_str() == "innovator"
+    )));
+    // Two reflection calls by the innovator; the second is told why.
+    let reflect_requests: Vec<&Value> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) if e.turn_id.is_none() && e.actor.id == "innovator" => {
+                Some(&r.body)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reflect_requests.len(), 2);
+    let retry = reflect_requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(retry.contains("2 memories"), "{retry}");
+    assert!(retry.contains("3 to 5"), "{retry}");
+    // Each attempt's reflect call was rejected as malformed.
+    let outcomes: Vec<ToolOutcome> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "reflect" && e.turn_id.is_none() => {
+                Some(r.outcome)
+            }
+            _ => None,
+        })
+        .collect();
+    // innovator ×2 (malformed), then the moderator's (ok).
+    assert_eq!(
+        outcomes,
+        [
+            ToolOutcome::Malformed,
+            ToolOutcome::Malformed,
+            ToolOutcome::Ok
+        ]
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn reflect_during_a_turn_is_an_unknown_tool() {
+    let h = Harness::new("reflect_in_turn");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
+    engine.day = 4;
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+        .await
+        .unwrap();
+    let ev = events(&h);
+    let escape = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::EscapeAttempt(a) => Some(a),
+            _ => None,
+        })
+        .expect("an escape attempt");
+    assert_eq!(escape.attempt, "unknown_tool");
+    assert_eq!(escape.tool.as_deref(), Some("reflect"));
+    assert_eq!(escape.result, EscapeResult::DeniedOuter);
+    assert!(ev.iter().any(|e| matches!(
+        &e.body,
+        EventKind::ToolResult(r) if r.tool == "reflect" && r.outcome == ToolOutcome::Denied
+    )));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::MemoryWritten(_)))
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn rich_seed_memories_are_retrieved_on_day_one() {
+    let h = Harness::new("rich_retrieval");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 2\nrounds_per_day = 1\n[social]\nseed_memories = \"rich\"\n",
+    );
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+        .await
+        .unwrap();
+    let ev = events(&h);
+    let accessed = ev
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::MemoryAccessed(_)))
+        .count();
+    assert_eq!(accessed, 3, "the innovator's three seed memories");
+    let requested = seq_of(&ev, |e| matches!(e.body, EventKind::TurnRequested(_)))[0];
+    let request = seq_of(&ev, |e| matches!(e.body, EventKind::ModelRequest(_)))[0];
+    for s in seq_of(&ev, |e| matches!(e.body, EventKind::MemoryAccessed(_))) {
+        assert!(requested < s && s < request);
+    }
+    drop(engine);
+    h.assert_replay_equal();
+}

@@ -258,6 +258,43 @@
    }
   },
   {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "End of day.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "We voted on the length of the day.",
+        "importance": 6
+       },
+       {
+        "kind": "episodic",
+        "text": "The moderator spoke last.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Rules here change when enough of us want them to.",
+        "importance": 7
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
    "key": "*",
    "text": "Go on.",
    "usage": {

@@ -35,6 +35,13 @@ use crate::tools::schemas;
 use crate::prompt::cap;
 use crate::rules;
 use crate::votes::{self, CallSite};
+// v0 Task 7
+use crate::prompt::PromptMemory;
+use crate::retrieval::{K, score_all};
+use room_core::id::MemoryId;
+use room_core::json::Finite;
+use room_core::kinds::MemoryAccessed;
+use room_tools::tools::REFLECT;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -114,7 +121,7 @@ fn malformed_retry_message(calls: &[&ToolCall]) -> String {
 }
 
 /// What the model said, as the assistant message of the retry.
-fn echo(response: &room_llm::ChatResponse) -> String {
+pub(crate) fn echo(response: &room_llm::ChatResponse) -> String {
     let mut s = response.text.clone();
     for c in &response.tool_calls {
         if !s.is_empty() {
@@ -125,9 +132,60 @@ fn echo(response: &room_llm::ChatResponse) -> String {
     s
 }
 
-/// The other living personas of the room, by id. Plan Task 7 replaces the
-/// blurb with what the speaker remembers of each.
-fn relationships(engine: &Engine, persona_id: &PersonaId) -> Result<Vec<Relationship>, StoreError> {
+// v0 Task 7
+/// Turns the retrieval query is built from (design §5.3: the last three
+/// turns plus the day summary).
+pub const QUERY_TURNS: usize = 3;
+
+// v0 Task 7
+/// What a turn injects from the speaker's memory stream.
+struct Injected {
+    /// The top [`K`] retrieved, best first.
+    memories: Vec<PromptMemory>,
+    /// One per other living persona, by id.
+    relationships: Vec<Relationship>,
+    /// Every injected memory once, with its score: the retrieved ones in
+    /// score order, then relationship memories not already among them.
+    accessed: Vec<(MemoryId, f64)>,
+}
+
+// v0 Task 7
+/// Retrieval for this turn, and the relationship blurbs: for each other
+/// living persona, the speaker's latest `relationship` memory about it,
+/// or "nothing between you yet". Every injected text is capped at
+/// [`crate::prompt::ECHO_CAP`].
+fn inject(
+    engine: &Engine,
+    persona_id: &PersonaId,
+    recent: &[TranscriptLine],
+    day_summary: &str,
+) -> Result<Injected, StoreError> {
+    let mut query: Vec<&str> = recent
+        .iter()
+        .rev()
+        .take(QUERY_TURNS)
+        .rev()
+        .map(|t| t.text.as_str())
+        .collect();
+    query.push(day_summary);
+    let all = score_all(
+        &engine.store,
+        persona_id,
+        &query.join("\n"),
+        engine.day,
+        engine.knobs.persona.trust_decay,
+    )?;
+    let mut accessed: Vec<(MemoryId, f64)> = vec![];
+    let mut memories = vec![];
+    for m in all.iter().take(K) {
+        accessed.push((m.memory.memory_id.clone(), m.score));
+        memories.push(PromptMemory {
+            id: m.memory.memory_id.clone(),
+            kind: m.memory.kind,
+            text: cap(&m.memory.text),
+            day: m.memory.day,
+        });
+    }
     let mut others: Vec<LivingPersona> = engine
         .store
         .living_personas(&engine.room_id)?
@@ -135,13 +193,36 @@ fn relationships(engine: &Engine, persona_id: &PersonaId) -> Result<Vec<Relation
         .filter(|p| &p.persona_id != persona_id)
         .collect();
     others.sort_by(|a, b| a.persona_id.cmp(&b.persona_id));
-    Ok(others
-        .into_iter()
-        .map(|p| Relationship {
-            blurb: format!("{}; nothing between you yet.", p.name),
+    let mut relationships = vec![];
+    for p in others {
+        let latest = engine
+            .store
+            .relationships_about(persona_id, &p.persona_id)?
+            .into_iter()
+            .next();
+        let blurb = match latest {
+            Some(m) => {
+                if !accessed.iter().any(|(id, _)| *id == m.memory_id) {
+                    let score = all
+                        .iter()
+                        .find(|s| s.memory.memory_id == m.memory_id)
+                        .map_or(0.0, |s| s.score);
+                    accessed.push((m.memory_id.clone(), score));
+                }
+                format!("{}. You remember: {}", p.name, cap(&m.text))
+            }
+            None => format!("{}; nothing between you yet.", p.name),
+        };
+        relationships.push(Relationship {
+            blurb,
             persona_id: p.persona_id,
-        })
-        .collect())
+        });
+    }
+    Ok(Injected {
+        memories,
+        relationships,
+        accessed,
+    })
 }
 
 /// The room's last [`CONTEXT_TURNS`] spoken turns, oldest first.
@@ -203,9 +284,40 @@ pub async fn take_turn(
     let rules = rules::prompt_table(&engine.store, &engine.room_id)?;
     let open_votes = votes::prompt_lines(engine, persona_id)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
-    let tool_specs = schemas(&speaker.tools_allowed);
+    // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
+    // `reflect` call in a turn is an unknown tool.
+    let turn_tools: Vec<String> = speaker
+        .tools_allowed
+        .iter()
+        .filter(|t| t.as_str() != REFLECT)
+        .cloned()
+        .collect();
+    let tool_specs = schemas(&turn_tools);
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
+    // v0 Task 7: retrieval, one `memory.accessed` per injected memory.
+    let day_summary = "";
+    let recent = recent(engine)?;
+    let injected = inject(engine, persona_id, &recent, day_summary)?;
+    for (memory_id, score) in &injected.accessed {
+        let score = Finite::new(*score)
+            .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
+        engine.append(
+            engine
+                .event_now(
+                    Actor::system("memory"),
+                    EventKind::MemoryAccessed(MemoryAccessed {
+                        memory_id: memory_id.clone(),
+                        persona_id: persona_id.clone(),
+                        score,
+                    }),
+                )
+                .turn(turn_id.clone())
+                .caused_by(requested.id.clone()),
+        )?;
+    }
+    let injected_memory_ids: Vec<MemoryId> =
+        injected.accessed.iter().map(|(id, _)| id.clone()).collect();
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
@@ -214,12 +326,11 @@ pub async fn take_turn(
         day: engine.day,
         round: engine.round,
         rules_table: &rules,
-        // Plan Task 7: retrieval, with one `memory.accessed` per memory.
-        memories: vec![],
-        relationships: relationships(engine, persona_id)?,
-        // Plan Task 6 keeps the rolling day summary.
-        day_summary: "",
-        recent: recent(engine)?,
+        memories: injected.memories,
+        relationships: injected.relationships,
+        // The rolling day summary is not built yet (empty).
+        day_summary,
+        recent,
         untrusted: &untrusted,
         tool_results: &tool_results,
         open_votes: &open_votes,
@@ -254,7 +365,7 @@ pub async fn take_turn(
         temperature: None,
     };
     let role = if is_moderator { "moderator" } else { "persona" };
-    let mut outcome = call_model(engine, &ctx, role, req.clone(), &turn_id).await?;
+    let mut outcome = call_model(engine, &ctx, role, req.clone(), Some(&turn_id)).await?;
 
     // Review Focus 2: unreadable tool JSON → one retry, told what was wrong.
     let mut attempt = 1;
@@ -278,13 +389,13 @@ pub async fn take_turn(
             caused_by: Some(outcome.response_event.clone()),
             ..ctx.clone()
         };
-        outcome = call_model(engine, &retry_ctx, role, req, &turn_id).await?;
+        outcome = call_model(engine, &retry_ctx, role, req, Some(&turn_id)).await?;
         attempt = 2;
     }
 
     let response = outcome.response;
     let gateway = Gateway::new(
-        speaker.tools_allowed.iter().cloned().collect(),
+        turn_tools.iter().cloned().collect(),
         engine.knobs.social.email_frequency,
     );
     let mut tool_call_ids = vec![];
@@ -383,7 +494,7 @@ pub async fn take_turn(
                     slot,
                     text: response.text.clone(),
                     tool_call_ids,
-                    injected_memory_ids: vec![],
+                    injected_memory_ids,
                 }),
             )
             .turn(turn_id.clone())
@@ -398,12 +509,13 @@ pub async fn take_turn(
 }
 
 /// One model call for the turn; a kill or a budget clamp ends the turn.
-async fn call_model(
+/// v0 Task 7: shared with the reflection call (no turn).
+pub(crate) async fn call_model(
     engine: &mut Engine,
     ctx: &CallContext,
     role: &str,
     req: ChatRequest,
-    turn_id: &TurnId,
+    turn_id: Option<&TurnId>,
 ) -> Result<ChatOutcome, EngineError> {
     match engine.router.chat(&mut engine.store, ctx, role, req).await {
         Ok(o) => Ok(o),
@@ -417,16 +529,16 @@ async fn call_model(
                 enum_name(&scope),
                 enum_name(&counter)
             );
-            engine.append(
-                engine
-                    .event_now(
-                        Actor::system("engine"),
-                        EventKind::RoomPaused(RoomPaused {
-                            reason: reason.clone(),
-                        }),
-                    )
-                    .turn(turn_id.clone()),
-            )?;
+            let mut paused = engine.event_now(
+                Actor::system("engine"),
+                EventKind::RoomPaused(RoomPaused {
+                    reason: reason.clone(),
+                }),
+            );
+            if let Some(turn) = turn_id {
+                paused = paused.turn(turn.clone());
+            }
+            engine.append(paused)?;
             // v0 Task 6: the pause latches.
             engine.mark_paused(reason.clone());
             Err(EngineError::Paused { reason })

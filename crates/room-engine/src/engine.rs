@@ -54,6 +54,10 @@ pub enum EngineError {
     /// A sandbox rule is missing or does not fit its schema.
     #[error("rules: {0}")]
     Rules(String),
+    // v0 Task 7
+    /// A memory write was refused (empty text, importance outside 1–10).
+    #[error("memory: {0}")]
+    Memory(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]

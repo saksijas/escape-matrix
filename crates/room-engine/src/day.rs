@@ -22,6 +22,8 @@ use crate::engine::{Engine, EngineError};
 use crate::rng::Rng;
 use crate::turn::take_turn;
 use crate::{rules, votes};
+// v0 Task 7
+use crate::reflect;
 
 /// How a day (or a run of days) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +110,11 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     }
 
     // End-of-day phases (plan Tasks 7–11) go here. Votes stay open (D10).
+    // v0 Task 7: 1. reflection (design §5.2), on the day's last round.
+    if let Err(e) = reflect::run_reflection(engine).await {
+        return stop(e);
+    }
+    // v0 Task 7: `day.ended` carries the last round in its envelope.
     engine.append(
         engine
             .event(
@@ -117,7 +124,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     report_path: None,
                 }),
             )
-            .day(day),
+            .day(day)
+            .round(engine.round),
     )?;
     pace(engine, started.ts).await;
     engine.day = day + 1;

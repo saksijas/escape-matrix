@@ -121,13 +121,17 @@ async fn tool_denial() {
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
     let seed = engine.cast.iter().find(|s| s.id == innovator).unwrap();
-    assert_eq!(sent, seed.tools_allowed);
+    // v0 Task 7: `reflect` is offered only in the end-of-day call.
+    let turn_tools: Vec<&str> = seed
+        .tools_allowed
+        .iter()
+        .map(String::as_str)
+        .filter(|t| *t != "reflect")
+        .collect();
+    assert_eq!(sent, turn_tools);
     let system = request["messages"][0]["content"].as_str().unwrap();
     assert!(
-        system.contains(&format!(
-            "Tools you can call: {}.",
-            seed.tools_allowed.join(", ")
-        )),
+        system.contains(&format!("Tools you can call: {}.", turn_tools.join(", "))),
         "{system}"
     );
 

@@ -135,7 +135,8 @@ pub struct Prompt {
     pub user: String,
 }
 
-fn clean(s: &str) -> String {
+/// `<<<` neutralised (v0 Task 7: shared with the reflection prompt).
+pub(crate) fn clean(s: &str) -> String {
     s.replace("<<<", "‹‹‹")
 }
 

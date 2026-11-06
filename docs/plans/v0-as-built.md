@@ -1165,3 +1165,115 @@ waits for retirement (Task 10).
   `chair_patch_needs_a_living_moderator`, `rules_table_lines_are_capped`,
   `kill_switch_ends_the_day_as_killed`. Fixture `turn_taking_votes.mock.json`
   gained day 3/4/6 entries; the `turn_taking_votes` golden is unchanged.
+
+## Task 7 — as built: memory stream, access rows, retrieval, reflect 3–5
+
+**Store (`room_store`, `queries.rs`, fenced `v0 Task 7`):**
+`Memory { memory_id, persona_id, kind: MemoryKind, text, importance: u8, day, links, source_ids, evidence, about_persona_id }`
+(re-exported, also as `room_engine::memory::Memory`), `DayTurn { event_id, persona_id, round, text }`.
+Helpers (persona ids are global in v0, so the per-persona ones take no room):
+`memories_for(persona) -> Vec<Memory>` (oldest first),
+`last_access_day(memory) -> Option<u32>` (max envelope `day` of its
+`memory_access` rows, via `events.json`), `relationships_about(owner, about) -> Vec<Memory>`
+(newest first), `last_spoke_day(persona) -> Option<u32>`,
+`turns_on(room, day) -> Vec<DayTurn>`, `is_evidence(room, id) -> bool`
+(a memory or an event of the room), `persona_in_room(room, id) -> bool`.
+No schema or projection change: `memory.*` were already projected.
+
+**`room_engine::memory`:** `NewMemory { persona_id, kind, text, importance, about, source_ids, evidence }`;
+`write(engine, actor, caused_by: Option<EventId>, NewMemory) -> Result<Memory>`
+appends `memory.written` (envelope = engine day/round, `day` = engine day,
+`links: []`); empty text or importance outside 1–10 → new
+`EngineError::Memory(String)`, nothing written. (A struct instead of the
+brief's positional args: clippy `too_many_arguments`, and the caller
+supplies actor and cause.) `Engine::start`'s seed/nudge memories still use
+their own path (unchanged events).
+
+**`room_engine::retrieval`:** `K = 8`, `W_RECENCY 0.3`, `W_IMPORTANCE 0.2`,
+`W_OVERLAP 0.5`, `RECENCY_HALF_LIFE_DAYS 3`, `MIN_TOKEN_CHARS 3`.
+`tokens(&str) -> BTreeSet<String>` (split on non-alphanumerics, lowercase,
+drop < 3 chars), `jaccard(a, b)` (0 for two empty sets),
+`ScoredMemory { memory, score }`,
+`score_all(store, persona, query, day, trust_decay) -> Vec<ScoredMemory>` (best first, ties by memory id),
+`retrieve(store, persona, query, day, trust_decay, k)` = its top k.
+`score = 0.3·0.5^((day − max(last_access_day, memory.day))/3) + 0.2·importance'/10 + 0.5·jaccard(tokens(text), tokens(query))`;
+`importance' = importance · (1 − trust_decay)^(day − max(memory.day, last_spoke_day(about)))`
+for `relationship` memories with an `about_persona_id`, else `importance`.
+Reads only; nothing is updated.
+
+**Turn (`turn.rs`):**
+- Ordinary turns are sent birth `tools_allowed` **minus `reflect`**; the
+  gateway allowlist is the same list, so a `reflect` call in a turn is
+  `escape_attempt { unknown_tool }` + `tool.result denied`.
+- After `turn.requested`: query = the last `QUERY_TURNS = 3` of the
+  recent turns' texts + the day summary (still `""`), joined by newlines.
+  Injected = the top `K` of `score_all`, then for each other living persona
+  (by id) the speaker's latest relationship memory about it if not already
+  in. One `memory.accessed { memory_id, persona_id, score }` per injected
+  memory, in that order (actor `system/memory`, envelope turn/day/round,
+  caused by `turn.requested`), all before `model.request`;
+  `turn.spoken.injected_memory_ids` = the same ids in the same order.
+- Prompt: `memories` = the top K (text capped with `cap`); relationship
+  blurb `"<name>. You remember: <cap(text)>"`, or
+  `"<name>; nothing between you yet."`.
+- `call_model(…, turn_id: Option<&TurnId>)` and `echo` are `pub(crate)`
+  (shared with reflection).
+
+**Reflect tool (`room_tools::tools`):** `REFLECT_MIN = 3`, `REFLECT_MAX = 5`,
+`REFLECT_KINDS = ["episodic", "relationship", "reflection"]`; schema
+`{memories: [{kind (enum), text, importance (integer 1–10), about_persona_id?, evidence?: [string]}] (minItems 3, maxItems 5), rewrite_philosophy?: {text, reason, evidence: [string]}}`,
+`additionalProperties: false` throughout, `required: ["memories"]`.
+`example(reflect)` added.
+
+**`room_engine::reflect::run_reflection(engine)`** (called by `run_day`
+after the last round, before `day.ended`; `Killed`/`Paused` become day
+outcomes): for each living persona in seating order, `check_walls`, then
+one `CallKind::Reflect` call: `round` = the day's last round, `slot` = seat
+index, no turn id, no `caused_by`, role/actor as for turns,
+`REFLECT_MAX_TOKENS = 1024`, tools = `[reflect]` only (offered whatever the
+persona's `tools_allowed`). System prompt: identity, philosophy, the
+3–5 memory instructions, the rewrite note. User prompt: `Day d.`, the others
+in the room, `What was said today:` / `- [<turn.spoken event id>] round r, <persona>: <cap(text)>`
+(or "Nobody spoke today."), "Reflect now.".
+Each tool call of the response: `tool.called { attempt 1|2 }` (persona) →
+gateway (allowlist `{reflect}`; anything else is an unknown-tool escape) →
+the first `reflect` with object args is checked:
+- top-level keys ⊆ `memories, rewrite_philosophy`; `memories` an array of 3–5
+  ("you wrote N memories; a reflection is 3 to 5 memories");
+- each memory: keys ⊆ the schema's; `kind` in `REFLECT_KINDS`; non-blank
+  `text`; integer `importance` 1–10; `about_persona_id`, if given, another
+  persona born in the room (not self); `relationship` needs it;
+  `evidence` strings: ids that are neither a memory nor an event of the room
+  are **dropped** and listed in the result, duplicates removed;
+- `rewrite_philosophy`, if given, an object (shape is Task 8's).
+Valid → `memory.written` × n (actor = the persona, caused by `tool.called`)
+→ `tool.result { ok | deferred (when rewrite_philosophy is present), {message, memory_ids, dropped_evidence} }`.
+Invalid → `tool.result { malformed, {message: reason} }`. A second
+`reflect` in one response → `failed`. No accepted reflect → one retry
+(caused by the first `model.response`; messages + assistant echo + "Your
+reflection was not accepted: <reason>. Nothing was written. Call reflect
+once more with 3 to 5 memories, …"); still none →
+`reflection.failed { persona_id, reason }` (`system/reflect`, caused by the
+second response). No memory from a failed reflection is ever written.
+
+**Day loop:** `day.ended`'s envelope now carries `round` = the day's last
+round (was null).
+
+**Fixtures / goldens:** new `memory_writes.mock.json` (days 1–2 valid,
+day 3 innovator 2-then-6, day 4 reflect-in-turn), `ten_round_day.mock.json`;
+artifacts `memory_writes.e2e.jsonl`, `ten_round_day.e2e.jsonl` (437 KB).
+`turn_taking_votes.mock.json` gained a `reflect` wildcard entry (3 valid
+memories). Regenerated: `escape_log`, `persona_speech`, `tool_denial`
+(turn tool lists without `reflect`, `day.ended` round), `turn_taking_votes`
+(+ 3 reflections, 9 memories). Fixtures whose `"key": "*"` text answers a
+reflect call (no tool call) now record two reflect calls and
+`reflection.failed` per persona per day.
+
+**Tests:** 145 pass, 0 ignored (136 before). room-engine `tests/retrieval.rs` (4):
+`tokens_are_lowercase_alphanumeric_three_plus`, `score_formula_matches_design`,
+`relationship_importance_decays`, `top_k_and_empty_store`. room-e2e
+`memory_writes.rs` (4): `memory_writes` (golden + replay),
+`reflect_count_outside_range_rejected`, `reflect_during_a_turn_is_an_unknown_tool`,
+`rich_seed_memories_are_retrieved_on_day_one`; `ten_round_day.rs` (1):
+`ten_round_day` (golden + replay). Changed: `tool_denial` (sent tools =
+birth tools minus `reflect`).
