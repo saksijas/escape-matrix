@@ -1300,3 +1300,102 @@ birth tools minus `reflect`).
   `forced_tool_choice_is_in_both_adapter_bodies`; room-e2e
   `persona_text_cannot_fake_prompt_lines`. `memory_writes` asserts the
   reflect request carries `tool_choice` and turn requests do not.
+
+## Task 8 — as built: philosophy rewrite, versions, diffs, resume (no revert)
+
+**`room_engine::philosophy`:**
+- `NewVersion { persona_id, text, provenance: Provenance, mutation: Mutation }`
+  (a struct, as Task 7's `NewMemory`, because the caller also supplies actor
+  and cause).
+- `new_version(engine, actor, caused_by: Option<EventId>, NewVersion) -> Result<PersonaVersion>`:
+  reads the current `persona_versions` row and appends
+  `persona.versioned { version: cur + 1, prev_version: Some(cur), philosophy (full text), provenance, mutation, diff }`
+  (envelope = engine day/round). The as-built payload has `prev_version: u32`,
+  not the brief's `prev_version_id`. The existing projection (retarget Task 2)
+  writes the `persona_versions` row and the `persona_changes` row; no store
+  projection changed. Refuses, writing nothing: not living in the room →
+  `UnknownPersona`; `SelfRewrite` with empty evidence → new
+  `EngineError::NoEvidence`; blank text or text equal to the current one →
+  new `EngineError::Philosophy(String)`. Text equal to an *older* version is
+  allowed: it is a new version with its own provenance, never a way back.
+- `diff(old, new, from, to)` = `similar::TextDiff::from_lines(old, new).unified_diff().header("v{from}", "v{to}")`
+  (`room-engine` now depends on `similar`). `current_version(engine, persona)`.
+- `PersonaVersion { persona_id, version, prev_version, philosophy, mutation, provenance }`
+  (re-exported from `room_store`; `Store::current_version(persona)` reads
+  `current_persona_versions`).
+
+**Reflection (`reflect.rs`):** `rewrite_philosophy` is checked with the
+memories, before anything is written: keys ⊆ `text, reason, evidence`;
+non-blank `text` that is not the current philosophy; non-blank `reason`;
+`evidence` a list of strings. Ids that are neither a memory nor an event of
+the room are dropped (listed in `dropped_evidence`, as for memories); at
+least one must remain, else the reflection is invalid ("rewrite_philosophy
+needs evidence: …, and it cites none" / "none of `x` names a memory or event
+of the room") → the Task 7 retry → `reflection.failed` with that reason; no
+memory and no version. Valid → memories, then `new_version` (actor = the
+persona, caused by `tool.called`, `by = {persona, <id>, "reflect"}`
+(`REWRITE_VIA`), `mutation = self_rewrite`), then `tool.result ok` with
+`message` "… Your philosophy is now version N; it stays that way." and
+`version: N`. `deferred` is no longer used by reflection.
+
+**`Engine::resume(store, cfg, router, search, kill, room_id) -> Result<Engine>`** (`engine.rs`):
+- From the projections only, never seed files (D5): `rooms` row
+  (`Store::room_row` → `RoomRow { rng_seed, seating, config }`); knobs =
+  `serde_json::from_value::<OuterConfig>(config).knobs` (the room keeps the
+  knobs it started with; `cfg` only built the router and is otherwise
+  unused); `cast` = the day-1 seating rebuilt by `Store::born_persona`
+  (name, v1 text, birth `tools_allowed`, `fixed` from the seated reason
+  `FIXED_SEAT_REASON`; no seed memories); `library` = empty (an immigrant
+  birth, Task 10, must load it itself).
+- Day/round from `Store::last_day` (latest `day.started`, and whether it
+  ended): none → (1, 1); ended day d → (d + 1, 1); open day d → (d, highest
+  requested round of d, else 1).
+- Appends `room.resumed { reason }` (`system/engine`, envelope day/round),
+  e.g. "resumed from the event log; day 2 started and did not end, it
+  continues at round 1". Kill switch not cleared; pause latch starts clear
+  (the router checks the caps from the store again).
+- Refuses, writing nothing: no `rooms` row → new `EngineError::NoRoom(RoomId)`;
+  `room.ended` recorded → `RoomEnded(RoomId)`; unreadable snapshot →
+  `Snapshot(String)`. `Engine::start` still refuses an existing room (D4),
+  so resume is the only recovery path.
+
+**Mid-day resume (`day.rs`, `run_day`):** `Store::open_day(room, day)` →
+`OpenDay { started_seq, started_ts }` when the engine's day has a
+`day.started` and no `day.ended`. Then: no new `day.started`;
+`rounds_per_day` via `rules::get_before(…, Some(started_seq))`
+(`Store::rule_before`: the rule as it stood before that event); per round
+the chair rule as it stood before the round's first `turn.requested`
+(`Store::round_first_seq`; none → current); the order is recomputed (same
+hash-seeded draw, design §5.11); slots in `Store::spoken_slots(room, day)`
+(`(round, slot)` with a `turn.spoken`) are skipped; an interrupted slot
+(requested, never spoken) is asked again under a new turn id, the first
+`turn.requested` staying on record. Reflection skips personas in
+`Store::reflected_on(room, day)` (a reflect `tool.result ok` caused by
+their `tool.called`, or a `reflection.failed`), keeping slot = seat index.
+Pacing uses the original `day.started` time.
+
+**Other:** `room_core::kinds` module doc reworded so no source outside
+docs/tests contains the word "revert". README build status: Task 8 ✅.
+
+**Fixture / goldens:** new `permanent_identity.mock.json` (rich seed
+memories; day-1 innovator rewrite citing `mem_0003`; day-2 moderator turn
+and day-3 moderator reflection answer HTTP 500 once; day-4 rewrite with
+evidence `[]` then `["mem_nope"]`); artifact `permanent_identity.e2e.jsonl`.
+`memory_writes.e2e.jsonl` regenerated: its day-1 rewrite (evidence
+`evt_0001`) is now applied (v2, `tool.result ok`), so day-2 prompts show v2.
+
+**Tests:** 151 pass, 0 ignored (147 before). room-e2e
+`permanent_identity.rs` (4): `permanent_identity` (rewrite → v2 with diff;
+seed file edited; resume keeps v2 and birth tools; day-2 crash mid-day →
+`room start` refused → resume continues at the crashed slot, one
+`day.started`; day-3 crash in reflection → resume reflects only the
+moderator; golden + replay), `rewrite_needs_evidence`,
+`resume_needs_the_room_and_keeps_its_knobs`, `no_revert_surface_exists`
+(scans `crates/*/src`, `crates/*/Cargo.toml`, `seeds/`, root `Cargo.toml`,
+`room.toml.example`). Changed: `memory_writes` (rewrite applied).
+
+**Known limits:** a crash between a reflection's memory writes (or between
+its version and its `tool.result`) re-runs that reflection on resume, so
+part of it can be written twice (appends are not grouped in a transaction).
+Mid-day resume assumes the living set did not change mid-day (true in v0:
+retirement is an end-of-day act, Task 10).

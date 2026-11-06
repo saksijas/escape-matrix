@@ -1,7 +1,7 @@
 //! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
 //!
 //! The evolution room has no idea board, no trait trials and no way back:
-//! there is no revert, no un-retire and no reprieve kind. There is no
+//! no kind restores an older version, un-retires or reprieves. There is no
 //! budget reservation either: the as-built router checks caps before each
 //! call (design §5.5).
 //!

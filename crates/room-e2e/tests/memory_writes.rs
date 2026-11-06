@@ -8,8 +8,8 @@
 //!   written).
 //! - A reflection memory cites evidence that does not exist; a
 //!   relationship memory is about nobody.
-//! - `rewrite_philosophy` is applied here (Task 8 owns it) instead of being
-//!   recorded as deferred.
+//! - A `rewrite_philosophy` with evidence is not applied (v0 Task 8:
+//!   `permanent_identity.rs` covers versions and diffs).
 //! - `reflect` is still offered on ordinary turns, or a `reflect` call in
 //!   a turn does anything but count as an unknown tool.
 //! - A blank room injects memories it does not have; a later turn does not
@@ -134,7 +134,8 @@ async fn memory_writes() {
         Some("moderator")
     );
 
-    // The reflect call is a tool call; its rewrite is deferred (Task 8).
+    // The reflect call is a tool call. v0 Task 8: its rewrite (evidence
+    // evt_0001) is applied as version 2; `permanent_identity` covers it.
     let results: Vec<(&str, ToolOutcome)> = ev
         .iter()
         .filter_map(|e| match &e.body {
@@ -146,15 +147,18 @@ async fn memory_writes() {
         .collect();
     assert_eq!(
         results,
-        [
-            ("gateway", ToolOutcome::Deferred),
-            ("gateway", ToolOutcome::Ok)
-        ]
+        [("gateway", ToolOutcome::Ok), ("gateway", ToolOutcome::Ok)]
     );
-    assert!(!ev.iter().any(|e| matches!(
-        &e.body,
-        EventKind::PersonaVersioned(v) if v.version > 1
-    )));
+    let rewrites: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaVersioned(v) if v.version > 1 => Some(v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rewrites.len(), 1);
+    assert_eq!(rewrites[0].persona_id.as_str(), "innovator");
+    assert_eq!(rewrites[0].philosophy, "I build first and explain later.");
 
     // Turns are not offered reflect; the reflection call is offered only it.
     for e in &ev {

@@ -11,11 +11,20 @@
 //! The loop stops on the kill switch, a budget pause (which latches: no
 //! router call after it), or a room with fewer than two living personas
 //! (`room.collapsed`, an outcome, not an error).
+//!
+//! v0 Task 8: a day already started and not ended (the process stopped
+//! mid-day; see `Engine::resume`) is continued, not restarted: no second
+//! `day.started`, slots with a `turn.spoken` and finished reflections are
+//! skipped, an interrupted slot is asked again, and `rounds_per_day` /
+//! `chair` are read as they stood when the day / round first read them.
 
 use std::time::Duration;
 
 use room_core::event::Actor;
 use room_core::kinds::{DayEnded, DayStarted, EventKind, RoomCollapsed};
+// v0 Task 8
+use room_core::time::Timestamp;
+use std::collections::BTreeSet;
 
 use crate::chair::{ChairRule, Order};
 use crate::engine::{Engine, EngineError};
@@ -74,21 +83,47 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     }
     let day = engine.day;
     engine.round = 1;
-    let started = engine.append(
-        engine
-            .event(
-                Actor::system("engine"),
-                EventKind::DayStarted(DayStarted { day }),
-            )
-            .day(day),
+    // v0 Task 8: a day that was started and never ended (crash, kill,
+    // pause) is continued, not started again: no second `day.started`,
+    // spoken slots and finished reflections are skipped, and the rules are
+    // read as the interrupted day read them.
+    let (started_seq, started_ts, spoken) = match engine.store.open_day(&engine.room_id, day)? {
+        Some(open) => (
+            Some(open.started_seq),
+            Timestamp::parse_rfc3339(&open.started_ts).ok(),
+            engine.store.spoken_slots(&engine.room_id, day)?,
+        ),
+        None => {
+            let started = engine.append(
+                engine
+                    .event(
+                        Actor::system("engine"),
+                        EventKind::DayStarted(DayStarted { day }),
+                    )
+                    .day(day),
+            )?;
+            (None, Some(started.ts), BTreeSet::new())
+        }
+    };
+    let rounds: u32 = rules::get_before(
+        &engine.store,
+        &engine.room_id,
+        "rounds_per_day",
+        started_seq,
     )?;
-    let rounds: u32 = rules::get(&engine.store, &engine.room_id, "rounds_per_day")?;
     for round in 1..=rounds {
         engine.round = round;
         if collapsed(engine)? {
             return Ok(DayOutcome::Collapsed);
         }
-        let chair: ChairRule = rules::get(&engine.store, &engine.room_id, "chair")?;
+        // v0 Task 8: a resumed round reads the chair rule as it stood at
+        // its first turn (patches apply from the next round).
+        let round_seq = match started_seq {
+            Some(_) => engine.store.round_first_seq(&engine.room_id, day, round)?,
+            None => None,
+        };
+        let chair: ChairRule =
+            rules::get_before(&engine.store, &engine.room_id, "chair", round_seq)?;
         let living: Vec<_> = engine
             .store
             .living_personas(&engine.room_id)?
@@ -102,6 +137,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         let order = Order::compute(&chair, &living, round, &mut rng);
         for (slot, s) in order.iter().enumerate() {
             let slot = u32::try_from(slot).unwrap_or(u32::MAX);
+            // v0 Task 8: spoken before a restart.
+            if spoken.contains(&(round, slot)) {
+                continue;
+            }
             if let Err(e) = take_turn(engine, &s.persona_id, slot, s.challenge.as_ref()).await {
                 return stop(e);
             }
@@ -127,7 +166,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             .day(day)
             .round(engine.round),
     )?;
-    pace(engine, started.ts).await;
+    if let Some(ts) = started_ts {
+        pace(engine, ts).await;
+    }
     engine.day = day + 1;
     engine.round = 1;
     Ok(DayOutcome::Completed)

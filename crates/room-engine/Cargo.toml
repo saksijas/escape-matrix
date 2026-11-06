@@ -18,6 +18,8 @@ room-tools.workspace = true
 rusqlite.workspace = true
 # v0 Task 6: the day loop waits out min_day_seconds on a real clock.
 tokio.workspace = true
+# v0 Task 8: persona_changes unified diffs.
+similar.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

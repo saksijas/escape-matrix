@@ -10,9 +10,11 @@
 //! a `relationship` memory names another persona of the room. Evidence ids
 //! that are neither a memory nor an event of this room are dropped (and
 //! listed in the `tool.result`). Valid → one `memory.written` per memory
-//! (by the persona, day = the engine's day) and `tool.result` `ok`, or
-//! `deferred` when it carries `rewrite_philosophy` (plan Task 8 applies
-//! rewrites; here it is only on record in `tool.called`). Invalid → one
+//! (by the persona, day = the engine's day) and `tool.result` `ok`. A
+//! `rewrite_philosophy` (v0 Task 8) is checked with the memories (text,
+//! reason, at least one evidence id that names something in the room) and,
+//! after the memories, becomes the persona's next version
+//! ([`crate::philosophy::new_version`], `mutation = self_rewrite`). Invalid → one
 //! retry told what was wrong; still invalid → `reflection.failed` and no
 //! memory from this persona's reflection.
 //!
@@ -23,6 +25,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use room_core::event::Actor;
+// v0 Task 8
+use room_core::event::{By, ByKind, Provenance};
+use room_core::kinds::Mutation;
+
+use crate::philosophy::{self, NewVersion};
 use room_core::id::{EventId, PersonaId, prefix};
 use room_core::kinds::{
     EventKind, MemoryKind, ReflectionFailed, ToolCalled, ToolOutcome, ToolResult,
@@ -61,13 +68,35 @@ struct Checked {
 struct Accepted {
     memories: Vec<Checked>,
     dropped_evidence: Vec<String>,
-    rewrite: bool,
+    // v0 Task 8
+    rewrite: Option<Rewrite>,
 }
 
+// v0 Task 8
+/// A checked `rewrite_philosophy`: non-blank text that differs from the
+/// current one, a reason, and evidence that names memories or events of
+/// the room (at least one).
+struct Rewrite {
+    text: String,
+    reason: String,
+    evidence: Vec<String>,
+}
+
+// v0 Task 8
+const REWRITE_KEYS: &[&str] = &["text", "reason", "evidence"];
+/// `by.via` of a self-rewrite.
+pub const REWRITE_VIA: &str = "reflect";
+
 /// Runs the reflection phase for every living persona of the room.
+/// v0 Task 8: a persona whose reflection on this day is already finished
+/// (a resumed day) is skipped; slots stay the seat index.
 pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
     let living = engine.store.living_personas(&engine.room_id)?;
+    let done = engine.store.reflected_on(&engine.room_id, engine.day)?;
     for (slot, persona) in living.iter().enumerate() {
+        if done.contains(&persona.persona_id) {
+            continue;
+        }
         engine.check_walls()?;
         let slot = u32::try_from(slot).unwrap_or(u32::MAX);
         reflect_one(engine, persona, slot).await?;
@@ -363,31 +392,136 @@ fn write_all(
         )?;
         ids.push(memory.memory_id.to_string());
     }
-    let (outcome, message) = if reflection.rewrite {
-        (
-            ToolOutcome::Deferred,
-            format!(
-                "{n} memories written. rewrite_philosophy is on record in this call but was \
-                 not applied."
-            ),
-        )
-    } else {
-        (ToolOutcome::Ok, format!("{n} memories written."))
-    };
-    Ok((
-        outcome,
-        json!({
-            "message": message,
-            "memory_ids": ids,
-            "dropped_evidence": reflection.dropped_evidence,
-        }),
-    ))
+    // v0 Task 8: the rewrite is a new version, permanent.
+    let mut message = format!("{n} memories written.");
+    let mut version = None;
+    if let Some(r) = reflection.rewrite {
+        let v = philosophy::new_version(
+            engine,
+            actor.clone(),
+            Some(called.clone()),
+            NewVersion {
+                persona_id: persona.clone(),
+                text: r.text,
+                provenance: Provenance {
+                    by: By {
+                        kind: ByKind::Persona,
+                        id: persona.to_string(),
+                        via: REWRITE_VIA.into(),
+                    },
+                    reason: r.reason,
+                    evidence: r.evidence,
+                },
+                mutation: Mutation::SelfRewrite,
+            },
+        )?;
+        let _ = write!(
+            message,
+            " Your philosophy is now version {}; it stays that way.",
+            v.version
+        );
+        version = Some(v.version);
+    }
+    let mut result = json!({
+        "message": message,
+        "memory_ids": ids,
+        "dropped_evidence": reflection.dropped_evidence,
+    });
+    if let Some(v) = version {
+        result["version"] = json!(v);
+    }
+    Ok((ToolOutcome::Ok, result))
 }
 
 fn unknown_key(obj: &Map<String, Value>, allowed: &[&str], what: &str) -> Option<String> {
     obj.keys()
         .find(|k| !allowed.contains(&k.as_str()))
         .map(|k| format!("{what} has an unknown field `{}`", cap(k)))
+}
+
+// v0 Task 8
+/// `rewrite_philosophy` checked: keys ⊆ `text, reason, evidence`; non-blank
+/// `text` that is not the current philosophy; non-blank `reason`; `evidence`
+/// a list of strings, where ids that name nothing in the room are dropped
+/// (and listed, as for memories) and at least one must remain.
+fn check_rewrite(
+    engine: &Engine,
+    persona: &PersonaId,
+    r: &Map<String, Value>,
+    dropped_evidence: &mut Vec<String>,
+) -> Result<Result<Rewrite, String>, EngineError> {
+    if let Some(reason) = unknown_key(r, REWRITE_KEYS, "rewrite_philosophy") {
+        return Ok(Err(reason));
+    }
+    let text = match r.get("text").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.to_owned(),
+        _ => {
+            return Ok(Err(
+                "rewrite_philosophy needs text: your whole new philosophy".into(),
+            ));
+        }
+    };
+    let current = engine
+        .store
+        .current_version(persona)?
+        .map(|v| v.philosophy)
+        .unwrap_or_default();
+    if text == current {
+        return Ok(Err(
+            "rewrite_philosophy repeats your current philosophy word for word; leave it out \
+             if nothing changes"
+                .into(),
+        ));
+    }
+    let reason = match r.get("reason").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.to_owned(),
+        _ => return Ok(Err("rewrite_philosophy needs a reason".into())),
+    };
+    let Some(ids) = r.get("evidence").and_then(Value::as_array) else {
+        return Ok(Err(
+            "rewrite_philosophy needs evidence: a list of the ids in brackets behind it".into(),
+        ));
+    };
+    let mut evidence: Vec<String> = vec![];
+    let mut unknown = vec![];
+    for e in ids {
+        let Some(e) = e.as_str() else {
+            return Ok(Err(
+                "rewrite_philosophy has evidence that is not text".into()
+            ));
+        };
+        if engine.store.is_evidence(&engine.room_id, e)? {
+            if !evidence.iter().any(|x| x == e) {
+                evidence.push(e.to_owned());
+            }
+        } else {
+            unknown.push(cap(e));
+        }
+    }
+    if evidence.is_empty() {
+        let why = if unknown.is_empty() {
+            "it cites none".to_owned()
+        } else {
+            format!(
+                "none of {} names a memory or event of the room",
+                unknown
+                    .iter()
+                    .map(|u| format!("`{u}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        return Ok(Err(format!(
+            "rewrite_philosophy needs evidence: at least one id in brackets of a memory or \
+             turn behind it, and {why}"
+        )));
+    }
+    dropped_evidence.extend(unknown);
+    Ok(Ok(Rewrite {
+        text,
+        reason,
+        evidence,
+    }))
 }
 
 /// The reflection's arguments checked against the schema and the room.
@@ -414,13 +548,17 @@ fn check(
             "you wrote {n} memories; a reflection is {REFLECT_MIN} to {REFLECT_MAX} memories"
         )));
     }
-    let rewrite = match obj.get("rewrite_philosophy") {
-        None | Some(Value::Null) => false,
-        Some(Value::Object(_)) => true,
-        Some(_) => return Ok(Err("`rewrite_philosophy` must be an object".into())),
-    };
     let mut memories = vec![];
     let mut dropped_evidence = vec![];
+    // v0 Task 8
+    let rewrite = match obj.get("rewrite_philosophy") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(r)) => match check_rewrite(engine, persona, r, &mut dropped_evidence)? {
+            Ok(r) => Some(r),
+            Err(reason) => return Ok(Err(reason)),
+        },
+        Some(_) => return Ok(Err("`rewrite_philosophy` must be an object".into())),
+    };
     for (i, item) in items.iter().enumerate() {
         let what = format!("memory {}", i + 1);
         let Some(m) = item.as_object() else {

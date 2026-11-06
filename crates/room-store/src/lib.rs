@@ -27,6 +27,8 @@ pub use project::{Row, project};
 pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, ToolResultRow};
 // v0 Task 7
 pub use queries::{DayTurn, Memory};
+// v0 Task 8
+pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

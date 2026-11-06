@@ -18,3 +18,5 @@ pub mod votes;
 pub mod memory;
 pub mod reflect;
 pub mod retrieval;
+// v0 Task 8
+pub mod philosophy;

@@ -15,7 +15,7 @@ use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
 use room_core::id::{MemoryId, PersonaId, RoomId, SessionId, prefix};
 use room_core::kinds::{
     BirthKind, EventKind, HumanNudged, KillPulled, MemoryKind, MemoryWritten, Mutation,
-    PersonaBorn, PersonaSeated, PersonaVersioned, RoomStarted, RuleSnapshot, Seat,
+    PersonaBorn, PersonaSeated, PersonaVersioned, RoomResumed, RoomStarted, RuleSnapshot, Seat,
 };
 use room_core::search::WebSearch;
 use room_core::seed::Seed;
@@ -29,6 +29,9 @@ use crate::personas::{INNOVATOR_ID, MODERATOR_ID, SeedError, draw_cast, seed_evi
 pub const SEED_MEMORY_IMPORTANCE: u8 = 5;
 /// Importance of the operator's starter nudge as the Moderator's memory.
 pub const NUDGE_IMPORTANCE: u8 = 8;
+// v0 Task 8
+/// `persona.seated.reason` of a fixed day-1 seat (resume reads it back).
+pub const FIXED_SEAT_REASON: &str = "day-1 cast: fixed seat";
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -58,6 +61,22 @@ pub enum EngineError {
     /// A memory write was refused (empty text, importance outside 1–10).
     #[error("memory: {0}")]
     Memory(String),
+    // v0 Task 8
+    /// A `self_rewrite` without evidence; nothing was written.
+    #[error("a self-rewrite needs evidence")]
+    NoEvidence,
+    /// A new philosophy version was refused (blank, or no change).
+    #[error("philosophy: {0}")]
+    Philosophy(String),
+    /// `Engine::resume` found no `room.started` for this room id.
+    #[error("room.db holds no room {0}")]
+    NoRoom(RoomId),
+    /// `Engine::resume` found `room.ended`: an ended room does not resume.
+    #[error("room {0} has ended")]
+    RoomEnded(RoomId),
+    /// The room's recorded config snapshot does not read back.
+    #[error("room config snapshot: {0}")]
+    Snapshot(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -246,6 +265,96 @@ impl Engine {
         Ok(engine)
     }
 
+    // v0 Task 8
+    /// Continues a room after its process stopped (crash, kill, pause):
+    /// the recovery path, never `Engine::start` (ruling D4).
+    ///
+    /// Everything comes from the event log's projections, never from seed
+    /// files (ruling D5): the rng seed and the room's knobs from `rooms`
+    /// (the `room.started` config snapshot; `cfg` only built the router),
+    /// the day from the last `day.*` event (an open day is continued by
+    /// [`crate::day::run_day`] at its next slot, an ended one moves to the
+    /// next day), and every persona's self from `current_persona_versions`
+    /// as the turns read it. `cast` is the day-1 cast rebuilt from its
+    /// births (v1 text, birth tools, no seed memories); `library` is empty.
+    /// Appends `room.resumed { reason }` (`system/engine`). The kill switch
+    /// is not cleared and a budget wall is checked again on the next call.
+    ///
+    /// Refuses, writing nothing: no `room.started` for `room_id`
+    /// ([`EngineError::NoRoom`]), or a room that recorded `room.ended`
+    /// ([`EngineError::RoomEnded`]).
+    pub fn resume(
+        store: Store,
+        _cfg: &OuterConfig,
+        router: Router,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+    ) -> Result<Engine, EngineError> {
+        let Some(room) = store.room_row(&room_id)? else {
+            return Err(EngineError::NoRoom(room_id));
+        };
+        if store.room_ended(&room_id)? {
+            return Err(EngineError::RoomEnded(room_id));
+        }
+        let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
+            .map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        let (day, round, reason) = match store.last_day(&room_id)? {
+            None => (
+                1,
+                1,
+                "resumed from the event log; day 1 has not started".to_owned(),
+            ),
+            Some((d, true)) => (
+                d + 1,
+                1,
+                format!(
+                    "resumed from the event log; day {d} ended, day {} is next",
+                    d + 1
+                ),
+            ),
+            Some((d, false)) => {
+                let r = store.last_round_on(&room_id, d)?.unwrap_or(1);
+                let reason = format!(
+                    "resumed from the event log; day {d} started and did not end, it continues at round {r}"
+                );
+                (d, r, reason)
+            }
+        };
+        let mut cast = vec![];
+        for id in &room.seating {
+            let Some(born) = store.born_persona(&room_id, id)? else {
+                return Err(EngineError::UnknownPersona(id.clone()));
+            };
+            cast.push(Seed {
+                id: born.persona_id,
+                name: born.name,
+                philosophy: born.philosophy,
+                seed_memories: vec![],
+                tools_allowed: born.tools_allowed,
+                fixed: born.seated_reason.as_deref() == Some(FIXED_SEAT_REASON),
+            });
+        }
+        let mut engine = Engine {
+            store,
+            knobs: snapshot.knobs,
+            router,
+            search,
+            kill,
+            room_id,
+            rng_seed: room.rng_seed,
+            day,
+            round,
+            cast,
+            library: vec![],
+            killed: false,
+            paused: None,
+        };
+        let body = EventKind::RoomResumed(RoomResumed { reason });
+        engine.append(engine.event_now(Actor::system("engine"), body))?;
+        Ok(engine)
+    }
+
     /// The room id as the envelope's `session_id` (plan name map).
     pub fn session_id(&self) -> SessionId {
         SessionId::new(self.room_id.as_str())
@@ -347,7 +456,7 @@ impl Engine {
             .caused_by(born.id.clone()),
         )?;
         let reason = if seed.fixed {
-            "day-1 cast: fixed seat"
+            FIXED_SEAT_REASON
         } else {
             "day-1 cast: drawn"
         };

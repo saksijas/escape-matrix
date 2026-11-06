@@ -92,6 +92,25 @@ pub fn get<T: DeserializeOwned>(
         .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
 }
 
+// v0 Task 8
+/// [`get`] as the rule stood just before event `seq` (a resumed day reads
+/// what the interrupted one read). `None` = the current rule.
+pub fn get_before<T: DeserializeOwned>(
+    store: &Store,
+    room: &RoomId,
+    name: &str,
+    seq: Option<i64>,
+) -> Result<T, EngineError> {
+    let Some(seq) = seq else {
+        return get(store, room, name);
+    };
+    let (_, value) = store
+        .rule_before(room, name, seq)?
+        .ok_or_else(|| EngineError::Rules(format!("rule `{name}` was never applied")))?;
+    serde_json::from_value(value)
+        .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
+}
+
 /// The current rules as prompt lines, `- rule (vN): value`, each capped
 /// at [`crate::prompt::ECHO_CAP`] characters (ruling D11).
 pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError> {
