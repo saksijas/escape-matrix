@@ -40,19 +40,12 @@ pub struct StartArgs {
 pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     // Fix round 1: the id names the export directory, so it must be a safe
     // file name; checked before anything is touched.
-    let room_id = match a.room_id {
-        Some(r) => RoomId::new(room_engine::export::file_id(&r).map_err(|e| e.to_string())?),
-        None => RoomId::new(UlidGen::new(std::sync::Arc::new(SystemClock)).next_id(prefix::ROOM)),
-    };
+    let room_id = new_room_id(a.room_id)?;
     let cfg = with_mock(load_config(&ctx.config)?, a.mock.as_deref());
     // Prices and keys are checked before the DB is touched.
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
     let cfg = &boot.cfg;
-    let Some(seeds_dir) = cfg.paths.seeds.clone() else {
-        return Err("room.toml has no paths.seeds: `room start` draws the cast from it".into());
-    };
-    let seeds = load_seeds(std::path::Path::new(&seeds_dir))
-        .map_err(|e| format!("seeds {seeds_dir}: {e}"))?;
+    let seeds = load_cast(cfg)?;
     let store = open_store(cfg, false)?;
     let Some(_lock) = try_lock(cfg)? else {
         return Err(format!(
@@ -70,26 +63,8 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     boot.kill
         .clear_for_start()
         .map_err(|e| format!("clear the kill switch {}: {e}", boot.kill.path().display()))?;
-    let clock = SystemClock;
-    let rng_seed = a
-        .seed
-        .unwrap_or_else(|| u64::try_from(clock.now().unix_millis()).unwrap_or_default());
     let days = a.days;
-    let engine = Engine::start(
-        store,
-        cfg,
-        boot.router,
-        boot.search,
-        boot.kill,
-        RoomSetup {
-            room_id: room_id.clone(),
-            rng_seed,
-            seeds,
-            nudge: a.nudge,
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    println!("room {room_id} started (rng seed {rng_seed})");
+    let engine = begin(store, boot, seeds, room_id.clone(), a.seed, a.nudge)?;
     if days == Some(0) {
         println!(
             "room {room_id} is set up and day 1 has not started; `room nudge \"…\"` adds the \
@@ -98,4 +73,54 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
         return Ok(Exit::Ok);
     }
     run_room(engine, days)
+}
+
+// v0 Task 14: shared with `room run`.
+/// `Engine::start` with production seed defaults; prints the start line.
+pub(super) fn begin(
+    store: room_store::Store,
+    boot: super::Boot,
+    seeds: Vec<room_core::seed::Seed>,
+    room_id: RoomId,
+    seed: Option<u64>,
+    nudge: Option<String>,
+) -> Result<Engine, String> {
+    let clock = SystemClock;
+    let rng_seed =
+        seed.unwrap_or_else(|| u64::try_from(clock.now().unix_millis()).unwrap_or_default());
+    let engine = Engine::start(
+        store,
+        &boot.cfg,
+        boot.router,
+        boot.search,
+        boot.kill,
+        RoomSetup {
+            room_id: room_id.clone(),
+            rng_seed,
+            seeds,
+            nudge,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    println!("room {room_id} started (rng seed {rng_seed})");
+    Ok(engine)
+}
+
+/// The room id `--room-id` names (checked as a safe file name: it names
+/// the export directory), or a fresh `room_<ULID>`.
+pub(super) fn new_room_id(given: Option<String>) -> Result<RoomId, String> {
+    Ok(match given {
+        Some(r) => RoomId::new(room_engine::export::file_id(&r).map_err(|e| e.to_string())?),
+        None => RoomId::new(UlidGen::new(std::sync::Arc::new(SystemClock)).next_id(prefix::ROOM)),
+    })
+}
+
+/// `paths.seeds`, loaded: the cast a new room draws from.
+pub(super) fn load_cast(
+    cfg: &room_core::config::OuterConfig,
+) -> Result<Vec<room_core::seed::Seed>, String> {
+    let Some(seeds_dir) = cfg.paths.seeds.clone() else {
+        return Err("room.toml has no paths.seeds: a new room draws the cast from it".into());
+    };
+    load_seeds(std::path::Path::new(&seeds_dir)).map_err(|e| format!("seeds {seeds_dir}: {e}"))
 }

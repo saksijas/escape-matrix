@@ -10,7 +10,12 @@
 //! - `3` a run stopped at a budget wall (`room.paused`; `room resume`
 //!   continues it once the caps have room);
 //! - `4` a run stopped at the kill switch (`room stop-all`; `room resume`
-//!   releases it as a recorded operator act, ruling D20).
+//!   releases it as a recorded operator act, ruling D20), or `room run`
+//!   refused because it is pulled (ruling D21);
+//! - `5` `room run` refused a room that has ended (collapsed; v0 Task 14).
+//!
+//! v0 Task 14 (ruling D22): a run waits out a budget pause on a rolling
+//! cap window, so `3` now means a wall no wait can free.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -62,6 +67,10 @@ enum Command {
     Export(cmd::export::ExportArgs),
     /// Rebuild a room's projections into a fresh DB from its events.
     Replay(cmd::replay::ReplayArgs),
+    // v0 Task 14
+    /// What the service runs: start the room if the DB holds none, else
+    /// continue it. Never releases `stop-all` (exit 4; `room resume` does).
+    Run(cmd::run::RunArgs),
 }
 
 fn main() -> ExitCode {
@@ -83,6 +92,7 @@ fn main() -> ExitCode {
         Command::Nudge(a) => cmd::approve::nudge(&ctx, a),
         Command::Export(a) => cmd::export::run(&ctx, a),
         Command::Replay(a) => cmd::replay::run(&ctx, a),
+        Command::Run(a) => cmd::run::run(&ctx, a), // v0 Task 14
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

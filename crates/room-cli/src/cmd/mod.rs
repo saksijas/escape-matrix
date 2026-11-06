@@ -14,6 +14,7 @@ pub mod export;
 pub mod read;
 pub mod replay;
 pub mod resume;
+pub mod run; // v0 Task 14
 pub mod start;
 pub mod stop_all;
 
@@ -47,6 +48,10 @@ pub enum Exit {
     Paused,
     /// A run stopped at the kill switch.
     Killed,
+    // v0 Task 14 (ruling D21)
+    /// `room run` found a room that has ended (collapsed): nothing to run,
+    /// and a supervisor must not restart around it.
+    Ended,
 }
 
 impl Exit {
@@ -55,6 +60,7 @@ impl Exit {
             Exit::Ok => 0,
             Exit::Paused => 3,
             Exit::Killed => 4,
+            Exit::Ended => 5, // v0 Task 14
         }
     }
 }
@@ -345,8 +351,16 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
         .build()
         .map_err(|e| format!("tokio runtime: {e}"))?;
     let poll = Duration::from_secs(room_engine::human::POLL_SECONDS);
+    // v0 Task 14 (ruling D22): a full rolling cap window is re-checked
+    // once a minute.
+    let budget_poll = Duration::from_secs(room_engine::day::BUDGET_POLL_SECONDS);
     let outcome = rt
-        .block_on(engine.run_attended(days, || tokio::time::sleep(poll)))
+        .block_on(engine.run_attended(days, |w| {
+            tokio::time::sleep(match w {
+                room_engine::day::Wait::Window => poll,
+                room_engine::day::Wait::Budget => budget_poll,
+            })
+        }))
         .map_err(|e| format!("room {} stopped: {e}", engine.room_id))?;
     let room = engine.room_id.clone();
     let end = |engine: &mut Engine, reason: StopReason| -> Result<String, String> {
@@ -382,9 +396,11 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
             Ok(Exit::Killed)
         }
         DayOutcome::Paused => {
+            // v0 Task 14 (D22): only a pause no wait can free gets here.
             eprintln!(
-                "room {room} paused at a budget wall; `room read costs` shows the spend, \
-                 `room resume` continues once the caps have room"
+                "room {room} paused at a budget wall that waiting cannot free (a session cap, \
+                 or a call estimate over a cap by itself); `room read costs` shows the spend; \
+                 raise the cap in room.toml, then `room resume`"
             );
             Ok(Exit::Paused)
         }

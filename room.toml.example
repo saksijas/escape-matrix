@@ -58,7 +58,8 @@ api_key_env = "BRAVE_API_KEY"
 db = "room.db"
 exports = "exports"
 # `room stop-all` writes this file; the router checks it before every model
-# call. Only `room start` clears it.
+# call. Only the operator clears it (`room start`, or `room resume`, which
+# records the release); `room run`, what the service runs, never does.
 kill_file = "room.kill"
 # The seed library. A resumed room reads it to find immigrant births
 # (seeds never seated in this room); it never changes a living persona.

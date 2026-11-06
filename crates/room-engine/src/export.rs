@@ -86,7 +86,7 @@ pub fn file_id(id: &str) -> Result<&str, EngineError> {
         Ok(id)
     } else {
         Err(EngineError::Export(format!(
-            "persona id {id:?} is not a safe file name"
+            "id {id:?} is not a safe file name" // v0 Task 14: room ids too
         )))
     }
 }

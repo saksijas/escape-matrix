@@ -178,7 +178,10 @@ impl Rig {
     fn run(&self, args: &[&str]) -> Output {
         let mut c = self.cmd();
         c.args(args);
-        if matches!(args.first(), Some(&"start") | Some(&"resume")) {
+        if matches!(
+            args.first(),
+            Some(&"start") | Some(&"resume") | Some(&"run") // v0 Task 14
+        ) {
             c.arg("--prices").arg(self.path("prices.json"));
         }
         c.output().unwrap()
@@ -768,6 +771,127 @@ fn unsafe_room_ids_are_refused_before_anything_is_written() {
     for bad in ["../escape", "a/b", ".hidden", ""] {
         let out = rig.run(&["start", "--room-id", bad, "--days", "0"]);
         assert_eq!(out.status.code(), Some(1), "{bad:?}");
+        // v0 Task 14: the refusal names an id, not a persona id.
+        if !bad.is_empty() {
+            let err = stderr(&out);
+            assert!(err.contains("is not a safe file name"), "{err}");
+            assert!(!err.contains("persona id"), "{err}");
+        }
         assert!(!rig.path("room.db").exists(), "{bad:?}");
     }
+}
+
+// v0 Task 14 (ruling D21): `room run`, what the systemd unit runs.
+
+#[test]
+fn run_starts_then_continues_and_never_releases_stop_all() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    // An empty DB: `run` starts the room.
+    let out = rig.ok(&["run", "--room-id", ROOM, "--days", "1"]);
+    assert!(out.contains("started"), "{out}");
+    assert_eq!(count(&rig, "room.started"), 1);
+    assert_eq!(count(&rig, "day.ended"), 1);
+
+    // Again (a service restart): it continues the same room, recorded as
+    // the system's continuation, not an operator resume.
+    let out = rig.ok(&["run", "--days", "1"]);
+    assert!(out.contains("continued at day 2"), "{out}");
+    assert_eq!(count(&rig, "room.started"), 1);
+    assert_eq!(count(&rig, "day.ended"), 2);
+    let events = rig.store().events(None).unwrap();
+    let resumed: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            room_core::kinds::EventKind::RoomResumed(r) => Some((e.actor.kind, r.reason.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resumed.len(), 1, "{resumed:?}");
+    assert_eq!(resumed[0].0, room_core::event::ActorKind::System);
+    assert!(resumed[0].1.contains("room run"), "{}", resumed[0].1);
+
+    // After stop-all: refused with exit 4, nothing written, the file stays.
+    rig.ok(&["stop-all"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["run"]);
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(stderr(&out).contains("room resume"), "{}", stderr(&out));
+    assert!(rig.path("KILL").exists(), "room run never clears stop-all");
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+
+    // Only the operator's `room resume` releases it (D20).
+    let out = rig.ok(&["resume", "--days", "0"]);
+    assert!(out.contains("stop-all released"), "{out}");
+    assert!(!rig.path("KILL").exists());
+    let out = rig.ok(&["run", "--days", "1"]);
+    assert!(out.contains("continued at day 3"), "{out}");
+    assert_eq!(count(&rig, "day.ended"), 3);
+}
+
+#[test]
+fn run_on_an_empty_db_with_stop_all_pulled_is_refused() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["stop-all"]);
+    let out = rig.run(&["run", "--room-id", ROOM, "--days", "1"]);
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(rig.path("KILL").exists());
+    assert_eq!(count(&rig, "room.started"), 0);
+}
+
+#[test]
+fn run_of_a_collapsed_room_exits_5_and_writes_nothing() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "population = 1\n[social]\ninnovator_fixed = false\n",
+    );
+    let out = rig.ok(&["run", "--room-id", ROOM]);
+    assert!(out.contains("collapsed"), "{out}");
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["run"]);
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(
+        err.contains("has ended") && err.contains("collapsed"),
+        "{err}"
+    );
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+#[test]
+fn run_leaves_an_open_intervention_window_open() {
+    // A restart while a window is open must not end it: only the
+    // operator's answer or the timeout does.
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "pause_every_days = 1\npause_timeout_hours = 24\n",
+    );
+    rig.ok(&["run", "--room-id", ROOM, "--days", "1"]);
+    assert_eq!(count(&rig, "room.paused"), 1);
+    let mut child = rig
+        .cmd()
+        .args(["run", "--prices"])
+        .arg(rig.path("prices.json"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "it waits in the window"
+    );
+    assert_eq!(count(&rig, "room.resumed"), 0, "a restart ended the window");
+    assert_eq!(count(&rig, "day.started"), 1);
+    rig.ok(&["stop-all"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the process ignored stop-all");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(4));
 }

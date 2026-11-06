@@ -552,7 +552,12 @@ pub(crate) async fn call_model(
             engine.mark_killed();
             Err(EngineError::Killed)
         }
-        Err(RouterError::Clamped { scope, counter }) => {
+        Err(RouterError::Clamped {
+            scope,
+            counter,
+            est_usd,
+            est_tokens,
+        }) => {
             let reason = format!(
                 "budget wall: {} {} cap reached",
                 enum_name(&scope),
@@ -567,9 +572,19 @@ pub(crate) async fn call_model(
             if let Some(turn) = turn_id {
                 paused = paused.turn(turn.clone());
             }
-            engine.append(paused)?;
-            // v0 Task 6: the pause latches.
-            engine.mark_paused(reason.clone());
+            let paused = engine.append(paused)?;
+            // v0 Task 6: the pause latches. v0 Task 14 (D22): with what it
+            // waits on.
+            engine.mark_budget_paused(
+                reason.clone(),
+                crate::engine::BudgetHold {
+                    scope,
+                    counter,
+                    est_usd,
+                    est_tokens,
+                    pause_event: paused.id,
+                },
+            );
             Err(EngineError::Paused { reason })
         }
         Err(e) => Err(EngineError::Router(e)),

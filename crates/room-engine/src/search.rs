@@ -338,13 +338,18 @@ pub(crate) async fn run(
             engine.mark_killed();
             return Err(EngineError::Killed);
         }
-        Err(RouterError::Clamped { scope, counter }) => {
+        Err(RouterError::Clamped {
+            scope,
+            counter,
+            est_usd,
+            est_tokens,
+        }) => {
             let reason = format!(
                 "budget wall: {} {} cap reached",
                 crate::turn::enum_name(&scope),
                 crate::turn::enum_name(&counter)
             );
-            engine.append(
+            let paused = engine.append(
                 engine
                     .event_now(
                         Actor::system("engine"),
@@ -354,7 +359,17 @@ pub(crate) async fn run(
                     )
                     .turn(turn_id.clone()),
             )?;
-            engine.mark_paused(reason.clone());
+            // v0 Task 14 (D22): with what the pause waits on.
+            engine.mark_budget_paused(
+                reason.clone(),
+                crate::engine::BudgetHold {
+                    scope,
+                    counter,
+                    est_usd,
+                    est_tokens,
+                    pause_event: paused.id,
+                },
+            );
             return Ok(SearchOutcome::plain(
                 ToolOutcome::Clamped,
                 format!("web_search was not sent: {reason}. The room pauses."),

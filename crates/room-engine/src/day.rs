@@ -256,29 +256,69 @@ impl Engine {
     }
 }
 
+// v0 Task 14 (ruling D22)
+/// What [`Engine::run_attended`] waits on when it calls `wait`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// An intervention window (the CLI polls every
+    /// [`human::POLL_SECONDS`]).
+    Window,
+    /// A budget pause on a rolling cap window (the CLI polls every
+    /// [`BUDGET_POLL_SECONDS`]).
+    Budget,
+}
+
+/// How often the running process re-checks a full rolling cap window
+/// (real clock; tests advance a fake one).
+pub const BUDGET_POLL_SECONDS: u64 = 60;
+
+/// The serde name of a budget enum (`day_soft`, `usd`).
+fn name<T: serde::Serialize>(v: &T) -> String {
+    crate::turn::enum_name(v)
+}
+
+/// The window a rolling cap is counted over, for the record.
+fn window_of(scope: room_core::kinds::BudgetScope) -> &'static str {
+    use room_core::kinds::BudgetScope as S;
+    match scope {
+        S::Week => "rolling 7 days",
+        S::Day | S::DaySoft => "rolling 24 h",
+        _ => "session",
+    }
+}
+
 // v0 Task 12 (ruling D18)
 impl Engine {
     /// [`Engine::run`] for the long-running process: an intervention window
     /// does not end the run. While one holds the room the process calls
-    /// `wait` (the CLI sleeps [`human::POLL_SECONDS`] of real time; tests
-    /// advance a fake clock) and then re-reads the log: the kill switch
-    /// (`kill.pulled`, `Killed`), an operator `room resume` recorded by
-    /// another process ([`human::end_window`]: the run goes on), or the
-    /// timeout (`human.silent` at the first poll past the deadline, then
-    /// the run goes on). A poll writes nothing otherwise. A budget pause is
-    /// not waited out: it returns `Paused` at once (the window that frees
-    /// it can be a week away; `room resume` re-checks the caps).
+    /// `wait(Wait::Window)` (the CLI sleeps [`human::POLL_SECONDS`] of real
+    /// time; tests advance a fake clock) and then re-reads the log: the
+    /// kill switch (`kill.pulled`, `Killed`), an operator `room resume`
+    /// recorded by another process ([`human::end_window`]: the run goes
+    /// on), or the timeout (`human.silent` at the first poll past the
+    /// deadline, then the run goes on). A poll writes nothing otherwise.
+    ///
+    /// v0 Task 14 (ruling D22): a budget pause on a rolling window (day
+    /// soft cap, day cap, week cap) is waited out too: `wait(Wait::Budget)`
+    /// (the CLI sleeps [`BUDGET_POLL_SECONDS`]), then the kill switch, then
+    /// [`room_llm::Router::cap_room`] for the clamped call's estimate (a
+    /// read). Once it fits, `room.resumed` (`system/engine`, caused by the
+    /// pause, naming the cap and its window) and the run goes on; the
+    /// retried call is checked against the caps again as always, so no call
+    /// goes out while over a cap. A pause no wait can free (a session cap,
+    /// or an estimate over the cap by itself) returns `Paused` at once.
     ///
     /// `max_days = Some(n)` stops after the engine's day passes its
     /// `n`-th day from now (a window opened by the last day is left open,
-    /// not waited out); `None` runs until kill, budget pause or collapse.
+    /// not waited out); `None` runs until kill, an unfreeable budget pause
+    /// or collapse.
     pub async fn run_attended<W, F>(
         &mut self,
         max_days: Option<u32>,
         mut wait: W,
     ) -> Result<DayOutcome, EngineError>
     where
-        W: FnMut() -> F,
+        W: FnMut(Wait) -> F,
         F: std::future::Future<Output = ()>,
     {
         let last = max_days.map(|n| self.day.saturating_add(n).saturating_sub(1));
@@ -294,7 +334,7 @@ impl Engine {
                         return Ok(DayOutcome::Completed);
                     }
                     loop {
-                        wait().await;
+                        wait(Wait::Window).await;
                         if let Err(e) = self.check_kill() {
                             return stop(e);
                         }
@@ -303,8 +343,75 @@ impl Engine {
                         }
                     }
                 }
+                // v0 Task 14 (ruling D22)
+                DayOutcome::Paused if self.budget_hold().is_some() => {
+                    if !self.budget_can_free()? {
+                        return Ok(DayOutcome::Paused);
+                    }
+                    loop {
+                        wait(Wait::Budget).await;
+                        if let Err(e) = self.check_kill() {
+                            return stop(e);
+                        }
+                        match self.budget_room()? {
+                            room_llm::CapRoom::Fits => {
+                                self.release_budget_pause()?;
+                                break;
+                            }
+                            room_llm::CapRoom::Wait { .. } => {}
+                            room_llm::CapRoom::Never { .. } => return Ok(DayOutcome::Paused),
+                        }
+                    }
+                }
                 other => return Ok(other),
             }
         }
+    }
+
+    // v0 Task 14 (ruling D22)
+    /// Whether waiting can free the latched budget pause (checked once
+    /// before the first wait): `false` when no wait can.
+    fn budget_can_free(&self) -> Result<bool, EngineError> {
+        Ok(!matches!(
+            self.budget_room()?,
+            room_llm::CapRoom::Never { .. }
+        ))
+    }
+
+    /// [`room_llm::Router::cap_room`] for the held call's estimate. Reads only.
+    fn budget_room(&self) -> Result<room_llm::CapRoom, EngineError> {
+        let Some(h) = self.budget_hold() else {
+            return Ok(room_llm::CapRoom::Fits);
+        };
+        let session = self.session_id();
+        self.router
+            .cap_room(&self.store, Some(&session), h.est_usd, h.est_tokens)
+            .map_err(EngineError::Router)
+    }
+
+    /// `room.resumed` for a budget pause whose window has room again, then
+    /// the latch is cleared.
+    fn release_budget_pause(&mut self) -> Result<(), EngineError> {
+        let Some(h) = self.budget_hold().cloned() else {
+            return Ok(());
+        };
+        let reason = format!(
+            "budget pause released: the {} {} cap's {} window has room again for the \
+             clamped call's estimate (${:.4}); calls are checked against every cap as before",
+            name(&h.scope),
+            name(&h.counter),
+            window_of(h.scope),
+            h.est_usd
+        );
+        let body = EventKind::RoomResumed(room_core::kinds::RoomResumed {
+            reason,
+            caps_in_force: None,
+        });
+        self.append(
+            self.event_now(Actor::system("engine"), body)
+                .caused_by(h.pause_event.clone()),
+        )?;
+        self.clear_budget_pause();
+        Ok(())
     }
 }

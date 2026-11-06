@@ -20,6 +20,7 @@ pub use http::{
 };
 pub use mock::{KeyPart, MockChat, MockFixture, MockTransport, mock_embedding};
 pub use price::{Price, PriceError, PriceTable, SearchPrice};
+pub use router::CapRoom; // v0 Task 14
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,

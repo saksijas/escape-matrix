@@ -155,6 +155,33 @@ pub struct Engine {
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
     paused: Option<String>,
+    // v0 Task 14 (ruling D22)
+    /// What the latched budget pause waits on; cleared with it.
+    budget_hold: Option<BudgetHold>,
+}
+
+// v0 Task 14 (ruling D22)
+/// A budget pause the running process can wait out: the cap that clamped,
+/// the clamped call's estimate, and the `room.paused` it recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetHold {
+    pub scope: room_core::kinds::BudgetScope,
+    pub counter: room_core::kinds::BudgetCounter,
+    pub est_usd: f64,
+    pub est_tokens: u64,
+    pub pause_event: room_core::id::EventId,
+}
+
+// v0 Task 14 (ruling D21)
+/// Who continues a room in [`Engine::resume_as`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resumer {
+    /// `room resume`: the operator's act. Ends an open intervention window.
+    Operator,
+    /// `room run` after a process (re)start: the system's. Never ends an
+    /// intervention window (only the operator's answer or the timeout
+    /// does); with one open it records nothing and the run waits in it.
+    Restart,
 }
 
 /// A `rooms` row exists, or a cast member is already born in this DB.
@@ -336,6 +363,7 @@ impl Engine {
             exports: cfg.paths.exports.clone(),
             killed: false,
             paused: None,
+            budget_hold: None, // v0 Task 14
         };
         let started = RoomStarted {
             rng_seed,
@@ -401,6 +429,23 @@ impl Engine {
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         room_id: RoomId,
+    ) -> Result<Engine, EngineError> {
+        Self::resume_as(store, cfg, router, search, kill, room_id, Resumer::Operator)
+    }
+
+    // v0 Task 14 (ruling D21)
+    /// [`Engine::resume`] by `by`. `Resumer::Restart` (`room run`): the
+    /// `room.resumed` is `system/engine` and says it is a restart; an open
+    /// intervention window is left open, and then nothing is recorded (a
+    /// `room.resumed` would end it). The caps check still applies.
+    pub fn resume_as(
+        store: Store,
+        cfg: &OuterConfig,
+        router: Router,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+        by: Resumer,
     ) -> Result<Engine, EngineError> {
         let Some(room) = store.room_row(&room_id)? else {
             return Err(EngineError::NoRoom(room_id));
@@ -493,7 +538,27 @@ impl Engine {
             exports: cfg.paths.exports.clone(),
             killed: false,
             paused: None,
+            budget_hold: None, // v0 Task 14
         };
+        // v0 Task 14 (ruling D21): a restart is the system's, and it never
+        // answers an intervention window for the operator.
+        if by == Resumer::Restart {
+            let window_open = engine
+                .store
+                .last_pause(&engine.room_id, crate::human::INTERVENTION_REASON)?
+                .is_some_and(|p| !p.resumed);
+            if !window_open {
+                let body = EventKind::RoomResumed(RoomResumed {
+                    reason: format!(
+                        "continued by `room run` after the room process started (a restart, \
+                         not an operator resume); {reason}"
+                    ),
+                    caps_in_force: caps_record,
+                });
+                engine.append(engine.event_now(Actor::system("engine"), body))?;
+            }
+            return Ok(engine);
+        }
         // v0 Task 11: an open intervention window is ended by this resume
         // (or, past its timeout, recorded as silence first).
         // Fix round 1: `room resume` is the operator's act, recorded as theirs.
@@ -582,9 +647,24 @@ impl Engine {
         }
     }
 
-    /// A budget clamp recorded `room.paused`.
-    pub(crate) fn mark_paused(&mut self, reason: String) {
+    // v0 Task 14 (ruling D22)
+    /// A budget clamp recorded `room.paused` (`hold.pause_event`): the
+    /// pause latches, and the running process may wait it out.
+    pub(crate) fn mark_budget_paused(&mut self, reason: String, hold: BudgetHold) {
         self.paused = Some(reason);
+        self.budget_hold = Some(hold);
+    }
+
+    /// What a latched budget pause waits on (`None`: no budget pause).
+    pub fn budget_hold(&self) -> Option<&BudgetHold> {
+        self.budget_hold.as_ref()
+    }
+
+    /// The pause is released (`room.resumed` was recorded): calls may go
+    /// out again, each checked against the caps as always.
+    pub(crate) fn clear_budget_pause(&mut self) {
+        self.paused = None;
+        self.budget_hold = None;
     }
 
     /// The router saw the kill switch and recorded `kill.pulled`.

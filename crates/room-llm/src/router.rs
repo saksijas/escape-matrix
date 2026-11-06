@@ -92,6 +92,10 @@ pub enum RouterError {
     Clamped {
         scope: BudgetScope,
         counter: BudgetCounter,
+        // v0 Task 14 (ruling D22): the clamped call's pre-call estimate, so
+        // a waiting process can ask [`Router::cap_room`] when it fits.
+        est_usd: f64,
+        est_tokens: u64,
     },
     #[error("provider returned HTTP {status}")]
     Http { status: u16 },
@@ -475,6 +479,50 @@ impl Router {
         est_usd: Finite,
         estimate: Usage,
     ) -> Result<(), RouterError> {
+        let est_tokens = estimate.input_tokens + estimate.output_tokens;
+        let checks = self.cap_checks(store, ctx.session_id.as_ref(), est_usd.get(), est_tokens)?;
+        for c in checks {
+            if c.attempted > c.limit {
+                let finite = |x: f64| Finite::new(x).map_err(|_| RouterError::Cost);
+                let new = self.envelope(
+                    store,
+                    ctx,
+                    EventKind::BudgetClamped(BudgetClamped {
+                        scope: c.scope,
+                        counter: c.counter,
+                        limit: finite(c.limit)?,
+                        attempted: finite(c.attempted)?,
+                        paused: true,
+                    }),
+                    ctx.caused_by.clone(),
+                );
+                let new = room_core::event::NewEvent {
+                    actor: Actor::system("router"),
+                    ..new
+                };
+                store.append(new)?;
+                return Err(RouterError::Clamped {
+                    scope: c.scope,
+                    counter: c.counter,
+                    est_usd: est_usd.get(),
+                    est_tokens,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    // v0 Task 14 (ruling D22)
+    /// Every hard cap with what a call of this estimate would bring it to,
+    /// in the order they are checked (week, day, day soft, session usd,
+    /// session tokens). Reads only.
+    fn cap_checks(
+        &self,
+        store: &Store,
+        session: Option<&SessionId>,
+        est: f64,
+        est_tokens: u64,
+    ) -> Result<Vec<CapCheck>, StoreError> {
         let caps = &self.cfg.caps;
         let now = store.clock().now();
         let since = |ms: i64| {
@@ -489,16 +537,26 @@ impl Router {
                 |r| r.get(0),
             )?)
         };
-        let est = est_usd.get();
         let day_spent = spent_since(since(DAY_MS))? + est;
+        let check = |scope, counter, limit, attempted| CapCheck {
+            scope,
+            counter,
+            limit,
+            attempted,
+            est: if counter == BudgetCounter::Tokens {
+                est_tokens as f64
+            } else {
+                est
+            },
+        };
         let mut checks = vec![
-            (
+            check(
                 BudgetScope::Week,
                 BudgetCounter::Usd,
                 caps.weekly_usd_cap,
                 spent_since(since(WEEK_MS))? + est,
             ),
-            (
+            check(
                 BudgetScope::Day,
                 BudgetCounter::Usd,
                 caps.usd_per_day,
@@ -508,61 +566,101 @@ impl Router {
         // retarget Task 3: the soft cap, checked after the hard ceiling so
         // `Day` is recorded whenever the ceiling itself binds.
         if let Some(soft) = self.cfg.day_soft_cap_usd.filter(|s| *s < caps.usd_per_day) {
-            checks.push((BudgetScope::DaySoft, BudgetCounter::Usd, soft, day_spent));
+            checks.push(check(
+                BudgetScope::DaySoft,
+                BudgetCounter::Usd,
+                soft,
+                day_spent,
+            ));
         }
-        if let Some(session) = &ctx.session_id {
-            let usd: f64 = store
-                .conn()
-                .query_row(
-                    "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?1",
-                    [session.as_str()],
-                    |r| r.get(0),
-                )
-                .map_err(StoreError::from)?;
+        if let Some(session) = session {
+            let usd: f64 = store.conn().query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?1",
+                [session.as_str()],
+                |r| r.get(0),
+            )?;
             let tokens: i64 = store.conn().query_row(
                 "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) \
                  FROM model_calls WHERE session_id = ?1",
                 [session.as_str()],
                 |r| r.get(0),
-            ).map_err(StoreError::from)?;
-            checks.push((
+            )?;
+            checks.push(check(
                 BudgetScope::Session,
                 BudgetCounter::Usd,
                 caps.usd_per_session,
                 usd + est,
             ));
-            checks.push((
+            checks.push(check(
                 BudgetScope::Session,
                 BudgetCounter::Tokens,
                 caps.max_tokens_per_session as f64,
-                tokens as f64 + (estimate.input_tokens + estimate.output_tokens) as f64,
+                tokens as f64 + est_tokens as f64,
             ));
         }
-        for (scope, counter, limit, attempted) in checks {
-            if attempted > limit {
-                let finite = |x: f64| Finite::new(x).map_err(|_| RouterError::Cost);
-                let new = self.envelope(
-                    store,
-                    ctx,
-                    EventKind::BudgetClamped(BudgetClamped {
-                        scope,
-                        counter,
-                        limit: finite(limit)?,
-                        attempted: finite(attempted)?,
-                        paused: true,
-                    }),
-                    ctx.caused_by.clone(),
-                );
-                let new = room_core::event::NewEvent {
-                    actor: Actor::system("router"),
-                    ..new
-                };
-                store.append(new)?;
-                return Err(RouterError::Clamped { scope, counter });
-            }
-        }
-        Ok(())
+        Ok(checks)
     }
+
+    // v0 Task 14 (ruling D22)
+    /// Whether a call of this estimate fits every hard cap now, without
+    /// recording anything or sending anything. A cap over a rolling window
+    /// (week, day, day soft) frees as older spend leaves the window:
+    /// [`CapRoom::Wait`]. A session cap never frees, nor does a cap the
+    /// estimate alone exceeds: [`CapRoom::Never`] (only the operator,
+    /// raising the cap in room.toml and resuming, can go on).
+    pub fn cap_room(
+        &self,
+        store: &Store,
+        session: Option<&SessionId>,
+        est_usd: f64,
+        est_tokens: u64,
+    ) -> Result<CapRoom, RouterError> {
+        let mut wait = None;
+        for c in self.cap_checks(store, session, est_usd, est_tokens)? {
+            if c.attempted <= c.limit {
+                continue;
+            }
+            if c.scope == BudgetScope::Session || c.est > c.limit {
+                return Ok(CapRoom::Never {
+                    scope: c.scope,
+                    counter: c.counter,
+                });
+            }
+            wait.get_or_insert(CapRoom::Wait {
+                scope: c.scope,
+                counter: c.counter,
+            });
+        }
+        Ok(wait.unwrap_or(CapRoom::Fits))
+    }
+}
+
+// v0 Task 14
+struct CapCheck {
+    scope: BudgetScope,
+    counter: BudgetCounter,
+    limit: f64,
+    attempted: f64,
+    /// The call's own share of `attempted`.
+    est: f64,
+}
+
+// v0 Task 14 (ruling D22)
+/// [`Router::cap_room`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapRoom {
+    /// Every cap has room for the estimate.
+    Fits,
+    /// A rolling-window cap is full; it frees as older spend leaves it.
+    Wait {
+        scope: BudgetScope,
+        counter: BudgetCounter,
+    },
+    /// No wait frees it (session cap, or the estimate alone is over a cap).
+    Never {
+        scope: BudgetScope,
+        counter: BudgetCounter,
+    },
 }
 
 /// Replaces every non-empty secret in `s` with `[redacted]`.

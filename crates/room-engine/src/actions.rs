@@ -208,22 +208,62 @@ pub fn release_stop_all(
         return Err(EngineError::Action("the kill switch is not pulled".into()));
     }
     let day = room_day(store, room)?;
-    let reason = format!(
+    let session = SessionId::new(room.as_str());
+    let mut reason = format!(
         "the operator released stop-all: the kill file {} is removed and the room continues",
         kill.path().display()
     );
-    let event = store.append(
-        store
-            .new_event(
-                Actor::operator(),
-                EventKind::RoomResumed(room_core::kinds::RoomResumed {
-                    reason,
-                    caps_in_force: None,
-                }),
-            )
-            .session(SessionId::new(room.as_str()))
-            .day(day),
-    )?;
+    // v0 Task 14 (carried from Task 12's review): this `room.resumed` ends
+    // an intervention window that was open when stop-all was pulled; past
+    // its timeout the silence is recorded first, so it is not lost.
+    let mut batch = vec![];
+    let mut cause = None;
+    if let Some(p) = store
+        .last_pause(room, crate::human::INTERVENTION_REASON)?
+        .filter(|p| !p.resumed)
+    {
+        let Some(row) = store.room_row(room)? else {
+            return Err(EngineError::NoRoom(room.clone()));
+        };
+        let cfg: room_core::config::OuterConfig =
+            serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        if let Some(waited_hours) =
+            crate::human::timed_out_at(store, &p, cfg.knobs.world.pause_timeout_hours)?
+        {
+            let pause_day = p.day.unwrap_or(day);
+            let silent = store
+                .new_event(
+                    Actor::system("engine"),
+                    EventKind::HumanSilent(room_core::kinds::HumanSilent { waited_hours }),
+                )
+                .session(session.clone())
+                .day(pause_day)
+                .caused_by(p.event_id.clone());
+            cause = Some(silent.id.clone());
+            batch.push(silent);
+            reason = format!(
+                "{reason}; the intervention window after day {pause_day} timed out after \
+                 {waited_hours} h with no answer; silence is data, not consent"
+            );
+        }
+    }
+    let mut resumed = store
+        .new_event(
+            Actor::operator(),
+            EventKind::RoomResumed(room_core::kinds::RoomResumed {
+                reason,
+                caps_in_force: None,
+            }),
+        )
+        .session(session)
+        .day(day);
+    if let Some(c) = cause {
+        resumed = resumed.caused_by(c);
+    }
+    batch.push(resumed);
+    let Some(event) = store.append_all(batch)?.pop() else {
+        return Err(EngineError::Action("the release wrote nothing".into()));
+    };
     kill.clear_for_start().map_err(|e| {
         EngineError::Action(format!(
             "release recorded ({}), but the kill file {} could not be removed: {e}",

@@ -45,7 +45,7 @@ fn timed_out(engine: &Engine, pause: &PauseRow) -> Result<Option<u32>, EngineErr
 
 // v0 Task 12: an unreadable pause time is corruption (it used to read as
 // "not timed out", which would hold the room forever).
-fn timed_out_at(
+pub(crate) fn timed_out_at(
     store: &Store,
     pause: &PauseRow,
     timeout_hours: u32,

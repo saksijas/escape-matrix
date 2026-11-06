@@ -73,7 +73,7 @@ async fn waiting_process_records_silence_at_the_deadline() {
     let mut seqs = vec![];
     let store = &h.store;
     let outcome = engine
-        .run_attended(Some(2), || {
+        .run_attended(Some(2), |_| {
             polls += 1;
             seqs.push(store.last_seq().unwrap());
             clock.advance_millis(10 * 60 * 1000); // ten minutes per poll
@@ -125,7 +125,7 @@ async fn operator_resume_from_another_connection_ends_the_wait() {
     let store = &mut h.store;
     let mut polls = 0u32;
     let outcome = engine
-        .run_attended(Some(2), || {
+        .run_attended(Some(2), |_| {
             polls += 1;
             if polls == 2 {
                 // `room resume` from the CLI while this process waits.
@@ -172,7 +172,7 @@ async fn stop_all_during_the_wait_stops_the_process() {
     let clock = h.clock.clone();
     let mut polls = 0u32;
     let outcome = engine
-        .run_attended(None, || {
+        .run_attended(None, |_| {
             polls += 1;
             kill.pull().unwrap();
             clock.advance_millis(1000);
@@ -189,6 +189,10 @@ async fn stop_all_during_the_wait_stops_the_process() {
     h.assert_replay_equal();
 }
 
+// v0 Task 14 (ruling D22): a budget pause on a rolling window is waited
+// out (`budget_wait.rs`); one that waiting cannot free — here the
+// estimate alone is over the caps, and the session cap never rolls — still
+// returns at once.
 #[tokio::test]
 async fn a_budget_pause_is_not_waited_out() {
     let h = Harness::new("wait_budget");
@@ -198,7 +202,7 @@ async fn a_budget_pause_is_not_waited_out() {
     let mut engine = start(&h, knobs, Some(0.0001));
     let mut polls = 0u32;
     let outcome = engine
-        .run_attended(None, || {
+        .run_attended(None, |_| {
             polls += 1;
             std::future::ready(())
         })
@@ -207,4 +211,71 @@ async fn a_budget_pause_is_not_waited_out() {
     assert_eq!(outcome, DayOutcome::Paused);
     assert_eq!(polls, 0, "a budget pause returns at once");
     assert!(engine.is_paused());
+}
+
+// v0 Task 14 (carried from Task 12's review): `room resume` releasing
+// stop-all while an intervention window is past its timeout records the
+// silence first, so it is not lost.
+#[tokio::test]
+async fn releasing_stop_all_past_the_window_timeout_records_the_silence_first() {
+    let mut h = Harness::new("wait_release_silence");
+    let mut engine = start(&h, KNOBS, None);
+    let kill = h.kill_switch();
+    let outcome = engine
+        .run_attended(None, |_| {
+            kill.pull().unwrap();
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome, DayOutcome::Killed);
+    drop(engine);
+    // Three hours later (timeout 2 h) the operator releases stop-all.
+    h.clock.advance_millis(3 * HOUR);
+    let room = RoomId::new(ROOM);
+    let released = room_engine::actions::release_stop_all(&mut h.store, &room, &kill).unwrap();
+    assert!(!kill.is_pulled());
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let n = ev.len();
+    assert_eq!(ev[n - 1].id, released.id);
+    let EventKind::HumanSilent(s) = &ev[n - 2].body else {
+        panic!(
+            "no human.silent before the release: {:?}",
+            ev[n - 2].body.name()
+        );
+    };
+    assert_eq!(s.waited_hours, 3);
+    let pause = ev
+        .iter()
+        .find(|e| matches!(&e.body, EventKind::RoomPaused(p) if p.reason == human::INTERVENTION_REASON))
+        .unwrap();
+    assert_eq!(ev[n - 2].caused_by.as_ref(), Some(&pause.id));
+    assert_eq!(ev[n - 1].caused_by.as_ref(), Some(&ev[n - 2].id));
+    assert_eq!(ev[n - 1].actor.kind, room_core::event::ActorKind::Operator);
+    let EventKind::RoomResumed(r) = &ev[n - 1].body else {
+        unreachable!()
+    };
+    assert!(
+        r.reason.contains("released stop-all") && r.reason.contains("silence"),
+        "{}",
+        r.reason
+    );
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn releasing_stop_all_inside_the_window_records_no_silence() {
+    let mut h = Harness::new("wait_release_in_time");
+    let mut engine = start(&h, KNOBS, None);
+    let kill = h.kill_switch();
+    engine
+        .run_attended(None, |_| {
+            kill.pull().unwrap();
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+    drop(engine);
+    room_engine::actions::release_stop_all(&mut h.store, &RoomId::new(ROOM), &kill).unwrap();
+    assert!(!kinds(&h).iter().any(|k| k == "human.silent"));
 }
