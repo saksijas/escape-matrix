@@ -12,6 +12,10 @@ use room_core::kinds::Mutation;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 use std::collections::BTreeSet;
+// v0 Task 10
+use room_core::id::EventId;
+use room_core::kinds::BirthKind;
+use room_core::seed::Seed;
 
 use crate::{Store, StoreError};
 
@@ -696,7 +700,7 @@ impl Store {
              UNION SELECT json_extract(json, '$.payload.persona_id') FROM events \
              WHERE session_id = ?1 AND kind = 'reflection.failed' \
              AND json_extract(json, '$.day') = ?2 \
-             AND json_extract(json, '$.payload.reason') IS NOT 'distill' \
+             AND json_extract(json, '$.payload.reason') NOT IN ('distill', 'blend', 'mutate') \
              UNION SELECT c.actor_id FROM events m JOIN events c ON c.id = m.caused_by \
              WHERE m.session_id = ?1 AND m.kind = 'memory.written' \
              AND json_extract(m.json, '$.day') = ?2 AND c.kind = 'tool.called' \
@@ -862,4 +866,277 @@ pub struct BornPersona {
     pub philosophy: String,
     pub tools_allowed: Vec<String>,
     pub seated_reason: Option<String>,
+}
+
+// v0 Task 10
+/// One `vitality` row (design §5.4), with the id of its event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VitalityRow {
+    pub event_id: EventId,
+    pub persona_id: PersonaId,
+    pub day: u32,
+    pub rewrite_delta: f64,
+    pub memory_novelty: f64,
+    pub relational_shift: f64,
+}
+
+// v0 Task 10
+/// One version of a persona with the envelope day it was written on
+/// (`None` for a first-boot seed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionDay {
+    pub version: u32,
+    pub day: Option<u32>,
+    pub philosophy: String,
+}
+
+// v0 Task 10
+/// A `personas` row (lineage, design §5.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonaRow {
+    pub persona_id: PersonaId,
+    pub name: String,
+    pub birth_kind: BirthKind,
+    pub parents: Vec<PersonaId>,
+    pub generation: u32,
+    /// Envelope day of `persona.born`; `None` for the day-1 cast.
+    pub birth_day: Option<u32>,
+    pub tools_allowed: Vec<String>,
+}
+
+// v0 Task 10
+/// A retired persona and its `persona.retired` event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredPersona {
+    pub persona_id: PersonaId,
+    pub day: u32,
+    pub reason: String,
+    pub event_id: EventId,
+}
+
+// v0 Task 10
+const VITALITY_COLS: &str = "e.id, v.persona_id, v.day, v.rewrite_delta, v.memory_novelty, \
+     v.relational_shift FROM vitality v JOIN events e ON e.seq = v.event_seq";
+
+// v0 Task 10
+fn vitality_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<VitalityRow> {
+    Ok(VitalityRow {
+        event_id: EventId::new(r.get::<_, String>(0)?),
+        persona_id: PersonaId::new(r.get::<_, String>(1)?),
+        day: r.get(2)?,
+        rewrite_delta: r.get(3)?,
+        memory_novelty: r.get(4)?,
+        relational_shift: r.get(5)?,
+    })
+}
+
+// v0 Task 10
+impl Store {
+    /// Every version of `persona`, oldest first, with its envelope day.
+    pub fn versions_by_day(&self, persona: &PersonaId) -> Result<Vec<VersionDay>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT v.version, json_extract(e.json, '$.day'), v.philosophy \
+             FROM persona_versions v JOIN events e ON e.seq = v.event_seq \
+             WHERE v.persona_id = ?1 ORDER BY v.version",
+        )?;
+        let rows = stmt.query_map([persona.as_str()], |r| {
+            Ok(VersionDay {
+                version: r.get(0)?,
+                day: r.get(1)?,
+                philosophy: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `persona`'s vitality row for `day`, if computed.
+    pub fn vitality_on(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Option<VitalityRow>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {VITALITY_COLS} WHERE v.session_id = ?1 AND v.persona_id = ?2 \
+                     AND v.day = ?3"
+                ),
+                (room.as_str(), persona.as_str(), day),
+                vitality_row,
+            )
+            .optional()?)
+    }
+
+    /// `persona`'s vitality rows with `from <= day <= to`, by day.
+    pub fn vitality_window(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        from: u32,
+        to: u32,
+    ) -> Result<Vec<VitalityRow>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {VITALITY_COLS} WHERE v.session_id = ?1 AND v.persona_id = ?2 \
+             AND v.day BETWEEN ?3 AND ?4 ORDER BY v.day, v.event_seq"
+        ))?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), from, to), vitality_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `persona`'s `personas` row in this room.
+    pub fn persona_row(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<PersonaRow>, StoreError> {
+        let row: Option<(String, String, String, u32, Option<u32>, String)> = self
+            .conn()
+            .query_row(
+                "SELECT name, birth_kind, parents, generation, birth_day, tools_allowed \
+                 FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(name, kind, parents, generation, birth_day, tools)| {
+            Ok(PersonaRow {
+                persona_id: persona.clone(),
+                name,
+                birth_kind: serde_json::from_value(Value::String(kind))?,
+                parents: serde_json::from_str(&parents)?,
+                generation,
+                birth_day,
+                tools_allowed: serde_json::from_str(&tools)?,
+            })
+        })
+        .transpose()
+    }
+
+    /// The room's retired personas, in retirement order.
+    pub fn retired_personas(&self, room: &RoomId) -> Result<Vec<RetiredPersona>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.persona_id, s.day, s.reason, e.id FROM persona_status s \
+             JOIN events e ON e.seq = s.event_seq WHERE s.session_id = ?1 ORDER BY s.event_seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(RetiredPersona {
+                persona_id: PersonaId::new(r.get::<_, String>(0)?),
+                day: r.get(1)?,
+                reason: r.get(2)?,
+                event_id: EventId::new(r.get::<_, String>(3)?),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every persona a clone of this room was made from.
+    pub fn cloned_from(&self, room: &RoomId) -> Result<BTreeSet<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT p.value FROM personas c, json_each(c.parents) p \
+             WHERE c.session_id = ?1 AND c.birth_kind = 'clone'",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The `persona.retired` events of the room that no `persona.born` is
+    /// caused by (the retirements a birth has yet to replace), oldest first.
+    pub fn unreplaced_retirements(&self, room: &RoomId) -> Result<Vec<EventId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT r.id FROM events r WHERE r.session_id = ?1 AND r.kind = 'persona.retired' \
+             AND NOT EXISTS (SELECT 1 FROM events b WHERE b.kind = 'persona.born' \
+             AND b.caused_by = r.id) ORDER BY r.seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(EventId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many personas were born in the room on `day` (not seeds).
+    pub fn births_on(&self, room: &RoomId, day: u32) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM personas WHERE session_id = ?1 AND birth_day = ?2 \
+             AND birth_kind != 'seed'",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The id of the `stagnation.flagged` event for `persona` on `day`.
+    pub fn stagnation_flag(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Option<EventId>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id FROM events WHERE session_id = ?1 AND kind = 'stagnation.flagged' \
+                 AND json_extract(json, '$.day') = ?2 \
+                 AND json_extract(json, '$.payload.persona_id') = ?3 ORDER BY seq LIMIT 1",
+                (room.as_str(), day, persona.as_str()),
+                |r| Ok(EventId::new(r.get::<_, String>(0)?)),
+            )
+            .optional()?)
+    }
+
+    /// Whether `persona` already had its random mutation on `day`: a
+    /// `random:*` version, or a `reflection.failed { reason: "mutate" }`.
+    pub fn mutated_on(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM persona_versions v JOIN events e ON e.seq = v.event_seq \
+             WHERE v.session_id = ?1 AND v.persona_id = ?3 AND v.mutation LIKE 'random:%' \
+             AND json_extract(e.json, '$.day') = ?2) \
+             OR EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND kind = 'reflection.failed' \
+             AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.persona_id') = ?3 \
+             AND json_extract(json, '$.payload.reason') = 'mutate')",
+            (room.as_str(), day, persona.as_str()),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Whether the evolution tick of `day` has begun: a vitality row,
+    /// flag, retirement or birth recorded on that day.
+    pub fn tick_started(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind IN ('vitality.computed', 'stagnation.flagged', 'persona.retired', \
+             'persona.born') AND json_extract(json, '$.day') = ?2)",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The seeds of `library` never born in this room (living or retired),
+    /// in library order.
+    pub fn unseated_seeds(&self, room: &RoomId, library: &[Seed]) -> Result<Vec<Seed>, StoreError> {
+        let mut out = vec![];
+        for seed in library {
+            if !self.persona_in_room(room, seed.id.as_str())? {
+                out.push(seed.clone());
+            }
+        }
+        Ok(out)
+    }
 }

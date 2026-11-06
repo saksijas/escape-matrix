@@ -22,3 +22,8 @@ pub mod retrieval;
 pub mod philosophy;
 // v0 Task 9
 pub mod distill;
+// v0 Task 10
+pub mod birth;
+pub mod evolution;
+pub mod mutation;
+pub mod vitality;

@@ -1496,3 +1496,182 @@ day.
   31–38 under a long retention; retention drops to 1; day 39 distils the
   oldest 20 in one call with no retry, day 40 the remaining 1 + day 38's 3;
   no `reflection.failed`; replay equal). 156 pass, 0 ignored.
+
+## Task 10 — as built: vitality, stagnation, retire, birth, forced mutation
+
+**Day loop (`day.rs`):** end of day is now reflection → distillation →
+`evolution::tick` → `day.ended`. A tick that records `room.collapsed`
+still writes `day.ended`, then `run_day` returns `DayOutcome::Collapsed`.
+A resumed open day whose tick has begun (`Store::tick_started`: a
+`vitality.computed`, `stagnation.flagged`, `persona.retired` or
+`persona.born` with that envelope day) skips its rounds, reflection and
+distillation and goes straight back to the tick (the living set may have
+changed, so the round order is not recomputed); `engine.round` is set to
+the day's last requested round.
+
+**`room_engine::vitality`:** `Vitality { rewrite_delta, memory_novelty, relational_shift }` (f64);
+`compute(store, persona, day, living: &[PersonaId]) -> Result<Vitality>` (pure read);
+`record(engine, persona, &v)` appends `vitality.computed` (`system/evolution`,
+`EVOLUTION_ACTOR`, envelope day/round); `text_delta(old, new) = 1 − TextDiff::from_chars(old, new).ratio()`.
+- `rewrite_delta`: versions with envelope `day` = today (`Store::versions_by_day`);
+  none → 0; else `text_delta(text before today's first version, today's last text)`;
+  no earlier version → 0.
+- `memory_novelty`: earlier = every memory with `day < today` (seed memories,
+  day 0, included), none → 1.0; today = memories with `day = today` except
+  `distilled` (a note summarises old episodes), none → 0.0; else mean of
+  `1 − max jaccard(tokens)` (Task 7's `retrieval::tokens/jaccard`).
+- `relational_shift`: over the other living personas, those whose newest
+  `relationship` memory about me has `day = today` and differs (text) from
+  their newest one before today, or have none before; ÷ (living − 1); alone → 0.
+
+**`room_engine::evolution`:** `StagnationRule { rewrite_delta_lt, memory_novelty_lt, days }`,
+`TickOutcome { Done, Collapsed }`, `STAGNATION_REASON = "stagnation"`.
+`tick(engine)`, in order:
+1. vitality for each living persona not born today (`personas.birth_day`)
+   and without a row for today;
+2. stagnation: the last `stagnation.days` rows (days `today − days + 1 ..= today`,
+   all present) all below both thresholds → `stagnation.flagged { days }`
+   (caused by the last vitality event; reused if already recorded today) →
+   `persona.retired { reason: "stagnation", day }` caused by the flag. The
+   flag uses the `stagnation` rule's own `days`; parent ranking uses the
+   `stagnation_days` rule (both seed from the same knob);
+3. `chair::hand_off`;
+4. a child born today still at v1 with no mutation today gets
+   `mutation::random` (crash between birth and mutation); then while
+   living < `population`: `birth::one(engine, cause)` with `cause` = the
+   oldest `persona.retired` no `persona.born` is caused by
+   (`Store::unreplaced_retirements`); `None` → `room.collapsed { living, reason }`
+   and `Collapsed`;
+5. forced mutation: each living persona not born today and not mutated
+   today (`Store::mutated_on`: a `random:*` version or
+   `reflection.failed { reason: "mutate" }` that day) with
+   `Rng::for_draw(rng_seed, ["mutation", day, persona]).unit() < mutation_rate`.
+
+**`room_engine::birth`:** `BirthRule { child, clone, immigrant }` (`kind(u)`),
+`one(engine, cause: Option<EventId>) -> Result<Option<(PersonaId, BirthKind)>>`.
+Draw `Rng::for_draw(rng_seed, ["birth", day, n])` with `n = Store::births_on(room, day)`;
+the drawn kind is tried first, then the others in the order child → clone →
+immigrant. Consts `BIRTH_ACTOR = "birth"`, `INHERIT_PER_PARENT = 5`,
+`STUB_IMPORTANCE = 5`, `BLEND_FAILED = "blend"`, `MAX_NAME_CHARS = 64`.
+Every birth: `persona.born` (`system/birth`, caused by `cause`) →
+`persona.versioned` v1 (caused by the birth) → `persona.seated { version 1 }`
+(`system/chair`, caused by v1). New ids: `prefix::PERSONA = "persona"`
+(`persona_0001`). `inherited_memory_ids` = the **original** ids; the copies
+are new `memory.written { distilled, links: [original], source_ids: [] }`
+(`system/birth`, caused by the birth).
+- **child**: candidates = living personas other than `chair.moderator_id`
+  with ≥ 1 vitality row in the last `stagnation_days` days (so not today's
+  newborns), ranked by mean `rewrite_delta` (ties: seating order); < 2 →
+  falls through. One `CallKind::Blend` call (persona `None`, `slot` = n,
+  caused by `cause`, tools `[blend]`, `tool_choice = blend`, D12) → `blend {name, text}`
+  (non-blank; name one line, ≤ 64 chars). Born: name from the blend,
+  `parents [A, B]` (rank order), `generation = max + 1`, `tools_allowed = STANDARD_TOOLS`
+  (`web_search, propose_rule, vote, contact_user, reflect`), caused by
+  `cause` or else the blend's `tool.called`; v1 `by {birth, "A+B", blend}`,
+  reason "blend of A and B", evidence `[blend tool.called id]`, `mutation blend`;
+  seat reason "birth: child of A and B"; up to 5 + 5 notes (importance, then
+  newest); two `relationship` stubs (about A, about B) "I am the child of
+  <A name> (<A>) and <B name> (<B>)."; then `mutation::random(child, caused_by v1)` → v2.
+  Blend invalid twice → `reflection.failed { persona_id: A, reason: "blend" }`, falls through.
+- **clone**: pool = `Store::retired_personas` minus `Store::cloned_from`
+  (each retired persona is cloned at most once); `Rng::for_draw(…, ["birth-clone", day, n])`.
+  Name "<name> (clone)", parents `[orig]`, generation + 1, orig's
+  `tools_allowed` (from its `personas` row), v1 = orig's current text
+  `by {birth, <orig>, clone}`, reason "clone of <orig>: its last philosophy (vN)",
+  evidence `[orig's persona.retired id]`, `mutation none`; all orig's
+  distilled notes copied; no episodes.
+- **immigrant**: `Engine::seed_library()` (`engine.library`, else
+  `load_seeds(engine.seeds_dir)`, else empty) ∩ `Store::unseated_seeds`
+  (never born in the room); `["birth-immigrant", day, n]`; seed id/name/tools,
+  generation 0, v1 `by {birth, <seed>, immigrant}`, evidence
+  `["seeds/personas/<id>.json"]`; seed memories as day-d episodic when
+  `seed_memories = rich`.
+
+**`room_engine::mutation`:** `random(engine, persona, caused_by) -> Result<Option<PersonaVersion>>`.
+Op = current `mutation_operators` rule `[Rng::for_draw(…, ["mutation-op", day, persona]).below(n)]`
+(empty list → `None`). `adopt_foreign_value`: a random library seed other
+than the persona (same rng), or with no library another living persona's
+philosophy; excerpt `cap`ped. One `CallKind::Mutate` call (actor
+`system/mutation`, persona = the persona, slot 0, tools `[mutate]`,
+`tool_choice = mutate`) → `mutate {text}` (non-blank, ≠ current) →
+`philosophy::new_version` by `system/mutation`, caused by the `tool.called`,
+`by {mutation, <op>, random}`, reason "random mutation: <op>", evidence `[]`,
+`mutation random:<op>`. Invalid twice → `reflection.failed { reason: "mutate" }` → `None`.
+`pub(crate) forced_call(engine, ctx, req, tool, actor, check)` is the
+shared one-tool structured call (blend uses it): every tool call is
+`tool.called` (by the process actor) + `tool.result` (`ok` / `malformed` /
+`failed` second call / `denied` other tool; same actor; no gateway, since
+neither tool is in `REGISTRY` and the caller is not a persona), one retry
+with echo + reason. `instruction(op)` gives the operator text.
+`MUTATION_ACTOR = "mutation"`, `RANDOM_VIA = "random"`, `MUTATE_FAILED = "mutate"`,
+`STRUCTURED_MAX_TOKENS = 1024`.
+
+**Chair hand-off (`chair::hand_off`):** if `chair.moderator_id` is not
+living: the living persona with the highest `relational_shift` today
+(ties: seating order) → `rule.applied { chair, from: cur, to: cur + 1, value: chair with that moderator_id }`
+(validated by `validate_patch`), actor `system/chair`, `by {system, chair, handoff}`,
+evidence `[old chair's persona.retired, new chair's vitality event]`,
+caused by the retirement. The new chair keeps its philosophy and model role
+(D9). Votes already count only living ballots at close (Task 6).
+
+**Tools (`room_tools::tools`):** `BLEND`, `MUTATE` with definitions and
+examples, **not** in `REGISTRY` (no gateway allowlist can reach them);
+`take_turn` also filters them out of turn tools.
+
+**Store (`queries.rs`, fenced `v0 Task 10`):** `VitalityRow`, `VersionDay`,
+`PersonaRow`, `RetiredPersona` (re-exported); `versions_by_day`,
+`vitality_on`, `vitality_window(room, persona, from, to)`, `persona_row`,
+`retired_personas`, `cloned_from`, `unreplaced_retirements`, `births_on`,
+`stagnation_flag`, `mutated_on`, `tick_started`, `unseated_seeds(room, &[Seed])`.
+`reflected_on` ignores `reflection.failed` with reason `blend`/`mutate`.
+Schema V1 (edited in place, no `room.db` exists): `CREATE UNIQUE INDEX vitality_once ON vitality(persona_id, day)`.
+No projection changed (all Task 10 kinds were projected in retarget Task 2).
+
+**Config / engine:** `PathsConfig.seeds: Option<String>` (`serde(default,
+skip_serializing_if = none)`, so snapshots without it are unchanged;
+`room.toml.example` sets `seeds = "seeds/personas"`). `Engine.seeds_dir`
+from `cfg.paths.seeds` in both `start` and `resume`; `Engine::seed_library()`.
+`NewMemory` gains `links: Vec<String>`. `Rng::unit() -> f64` in `[0, 1)`.
+`personas::STANDARD_TOOLS`.
+
+**Idempotence keys (crash mid-tick):** vitality — one row per (persona,
+day) (code check + unique index); flag — `stagnation_flag(room, persona, day)`
+reused; retirement — only living personas are checked, and the
+`persona_status_retire_once` trigger forbids a second; birth — living count
+vs `population`, `persona.born.caused_by` = the retirement it replaces,
+draw index = births already on that day; child mutation — a child born
+today at v1 without a mutation today gets it; forced mutation —
+`mutated_on`. Draws are all `Rng::for_draw(rng_seed, [purpose, day, …])`.
+
+**Fixtures / goldens:** new `selection_birth.mock.json` (population 4 under
+seed 7: innovator, moderator, video-desk, translator; translator repeats
+its seed memories and never rewrites; the others rewrite daily; day 2
+distils the seed memories; the first day-2 blend answers HTTP 500),
+`birth_fallback.mock.json` (population 3; innovator and video-desk
+stagnant; moderator proposes `population = 4` on day 1, both vote yes on
+day 2), `chair_handoff.mock.json` (the moderator stagnates; video-desk is
+written about most), `vote_living.mock.json`; artifact
+`selection_birth.e2e.jsonl`. Regenerated (only new `vitality.computed`
+lines, plus `distillation`'s config snapshot): `distillation`,
+`memory_writes`, `permanent_identity`, `ten_round_day`, `turn_taking_votes`.
+`distillation.rs`'s config pins `mutation_rate = 0.0`, `stagnation_days = 100`
+(its 40-day runs are not about evolution).
+
+**Tests:** 167 pass, 0 ignored (156 before). room-engine `tests/vitality.rs` (5):
+`rewrite_delta_zero_without_rewrite`, `novelty_one_without_prior_memories`,
+`novelty_low_when_repeating_seed_memories`, `novelty_zero_when_nothing_new_was_written`,
+`relational_shift_counts_changed_views`. room-e2e `selection_birth.rs` (6):
+`selection_birth` (flag on day 2, retire, HTTP 500 mid-tick → resume → one
+birth caused by the retirement, nothing recomputed; child of innovator +
+video-desk, 2 inherited notes linked, v1 blend, v2 random, forced tools;
+golden + replay), `birth_falls_back_when_one_parent` (resumed engine reads
+`paths.seeds`; clone, clone, immigrant), `forced_mutation_rate_one_mutates_everyone`,
+`vote_majority_counts_living_at_close`, `retired_moderator_hands_off_the_chair`,
+`no_birth_possible_collapses_the_room`.
+
+**Known limits:** a crash between `persona.born` and its v1 leaves a born
+persona with no version (not living, not counted); the resumed tick
+births another one in its place. A crash between a blend's `tool.result ok` and `persona.born`
+(or a mutation's and its version) re-runs that call on resume. A collapse
+in the tick can leave `living ≥ 2` (population not reachable); the room
+still reports `Collapsed` and a later resume continues it.

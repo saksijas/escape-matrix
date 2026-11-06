@@ -44,6 +44,8 @@ use room_core::kinds::MemoryAccessed;
 use room_tools::tools::REFLECT;
 // v0 Task 9
 use room_tools::tools::DISTILL;
+// v0 Task 10
+use room_tools::tools::{BLEND, MUTATE};
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -293,6 +295,8 @@ pub async fn take_turn(
         .tools_allowed
         .iter()
         .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
+        // v0 Task 10: never on a turn (not in any birth list either).
+        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE)
         .cloned()
         .collect();
     let tool_specs = schemas(&turn_tools);

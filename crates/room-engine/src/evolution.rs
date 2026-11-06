@@ -1,0 +1,190 @@
+//! The evolution tick: end of day step 3 (design §5.2, §5.4; v0 Task 10).
+//!
+//! In order, on the engine's day:
+//! 1. **Vitality** for every living persona not born today
+//!    ([`crate::vitality`]), one `vitality.computed` each.
+//! 2. **Stagnation**: a persona whose last `stagnation.days` vitality rows
+//!    (consecutive days ending today) all have `rewrite_delta <
+//!    rewrite_delta_lt` and `memory_novelty < memory_novelty_lt` →
+//!    `stagnation.flagged { days }` → `persona.retired { reason:
+//!    "stagnation" }` caused by the flag, the same tick. No reprieve.
+//! 3. **Chair hand-off** ([`crate::chair::hand_off`]) if the chair retired.
+//! 4. **Births** while living < `population` ([`crate::birth::one`]), each
+//!    caused by the oldest retirement not yet replaced. None possible →
+//!    `room.collapsed` and the tick stops.
+//! 5. **Forced mutation**: each living persona not born today, with
+//!    probability `mutation_rate` (`Rng::for_draw(rng_seed, ["mutation",
+//!    day, persona])`), gets [`crate::mutation::random`].
+//!
+//! Idempotent across a crash mid-tick (a resumed day goes straight back to
+//! the tick, see `day.rs`): a vitality row per (persona, day) is never
+//! computed twice (and a unique index refuses it); a flag already recorded
+//! is reused, and the retire-once trigger forbids a second retirement;
+//! births are counted against `population` and keyed by the retirement they
+//! replace; a child born before the crash without its mutation gets it; a
+//! persona mutated (or failed) today is not mutated again.
+
+use room_core::event::Actor;
+use room_core::kinds::{BirthKind, EventKind, PersonaRetired, RoomCollapsed, StagnationFlagged};
+use serde::Deserialize;
+
+use crate::engine::{Engine, EngineError};
+use crate::rng::Rng;
+use crate::vitality::{self, EVOLUTION_ACTOR};
+use crate::{birth, chair, mutation, rules};
+
+/// The `stagnation` rule's value (design §5.11).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StagnationRule {
+    pub rewrite_delta_lt: f64,
+    pub memory_novelty_lt: f64,
+    pub days: u32,
+}
+
+/// How the tick ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickOutcome {
+    Done,
+    /// No birth was possible; `room.collapsed` was recorded.
+    Collapsed,
+}
+
+/// `persona.retired.reason` of a stagnation retirement.
+pub const STAGNATION_REASON: &str = "stagnation";
+
+fn born_today(engine: &Engine, persona: &room_core::id::PersonaId) -> Result<bool, EngineError> {
+    Ok(engine
+        .store
+        .persona_row(&engine.room_id, persona)?
+        .is_some_and(|r| r.birth_day == Some(engine.day)))
+}
+
+/// Runs the tick for the engine's day.
+pub async fn tick(engine: &mut Engine) -> Result<TickOutcome, EngineError> {
+    let room = engine.room_id.clone();
+    let day = engine.day;
+    let living = engine.store.living_personas(&room)?;
+    let ids: Vec<_> = living.iter().map(|p| p.persona_id.clone()).collect();
+
+    // 1. Vitality.
+    for id in &ids {
+        if born_today(engine, id)? || engine.store.vitality_on(&room, id, day)?.is_some() {
+            continue;
+        }
+        let v = vitality::compute(&engine.store, id, day, &ids)?;
+        vitality::record(engine, id, &v)?;
+    }
+
+    // 2. Stagnation → retirement, the same tick.
+    let rule: StagnationRule = rules::get(&engine.store, &room, "stagnation")?;
+    for id in &ids {
+        let Some(from) = (day + 1).checked_sub(rule.days) else {
+            continue;
+        };
+        if rule.days == 0 || from == 0 {
+            continue;
+        }
+        let rows = engine.store.vitality_window(&room, id, from, day)?;
+        let consecutive = rows.len() == rule.days as usize
+            && rows.iter().zip(from..=day).all(|(r, d)| r.day == d);
+        let stagnant = rows.iter().all(|r| {
+            r.rewrite_delta < rule.rewrite_delta_lt && r.memory_novelty < rule.memory_novelty_lt
+        });
+        if !(consecutive && stagnant) {
+            continue;
+        }
+        let flag = match engine.store.stagnation_flag(&room, id, day)? {
+            Some(f) => f,
+            None => {
+                let last = rows.last().map(|r| r.event_id.clone()).expect("days > 0");
+                engine
+                    .append(
+                        engine
+                            .event_now(
+                                Actor::system(EVOLUTION_ACTOR),
+                                EventKind::StagnationFlagged(StagnationFlagged {
+                                    persona_id: id.clone(),
+                                    days: rule.days,
+                                }),
+                            )
+                            .caused_by(last),
+                    )?
+                    .id
+            }
+        };
+        engine.append(
+            engine
+                .event_now(
+                    Actor::system(EVOLUTION_ACTOR),
+                    EventKind::PersonaRetired(PersonaRetired {
+                        persona_id: id.clone(),
+                        reason: STAGNATION_REASON.into(),
+                        day,
+                    }),
+                )
+                .caused_by(flag),
+        )?;
+    }
+
+    // 3. The chair passes on if its holder retired.
+    chair::hand_off(engine)?;
+
+    // 4a. A child born before a crash, without its mutation yet.
+    for p in engine.store.living_personas(&room)? {
+        let Some(row) = engine.store.persona_row(&room, &p.persona_id)? else {
+            continue;
+        };
+        if row.birth_kind == BirthKind::Child
+            && row.birth_day == Some(day)
+            && p.version == 1
+            && !engine.store.mutated_on(&room, &p.persona_id, day)?
+        {
+            mutation::random(engine, &p.persona_id, None).await?;
+        }
+    }
+
+    // 4b. Births keep the population.
+    let population: u32 = rules::get(&engine.store, &room, "population")?;
+    loop {
+        let living = engine.store.living_personas(&room)?.len();
+        if living >= population as usize {
+            break;
+        }
+        let cause = engine
+            .store
+            .unreplaced_retirements(&room)?
+            .into_iter()
+            .next();
+        if birth::one(engine, cause).await?.is_none() {
+            let body = EventKind::RoomCollapsed(RoomCollapsed {
+                living: u32::try_from(living).unwrap_or(u32::MAX),
+                reason: "no birth possible: no two parents, no retired persona left to clone, \
+                         no unseated seed in the library"
+                    .into(),
+            });
+            engine.append(engine.event_now(Actor::system(EVOLUTION_ACTOR), body))?;
+            return Ok(TickOutcome::Collapsed);
+        }
+    }
+
+    // 5. Forced mutation, a dial.
+    let rate: f64 = rules::get(&engine.store, &room, "mutation_rate")?;
+    let day_s = day.to_string();
+    for p in engine.store.living_personas(&room)? {
+        if born_today(engine, &p.persona_id)?
+            || engine.store.mutated_on(&room, &p.persona_id, day)?
+        {
+            continue;
+        }
+        let u = Rng::for_draw(
+            engine.rng_seed,
+            &["mutation", &day_s, p.persona_id.as_str()],
+        )
+        .unit();
+        if u < rate {
+            mutation::random(engine, &p.persona_id, None).await?;
+        }
+    }
+    Ok(TickOutcome::Done)
+}

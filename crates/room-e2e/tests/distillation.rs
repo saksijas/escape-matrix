@@ -34,8 +34,11 @@ use serde_json::Value;
 const ROOM: &str = "room-distillation";
 
 fn cfg() -> OuterConfig {
+    // v0 Task 10: no evolution here (no random mutation, no stagnation
+    // inside the 40 days these runs take); selection_birth covers it.
     room_e2e::mock_config(
-        "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmemory_retention_days = 1\n",
+        "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmemory_retention_days = 1\n\
+         mutation_rate = 0.0\nstagnation_days = 100\n",
     )
 }
 

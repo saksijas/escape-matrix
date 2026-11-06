@@ -332,6 +332,11 @@ pub struct PathsConfig {
     pub db: String,
     pub exports: String,
     pub kill_file: String,
+    // v0 Task 10
+    /// The seed library dir (`seeds/personas`). A resumed engine reads it
+    /// to find immigrants; left out of the snapshot when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeds: Option<String>,
 }
 
 impl OuterConfig {

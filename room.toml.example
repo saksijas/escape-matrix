@@ -60,6 +60,9 @@ exports = "exports"
 # `room stop-all` writes this file; the router checks it before every model
 # call. Only `room start` clears it.
 kill_file = "room.kill"
+# The seed library. A resumed room reads it to find immigrant births
+# (seeds never seated in this room); it never changes a living persona.
+seeds = "seeds/personas"
 
 # Launch knobs (design §5.7). Every key is optional and defaults to the
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas

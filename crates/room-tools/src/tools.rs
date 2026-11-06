@@ -15,6 +15,11 @@ pub const CALL_VOTE: &str = "call_vote";
 pub const REFLECT: &str = "reflect";
 // v0 Task 9: offered only by the end-of-day distillation call.
 pub const DISTILL: &str = "distill";
+// v0 Task 10: offered only by the evolution tick's birth and mutation
+// calls. Not in [`REGISTRY`], so no persona's allowlist can ever reach them
+// through the gateway.
+pub const BLEND: &str = "blend";
+pub const MUTATE: &str = "mutate";
 
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
@@ -155,6 +160,22 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["text", "source_ids"],
             ),
         ),
+        // v0 Task 10: offered only in a child's birth call.
+        BLEND => (
+            BLEND,
+            "Write the new persona born of the two philosophies: its name and its \
+             philosophy, first person, in its own words.",
+            object(
+                json!({"name": {"type": "string"}, "text": {"type": "string"}}),
+                &["name", "text"],
+            ),
+        ),
+        // v0 Task 10: offered only in a random mutation call.
+        MUTATE => (
+            MUTATE,
+            "Write the whole philosophy again with the mutation applied, first person.",
+            object(json!({"text": {"type": "string"}}), &["text"]),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -178,6 +199,9 @@ pub fn example(name: &str) -> &'static str {
         }
         // v0 Task 9
         DISTILL => r#"{"text": "…", "source_ids": ["mem_…"]}"#,
+        // v0 Task 10
+        BLEND => r#"{"name": "…", "text": "…"}"#,
+        MUTATE => r#"{"text": "…"}"#,
         _ => "{}",
     }
 }

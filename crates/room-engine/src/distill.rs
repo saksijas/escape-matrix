@@ -359,6 +359,7 @@ fn write_note(
             about: None,
             source_ids: source_ids.clone(),
             evidence: vec![],
+            links: vec![], // v0 Task 10
         },
     )?;
     engine.append(

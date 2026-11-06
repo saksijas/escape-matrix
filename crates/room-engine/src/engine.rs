@@ -117,6 +117,10 @@ pub struct Engine {
     pub cast: Vec<Seed>,
     /// The whole seed library (immigrant births draw from it, plan Task 10).
     pub library: Vec<Seed>,
+    // v0 Task 10
+    /// `paths.seeds` from `room.toml`: where an immigrant birth reads the
+    /// library when `library` is empty (a resumed engine).
+    pub seeds_dir: Option<std::path::PathBuf>,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -226,6 +230,7 @@ impl Engine {
             round: 1,
             cast,
             library,
+            seeds_dir: cfg.paths.seeds.as_ref().map(std::path::PathBuf::from), // v0 Task 10
             killed: false,
             paused: None,
         };
@@ -271,7 +276,8 @@ impl Engine {
     ///
     /// Everything comes from the event log's projections, never from seed
     /// files (ruling D5): the rng seed and the room's knobs from `rooms`
-    /// (the `room.started` config snapshot; `cfg` only built the router),
+    /// (the `room.started` config snapshot; `cfg` built the router and, v0
+    /// Task 10, gives `paths.seeds` for immigrant births),
     /// the day from the last `day.*` event (an open day is continued by
     /// [`crate::day::run_day`] at its next slot, an ended one moves to the
     /// next day), and every persona's self from `current_persona_versions`
@@ -285,7 +291,7 @@ impl Engine {
     /// ([`EngineError::RoomEnded`]).
     pub fn resume(
         store: Store,
-        _cfg: &OuterConfig,
+        cfg: &OuterConfig,
         router: Router,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
@@ -347,6 +353,9 @@ impl Engine {
             round,
             cast,
             library: vec![],
+            // v0 Task 10: the live room.toml's seeds dir (an operational
+            // path, not a room knob).
+            seeds_dir: cfg.paths.seeds.as_ref().map(std::path::PathBuf::from),
             killed: false,
             paused: None,
         };
@@ -372,6 +381,20 @@ impl Engine {
 
     pub fn append(&mut self, new: NewEvent) -> Result<room_core::event::Event, EngineError> {
         Ok(self.store.append(new)?)
+    }
+
+    // v0 Task 10
+    /// The seed library: `library` when the engine holds one (a room
+    /// started in this process), else read from `seeds_dir`; empty when
+    /// neither is there.
+    pub fn seed_library(&self) -> Result<Vec<Seed>, EngineError> {
+        if !self.library.is_empty() {
+            return Ok(self.library.clone());
+        }
+        match &self.seeds_dir {
+            Some(dir) => Ok(crate::personas::load_seeds(dir)?),
+            None => Ok(vec![]),
+        }
     }
 
     /// Whether this engine has seen the kill switch.

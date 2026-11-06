@@ -388,6 +388,7 @@ fn write_all(
                 about: m.about,
                 source_ids: vec![],
                 evidence: m.evidence,
+                links: vec![], // v0 Task 10
             },
         )?;
         ids.push(memory.memory_id.to_string());

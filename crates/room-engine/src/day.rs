@@ -35,6 +35,8 @@ use crate::{rules, votes};
 use crate::reflect;
 // v0 Task 9
 use crate::distill;
+// v0 Task 10
+use crate::evolution::{self, TickOutcome};
 
 /// How a day (or a run of days) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +115,12 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         "rounds_per_day",
         started_seq,
     )?;
+    // v0 Task 10: a day that stopped inside its evolution tick goes straight
+    // back to the tick: its rounds, reflection and distillation are done, and
+    // the living set may already have changed (retirements, births), so the
+    // round order must not be recomputed.
+    let in_tick = started_seq.is_some() && engine.store.tick_started(&engine.room_id, day)?;
+    let rounds = if in_tick { 0 } else { rounds };
     for round in 1..=rounds {
         engine.round = round;
         if collapsed(engine)? {
@@ -150,15 +158,31 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
     }
 
+    // v0 Task 10: the end-of-day calls carry the day's last round.
+    if in_tick {
+        engine.round = engine
+            .store
+            .last_round_on(&engine.room_id, day)?
+            .unwrap_or(1);
+    }
     // End-of-day phases (plan Tasks 7–11) go here. Votes stay open (D10).
     // v0 Task 7: 1. reflection (design §5.2), on the day's last round.
-    if let Err(e) = reflect::run_reflection(engine).await {
-        return stop(e);
+    if !in_tick {
+        if let Err(e) = reflect::run_reflection(engine).await {
+            return stop(e);
+        }
     }
     // v0 Task 9: 2. distillation (design §5.2), after reflection.
-    if let Err(e) = distill::run(engine).await {
-        return stop(e);
+    if !in_tick {
+        if let Err(e) = distill::run(engine).await {
+            return stop(e);
+        }
     }
+    // v0 Task 10: 3. the evolution tick (design §5.4).
+    let tick = match evolution::tick(engine).await {
+        Ok(t) => t,
+        Err(e) => return stop(e),
+    };
     // v0 Task 7: `day.ended` carries the last round in its envelope.
     engine.append(
         engine
@@ -177,6 +201,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     }
     engine.day = day + 1;
     engine.round = 1;
+    // v0 Task 10: no birth was possible; `room.collapsed` is recorded.
+    if tick == TickOutcome::Collapsed {
+        return Ok(DayOutcome::Collapsed);
+    }
     Ok(DayOutcome::Completed)
 }
 

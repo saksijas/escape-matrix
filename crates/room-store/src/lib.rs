@@ -29,6 +29,8 @@ pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, T
 pub use queries::{DayTurn, Memory};
 // v0 Task 8
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
+// v0 Task 10
+pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

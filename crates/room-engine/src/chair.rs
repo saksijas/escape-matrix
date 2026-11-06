@@ -71,3 +71,85 @@ impl Order {
         order
     }
 }
+
+// v0 Task 10
+/// `by` of a chair hand-off.
+pub const HANDOFF_VIA: &str = "handoff";
+
+// v0 Task 10
+/// Chair hand-off (design §5.4): when the chair's `moderator_id` is no
+/// longer living, the rule passes to the living persona with the highest
+/// `relational_shift` today (ties: seating order) as a new `rule.applied`
+/// by `{system, chair, handoff}`, caused by the old chair's retirement.
+/// Its philosophy and model role are unchanged (D9). Returns the new chair,
+/// or `None` when the chair is living (or nobody is). Idempotent: once
+/// applied, the chair is living again.
+pub fn hand_off(
+    engine: &mut crate::engine::Engine,
+) -> Result<Option<PersonaId>, crate::engine::EngineError> {
+    use room_core::event::{Actor, By, ByKind, Provenance};
+    use room_core::kinds::{EventKind, RuleApplied};
+
+    let room = engine.room_id.clone();
+    let Some((version, value)) = engine.store.current_rule(&room, "chair")? else {
+        return Ok(None);
+    };
+    let rule: ChairRule = crate::rules::get(&engine.store, &room, "chair")?;
+    let living = engine.store.living_personas(&room)?;
+    if living
+        .iter()
+        .any(|p| p.persona_id.as_str() == rule.moderator_id)
+    {
+        return Ok(None);
+    }
+    let mut best: Option<(f64, PersonaId, Option<room_core::id::EventId>)> = None;
+    for p in &living {
+        let row = engine.store.vitality_on(&room, &p.persona_id, engine.day)?;
+        let shift = row.as_ref().map_or(0.0, |r| r.relational_shift);
+        if best.as_ref().is_none_or(|(b, _, _)| shift > *b) {
+            best = Some((shift, p.persona_id.clone(), row.map(|r| r.event_id)));
+        }
+    }
+    let Some((shift, chair, vitality)) = best else {
+        return Ok(None);
+    };
+    let mut new_value = value;
+    new_value["moderator_id"] = serde_json::Value::String(chair.to_string());
+    let ids: Vec<PersonaId> = living.iter().map(|p| p.persona_id.clone()).collect();
+    let new_value =
+        crate::rules::validate_patch("chair", &serde_json::json!({ "value": new_value }), &ids)
+            .map_err(crate::engine::EngineError::Rules)?;
+    let retired = engine
+        .store
+        .retired_personas(&room)?
+        .into_iter()
+        .rev()
+        .find(|r| r.persona_id.as_str() == rule.moderator_id);
+    let mut evidence: Vec<String> = retired.iter().map(|r| r.event_id.to_string()).collect();
+    evidence.extend(vitality.map(|v| v.to_string()));
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: "chair".into(),
+        from_version: Some(version),
+        to_version: version + 1,
+        value: new_value,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "chair".into(),
+                via: HANDOFF_VIA.into(),
+            },
+            reason: format!(
+                "the chair {} is retired; it passes to {chair}, the living persona with the \
+                 highest relational_shift today ({shift:.3})",
+                rule.moderator_id
+            ),
+            evidence,
+        },
+    });
+    let mut e = engine.event_now(Actor::system("chair"), body);
+    if let Some(r) = retired {
+        e = e.caused_by(r.event_id);
+    }
+    engine.append(e)?;
+    Ok(Some(chair))
+}

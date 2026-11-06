@@ -15,6 +15,15 @@ use crate::rng::Rng;
 pub const MODERATOR_ID: &str = "moderator";
 /// The fixed Innovator seat (knob `social.innovator_fixed`).
 pub const INNOVATOR_ID: &str = "innovator";
+// v0 Task 10
+/// The tools a child is born with: every non-moderator seed's list.
+pub const STANDARD_TOOLS: &[&str] = &[
+    "web_search",
+    "propose_rule",
+    "vote",
+    "contact_user",
+    "reflect",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeedError {

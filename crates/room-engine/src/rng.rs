@@ -59,6 +59,12 @@ impl Rng {
         }
     }
 
+    // v0 Task 10
+    /// Uniform in `[0, 1)`: the top 53 bits of one draw.
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
     /// Fisher–Yates, in place.
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
         for i in (1..items.len()).rev() {

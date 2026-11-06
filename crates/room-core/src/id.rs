@@ -21,6 +21,8 @@ pub mod prefix {
     pub const ROOM: &str = "room";
     pub const VOTE: &str = "vote";
     pub const TURN: &str = "turn"; // retarget Task 4
+    // v0 Task 10: personas born in the room (child, clone).
+    pub const PERSONA: &str = "persona";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].

@@ -28,6 +28,10 @@ pub struct NewMemory {
     pub source_ids: Vec<MemoryId>,
     /// Memory or event ids behind it (already checked by the caller).
     pub evidence: Vec<String>,
+    // v0 Task 10
+    /// Ids this memory was copied from (an inherited note links its
+    /// original); empty for everything else.
+    pub links: Vec<String>,
 }
 
 /// Appends `memory.written` (by `actor`, caused by `caused_by`, on the
@@ -56,7 +60,7 @@ pub fn write(
         text: m.text,
         importance: m.importance,
         day: engine.day,
-        links: vec![],
+        links: m.links,
         source_ids: m.source_ids,
         evidence: m.evidence,
         about_persona_id: m.about,
