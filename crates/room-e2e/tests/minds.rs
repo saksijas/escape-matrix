@@ -27,6 +27,8 @@
 //!   voted its own values is switched, or the switch is not a recorded
 //!   system `rule.applied` (`stagnation_default_switches_once`,
 //!   `stagnation_switch_never_repeats`, `voted_stagnation_is_untouched`).
+//!   The 5-day switch (2026-11-07) follows V-R12 on each resume; its own
+//!   cases are in `stagnation_five.rs`.
 //! - Live projections differ from their replay.
 
 mod common;
@@ -415,6 +417,10 @@ async fn read_persona_shows_gene() {
 const V1_ROOM: &str = "room-v1";
 const V0_STAGNATION: &str = r#"{"days":3,"memory_novelty_lt":0.2,"rewrite_delta_lt":0.05}"#;
 const V2_STAGNATION: &str = r#"{"days":3,"memory_novelty_lt":1.0,"rewrite_delta_lt":0.05}"#;
+/// [`V2_STAGNATION`] after the 5-day switch (Mustafa 2026-11-07), which
+/// every resume of the v1 room also makes, right after V-R12's.
+const FIVE_DAYS: &str = r#"{"days":5,"memory_novelty_lt":1.0,"rewrite_delta_lt":0.05}"#;
+const FIVE_DAYS_REASON: &str = "5 days instead of 3, Mustafa 2026-11-07";
 
 fn v1_copy(dir: &Path) -> PathBuf {
     let from = room_e2e::fixture_path("v1_day_one");
@@ -478,35 +484,45 @@ fn name(kind: &room_core::event::ActorKind) -> String {
 
 #[tokio::test]
 async fn stagnation_default_switches_once() {
-    // A new room is seeded with the new default.
+    // A new room is seeded with the new default (and, since 2026-11-07,
+    // 5 days).
     let cfg = room_e2e::mock_config("");
     let seeds = cfg.knobs.sandbox_rule_seeds();
     let seeded = &seeds.iter().find(|(r, _)| r == "stagnation").unwrap().1;
-    assert_eq!(seeded.to_string(), V2_STAGNATION);
+    assert_eq!(seeded.to_string(), FIVE_DAYS);
 
     let src = tempfile::tempdir().unwrap();
     let events = v1_events();
     let n = events.len();
     let h = Harness::migrated("stagnation_switch", &v1_copy(src.path()), &events);
     assert_eq!(stagnation(&h), (1, V0_STAGNATION.to_owned()));
-    // The first v2 resume (no pool: every v2 room) switches it.
+    // The first v2 resume (no pool: every v2 room) switches it, then the
+    // 5-day switch moves only its days.
     let mut engine = resume_v1(&h);
-    assert_eq!(stagnation(&h), (2, V2_STAGNATION.to_owned()));
+    assert_eq!(stagnation(&h), (3, FIVE_DAYS.to_owned()));
     let sw = switches(&h, n);
     assert_eq!(
         sw,
-        [(
-            2,
-            V2_STAGNATION.to_owned(),
-            "system/rules".to_owned(),
-            "v2 default, Mustafa 2026-11-06".to_owned()
-        )]
+        [
+            (
+                2,
+                V2_STAGNATION.to_owned(),
+                "system/rules".to_owned(),
+                "v2 default, Mustafa 2026-11-06".to_owned()
+            ),
+            (
+                3,
+                FIVE_DAYS.to_owned(),
+                "system/rules".to_owned(),
+                FIVE_DAYS_REASON.to_owned()
+            )
+        ]
     );
     // A day runs on it, and a later resume writes nothing more.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     drop(resume_v1(&h));
-    assert_eq!(switches(&h, n).len(), 1);
+    assert_eq!(switches(&h, n).len(), 2);
     // The v1 log is an untouched prefix.
     let now = h.store.session_events(&SessionId::new(V1_ROOM)).unwrap();
     assert_eq!(&now[..n], &events[..]);
@@ -530,10 +546,14 @@ async fn stagnation_switch_never_repeats() {
     drop(engine);
     drop(resume_v1(&h));
     drop(resume_v1(&h));
-    assert_eq!(stagnation(&h), (3, V0_STAGNATION.to_owned()));
+    assert_eq!(stagnation(&h), (4, V0_STAGNATION.to_owned()));
     let sw = switches(&h, n);
-    assert_eq!(sw.len(), 2, "the switch, then the room's own vote: {sw:?}");
-    assert_eq!(sw[1].2, "system/test");
+    assert_eq!(
+        sw.len(),
+        3,
+        "the two switches, then the room's own vote: {sw:?}"
+    );
+    assert_eq!(sw[2].2, "system/test");
     h.assert_replay_equal();
 }
 
@@ -559,7 +579,11 @@ async fn voted_stagnation_is_untouched() {
     h.store.append(new).unwrap();
     drop(resume_v1(&h));
     drop(resume_v1(&h));
-    assert_eq!(stagnation(&h), (2, voted.to_owned()));
-    assert_eq!(switches(&h, n).len(), 1, "only the room's own");
+    // V-R12 leaves the voted values; the 5-day switch moves only `days`.
+    let five = r#"{"days":5,"memory_novelty_lt":0.3,"rewrite_delta_lt":0.05}"#;
+    assert_eq!(stagnation(&h), (3, five.to_owned()));
+    let sw = switches(&h, n);
+    assert_eq!(sw.len(), 2, "the room's own, then the 5-day switch");
+    assert_eq!(sw[1].3, FIVE_DAYS_REASON);
     h.assert_replay_equal();
 }
