@@ -119,3 +119,15 @@ Found in the Task 10 review: a birth is several events (born, first version, sea
 - Option 2: On resume, find half-born personas and finish them.
 - Option 3: On resume, retire half-born personas and birth again.
 - Why: all-or-nothing removes the bad state entirely instead of repairing it later; option 3 would retire someone who never lived, which muddies the lineage.
+
+### D16 — How your reply to a queued email is recorded
+- Option 1: **`room reply` writes `human.replied` plus a `from_human` memory for the persona who asked; no separate `action.replied` copy** — selected (recommended; built in Task 11).
+- Option 2: Write both `action.replied` and `human.replied`.
+- Option 3: Write only the memory.
+- Why: your words are recorded once (no duplicate text in the log), the asking persona remembers them, and the action's state change stays a separate approve/deny decision.
+
+### D17 — Price used for web search until verified
+- Option 1: **$0.009 per search (set high on purpose), marked unverified; must be checked against Brave's page before the first paid run** — selected (recommended).
+- Option 2: Brave's published $0.005 from the spec (unverified).
+- Option 3: No price; refuse search until verified.
+- Why: an over-estimate can only make the $75 wall trip early, never late; option 3 would make the first live run blind. Listed in the Task 13 checklist.
