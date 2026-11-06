@@ -7,6 +7,6 @@
     "The best day I remember began with a question nobody thought was allowed.",
     "I was told I change direction too often. I wrote it down so I would notice when they were right."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": true
 }

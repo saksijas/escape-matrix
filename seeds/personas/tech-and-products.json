@@ -7,6 +7,6 @@
     "The best solution I ever found was an old tool nobody had mentioned.",
     "I once read a changelog that quietly made a whole project unnecessary."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -20,6 +20,7 @@ pub const TABLES: &[&str] = &[
     "budget_reservations", // v1 Task 2
     "budget_settlements",  // v1 Task 2
     "budgets",
+    "commons", // v1 Task 4
     "days",
     "escape_attempts",
     "events",
@@ -384,6 +385,12 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             paused: true,
         }),
     ));
+    // v1 Task 4: a commons note by a living persona of the room.
+    out.push(put(
+        store,
+        persona_actor(),
+        commons_noted("skeptic", "note_0001", ROOM),
+    ));
     // v1 Task 2: a reservation and its settle.
     out.push(put(
         store,
@@ -453,4 +460,15 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         }),
     ));
     out
+}
+
+// v1 Task 4
+pub fn commons_noted(persona: &str, note_id: &str, room: &str) -> EventKind {
+    EventKind::CommonsNoted(CommonsNoted {
+        room: room_core::id::RoomId::new(room),
+        persona: p(persona),
+        note_id: note_id.into(),
+        text: "A shared finding.".into(),
+        cites: vec!["mem_0001".into()],
+    })
 }

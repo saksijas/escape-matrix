@@ -7,6 +7,6 @@
     "My best call was mostly luck, and I said so.",
     "I once ignored a quiet signal because it was boring, and it was the only one that mattered."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

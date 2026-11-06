@@ -7,6 +7,6 @@
     "I staged a space beautifully that nobody wanted to live in.",
     "Showing two layouts side by side once ended an argument that words had dragged on for a week."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -4,7 +4,7 @@
 //! `room.json`, `transcript.json`, `transcript.md`,
 //! `personas/<id>.v<N>.json` (one file per version), `memories/<id>.json`
 //! (one per persona born in the room), `lineage.json`, `rules.json`,
-//! `escapes.json`, `actions.json`, `reports/day-<N>.md` (every day whose
+//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, `reports/day-<N>.md` (every day whose
 //! `day.ended` names a report, rendered again from the log), `costs.json`
 //! and `events.jsonl` (the room's log, canonical, one event per line).
 //!
@@ -33,7 +33,7 @@ use crate::engine::EngineError;
 
 /// The fixed (non-per-persona, non-per-day) files of a bundle, in write
 /// order.
-pub const FIXED_FILES: [&str; 9] = [
+pub const FIXED_FILES: [&str; 10] = [
     "room.json",
     "transcript.json",
     "transcript.md",
@@ -41,6 +41,7 @@ pub const FIXED_FILES: [&str; 9] = [
     "rules.json",
     "escapes.json",
     "actions.json",
+    "commons.json", // v1 Task 4
     "costs.json",
     "events.jsonl",
 ];
@@ -322,6 +323,18 @@ pub fn escapes_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
     )?))
 }
 
+// v1 Task 4
+/// `commons.json`: every commons note of the room, in order, verbatim.
+pub fn commons_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    Ok(arr(rows(
+        store,
+        "SELECT event_seq AS seq, ts, note_id, persona_id, text, cites, day, round, turn_id \
+         FROM commons WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &["cites"],
+    )?))
+}
+
 /// `actions.json`: every queued action with its current state, its state
 /// history and the operator's replies, in request order.
 pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
@@ -568,6 +581,13 @@ pub fn write_bundle(
         out_dir,
         "actions.json",
         &pretty(&actions_json(store, room)?)?,
+        w,
+    )?;
+    // v1 Task 4
+    put(
+        out_dir,
+        "commons.json",
+        &pretty(&commons_json(store, room)?)?,
         w,
     )?;
     for day in report_days(store, room)? {

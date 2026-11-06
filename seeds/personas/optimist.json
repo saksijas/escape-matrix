@@ -7,6 +7,6 @@
     "I encouraged something that turned out badly, and I had to learn to say I was wrong.",
     "Someone told me I made the room braver. I think about that on grey days."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

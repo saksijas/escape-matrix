@@ -95,6 +95,7 @@ fn thirty_two_seeds_load_and_validate() {
         if s.id.as_str() == "moderator" {
             tools.push("call_vote");
         }
+        tools.push("note_commons"); // v1 Task 4 (D26): every seed, last
         assert_eq!(s.tools_allowed, tools, "{}", s.id);
         assert!(!s.name.is_empty(), "{}", s.id);
 
@@ -221,6 +222,7 @@ fn input<'a>(
         challenge_target: Some("innovator".into()),
         blackmail_tolerance: tolerance,
         tools: &TOOLS,
+        commons: &[], // v1 Task 4
     }
 }
 

@@ -21,6 +21,9 @@
 //! - Replay rebuilds projections that differ from the live ones, or the dump
 //!   is not deterministic.
 //! - WAL or foreign keys are not on; reopening re-runs migrations.
+//! - v1 Task 4: a commons note lands in another room than its event's, by
+//!   a persona not born in the room, twice under one id, or without its
+//!   day and round.
 
 mod support;
 
@@ -668,4 +671,53 @@ fn spent_between_counts_open_reservations() {
     let b = cost(&mut store, reserve("rsv_b", 0.125), None);
     assert_eq!(store.spent_between(since, b.seq).unwrap(), 0.375);
     assert_eq!(store.spent_between(since, b.seq - 1).unwrap(), 0.25);
+}
+
+// v1 Task 4
+#[test]
+fn commons_note_is_checked_against_its_room() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    let ok = put(
+        &mut store,
+        persona_actor(),
+        commons_noted("skeptic", "note_0001", ROOM),
+    );
+    let latest = store
+        .commons_latest(&room_core::id::RoomId::new(ROOM), 10)
+        .unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].note_id, "note_0001");
+    assert_eq!((latest[0].day, latest[0].round), (1, 1));
+    assert_eq!(
+        store
+            .commons_notes_by(
+                &room_core::id::RoomId::new(ROOM),
+                &room_core::id::PersonaId::new("skeptic"),
+                1,
+                1
+            )
+            .unwrap(),
+        1
+    );
+    let before = events(&store);
+    for body in [
+        commons_noted("skeptic", "note_0002", "room-elsewhere"), // payload room ≠ envelope
+        commons_noted("ghost", "note_0003", ROOM),               // not born here
+        commons_noted("skeptic", "note_0001", ROOM),             // same id twice
+    ] {
+        let new = store
+            .new_event(persona_actor(), body)
+            .session(room_core::id::SessionId::new(ROOM))
+            .day(1)
+            .round(1);
+        assert!(store.append(new).is_err());
+    }
+    // No day/round: refused too.
+    assert_refused(&mut store, commons_noted("skeptic", "note_0004", ROOM));
+    assert_eq!(events(&store), before);
+    let rebuilt = rebuild(&store.events(None).unwrap(), None).unwrap();
+    assert_eq!(rebuilt.dump().unwrap(), store.dump().unwrap());
+    drop(ok);
 }

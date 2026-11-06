@@ -7,6 +7,6 @@
     "I learned that people forgive a rough edge but not a fake one.",
     "Someone asked what I would say if I were not the alternate, and I did not know yet."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

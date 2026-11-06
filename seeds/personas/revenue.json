@@ -7,6 +7,6 @@
     "I learned that the people who praised loudest gave the least.",
     "I made a careful estimate that was wrong by half, and I kept it, because the error taught me more than the number."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -23,6 +23,7 @@ pub const STANDARD_TOOLS: &[&str] = &[
     "vote",
     "contact_user",
     "reflect",
+    "note_commons", // v1 Task 4 (D26): every new birth
 ];
 
 #[derive(Debug, thiserror::Error)]

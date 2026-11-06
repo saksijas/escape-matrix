@@ -85,6 +85,8 @@ event_kinds! {
     KillPulled(KillPulled) = "kill.pulled",
     // v1 Task 1 (R3)
     StoreUpgraded(StoreUpgraded) = "store.upgraded",
+    // v1 Task 4 (design v1 §5.2, D26)
+    CommonsNoted(CommonsNoted) = "commons.noted",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -553,5 +555,20 @@ payloads! {
         pub from_user_version: u32,
         /// How many events were replayed, unchanged, from the old database.
         pub events_replayed: u64,
+    }
+
+    // v1 Task 4 (design v1 §5.2, D26)
+    /// A persona's `note_commons`: one note on its room's append-only
+    /// notice board. `text` is verbatim (at most 500 characters; it is
+    /// neutralised only when shown in a prompt); `cites` are the ids it
+    /// named that exist in `room` (memory, event or note ids), in the
+    /// order given. `room` equals the envelope's `session_id`. The actor
+    /// is the persona; the envelope carries the day, round and turn.
+    pub struct CommonsNoted {
+        pub room: RoomId,
+        pub persona: PersonaId,
+        pub note_id: String,
+        pub text: String,
+        pub cites: Vec<String>,
     }
 }

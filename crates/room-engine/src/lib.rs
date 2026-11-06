@@ -36,3 +36,5 @@ pub mod search;
 pub mod export;
 // v1 Task 3
 pub mod rooms;
+// v1 Task 4
+pub mod commons;

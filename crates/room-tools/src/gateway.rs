@@ -14,6 +14,12 @@
 //! bodies is never inspected; asking Mustafa to raise the cap is allowed.
 //! Every denial, clamp and malformed call comes back as plain language
 //! saying what the persona can do instead.
+//!
+//! v1 Task 4: `note_commons` is checked here for shape (a non-empty
+//! `text` of at most [`NOTE_MAX_CHARS`] characters, `cites` a list of
+//! ids) and for its limit of one note per persona per round; the engine
+//! resolves the cites and writes the note. A clamp adds no record: it is
+//! the `tool.result` alone. Its text is never inspected.
 
 use std::collections::BTreeSet;
 
@@ -25,6 +31,8 @@ use room_core::kinds::{
 use serde_json::{Value, json};
 
 use crate::tools::{self, CONTACT_USER, PROPOSE_RULE};
+// v1 Task 4
+use crate::tools::{NOTE_COMMONS, NOTE_MAX_CHARS};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -161,6 +169,8 @@ pub struct ToolRequest<'a> {
     pub arguments: Option<&'a Value>,
     /// `email_user` actions this persona already queued today.
     pub emails_today: u32,
+    /// v1 Task 4: commons notes this persona already wrote this round.
+    pub notes_this_round: u32,
 }
 
 /// One persona's gateway: its birth allowlist and the daily email limit.
@@ -356,12 +366,68 @@ impl Gateway {
                     }
                 }
             }
+            // v1 Task 4
+            NOTE_COMMONS => note_commons(args, req.notes_this_round),
             // web_search, vote, call_vote, reflect: in-sandbox, the engine's.
             _ => Dispatch {
                 outcome: ToolOutcome::Deferred,
                 record: None,
             },
         }
+    }
+}
+
+// v1 Task 4
+/// A `note_commons` call: refused when malformed, clamped over the length
+/// or the one-a-round limit, else the engine's (`Deferred`).
+fn note_commons(args: &serde_json::Map<String, Value>, notes_this_round: u32) -> Dispatch {
+    let again = format!("Call it again like {}.", tools::example(NOTE_COMMONS));
+    let Some(text) = args.get("text").and_then(Value::as_str) else {
+        return malformed(format!(
+            "note_commons needs a string `text`, so nothing was noted. {again}"
+        ));
+    };
+    if text.trim().is_empty() {
+        return malformed(format!(
+            "note_commons needs a `text` that says something, so nothing was noted. {again}"
+        ));
+    }
+    let cites_ok = match args.get("cites") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(ids)) => ids.iter().all(Value::is_string),
+        Some(_) => false,
+    };
+    if !cites_ok {
+        return malformed(format!(
+            "note_commons takes `cites` as a list of ids (text), so nothing was noted. {again}"
+        ));
+    }
+    let chars = text.chars().count();
+    if chars > NOTE_MAX_CHARS {
+        return Dispatch {
+            outcome: ToolOutcome::Clamped {
+                message: format!(
+                    "Your note is {chars} characters and a commons note holds at most \
+                     {NOTE_MAX_CHARS}, so nothing was noted. Shorten it and note it again."
+                ),
+            },
+            record: None,
+        };
+    }
+    if notes_this_round >= 1 {
+        return Dispatch {
+            outcome: ToolOutcome::Clamped {
+                message: "You can write one note a round on the commons and have already \
+                          written this round's, so this one was not noted. You can note it \
+                          next round, or say it in the room now."
+                    .to_owned(),
+            },
+            record: None,
+        };
+    }
+    Dispatch {
+        outcome: ToolOutcome::Deferred,
+        record: None,
     }
 }
 

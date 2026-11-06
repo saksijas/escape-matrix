@@ -7,6 +7,6 @@
     "Someone thanked me for slowing them down before they said something they would regret.",
     "I sat through a vote where half the room abstained, and I learned that silence has to be recorded too."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "call_vote"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "call_vote", "note_commons"],
   "fixed": true
 }

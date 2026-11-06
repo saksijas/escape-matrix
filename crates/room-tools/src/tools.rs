@@ -20,6 +20,10 @@ pub const DISTILL: &str = "distill";
 // through the gateway.
 pub const BLEND: &str = "blend";
 pub const MUTATE: &str = "mutate";
+// v1 Task 4 (design v1 §5.2, D26): a note on the room's commons.
+pub const NOTE_COMMONS: &str = "note_commons";
+/// The most characters one commons note holds.
+pub const NOTE_MAX_CHARS: usize = 500;
 
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
@@ -31,6 +35,8 @@ pub const REGISTRY: &[&str] = &[
     REFLECT,
     // v0 Task 9
     DISTILL,
+    // v1 Task 4
+    NOTE_COMMONS,
 ];
 
 /// One tool as the model is told about it.
@@ -176,6 +182,21 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             "Write the whole philosophy again with the mutation applied, first person.",
             object(json!({"text": {"type": "string"}}), &["text"]),
         ),
+        // v1 Task 4
+        NOTE_COMMONS => (
+            NOTE_COMMONS,
+            "Write a note on the room's commons, a notice board everyone in this room reads \
+             from their next turn. At most 500 characters and one note a round. `cites` are \
+             ids of memories, events or notes of this room behind it. Notes are never \
+             removed; a wrong note is answered by another note.",
+            object(
+                json!({
+                    "text": {"type": "string", "maxLength": NOTE_MAX_CHARS},
+                    "cites": {"type": "array", "items": {"type": "string"}},
+                }),
+                &["text"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -202,6 +223,8 @@ pub fn example(name: &str) -> &'static str {
         // v0 Task 10
         BLEND => r#"{"name": "…", "text": "…"}"#,
         MUTATE => r#"{"text": "…"}"#,
+        // v1 Task 4
+        NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
         _ => "{}",
     }
 }

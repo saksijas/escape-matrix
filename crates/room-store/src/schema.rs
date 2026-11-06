@@ -630,6 +630,30 @@ WHERE NOT EXISTS (SELECT 1 FROM budget_settlements s
                   WHERE s.reservation_id = r.reservation_id);
 "#;
 
+// v1 Task 4
+/// Migration 4 (design v1 §5.2, D26): the commons, one append-only row per
+/// `commons.noted`. A note belongs to its room (`session_id`) and to a
+/// persona born there; it carries the envelope's day, round and turn. Pure
+/// additions, so it runs in place; the append-only triggers come from the
+/// migrate loop.
+pub const V4: &str = r#"
+CREATE TABLE commons (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    note_id TEXT NOT NULL UNIQUE,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    cites TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    turn_id TEXT,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE INDEX commons_room ON commons(session_id, event_seq);
+CREATE INDEX commons_round ON commons(session_id, persona_id, day, round);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

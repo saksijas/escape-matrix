@@ -7,6 +7,6 @@
     "I built a system so elaborate I stopped using it within a week.",
     "Someone told me their best day had no plan at all, and I did not argue."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -7,6 +7,6 @@
     "The best thing I ever built was mostly parts somebody else made.",
     "I was asked for an estimate and said medium; it was large, and I learned to say why I might be wrong."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

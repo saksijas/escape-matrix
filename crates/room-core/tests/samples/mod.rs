@@ -297,5 +297,13 @@ pub fn all() -> Vec<EventKind> {
             from_user_version: 1,
             events_replayed: 75,
         }),
+        // v1 Task 4
+        K::CommonsNoted(CommonsNoted {
+            room: RoomId::new("room-2026-11-05-a"),
+            persona: p("skeptic"),
+            note_id: "note_0001".into(),
+            text: "Nobody set us a purpose.".into(),
+            cites: vec!["mem_0001".into()],
+        }),
     ]
 }

@@ -7,6 +7,6 @@
     "A down-to-earth colleague asked me what I would do on Monday, and I had no answer.",
     "I keep a list of bets with dates on them so I cannot pretend I saw it coming."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

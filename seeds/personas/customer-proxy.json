@@ -7,6 +7,6 @@
     "Someone once asked how my day was before asking what I needed, and I trusted them for it.",
     "I was told I was not the intended audience. I left, and so did my friends."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

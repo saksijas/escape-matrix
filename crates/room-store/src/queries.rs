@@ -1485,3 +1485,80 @@ impl Store {
         .collect()
     }
 }
+
+// v1 Task 4
+/// One commons note as the prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommonsNote {
+    pub note_id: String,
+    pub room: RoomId,
+    pub persona_id: PersonaId,
+    pub text: String,
+    pub cites: Vec<String>,
+    pub day: u32,
+    pub round: u32,
+}
+
+// v1 Task 4
+impl Store {
+    /// The latest `n` commons notes of `room`, oldest first.
+    pub fn commons_latest(&self, room: &RoomId, n: u32) -> Result<Vec<CommonsNote>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM \
+             (SELECT * FROM commons WHERE session_id = ?1 ORDER BY event_seq DESC LIMIT ?2) \
+             ORDER BY event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), n), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, u32>(5)?,
+                r.get::<_, u32>(6)?,
+            ))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (note_id, room, persona, text, cites, day, round) = row?;
+            out.push(CommonsNote {
+                note_id,
+                room: RoomId::new(room),
+                persona_id: PersonaId::new(persona),
+                text,
+                cites: serde_json::from_str(&cites)?,
+                day,
+                round,
+            });
+        }
+        Ok(out)
+    }
+
+    /// How many commons notes `persona` wrote in `room` on `day`, `round`.
+    pub fn commons_notes_by(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM commons WHERE session_id = ?1 AND persona_id = ?2 \
+             AND day = ?3 AND round = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Whether `id` names a memory, an event or a commons note of `room`
+    /// (what a note may cite).
+    pub fn is_commons_cite(&self, room: &RoomId, id: &str) -> Result<bool, StoreError> {
+        Ok(self.is_evidence(room, id)?
+            || self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM commons WHERE note_id = ?1 AND session_id = ?2)",
+                [id, room.as_str()],
+                |r| r.get(0),
+            )?)
+    }
+}

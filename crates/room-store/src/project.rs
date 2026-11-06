@@ -366,6 +366,27 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("usd", real(p.usd))
                 .set("estimated", int(p.estimated)),
         ],
+        // v1 Task 4: the payload's room is the envelope's.
+        K::CommonsNoted(p) => {
+            let room = session_required(e)?;
+            if room != text(p.room.as_str()) {
+                return Err(StoreError::Refused(format!(
+                    "commons.noted for room {} in another room's log",
+                    p.room
+                )));
+            }
+            vec![
+                Row::new("commons", e)?
+                    .set("note_id", text(&p.note_id))
+                    .set("session_id", room)
+                    .set("persona_id", text(p.persona.as_str()))
+                    .set("text", text(&p.text))
+                    .set("cites", json(&p.cites)?)
+                    .set("day", int(day_required(e)?))
+                    .set("round", int(round_required(e)?))
+                    .turn(e),
+            ]
+        }
         K::RoomPaused(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)

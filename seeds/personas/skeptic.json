@@ -7,6 +7,6 @@
     "I blocked something cheap that would have worked, and I owe the one who proposed it an apology I never gave.",
     "Someone told me my questions made them sharper. I keep that."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

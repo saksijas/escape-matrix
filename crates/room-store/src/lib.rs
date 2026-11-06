@@ -42,6 +42,8 @@ pub use upgrade::{RoomCount, Upgraded, upgrade};
 // v1 Task 2 (R4)
 mod shared;
 pub use queries::OpenReservation;
+// v1 Task 4
+pub use queries::CommonsNote;
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
 /// builder (the budget gate reads spend through it).
 pub use rusqlite::Connection;
@@ -74,7 +76,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 3; // v1 Task 2: migration 3
+pub const SCHEMA_VERSION: u32 = 4; // v1 Task 2: migration 3; v1 Task 4: 4
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -92,7 +94,12 @@ pub struct Store {
     ids: Arc<dyn IdGen>,
 }
 
-const MIGRATIONS: &[&str] = &[schema::V1, schema::V2, schema::V3]; // v1 Task 1: V2; Task 2: V3
+const MIGRATIONS: &[&str] = &[
+    schema::V1,
+    schema::V2, // v1 Task 1
+    schema::V3, // v1 Task 2
+    schema::V4, // v1 Task 4
+];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 

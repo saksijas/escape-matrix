@@ -468,7 +468,9 @@ fn clone(
             parents: vec![orig.persona_id.clone()],
             generation: row.generation + 1,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
-            tools_allowed: row.tools_allowed.clone(),
+            // v1 Task 4 (D5): a clone is a new birth, so it gets the
+            // commons tool even when its original was born without it.
+            tools_allowed: with_commons(&row.tools_allowed),
         },
         version.philosophy,
         birth_provenance(
@@ -486,6 +488,16 @@ fn clone(
     batch.inherit(engine, &notes);
     batch.commit(engine)?;
     Ok(Some(id))
+}
+
+// v1 Task 4
+/// `tools` with `note_commons` appended when it is missing.
+fn with_commons(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    if !out.iter().any(|t| t == room_tools::tools::NOTE_COMMONS) {
+        out.push(room_tools::tools::NOTE_COMMONS.to_owned());
+    }
+    out
 }
 
 fn immigrant(

@@ -49,6 +49,9 @@ use room_tools::tools::{BLEND, MUTATE};
 // v0 Task 11
 use crate::search;
 use room_tools::tools::WEB_SEARCH;
+// v1 Task 4
+use crate::commons;
+use room_tools::tools::NOTE_COMMONS;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -411,6 +414,8 @@ pub async fn take_turn(
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
+    // v1 Task 4: the room's latest commons notes.
+    let commons_lines = commons::prompt_lines(engine)?;
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
@@ -430,6 +435,7 @@ pub async fn take_turn(
         challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
+        commons: &commons_lines, // v1 Task 4
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -553,6 +559,12 @@ pub async fn take_turn(
         } else {
             0
         };
+        // v1 Task 4
+        let notes = if call.name == NOTE_COMMONS {
+            commons::notes_this_round(engine, persona_id)?
+        } else {
+            0
+        };
         let dispatch = gateway.dispatch(
             &**engine.ids(),
             &ToolRequest {
@@ -560,6 +572,7 @@ pub async fn take_turn(
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: emails,
+                notes_this_round: notes, // v1 Task 4
             },
         );
         if let Some(record) = dispatch.record {
@@ -589,6 +602,16 @@ pub async fn take_turn(
                 cost = s.cost;
                 reservation = s.reservation;
                 (s.outcome, s.result)
+            }
+            // v1 Task 4: the note is written here, so the result names it.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                commons::note(engine, &site, args)?
             }
             (GatewayOutcome::Deferred, Some(args)) => {
                 let site = CallSite {

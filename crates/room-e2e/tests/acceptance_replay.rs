@@ -161,6 +161,7 @@ async fn acceptance_replay() {
         "rules.json",
         "escapes.json",
         "actions.json",
+        "commons.json", // v1 Task 4
         "costs.json",
         "events.jsonl",
         "reports/day-1.md",
