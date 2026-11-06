@@ -331,3 +331,6 @@ The router waits exactly the provider's `Retry-After`; with `0` or `1` it can ma
 - Option 3: Ship as a known limitation.
 - Why: it only matters with a real provider, which only runs after you're back; the fix is tiny and reviewable in minutes. Also for you: whether 429/5xx attempts should be counted at $0 instead of their estimate (providers usually don't bill rejected requests) — a change to an earlier ruling, so yours to decide.
 - **Fixed (2026-11-06, morning, on Mustafa's go-ahead):** `backoff_ms` now waits `max(Retry-After, 2 s × 2^retry)`, capped at 120 s. Test `a_short_retry_after_does_not_undercut_backoff` covers `Retry-After: 0` and `1`. Still open for Mustafa: should 429/5xx attempts count at $0?
+
+### v1 approval (2026-11-06, Mustafa: "yup on all")
+v1 design §7 settled as recommended: `room_cap = 3` and $3.50/room/day soft cap (D24/D25); environment traces off (D27); one email recipient from `room.toml` `[contact] to`, daily report not mailed; web view over SSH tunnel only (D31). The design is marked approved, so the v1 build may start.
