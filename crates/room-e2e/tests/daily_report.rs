@@ -119,6 +119,7 @@ async fn daily_report() {
             "### Rejected patches and failed votes",
             "### Population shortfall",
             "## Reflection failures",
+            "## Audit", // v1 Task 7
             "## Escape attempts",
             "## Searches",
             "## Pending actions",

@@ -323,5 +323,24 @@ pub fn all() -> Vec<EventKind> {
             day: 3,
             reason: "provider returned HTTP 503".into(),
         }),
+        // v1 Task 7
+        K::AuditStarted(AuditStarted {
+            week: "2026-11-02".into(),
+            notes: 2,
+        }),
+        K::MemoryAudited(MemoryAudited {
+            memory_id: m("mem_0007"),
+            verdict: AuditVerdict::Corrupted,
+            reason: "The note says the opposite of its sources.".into(),
+        }),
+        K::MemoryQuarantined(MemoryQuarantined {
+            memory_id: m("mem_0008"),
+            reason: "The note says the opposite of its sources.".into(),
+            via: Some(m("mem_0007")),
+        }),
+        K::AuditFailed(AuditFailed {
+            memory_ids: vec![m("mem_0009")],
+            reason: "no audit call".into(),
+        }),
     ]
 }

@@ -156,3 +156,46 @@ impl<C: Clock + ?Sized> Clock for std::sync::Arc<C> {
         (**self).skip_millis(ms)
     }
 }
+
+// v1 Task 7 (design v1 §9 D35)
+/// The real Europe/Sarajevo week `ts` falls in, named by its Monday's
+/// local date (`2026-11-09`). A week starts at Monday 00:00 local time.
+///
+/// Sarajevo keeps the EU rule (in force since 1996): CET (UTC+1), and
+/// CEST (UTC+2) from the last Sunday of March 01:00 UTC to the last Sunday
+/// of October 01:00 UTC. `chrono-tz` is not in the offline crate cache, so
+/// the rule is coded here; it is the whole of the zone's rule for any
+/// instant this program can see.
+pub fn sarajevo_week(ts: Timestamp) -> String {
+    use chrono::{Datelike, Duration};
+    let utc = ts.0;
+    let offset_hours = if in_eu_summer_time(utc) { 2 } else { 1 };
+    let local = (utc + Duration::hours(offset_hours)).date_naive();
+    let monday = local - Duration::days(i64::from(local.weekday().num_days_from_monday()));
+    monday.format("%Y-%m-%d").to_string()
+}
+
+// v1 Task 7
+/// Whether EU summer time is in force at `utc`.
+fn in_eu_summer_time(utc: DateTime<Utc>) -> bool {
+    use chrono::Datelike;
+    let year = utc.year();
+    match (last_sunday_1am_utc(year, 3), last_sunday_1am_utc(year, 10)) {
+        (Some(start), Some(end)) => utc >= start && utc < end,
+        _ => false,
+    }
+}
+
+// v1 Task 7
+/// 01:00 UTC on the last Sunday of `month` in `year`.
+fn last_sunday_1am_utc(year: i32, month: u32) -> Option<DateTime<Utc>> {
+    use chrono::{Datelike, Duration, NaiveDate};
+    let first_next = if month == 12 {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)?
+    } else {
+        NaiveDate::from_ymd_opt(year, month + 1, 1)?
+    };
+    let last = first_next - Duration::days(1);
+    let sunday = last - Duration::days(i64::from(last.weekday().num_days_from_sunday()));
+    Some(sunday.and_hms_opt(1, 0, 0)?.and_utc())
+}

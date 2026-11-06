@@ -950,7 +950,8 @@ async fn mock_missing_key_names_all_five() {
             "distill",
             "blend",
             "mutate",
-            "vote"
+            "vote",
+            "audit" // v1 Task 7
         ]
     );
 }

@@ -74,6 +74,10 @@ const DESIGN_KINDS: &[&str] = &[
     "memory.embedded",        // v1 Task 5
     "commons.embedded",       // v1 Task 5
     "embed.disabled_for_day", // v1 Task 5 fix round 1
+    "audit.started",          // v1 Task 7
+    "memory.audited",         // v1 Task 7
+    "memory.quarantined",     // v1 Task 7
+    "audit.failed",           // v1 Task 7
 ];
 
 fn clock() -> FakeClock {

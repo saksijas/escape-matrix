@@ -143,7 +143,8 @@ pub(crate) async fn forced_call<T>(
     }
 }
 
-fn record<T>(
+// v1 Task 7: shared with the drift auditor.
+pub(crate) fn record<T>(
     engine: &mut Engine,
     tool: &str,
     actor: &Actor,

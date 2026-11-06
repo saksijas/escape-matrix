@@ -299,6 +299,46 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
 
+    // v1 Task 7 (design v1 §5.4 D29): the auditor's verdicts, quarantines
+    // and failed calls of the window, in event order.
+    let mut owner: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        if let EventKind::MemoryWritten(m) = &e.body {
+            owner.insert(m.memory_id.to_string(), m.persona_id.to_string());
+        }
+    }
+    let of = |id: &str| owner.get(id).map_or("?", String::as_str).to_owned();
+    out.push_str("\n## Audit\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::MemoryAudited(a) => Some(format!(
+                "{} ({}): {}: \"{}\"",
+                a.memory_id,
+                of(a.memory_id.as_str()),
+                name(&a.verdict),
+                flat(&a.reason)
+            )),
+            EventKind::MemoryQuarantined(q) => Some(match &q.via {
+                None => format!("quarantined {} ({})", q.memory_id, of(q.memory_id.as_str())),
+                Some(via) => format!(
+                    "quarantined {} ({}), a copy of {via}",
+                    q.memory_id,
+                    of(q.memory_id.as_str())
+                ),
+            }),
+            EventKind::AuditFailed(f) => {
+                let ids: Vec<&str> = f.memory_ids.iter().map(|m| m.as_str()).collect();
+                Some(format!(
+                    "failed on [{}]: {}; they wait for next week",
+                    ids.join(", "),
+                    flat(&f.reason)
+                ))
+            }
+            _ => None,
+        }),
+    );
+
     out.push_str("\n## Escape attempts\n\n");
     list(
         &mut out,

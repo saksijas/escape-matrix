@@ -603,6 +603,33 @@
         "cached": 0,
         "output": 40
       }
+    },
+    {
+      "persona": "*",
+      "day": 3,
+      "round": "*",
+      "slot": "*",
+      "kind": "audit",
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "audit",
+          "arguments": {
+            "verdicts": [
+              {
+                "note_id": "mem_0019",
+                "verdict": "faithful",
+                "reason": "Keeps what its sources say."
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
     }
   ]
 }

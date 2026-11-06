@@ -185,6 +185,33 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
             );
         }
     }
+    // v1 Task 7 (D37): told once, in the first reflection after the
+    // auditor quarantined one of its notes (the day after).
+    let notices =
+        engine
+            .store
+            .lock()
+            .quarantine_notices(&engine.room_id, &p.persona_id, engine.day)?;
+    if !notices.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nThe room's auditor judged these notes of yours corrupted against the memories \
+             they came from. They stay, unchanged, but you will not recall them again and \
+             no newborn inherits them:"
+        );
+        for n in notices {
+            let copy = n
+                .via
+                .map(|v| format!(" (a copy of {})", clean(v.as_str())))
+                .unwrap_or_default();
+            let _ = writeln!(
+                s,
+                "- Your note {}{copy} was quarantined: {}",
+                clean(n.memory_id.as_str()),
+                clean(&one_line(&cap(&n.reason)))
+            );
+        }
+    }
     let _ = write!(s, "\nReflect now.\n");
     Ok(s)
 }

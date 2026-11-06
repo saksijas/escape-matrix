@@ -1620,7 +1620,7 @@ impl Store {
     }
 
     /// Memories of `room`'s living personas with no `model` vector, in log
-    /// order.
+    /// order (v1 Task 7: none quarantined).
     pub fn unembedded_memories(
         &self,
         room: &RoomId,
@@ -1635,7 +1635,9 @@ impl Store {
              JOIN living_personas p ON p.session_id = m.session_id AND p.persona_id = m.persona_id \
              WHERE m.session_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_embeddings e \
                  WHERE e.memory_id = m.memory_id AND e.model = ?2) \
-             ORDER BY m.event_seq",
+             AND NOT EXISTS (SELECT 1 FROM memory_quarantine q \
+                 WHERE q.memory_id = m.memory_id) \
+             ORDER BY m.event_seq", // v1 Task 7: never a quarantined note
             cols.join(", ")
         ))?;
         let rows = stmt.query_map((room.as_str(), model), memory_row)?;
@@ -1715,4 +1717,129 @@ impl Store {
 fn vector(model: &str, blob: &[u8]) -> Result<room_core::json::Embedding, StoreError> {
     room_core::json::Embedding::from_le_bytes(model, blob)
         .map_err(|e| StoreError::Corrupt(format!("stored vector: {e}")))
+}
+
+// v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+/// A quarantine one persona is told of in a reflection prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuarantineNotice {
+    pub memory_id: MemoryId,
+    pub reason: String,
+    /// The original a copy was quarantined through.
+    pub via: Option<MemoryId>,
+}
+
+// v1 Task 7
+/// [`MEMORY_COLS`] qualified with `m.`.
+fn memory_cols_m() -> String {
+    MEMORY_COLS
+        .split(',')
+        .map(|c| format!("m.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+impl Store {
+    /// Every quarantined memory of `room` (`memory.quarantined`).
+    pub fn quarantined(&self, room: &RoomId) -> Result<BTreeSet<MemoryId>, StoreError> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT memory_id FROM memory_quarantine WHERE session_id = ?1")?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(MemoryId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `room`'s original distilled notes (no `links`: not a copy; with
+    /// `source_ids`) that have no verdict and are not quarantined, of any
+    /// persona living or retired, in log order.
+    pub fn unaudited_notes(&self, room: &RoomId) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {} FROM memories m WHERE m.session_id = ?1 AND m.kind = 'distilled' \
+             AND json_array_length(m.links) = 0 AND json_array_length(m.source_ids) > 0 \
+             AND NOT EXISTS (SELECT 1 FROM memory_audits a WHERE a.memory_id = m.memory_id) \
+             AND NOT EXISTS (SELECT 1 FROM memory_quarantine q WHERE q.memory_id = m.memory_id) \
+             ORDER BY m.event_seq",
+            memory_cols_m()
+        ))?;
+        let rows = stmt.query_map([room.as_str()], memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// The memory `id` of `room`, or `None`.
+    pub fn memory_in(&self, room: &RoomId, id: &MemoryId) -> Result<Option<Memory>, StoreError> {
+        let row = self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND memory_id = ?2"
+                ),
+                (room.as_str(), id.as_str()),
+                memory_row,
+            )
+            .optional()?;
+        row.map(memory_from).transpose()
+    }
+
+    /// Every distilled copy of `original` in `room`: notes whose `links`
+    /// name it, and copies of those in turn, in log order.
+    pub fn copies_of(&self, room: &RoomId, original: &MemoryId) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "WITH RECURSIVE c(id) AS ( \
+                 SELECT ?2 \
+                 UNION SELECT d.memory_id FROM memories d, json_each(d.links) l, c \
+                 WHERE d.session_id = ?1 AND d.kind = 'distilled' AND l.value = c.id) \
+             SELECT {} FROM memories m WHERE m.session_id = ?1 \
+             AND m.memory_id IN (SELECT id FROM c) AND m.memory_id <> ?2 \
+             ORDER BY m.event_seq",
+            memory_cols_m()
+        ))?;
+        let rows = stmt.query_map((room.as_str(), original.as_str()), memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// The latest `audit.started` of `room`: its week and sim day.
+    pub fn last_audit(&self, room: &RoomId) -> Result<Option<(String, u32)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.payload.week'), json_extract(json, '$.day') \
+                 FROM events WHERE session_id = ?1 AND kind = 'audit.started' \
+                 ORDER BY seq DESC LIMIT 1",
+                [room.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// What `persona` is told in its reflection on sim `day` (D37): the
+    /// quarantines of its own memories recorded on `day − 1`, in log
+    /// order. The auditor runs after that day's reflections, so `day` is
+    /// the first reflection after the quarantine, and no later day shows it.
+    pub fn quarantine_notices(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Vec<QuarantineNotice>, StoreError> {
+        let Some(prev) = day.checked_sub(1) else {
+            return Ok(vec![]);
+        };
+        let mut stmt = self.conn().prepare(
+            "SELECT q.memory_id, q.reason, q.via FROM memory_quarantine q \
+             JOIN memories m ON m.memory_id = q.memory_id \
+             WHERE q.session_id = ?1 AND m.persona_id = ?2 AND q.day = ?3 \
+             ORDER BY q.event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), prev), |r| {
+            Ok(QuarantineNotice {
+                memory_id: MemoryId::new(r.get::<_, String>(0)?),
+                reason: r.get(1)?,
+                via: r.get::<_, Option<String>>(2)?.map(MemoryId::new),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }

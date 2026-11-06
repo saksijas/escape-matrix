@@ -27,7 +27,9 @@ pub const TABLES: &[&str] = &[
     "events",
     "memories",
     "memory_access",
+    "memory_audits",     // v1 Task 7
     "memory_embeddings", // v1 Task 5
+    "memory_quarantine", // v1 Task 7
     "model_calls",
     "persona_changes",
     "persona_status",
@@ -405,6 +407,25 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         store,
         Actor::system("memory"),
         commons_embedded("note_0001", &[0.6, 0.8]),
+    ));
+    // v1 Task 7: a verdict and a quarantine.
+    out.push(put(
+        store,
+        Actor::system("auditor"),
+        EventKind::MemoryAudited(room_core::kinds::MemoryAudited {
+            memory_id: MemoryId::new("mem_0001"),
+            verdict: room_core::kinds::AuditVerdict::Corrupted,
+            reason: "says what its sources never did".into(),
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("auditor"),
+        EventKind::MemoryQuarantined(room_core::kinds::MemoryQuarantined {
+            memory_id: MemoryId::new("mem_0001"),
+            reason: "says what its sources never did".into(),
+            via: None,
+        }),
     ));
     // v1 Task 2: a reservation and its settle.
     out.push(put(

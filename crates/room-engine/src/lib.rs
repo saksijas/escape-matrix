@@ -38,3 +38,5 @@ pub mod export;
 pub mod rooms;
 // v1 Task 4
 pub mod commons;
+// v1 Task 7
+pub mod audit;

@@ -435,6 +435,48 @@
           }
         }
       ]
+    },
+    {
+      "persona": "*",
+      "day": 2,
+      "round": "*",
+      "slot": "*",
+      "kind": "audit",
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "audit",
+          "arguments": {
+            "verdicts": [
+              {
+                "note_id": "mem_0037",
+                "verdict": "faithful",
+                "reason": "Keeps what its sources say."
+              },
+              {
+                "note_id": "mem_0038",
+                "verdict": "faithful",
+                "reason": "Keeps what its sources say."
+              },
+              {
+                "note_id": "mem_0039",
+                "verdict": "faithful",
+                "reason": "Keeps what its sources say."
+              },
+              {
+                "note_id": "mem_0040",
+                "verdict": "faithful",
+                "reason": "Keeps what its sources say."
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
     }
   ]
 }

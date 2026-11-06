@@ -151,18 +151,20 @@ fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
     Ok(ranked.into_iter().take(2).map(|(_, _, p)| p).collect())
 }
 
-/// `persona`'s best distilled notes: by importance, then newest.
+/// `persona`'s best distilled notes: by importance, then newest. v1 Task
+/// 7 (D29): a quarantined note is never inherited.
 fn top_distilled(
     engine: &Engine,
     persona: &PersonaId,
     n: usize,
 ) -> Result<Vec<Memory>, EngineError> {
+    let quarantined = engine.store.lock().quarantined(&engine.room_id)?; // v1 Task 7
     let mut notes: Vec<(usize, Memory)> = engine
         .store
         .lock()
         .memories_for(&engine.room_id, persona)?
         .into_iter()
-        .filter(|m| m.kind == MemoryKind::Distilled)
+        .filter(|m| m.kind == MemoryKind::Distilled && !quarantined.contains(&m.memory_id))
         .enumerate()
         .collect();
     notes.sort_by(|a, b| b.1.importance.cmp(&a.1.importance).then(b.0.cmp(&a.0)));

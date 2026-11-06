@@ -200,6 +200,15 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             return stop(e);
         }
     }
+    // v1 Task 7 (design v1 §5.4 D29, §9 D35): 2a. the drift auditor's
+    // weekly pass, after distillation and before the embed batch and the
+    // tick (so today's births inherit no note it quarantines). A clamp or
+    // a failed call never stops the day.
+    if !in_tick {
+        if let Err(e) = crate::audit::run(engine).await {
+            return stop(e);
+        }
+    }
     // v1 Task 5 (design v1 §5.3, D28): 2b. one batched embed call for the
     // day's memories and notes (plus a bounded backlog, R15). A clamp or a
     // provider failure never stops the day.

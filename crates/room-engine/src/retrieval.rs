@@ -143,7 +143,8 @@ fn recency(day: u32, seen: u32) -> f64 {
 // v1 Task 5
 /// Every memory of `persona_id` in `room`, scored for `query` on `day`,
 /// best first (ties by memory id). With a query vector, each memory's
-/// vector of the same model (if any) is read; nothing is written.
+/// vector of the same model (if any) is read; nothing is written. v1 Task
+/// 7: quarantined notes are left out.
 pub fn score_memories(
     store: &Store,
     room: &RoomId,
@@ -156,8 +157,13 @@ pub fn score_memories(
         Some(q) => store.memory_vectors(room, persona_id, q.model())?,
         None => Default::default(),
     };
+    // v1 Task 7 (D29): a quarantined note is never recalled.
+    let quarantined = store.quarantined(room)?;
     let mut scored = vec![];
     for memory in store.memories_for(room, persona_id)? {
+        if quarantined.contains(&memory.memory_id) {
+            continue;
+        }
         let seen = store
             .last_access_day(&memory.memory_id)?
             .unwrap_or(memory.day)

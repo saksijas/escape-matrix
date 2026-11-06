@@ -407,8 +407,27 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("dimensions", big(p.vector.as_slice().len() as u64)?)
                 .set("vector", Value::Blob(p.vector.to_le_bytes())),
         ],
+        // v1 Task 7 (D29, D37): verdicts and the quarantine, in their room.
+        K::MemoryAudited(p) => vec![
+            Row::new("memory_audits", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("verdict", text(enum_str(&p.verdict)?))
+                .set("reason", text(&p.reason)),
+        ],
+        K::MemoryQuarantined(p) => vec![
+            Row::new("memory_quarantine", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("reason", text(&p.reason))
+                .set("via", opt(p.via.as_ref().map(|m| m.as_str()))),
+        ],
         K::RoomPaused(_)
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
+        | K::AuditStarted(_) // v1 Task 7: events only
+        | K::AuditFailed(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)
         | K::RoomEnded(_)

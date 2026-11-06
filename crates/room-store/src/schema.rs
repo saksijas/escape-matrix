@@ -712,6 +712,50 @@ ALTER TABLE memories ADD COLUMN warmth REAL
     CHECK (warmth IS NULL OR (warmth BETWEEN -1 AND 1 AND kind = 'relationship'));
 "#;
 
+// v1 Task 7
+/// Migration 7 (design v1 §5.4 D29, §9 D37): the drift auditor. One
+/// append-only row per `memory.audited` (a note is audited at most once)
+/// and per `memory.quarantined` (a note is quarantined at most once; `via`
+/// is the original a copy was quarantined through). Both name a memory of
+/// their own room (the triggers refuse another room's). Quarantine is this
+/// projection: the memory row itself is never touched. Pure additions, so
+/// it runs in place; the append-only triggers come from the migrate loop.
+pub const V7: &str = r#"
+CREATE TABLE memory_audits (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL UNIQUE REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    verdict TEXT NOT NULL CHECK (verdict IN ('faithful', 'drifted', 'corrupted')),
+    reason TEXT NOT NULL
+);
+CREATE INDEX memory_audits_room ON memory_audits(session_id, event_seq);
+CREATE TRIGGER memory_audits_room BEFORE INSERT ON memory_audits
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.audited names a memory of another room');
+END;
+
+CREATE TABLE memory_quarantine (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL UNIQUE REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    reason TEXT NOT NULL,
+    via TEXT REFERENCES memories(memory_id)
+);
+CREATE INDEX memory_quarantine_room ON memory_quarantine(session_id, event_seq);
+CREATE TRIGGER memory_quarantine_room BEFORE INSERT ON memory_quarantine
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.quarantined names a memory of another room');
+END;
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

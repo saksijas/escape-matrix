@@ -92,6 +92,11 @@ event_kinds! {
     CommonsEmbedded(CommonsEmbedded) = "commons.embedded",
     // v1 Task 5 fix round 1 (R16)
     EmbedDisabledForDay(EmbedDisabledForDay) = "embed.disabled_for_day",
+    // v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+    AuditStarted(AuditStarted) = "audit.started",
+    MemoryAudited(MemoryAudited) = "memory.audited",
+    MemoryQuarantined(MemoryQuarantined) = "memory.quarantined",
+    AuditFailed(AuditFailed) = "audit.failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -127,6 +132,10 @@ snake_enums! {
     pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
     /// Design §5.1 `birth_kind`.
     pub enum BirthKind { Seed, Child, Clone, Immigrant, }
+    /// v1 Task 7 (D29): the drift auditor's verdict on a distilled note.
+    /// `drifted` (the topic wandered, the facts held) is recorded only;
+    /// `corrupted` quarantines the note and its copies.
+    pub enum AuditVerdict { Faithful, Drifted, Corrupted, }
     pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
@@ -615,6 +624,46 @@ payloads! {
     /// the next day. `reason` is the error, scrubbed of keys, one line.
     pub struct EmbedDisabledForDay {
         pub day: u32,
+        pub reason: String,
+    }
+
+    // v1 Task 7 (design v1 §5.4 D29, §9 D35)
+    /// The drift auditor's pass of the envelope's room for the real
+    /// Europe/Sarajevo `week` (its Monday, `2026-11-09`) began, over `notes`
+    /// unaudited original distilled notes. At most one pass per room and
+    /// week; the actor is `system/auditor`.
+    pub struct AuditStarted {
+        pub week: String,
+        pub notes: u32,
+    }
+
+    // v1 Task 7
+    /// The auditor's verdict on one original distilled note, judged against
+    /// its sources (`caused_by` = the `tool.called` it came in). A note is
+    /// audited at most once; its copies are judged through it.
+    pub struct MemoryAudited {
+        pub memory_id: MemoryId,
+        pub verdict: AuditVerdict,
+        pub reason: String,
+    }
+
+    // v1 Task 7 (D37)
+    /// A note is quarantined: never recalled or inherited again, never
+    /// edited. `via` = `None` for the note judged `corrupted`, or that
+    /// original for a copy whose `links` lead to it (`caused_by` = the
+    /// original's `memory.audited`).
+    pub struct MemoryQuarantined {
+        pub memory_id: MemoryId,
+        pub reason: String,
+        pub via: Option<MemoryId>,
+    }
+
+    // v1 Task 7
+    /// An audit call gave no usable verdicts (two malformed replies, or a
+    /// provider failure after the router's retries): `memory_ids` stay
+    /// unaudited for the room's next weekly pass. `reason` is one line.
+    pub struct AuditFailed {
+        pub memory_ids: Vec<MemoryId>,
         pub reason: String,
     }
 }
