@@ -2123,15 +2123,6 @@ impl Store {
         )?)
     }
 
-    /// Every commons note of `room`, oldest first.
-    pub fn commons_all(&self, room: &RoomId) -> Result<Vec<CommonsNote>, StoreError> {
-        self.notes_where(
-            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons \
-             WHERE session_id = ?1 ORDER BY event_seq",
-            [room.as_str()],
-        )
-    }
-
     // v2.1 Task 7 fix round 1
     /// [`Store::commons_all`] as the room stood before event `before` (a
     /// beat's snapshot: notes written during the beat are not recalled).
