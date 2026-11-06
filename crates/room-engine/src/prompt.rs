@@ -31,13 +31,20 @@
 //! retirements since the persona's last turn reach it as plain notices
 //! ([`RoomNotice`]), with no reason; the rules table, `stagnation`
 //! included, stays (ruling O-R1).
+//!
+//! v2.1 Task 3 (design v2.1 A7): the room's norms in force go in one more
+//! untrusted block, "Room norms (written by you)", one line per norm with
+//! its id, version and author ([`norms_block`]); none when there are none.
+//! Rendered by the same code as the commons, so a norm cannot close the
+//! block, add a line, fake another norm or speak as the system.
 
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
+use room_tools::tools::PROPOSE_NORM;
 use room_tools::tools::{ASK_FLOOR, PASS};
-use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
+use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2 // v2.1 Task 3
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -169,6 +176,58 @@ pub struct PromptInput<'a> {
     /// v2.1 Task 1 (A2): births and retirements since the persona's last
     /// turn, oldest first.
     pub notices: &'a [RoomNotice],
+    /// v2.1 Task 3 (A7): the room's norms in force, oldest first.
+    pub norms: &'a [NormLine],
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+/// One norm in force as a turn prompt lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormLine {
+    pub norm_id: String,
+    pub version: u32,
+    /// The proposer of this version.
+    pub author: PersonaId,
+    pub author_name: String,
+    /// Verbatim; flattened and neutralised when shown, never capped (norms
+    /// have no length cap; the token budget bounds them).
+    pub text: String,
+}
+
+// v2.1 Task 3
+/// The header line of the norms block.
+pub const NORMS_HEADER: &str = "Room norms (written by you):";
+/// The `source` of the norms' untrusted block.
+pub const NORMS_SOURCE: &str = "norms";
+
+// v2.1 Task 3
+/// The norms as one untrusted block, `None` when there are none: one line
+/// per norm, `- [<norm id>] v<N> by <Name> (<persona id>): <text>`, each
+/// part on one line (id and name capped), so a norm cannot fake the next
+/// line, another norm or another author. `<<<` is neutralised when the
+/// prompt is built, like every untrusted block.
+pub fn norms_block(norms: &[NormLine]) -> Option<Untrusted> {
+    if norms.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = norms
+        .iter()
+        .map(|n| {
+            format!(
+                "- [{}] v{} by {} ({}): {}",
+                one_line(&cap(&n.norm_id)),
+                n.version,
+                one_line(&cap(&n.author_name)),
+                one_line(&cap(n.author.as_str())),
+                one_line(&n.text)
+            )
+        })
+        .collect();
+    Some(Untrusted {
+        source: NORMS_SOURCE.to_owned(),
+        id: "in-force".to_owned(),
+        text: lines.join("\n"),
+    })
 }
 
 // v2.1 Task 1 (design v2.1 A2)
@@ -358,6 +417,14 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
                 .to_owned(),
         );
     }
+    // v2.1 Task 3 (A7): a fact, no encouragement.
+    if has(PROPOSE_NORM) {
+        lines.push(
+            "propose_norm proposes a norm for the room, in your own words; the room votes; \
+             passed norms are listed in every prompt. Norms bind only by agreement."
+                .to_owned(),
+        );
+    }
     lines
 }
 
@@ -495,6 +562,11 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             };
             let _ = writeln!(user, "- {}: {}. {mine}", clean(&v.vote_id), clean(&v.text));
         }
+    }
+    // v2.1 Task 3 (A7)
+    if let Some(block) = norms_block(input.norms) {
+        let _ = write!(user, "\n{NORMS_HEADER}");
+        push_untrusted(&mut user, &block);
     }
     for u in input.untrusted {
         push_untrusted(&mut user, u);

@@ -100,6 +100,10 @@ const DESIGN_KINDS: &[&str] = &[
     "floor.asked",
     "floor.granted",
     "persona.tools_granted",
+    "norm.proposed", // v2.1 Task 3
+    "norm.passed",
+    "norm.repealed",
+    "norm.rejected",
 ];
 
 fn clock() -> FakeClock {

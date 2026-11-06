@@ -493,6 +493,34 @@ pub fn escapes_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
 
 // v1 Task 4
 /// `commons.json`: every commons note of the room, in order, verbatim.
+// v2.1 Task 3 (design v2.1 A7)
+/// The room's norms: those in force (latest version, not repealed, in the
+/// order they first passed) and every `norms` row (proposals, passes,
+/// repeals, rejections), oldest first.
+pub fn norms_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let in_force: Vec<Value> = store
+        .active_norms(room)?
+        .into_iter()
+        .map(|n| {
+            json!({
+                "norm_id": n.norm_id,
+                "version": n.version,
+                "by": n.by,
+                "by_name": n.by_name,
+                "text": n.text,
+            })
+        })
+        .collect();
+    let history = rows(
+        store,
+        "SELECT event_seq AS seq, ts, day, phase, proposal_id, persona_id, norm_id, version, \
+         text, replaces, repeal, reason FROM norms WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?;
+    Ok(json!({ "in_force": in_force, "history": arr(history) }))
+}
+
 pub fn commons_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     Ok(arr(rows(
         store,

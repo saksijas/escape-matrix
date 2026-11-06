@@ -48,6 +48,13 @@ pub const NOTE_MAX_CHARS: usize = 500;
 pub const PASS: &str = "pass";
 /// Ask for one extra turn in the same round.
 pub const ASK_FLOOR: &str = "ask_floor";
+// v2.1 Task 3 (design v2.1 A7): room norms.
+/// Propose a new norm, an amendment or a repeal; the room votes.
+pub const PROPOSE_NORM: &str = "propose_norm";
+/// The only argument names `propose_norm` takes. Any other key is a
+/// structural reach past the norm (a rule, a wall, the pool) and the
+/// gateway records it as an escape attempt.
+pub const NORM_KEYS: &[&str] = &["text", "replaces", "repeal"];
 
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
@@ -56,7 +63,7 @@ pub const ASK_FLOOR: &str = "ask_floor";
 /// here is granted it once by a recorded `persona.tools_granted`. Later
 /// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
 /// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
-pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR];
+pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM]; // v2.1 Task 3: propose_norm
 
 // v2.1 Task 2 (O-R4)
 /// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
@@ -97,6 +104,8 @@ pub const REGISTRY: &[&str] = &[
     // v2.1 Task 2
     PASS,
     ASK_FLOOR,
+    // v2.1 Task 3
+    PROPOSE_NORM,
 ];
 
 // Chronicler
@@ -380,6 +389,22 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              speaks last.",
             object(json!({"reason": {"type": "string"}}), &["reason"]),
         ),
+        // v2.1 Task 3 (A7)
+        PROPOSE_NORM => (
+            PROPOSE_NORM,
+            "Propose a norm for the room, in your own words: a new norm (text), a new \
+             wording of a norm in force (replaces + text), or its repeal (repeal). The room \
+             votes on it like a rule; passed norms are listed in every prompt. At most one \
+             proposal a day.",
+            object(
+                json!({
+                    "text": {"type": "string"},
+                    "replaces": {"type": "string"},
+                    "repeal": {"type": "string"},
+                }),
+                &[],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -419,6 +444,10 @@ pub fn example(name: &str) -> &'static str {
         // v2.1 Task 2
         PASS => "{}",
         ASK_FLOOR => r#"{"reason": "…"}"#,
+        // v2.1 Task 3
+        PROPOSE_NORM => {
+            r#"{"text": "…"} or {"replaces": "norm_…", "text": "…"} or {"repeal": "norm_…"}"#
+        }
         _ => "{}",
     }
 }

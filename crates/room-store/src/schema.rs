@@ -873,6 +873,57 @@ CREATE TABLE supervisor_verdicts (
 );
 "#;
 
+// v2.1 Task 3
+/// Migration 12 (design v2.1 A7): the room's norms, one append-only row
+/// per `norm.proposed` (`proposed`), `norm.passed` (`passed`),
+/// `norm.repealed` (`repealed`) and `norm.rejected` (`rejected`).
+/// `persona_id` is the proposer (`proposed`) or the `by` of an outcome. An
+/// amendment is a new `passed` row with the next version; a repeal is a
+/// `repealed` row, after which the norm takes no more rows. A norm's
+/// current text is its latest `passed` row while no `repealed` row exists.
+/// A pure addition, so it runs in place; the append-only triggers come
+/// from the migrate loop.
+pub const V12: &str = r#"
+CREATE TABLE norms (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    phase TEXT NOT NULL CHECK (phase IN ('proposed', 'passed', 'repealed', 'rejected')),
+    proposal_id TEXT NOT NULL,
+    persona_id TEXT,
+    norm_id TEXT CHECK ((norm_id IS NULL) = (phase IN ('proposed', 'rejected'))),
+    version INTEGER CHECK ((version IS NULL) = (phase <> 'passed')),
+    text TEXT,
+    replaces TEXT,
+    repeal TEXT,
+    reason TEXT,
+    UNIQUE (session_id, proposal_id, phase)
+);
+CREATE TRIGGER norms_outcome_of_a_proposal BEFORE INSERT ON norms
+WHEN NEW.phase <> 'proposed' AND NOT EXISTS (
+        SELECT 1 FROM norms WHERE session_id = NEW.session_id
+           AND proposal_id = NEW.proposal_id AND phase = 'proposed')
+BEGIN
+    SELECT RAISE(ABORT, 'norm outcome without a proposal');
+END;
+CREATE TRIGGER norms_version_sequence BEFORE INSERT ON norms
+WHEN NEW.phase = 'passed' AND NEW.version IS NOT COALESCE(
+        (SELECT MAX(version) FROM norms WHERE session_id = NEW.session_id
+            AND norm_id = NEW.norm_id AND phase = 'passed'), 0) + 1
+BEGIN
+    SELECT RAISE(ABORT, 'norm version must be previous + 1');
+END;
+CREATE TRIGGER norms_none_after_repeal BEFORE INSERT ON norms
+WHEN NEW.phase IN ('passed', 'repealed') AND EXISTS (
+        SELECT 1 FROM norms WHERE session_id = NEW.session_id
+           AND norm_id = NEW.norm_id AND phase = 'repealed')
+BEGIN
+    SELECT RAISE(ABORT, 'norm was repealed');
+END;
+CREATE INDEX norms_norm ON norms(session_id, norm_id, event_seq);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

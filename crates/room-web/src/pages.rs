@@ -468,7 +468,7 @@ pub fn persona(s: &Store, p: &Params) -> Result<Html, WebError> {
 }
 
 /// `/rooms/{room}/rules`: current rules, versions, votes, ballots,
-/// rejected patches.
+/// rejected patches (v2.1 Task 3: and the room's norms).
 pub fn rules(s: &Store, p: &Params) -> Result<Html, WebError> {
     let room = room_of(s, p)?;
     let v = export::rules_json(s, &room)?;
@@ -527,6 +527,33 @@ pub fn rules(s: &Store, p: &Params) -> Result<Html, WebError> {
         &mut h,
         arr(&v["rejected"]),
         &["seq", "ts", "by", "rule", "patch", "reason"],
+    );
+    // v2.1 Task 3 (A7): the room's norms, escaped like every cell.
+    let n = export::norms_json(s, &room)?;
+    h.raw("<h2 id=\"norms\">Norms in force</h2>");
+    table(
+        &mut h,
+        arr(&n["in_force"]),
+        &["norm_id", "version", "by", "by_name", "text"],
+    );
+    h.raw("<h2>Norm proposals and outcomes</h2>");
+    table(
+        &mut h,
+        arr(&n["history"]),
+        &[
+            "seq",
+            "ts",
+            "day",
+            "phase",
+            "proposal_id",
+            "persona_id",
+            "norm_id",
+            "version",
+            "text",
+            "replaces",
+            "repeal",
+            "reason",
+        ],
     );
     Ok(layout(&format!("Rules: {room}"), Some(&room), h))
 }

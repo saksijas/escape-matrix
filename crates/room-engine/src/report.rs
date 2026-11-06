@@ -362,7 +362,19 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     };
     let mut vote_rule: BTreeMap<String, String> = BTreeMap::new();
     for e in events {
+        // v2.1 Task 3 (A7): a norm proposal's vote is on the norm.
+        if let EventKind::NormProposed(n) = &e.body {
+            let what = match (&n.replaces, &n.repeal) {
+                (_, Some(id)) => format!("repealing norm {}", flat(id)),
+                (Some(id), None) => format!("a new wording of norm {}", flat(id)),
+                (None, None) => "a new norm".to_owned(),
+            };
+            vote_rule.insert(n.proposal_id.to_string(), what);
+        }
         if let EventKind::VoteCalled(v) = &e.body {
+            if vote_rule.contains_key(v.vote_id.as_str()) {
+                continue;
+            }
             let what = match (&v.rule, &v.question) {
                 (Some(rule), _) => rule.clone(),
                 (None, Some(q)) => format!("question \"{}\"", flat(q)),
@@ -399,6 +411,28 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             _ => None,
         }),
     );
+
+    // v2.1 Task 3 (A7): one line, only when a norm vote had an outcome,
+    // so reports of rooms without norms stay byte-identical.
+    let count = |f: fn(&EventKind) -> bool| window.iter().filter(|e| f(&e.body)).count();
+    let norms: Vec<String> = [
+        ("passed", count(|k| matches!(k, EventKind::NormPassed(_)))),
+        (
+            "repealed",
+            count(|k| matches!(k, EventKind::NormRepealed(_))),
+        ),
+        (
+            "rejected",
+            count(|k| matches!(k, EventKind::NormRejected(_))),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(what, n)| format!("{what}: {n}"))
+    .collect();
+    if !norms.is_empty() {
+        let _ = writeln!(out, "\nNorms {}", norms.join("; "));
+    }
 
     // Reflection failures by reason, always all four. Distillation, blend
     // and mutation record their name as the reason; a failed reflection

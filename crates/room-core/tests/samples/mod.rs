@@ -475,5 +475,29 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             tools: vec!["pass".into(), "ask_floor".into()],
         }),
+        // v2.1 Task 3
+        K::NormProposed(NormProposed {
+            proposal_id: VoteId::new("vote_0007"),
+            persona_id: p("skeptic"),
+            text: Some("We name the one we answer.".into()),
+            replaces: Some("norm_0001".into()),
+            repeal: None,
+        }),
+        K::NormPassed(NormPassed {
+            norm_id: "norm_0001".into(),
+            version: 2,
+            text: "We name the one we answer.".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0007"),
+        }),
+        K::NormRepealed(NormRepealed {
+            norm_id: "norm_0002".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0008"),
+        }),
+        K::NormRejected(NormRejected {
+            proposal_id: VoteId::new("vote_0009"),
+            reason: "the vote failed: yes 1, no 2, abstain 0 of 3 living".into(),
+        }),
     ]
 }

@@ -64,6 +64,9 @@ use crate::prompt::RoomNotice;
 use crate::floor::{self, PASSED_TEXT, TurnKind};
 use room_core::kinds::TurnPassed;
 use room_tools::tools::{ASK_FLOOR, PASS};
+// v2.1 Task 3
+use crate::norms;
+use room_tools::tools::PROPOSE_NORM;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -548,6 +551,8 @@ pub async fn take_turn_as(
             }
         })
         .collect();
+    // v2.1 Task 3 (A7): the norms in force.
+    let norm_lines = norms::prompt_lines(engine)?;
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
@@ -571,6 +576,7 @@ pub async fn take_turn_as(
         commons: &commons_lines,      // v1 Task 4
         recalled: &injected.recalled, // v1 Task 5
         notices: &notices,            // v2.1 Task 1
+        norms: &norm_lines,           // v2.1 Task 3
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -766,6 +772,16 @@ pub async fn take_turn_as(
                     passed_by = Some(called.id.clone());
                 }
                 r
+            }
+            // v2.1 Task 3 (A7): a norm proposal opens its vote here.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == PROPOSE_NORM => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                norms::propose(engine, &site, args)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

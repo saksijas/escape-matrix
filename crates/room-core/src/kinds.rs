@@ -128,6 +128,11 @@ event_kinds! {
     FloorAsked(FloorAsked) = "floor.asked",
     FloorGranted(FloorGranted) = "floor.granted",
     PersonaToolsGranted(PersonaToolsGranted) = "persona.tools_granted",
+    // v2.1 Task 3 (design v2.1 A7): room norms.
+    NormProposed(NormProposed) = "norm.proposed",
+    NormPassed(NormPassed) = "norm.passed",
+    NormRepealed(NormRepealed) = "norm.repealed",
+    NormRejected(NormRejected) = "norm.rejected",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -607,6 +612,51 @@ payloads! {
     pub struct PersonaToolsGranted {
         pub persona_id: PersonaId,
         pub tools: Vec<String>,
+    }
+
+    // v2.1 Task 3 (design v2.1 A7)
+    /// A `propose_norm` call (actor: the persona; `caused_by` = its tool
+    /// call), followed by the `vote.called` that `proposal_id` names: the
+    /// proposal's id is its vote's id. Exactly one form: a new norm
+    /// (`text`), an amendment (`replaces` + `text`) or a repeal (`repeal`).
+    /// At most one per persona per sim day. The text is never read by code
+    /// for a decision: norms bind only socially.
+    pub struct NormProposed {
+        pub proposal_id: VoteId,
+        pub persona_id: PersonaId,
+        pub text: Option<String>,
+        pub replaces: Option<String>,
+        pub repeal: Option<String>,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A norm vote passed (actor `system/norms`; `caused_by` = the
+    /// `vote.closed`): a new norm is version 1 under a fresh `norm_id`; an
+    /// amendment is the norm's next version. `by` is the proposer.
+    pub struct NormPassed {
+        pub norm_id: String,
+        pub version: u32,
+        pub text: String,
+        pub by: PersonaId,
+        pub proposal_id: VoteId,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A repeal vote passed (actor `system/norms`; `caused_by` = the
+    /// `vote.closed`). The norm's rows stay; it leaves the prompt.
+    pub struct NormRepealed {
+        pub norm_id: String,
+        pub by: PersonaId,
+        pub proposal_id: VoteId,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A norm proposal that did not pass: its vote failed, or the norm it
+    /// amends or repeals changed since it was proposed (actor
+    /// `system/norms`; `caused_by` = the `vote.closed`).
+    pub struct NormRejected {
+        pub proposal_id: VoteId,
+        pub reason: String,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

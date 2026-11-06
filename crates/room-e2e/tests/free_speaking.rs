@@ -514,7 +514,12 @@ async fn living_personas_get_new_tools_once() {
         .map(|p| {
             (
                 (*p).to_owned(),
-                vec!["pass".to_owned(), "ask_floor".to_owned()],
+                // v2.1 Task 3: and propose_norm, in the same one grant.
+                vec![
+                    "pass".to_owned(),
+                    "ask_floor".to_owned(),
+                    "propose_norm".to_owned(),
+                ],
                 "tools".to_owned(),
             )
         })
@@ -549,6 +554,7 @@ async fn living_personas_get_new_tools_once() {
     assert!(!day2.is_empty());
     for r in &day2 {
         assert!(r.4.iter().any(|t| t == "pass") && r.4.iter().any(|t| t == "ask_floor"));
+        assert!(r.4.iter().any(|t| t == "propose_norm")); // v2.1 Task 3
     }
     assert_eq!(of(&ev, "turn.passed").len(), 1);
     assert_eq!(of(&ev, "floor.asked").len(), 1);

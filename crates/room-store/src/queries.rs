@@ -2386,4 +2386,136 @@ impl Store {
             .optional()?
             .map(EventId::new))
     }
+
+    // v2.1 Task 3 (design v2.1 A7)
+    /// The room's norms in force: each norm's latest passed version, unless
+    /// it was repealed, in the order the norms first passed. `by` is the
+    /// proposer of that version and `by_name` its birth name.
+    pub fn active_norms(&self, room: &RoomId) -> Result<Vec<ActiveNorm>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT n.norm_id, n.version, n.text, n.persona_id, p.name FROM norms n \
+             LEFT JOIN personas p ON p.session_id = n.session_id AND p.persona_id = n.persona_id \
+             WHERE n.session_id = ?1 AND n.phase = 'passed' \
+               AND n.version = (SELECT MAX(m.version) FROM norms m \
+                    WHERE m.session_id = n.session_id AND m.norm_id = n.norm_id \
+                      AND m.phase = 'passed') \
+               AND NOT EXISTS (SELECT 1 FROM norms r WHERE r.session_id = n.session_id \
+                    AND r.norm_id = n.norm_id AND r.phase = 'repealed') \
+             ORDER BY (SELECT MIN(f.event_seq) FROM norms f WHERE f.session_id = n.session_id \
+                    AND f.norm_id = n.norm_id AND f.phase = 'passed')",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(ActiveNorm {
+                norm_id: r.get(0)?,
+                version: r.get(1)?,
+                text: r.get(2)?,
+                by: PersonaId::new(r.get::<_, String>(3)?),
+                by_name: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2.1 Task 3
+    /// The `norm.proposed` whose proposal (= vote) id is `proposal`.
+    pub fn norm_proposal(
+        &self,
+        room: &RoomId,
+        proposal: &VoteId,
+    ) -> Result<Option<NormProposal>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT persona_id, text, replaces, repeal, event_seq FROM norms \
+                 WHERE session_id = ?1 AND proposal_id = ?2 AND phase = 'proposed'",
+                [room.as_str(), proposal.as_str()],
+                |r| {
+                    Ok(NormProposal {
+                        proposal_id: proposal.clone(),
+                        persona_id: PersonaId::new(r.get::<_, String>(0)?),
+                        text: r.get(1)?,
+                        replaces: r.get(2)?,
+                        repeal: r.get(3)?,
+                        seq: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // v2.1 Task 3
+    /// How many norms `persona` proposed on sim day `day` (the limit is one).
+    pub fn norm_proposals_by(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM norms WHERE session_id = ?1 AND phase = 'proposed' \
+             AND persona_id = ?2 AND day = ?3",
+            (room.as_str(), persona.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2.1 Task 3
+    /// Where norm `norm_id` stands: `None` if it never passed.
+    pub fn norm_state(
+        &self,
+        room: &RoomId,
+        norm_id: &str,
+    ) -> Result<Option<NormState>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT MAX(CASE WHEN phase = 'passed' THEN version END), \
+                        MAX(phase = 'repealed'), MAX(event_seq) \
+                 FROM norms WHERE session_id = ?1 AND norm_id = ?2 \
+                 HAVING COUNT(*) > 0",
+                [room.as_str(), norm_id],
+                |r| {
+                    Ok(NormState {
+                        version: r.get(0)?,
+                        repealed: r.get(1)?,
+                        last_seq: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+/// A norm in force, as the prompt lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveNorm {
+    pub norm_id: String,
+    pub version: u32,
+    pub text: String,
+    pub by: PersonaId,
+    pub by_name: Option<String>,
+}
+
+// v2.1 Task 3
+/// One `norm.proposed`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormProposal {
+    pub proposal_id: VoteId,
+    pub persona_id: PersonaId,
+    pub text: Option<String>,
+    pub replaces: Option<String>,
+    pub repeal: Option<String>,
+    /// `seq` of the `norm.proposed` event.
+    pub seq: i64,
+}
+
+// v2.1 Task 3
+/// A norm that passed at least once: its latest version, whether it was
+/// repealed, and the `seq` of its latest row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NormState {
+    pub version: u32,
+    pub repealed: bool,
+    pub last_seq: i64,
 }

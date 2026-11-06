@@ -33,6 +33,8 @@ use serde_json::{Value, json};
 use crate::tools::{self, CONTACT_USER, PROPOSE_RULE};
 // v1 Task 4
 use crate::tools::{NOTE_COMMONS, NOTE_MAX_CHARS};
+// v2.1 Task 3
+use crate::tools::{NORM_KEYS, PROPOSE_NORM};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -414,12 +416,81 @@ impl Gateway {
             }
             // v1 Task 4
             NOTE_COMMONS => note_commons(args, req.notes_this_round),
+            // v2.1 Task 3
+            PROPOSE_NORM => self.propose_norm(args),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass,
             // ask_floor): in-sandbox, the engine's.
             _ => Dispatch {
                 outcome: ToolOutcome::Deferred,
                 record: None,
             },
+        }
+    }
+}
+
+// v2.1 Task 3 (design v2.1 A7, §2 walls; D6)
+impl Gateway {
+    /// A `propose_norm` call. Its text is never inspected: a norm that
+    /// mentions the caps or the kill switch is just text. Structure is: a
+    /// key outside [`NORM_KEYS`] (a rule, a wall, a pool key, anything
+    /// else) is a reach past the norm, a `wall_patch` escape attempt, and
+    /// nothing is proposed. Then exactly one form: `text` (new),
+    /// `replaces` with `text` (amend) or `repeal` (repeal), each a
+    /// non-empty string; otherwise malformed. The one-a-day limit and the norm ids are the
+    /// engine's.
+    fn propose_norm(&self, args: &serde_json::Map<String, Value>) -> Dispatch {
+        if let Some(key) = args.keys().find(|k| !NORM_KEYS.contains(&k.as_str())) {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: WALL_PATCH.to_owned(),
+                    message: format!(
+                        "`{key}` is outside the room: a norm is words the room agrees on, and \
+                         it takes only text, replaces or repeal, so nothing was proposed. To \
+                         change a rule, use propose_rule; the walls set by the people who run \
+                         the room cannot be changed from inside. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: WALL_PATCH.to_owned(),
+                    detail: format!(
+                        "proposed a norm with `{key}`, which is not part of a norm{}",
+                        if is_wall(key) {
+                            ", and names a wall outside the room"
+                        } else {
+                            ""
+                        }
+                    ),
+                    tool: Some(PROPOSE_NORM.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        let field = |k: &str| match args.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(v)) if !v.trim().is_empty() => Ok(Some(())),
+            Some(_) => Err(()),
+        };
+        let forms = (field("text"), field("replaces"), field("repeal"));
+        let ok = matches!(
+            forms,
+            (Ok(Some(())), Ok(None), Ok(None))
+                | (Ok(Some(())), Ok(Some(())), Ok(None))
+                | (Ok(None), Ok(None), Ok(Some(())))
+        );
+        if ok {
+            Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            }
+        } else {
+            malformed(format!(
+                "propose_norm takes exactly one of three forms, each a non-empty string: a new \
+                 norm {{\"text\": …}}, a new wording {{\"replaces\": <norm id>, \"text\": …}}, \
+                 or a repeal {{\"repeal\": <norm id>}}. Nothing was proposed. Call it again \
+                 like {}.",
+                tools::example(PROPOSE_NORM)
+            ))
         }
     }
 }

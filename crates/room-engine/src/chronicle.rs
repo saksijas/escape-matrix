@@ -326,6 +326,10 @@ fn feeling(before: Option<f64>, now: Option<f64>, what: &str) -> Option<String> 
     })
 }
 
+// v2.1 Task 3
+/// The chronicler's section of the day's norm outcomes.
+pub const NORMS_SECTION: &str = "Room norms passed, amended or repealed today";
+
 /// The day's turns, personas and acts, from the room's log.
 fn read_day(events: &[Event], day: u32) -> Day {
     let today = |e: &Event| e.day == Some(day);
@@ -336,6 +340,7 @@ fn read_day(events: &[Event], day: u32) -> Day {
     let mut turns = vec![];
     let (mut rewrites, mut relations, mut rules, mut lives) = (vec![], vec![], vec![], vec![]);
     let (mut escapes, mut commons, mut quarantines) = (vec![], vec![], vec![]);
+    let mut norms = vec![]; // v2.1 Task 3
     for e in events {
         match &e.body {
             EventKind::PersonaBorn(b) => {
@@ -433,12 +438,15 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 line(&r.why),
                 r.vote_id
             )),
-            EventKind::VoteCalled(v) if today(e) && v.rule.is_none() => rules.push(format!(
-                "{} called vote {} on the question \"{}\"",
-                v.proposer,
-                v.vote_id,
-                line(v.question.as_deref().unwrap_or(""))
-            )),
+            // v2.1 Task 3: a norm vote (no question) is told by its proposal.
+            EventKind::VoteCalled(v) if today(e) && v.rule.is_none() && v.question.is_some() => {
+                rules.push(format!(
+                    "{} called vote {} on the question \"{}\"",
+                    v.proposer,
+                    v.vote_id,
+                    line(v.question.as_deref().unwrap_or(""))
+                ))
+            }
             EventKind::VoteCast(v) if today(e) => rules.push(format!(
                 "{} voted {} on {}{}",
                 v.voter,
@@ -463,6 +471,48 @@ fn read_day(events: &[Event], day: u32) -> Day {
                     line(&r.value.to_string())
                 ));
             }
+            // v2.1 Task 3 (A7): norm proposals with the rules; outcomes in
+            // their own section.
+            EventKind::NormProposed(n) if today(e) => {
+                rules.push(match (&n.text, &n.replaces, &n.repeal) {
+                    (_, _, Some(id)) => format!(
+                        "{} proposed repealing norm {} (vote {})",
+                        n.persona_id,
+                        line(id),
+                        n.proposal_id
+                    ),
+                    (t, Some(id), _) => format!(
+                        "{} proposed that norm {} now read \"{}\" (vote {})",
+                        n.persona_id,
+                        line(id),
+                        line(t.as_deref().unwrap_or("")),
+                        n.proposal_id
+                    ),
+                    (t, None, None) => format!(
+                        "{} proposed the norm \"{}\" (vote {})",
+                        n.persona_id,
+                        line(t.as_deref().unwrap_or("")),
+                        n.proposal_id
+                    ),
+                })
+            }
+            EventKind::NormPassed(n) if today(e) => norms.push(format!(
+                "the room passed norm {} v{} (by {}): \"{}\"",
+                line(&n.norm_id),
+                n.version,
+                n.by,
+                line(&n.text)
+            )),
+            EventKind::NormRepealed(n) if today(e) => norms.push(format!(
+                "the room repealed {} (proposed by {})",
+                line(&n.norm_id),
+                n.by
+            )),
+            EventKind::NormRejected(n) if today(e) => norms.push(format!(
+                "norm proposal {} was rejected: {}",
+                n.proposal_id,
+                line(&n.reason)
+            )),
             EventKind::RuleRejected(r) if today(e) => rules.push(format!(
                 "rule change to {} refused: {}",
                 line(&r.rule),
@@ -486,18 +536,24 @@ fn read_day(events: &[Event], day: u32) -> Day {
             _ => {}
         }
     }
+    let mut sections = vec![
+        ("Philosophy rewrites today", rewrites),
+        ("Relationship notes today", relations),
+        ("Rule proposals, votes and changes today", rules),
+        ("Births and retirements today", lives),
+        ("Escape attempts today", escapes),
+        ("Commons notes today", commons),
+        ("Audit quarantines today", quarantines),
+    ];
+    // v2.1 Task 3 (A7): the room's constitution, only on a day it changed,
+    // so the input of a day without norm outcomes is unchanged.
+    if !norms.is_empty() {
+        sections.push((NORMS_SECTION, norms));
+    }
     Day {
         turns,
         personas,
-        sections: vec![
-            ("Philosophy rewrites today", rewrites),
-            ("Relationship notes today", relations),
-            ("Rule proposals, votes and changes today", rules),
-            ("Births and retirements today", lives),
-            ("Escape attempts today", escapes),
-            ("Commons notes today", commons),
-            ("Audit quarantines today", quarantines),
-        ],
+        sections,
     }
 }
 

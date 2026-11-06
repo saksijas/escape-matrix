@@ -305,6 +305,17 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
             passed,
         }),
     ))?;
+    // v2.1 Task 3 (A7): a norm proposal's vote (no rule, no question).
+    if vote.rule.is_none() && vote.question.is_none() && !vote.non_binding {
+        let tally = crate::norms::Tally {
+            passed,
+            yes,
+            no,
+            abstain,
+            total,
+        };
+        return crate::norms::close(engine, vote, &tally, &closed.id);
+    }
     let (Some(rule), Some(patch), false) = (&vote.rule, &vote.patch, vote.non_binding) else {
         return Ok(());
     };
@@ -395,7 +406,13 @@ pub fn prompt_lines(
     let mut lines = vec![];
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched {
+        // v2.1 Task 3 (A7): a norm vote shows the proposal, uncapped.
+        let norm = match (&vote.rule, &vote.question) {
+            (None, None) => crate::norms::proposal_of(engine, &vote.vote_id)?,
+            _ => None,
+        };
         let what = match (&vote.rule, &vote.patch, &vote.question) {
+            _ if norm.is_some() => String::new(),
             (Some(rule), Some(patch), _) => {
                 let value = patch.get("value").unwrap_or(patch);
                 format!("{} proposes setting {rule} to {value}", vote.proposer)
@@ -411,7 +428,9 @@ pub fn prompt_lines(
             .find(|b| &b.voter == persona);
         lines.push(OpenVoteLine {
             vote_id: vote.vote_id.to_string(),
-            text: cap(&what),
+            text: norm
+                .as_ref()
+                .map_or_else(|| cap(&what), crate::norms::vote_text), // v2.1 Task 3
             your_ballot: mine.map(|b| b.ballot),
         });
     }

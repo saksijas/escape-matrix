@@ -225,6 +225,7 @@ fn input<'a>(
         commons: &[],  // v1 Task 4
         recalled: &[], // v1 Task 5
         notices: &[],  // v2.1 Task 1
+        norms: &[],    // v2.1 Task 3
     }
 }
 

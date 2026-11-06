@@ -27,6 +27,8 @@ pub mod prefix {
     pub const RESERVATION: &str = "rsv";
     // v1 Task 4: commons notes.
     pub const NOTE: &str = "note";
+    // v2.1 Task 3: room norms.
+    pub const NORM: &str = "norm";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].
