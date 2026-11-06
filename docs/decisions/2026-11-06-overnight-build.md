@@ -105,3 +105,17 @@ Found in the Task 9 review: distillation sent every uncovered episode in one cal
 - Option 2: Split a backlog into several calls on the same day.
 - Option 3: No cap; raise the output token limit instead.
 - Why: ~3–5 new episodes arrive per persona per day, so 20 a day always catches up; one call per persona per day keeps cost predictable under the $75 wall, and option 3 only moves the cliff.
+
+### D14 — What happens when a retired persona can't be replaced
+Found in the Task 10 review: if no birth was possible (no two parents, nobody retired to clone, no unseated seed), the room was declared collapsed even with 3 personas alive.
+- Option 1: **The room carries on below its population; it collapses only when fewer than 2 personas are alive (design §5.2). A resume without a seeds path is refused with a clear error, so a missing setting can't starve births** — selected (recommended).
+- Option 2: Collapse whenever the population can't be refilled.
+- Option 3: Lower the population rule automatically to the number alive.
+- Why: Darwinian shrinkage is part of the experiment; ending a living room because of bookkeeping (or a missing config line) would be a bug, not selection. Option 3 would silently rewrite a room rule that only votes may change.
+
+### D15 — A crash in the middle of a birth
+Found in the Task 10 review: a birth is several events (born, first version, seat, inherited notes); a crash between them left a persona counted as alive but with no philosophy, and used up its seed or clone source.
+- Option 1: **Write a whole birth in one database transaction (`Store::append_all`), so it lands completely or not at all** — selected (recommended).
+- Option 2: On resume, find half-born personas and finish them.
+- Option 3: On resume, retire half-born personas and birth again.
+- Why: all-or-nothing removes the bad state entirely instead of repairing it later; option 3 would retire someone who never lived, which muddies the lineage.
