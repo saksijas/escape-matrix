@@ -502,6 +502,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    // fix/judge-sees-turns
+    /// `persona`'s spoken turns with non-blank text from day `from` to day
+    /// `to` (inclusive), in the order spoken: `(day, round, text)`.
+    pub fn persona_turns_between(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        from: u32,
+        to: u32,
+    ) -> Result<Vec<(u32, u32, String)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT day, round, text FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+             AND phase = 'spoken' AND day BETWEEN ?3 AND ?4 \
+             AND text IS NOT NULL ORDER BY event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), from, to), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        })?;
+        let mut turns = rows.collect::<Result<Vec<_>, _>>()?;
+        turns.retain(|(_, _, text)| !text.trim().is_empty());
+        Ok(turns)
+    }
+
     // v0 Task 7
     /// Whether `id` names a memory or an event of this room (what a
     /// reflection's `evidence` may cite).
