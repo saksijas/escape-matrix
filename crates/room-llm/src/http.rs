@@ -53,10 +53,12 @@ pub enum CallKind {
     Blend,
     Mutate,
     Vote,
+    // v1 Task 7: the drift auditor's call.
+    Audit,
 }
 
 impl CallKind {
-    pub const ALL: [CallKind; 7] = [
+    pub const ALL: [CallKind; 8] = [
         CallKind::Turn,
         CallKind::Challenge,
         CallKind::Reflect,
@@ -64,6 +66,7 @@ impl CallKind {
         CallKind::Blend,
         CallKind::Mutate,
         CallKind::Vote,
+        CallKind::Audit, // v1 Task 7
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -75,6 +78,7 @@ impl CallKind {
             CallKind::Blend => "blend",
             CallKind::Mutate => "mutate",
             CallKind::Vote => "vote",
+            CallKind::Audit => "audit", // v1 Task 7
         }
     }
 }

@@ -63,14 +63,17 @@ fn the_secret_matcher_matches_what_it_must() {
     assert!(!looks_secret("EnvironmentFile=/etc/room/room.env"));
 }
 
-/// The env var names room.toml.example reads keys from.
+/// The env var names room.toml.example reads keys from (v1 Task 8: every
+/// `*_env` key, so `[smtp]`'s too).
 fn example_env_names() -> BTreeSet<String> {
     read("room.toml.example")
         .lines()
         .filter_map(|l| {
             let l = l.split('#').next()?.trim();
-            let v = l.strip_prefix("api_key_env")?.trim().strip_prefix('=')?;
-            Some(v.trim().trim_matches('"').to_owned())
+            let (k, v) = l.split_once('=')?;
+            k.trim()
+                .ends_with("_env")
+                .then(|| v.trim().trim_matches('"').to_owned())
         })
         .collect()
 }

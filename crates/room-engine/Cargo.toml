@@ -20,6 +20,8 @@ rusqlite.workspace = true
 tokio.workspace = true
 # v0 Task 8: persona_changes unified diffs.
 similar.workspace = true
+# v1 Task 8: the service's outbox mails through it.
+room-mail.workspace = true
 
 [dev-dependencies]
 # v0 Task 11: the Brave test serves one response on 127.0.0.1.

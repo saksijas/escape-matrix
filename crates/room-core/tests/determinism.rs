@@ -224,3 +224,20 @@ fn finite_round_trips_bit_exact() {
         assert_eq!(to_canonical_string(&back).unwrap(), json);
     }
 }
+
+// v1 Task 5: the payload vector of `memory.embedded` / `commons.embedded`.
+#[test]
+fn payload_vector_round_trips_bit_exact_and_refuses_non_f32() {
+    use room_core::json::Vector;
+    let v = Vector::new(vec![0.1, -0.333_333_34, f32::MIN_POSITIVE, 3.0e38]).unwrap();
+    let line = to_canonical_string(&v).unwrap();
+    let back: Vector = serde_json::from_str(&line).unwrap();
+    assert_eq!(back, v);
+    let bits = |v: &Vector| v.as_slice().iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&back), bits(&v));
+    assert_eq!(back.to_le_bytes(), v.to_le_bytes());
+    // 0.1 as an f64 is not an exact f32: refused, not rounded.
+    assert!(serde_json::from_str::<Vector>("[0.1]").is_err());
+    assert!(serde_json::from_str::<Vector>("[]").is_err());
+    assert!(Vector::new(vec![f32::NAN]).is_err());
+}

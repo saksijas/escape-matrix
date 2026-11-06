@@ -63,7 +63,9 @@ sudo install -o room -g room -m 0600 seeds/personas/* /var/lib/room/seeds/person
 `kill_file = "room.kill"`, `seeds = "seeds/personas"`. `room` reads its
 prices from `seeds/prices.json` there (the default `--prices`).
 
-The keys (only on the server, never in git, a ticket or a chat):
+The keys (only on the server, never in git, a ticket or a chat; on a
+laptop the same `NAME=value` lines live in `room.env` at the repo root,
+which git ignores, and on the VPS in `/etc/room/room.env`):
 
 ```sh
 sudo install -o room -g room -m 0600 deploy/room.env.template /etc/room/room.env
@@ -84,6 +86,53 @@ auto-reload **off**, and load no more than `weekly_usd_cap` in total
 (e.g. $75 across them, or $5 for the first run). Turn on the providers'
 spend alerts too.
 
+### Email (v1, D30 D36)
+
+`room run` (the service) mails every `email_user` action you approved with
+`room approve`, **at most once**, to the one address in `room.toml`
+`[contact] to`, and to nobody else (a persona's payload can never name a
+recipient). Approving still sends nothing by itself: the service's outbox
+polls every 30 s, records `action.send_started`, hands the mail to SMTP,
+then records `action.sent {message_id}` or `action.send_failed {error}`.
+There is no automatic retry: a failed send stays failed, and a send cut
+off by a crash or restart reads `unknown` (`room read actions`, field
+`send`, and the daily report's `## Email`) and is never sent again. If it
+matters, ask the persona to write again, or answer with `room reply`.
+Approvals recorded before a `room upgrade` (v0-era) are never sent.
+
+1. In `/var/lib/room/room.toml`, uncomment `[contact]` and set `to` to your
+   own address (on the server only; no real address is in git).
+2. Fill the SMTP lines of `/etc/room/room.env` (names from `[smtp]`):
+
+   ```sh
+   ROOM_SMTP_HOST=   # your provider's submission host
+   ROOM_SMTP_PORT=   # 587 with tls = "starttls" (default), 465 with tls = "tls"
+   ROOM_SMTP_USER=   # the login; also the From address unless [smtp] from_env is set
+   ROOM_SMTP_PASS=   # an app password, not your account password
+   ```
+
+   They are read once at service start by non-agent code; the password
+   never enters `room.db`, an export or a log, and send errors are scrubbed
+   of the user and password before they are recorded. TLS is rustls with
+   the system's root certificates; there is no plain-text mode.
+3. `sudo systemctl restart room`. The journal says either
+   `outbox on: approved emails go to [contact] to over SMTP (STARTTLS) ...`
+   or, once, why it is off (`outbox off (room.toml has no [contact] to)`,
+   `... env var ROOM_SMTP_PASS is not set`, `a --mock run never mails`);
+   the rooms run either way and approved actions wait, approved, until the
+   outbox is on.
+4. Stop-all also stops mail: nothing is sent while the kill file exists.
+
+The daily digest (`[oversight] email_daily_report = true`, off by
+default) mails one message per real Europe/Sarajevo day, after that day is
+over, holding every room's daily reports of that day (recorded as
+`digest.send_started` → `digest.sent` | `digest.send_failed`, once per
+date). A day without reports sends nothing; a day missed while the service
+was down is not sent later.
+
+`social.email_frequency` is per persona per **real** Sarajevo day (D35):
+sim days that fall in one real day share it.
+
 ## 4. Before the first paid run (the Task 13 checklist)
 
 1. **Keys**: in `/etc/room/room.env` only, mode 0600, owner `room`.
@@ -91,14 +140,23 @@ spend alerts too.
    `room.toml`). Every `(provider, model)` there, and the search provider,
    needs a row in `seeds/prices.json`, or `room` refuses to start a paid
    run.
-3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0` and `[world] cost_pressure_usd_per_day = 2.0`
-   (day ≤ week; the soft cap ≤ the day cap). Leave `usd_per_session` and
-   `max_tokens_per_session` unset (ruling D38): in v0 a session is the
-   room's whole life, so they are lifetime caps that never free, and a
-   room that fills one stops for good (exit 3) until you raise it. Raise
-   the caps only after reading the first day's report and
-   `room read costs`.
+3. **First-run cap (ruling R9): one cheap room.**
+
+   ```toml
+   [caps]
+   weekly_usd_cap = 5.0
+   usd_per_day = 5.0
+   usd_per_room_day = 5.0
+
+   [world]
+   room_cap = 1
+   cost_pressure_usd_per_day = 2.0
+   ```
+
+   A first run with several rooms needs soft ≤ day ÷ `room_cap` (3 rooms
+   under a $5 day: at most $1.66 each), or `room.toml` is refused. See
+   *Caps and rooms* below for how the caps nest. Raise them only after
+   reading the first day's report and `room read costs`.
 4. **Verify `seeds/prices.json`** against the providers' own pricing pages
    (not aggregators) for every model you use, and set `verified: true`
    only after checking. `room` prints one warning line naming every
@@ -117,6 +175,30 @@ spend alerts too.
    Every URL must be `https://` and the provider you chose; no key appears
    in the recorded headers (they are redacted by name).
 
+### Caps and rooms (v1, D24 D34)
+
+One `room.db` holds up to `[world] room_cap` rooms (default 3), and
+`room run` runs them all in one process. The v1 caps, all rolling windows
+in real time, checked before every call (each call reserves its estimate,
+`budget.reserved`, and settles at its real cost, `budget.settled`; two
+rooms can never both pass on the last few cents):
+
+| Cap | Key | v1 default | Counts |
+|---|---|---|---|
+| week | `caps.weekly_usd_cap` | $75 | every room, 7 days |
+| day | `caps.usd_per_day` | $12 | every room, 24 h |
+| room day (hard) | `caps.usd_per_room_day` | $5 | one room, 24 h |
+| room day (soft) | `world.cost_pressure_usd_per_day` | $3.50 | one room, 24 h |
+
+`room.toml` is refused unless soft ≤ room day ≤ day ≤ week and
+`room_cap` × soft ≤ day (3 × $3.50 = $10.50 ≤ $12). A room at a full
+window waits it out (`room.paused` "budget wall: …", then `room.resumed`);
+the other rooms go on. A call whose estimate alone is over a cap can never
+fit: its room is **parked** (`room.paused` "parked: <scope>"), the others
+go on, and the process exits 3 once no room is left running. The v0
+lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
+(room.toml refuses them).
+
 ## 5. Start and stop
 
 ```sh
@@ -126,8 +208,11 @@ sudo systemctl enable --now room-backup.timer
 journalctl -u room -f                          # what the process prints
 ```
 
-`room run` (ruling D21) starts the room when `room.db` holds none, and
-otherwise continues it from its event log. A starter nudge needs the room
+`room run` (ruling D21) continues every room `room.db` holds from its event
+log and, v1 (D24), starts missing rooms up to `world.room_cap` (default 3:
+`room_1`, `room_2`, `room_3`), all in one process. Each room runs on its
+own; one that collapses or is parked stops alone, and the process exits once
+no room is left running. A starter nudge needs the room
 set up first: `sudo -u room room start --days 0` in `/var/lib/room`, then
 `room nudge "…"`, then `systemctl start room`.
 
@@ -137,11 +222,14 @@ How the unit treats each exit (`RestartPreventExitStatus=3 4 5`,
 
 | Exit | Means | Restarted? |
 |---|---|---|
-| 0 | a `--days` limit was reached, or the room collapsed (final) | no |
-| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window) | yes, 60 s apart, rate-limited |
-| 3 | a budget wall no wait can free (a configured lifetime session cap, or one call's estimate is over a cap by itself); the message names the cap and its numbers | no: raise or remove the cap, then `room resume` |
-| 4 | `room stop-all` is pulled | **never** |
-| 5 | the room has ended (collapsed) | no |
+| 0 | a `--days` limit was reached (rooms beside it may have collapsed) | no |
+| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window), in any room; the other rooms ran to their end first | yes, 60 s apart, rate-limited |
+| 3 | a room is parked at a budget wall no wait can free (one call's estimate is over a cap by itself), and every other room is parked or collapsed; the message names the cap and its numbers | no: raise or remove the cap, then `room resume --room-id <id>` |
+| 4 | `room stop-all` is pulled (it stops every room) | **never** |
+| 5 | every room has ended (collapsed) | no |
+
+With mixed endings the first that applies wins: 4, then 1, then 5 (all
+collapsed), then 3, then 0.
 
 **Budget caps do not stop the process** (ruling D22). At the daily soft
 cap, the daily cap or the weekly cap the room records `budget.clamped` and
@@ -157,7 +245,28 @@ wait, or the provider's `Retry-After`) for up to about 10 minutes per call.
 Before every attempt it checks the kill switch and the caps again; every
 attempt is recorded (`model.request` / `model.response`, a failed one at
 its estimated cost). Any other 4xx (a bad key, a bad request) fails at
-once. Only an outage longer than the window exits 1 and is restarted.
+once.
+
+**A longer outage exits 1, and the start limit ends it** (final review
+C1). The window belongs to the room, not to one call: it runs from the
+room's first failed chat `model.response` after its last ok one, read from
+the log. A budget pause does not reset it (a room near its soft cap clamps
+after one or two failed attempts, waits out the cap, and its next call
+still counts from the first failure), and neither does a restart; only a
+successful response does. Embedding calls (their own per-day switch-off)
+and the weekly auditor's calls (they fail soft, `audit.failed`) are not
+counted. Once the room has been failing for longer than the window, its
+next failed attempt (or a clamp) fails the room: it records
+`room.paused "failed: provider returned HTTP 503; …"`, every other room
+stops at its next turn boundary or retry wait (`room.paused "halted: …"`),
+and `room run` exits 1. systemd starts it again 60 s later; a room whose
+provider is still down fails again at its first failed attempt (its
+window is long past), so the restarts come about a minute apart and the
+start limit (20 in an hour) stops the unit within half an hour or so.
+You see it as `systemctl status room` → `failed` (`start-limit-hit`), and
+in the log as a run of `room.paused "failed: …"`. Once the provider is
+back: `sudo systemctl reset-failed room && sudo systemctl start room`;
+the first ok response ends the streak.
 
 ## 6. Stopping, restarting, and the emergency brake
 
@@ -180,21 +289,87 @@ search or turn and exits 4, and systemd does not restart it
 path clears it.
 
 Release it only yourself, with `room resume` (D20; recorded in the log as
-the operator's act), then hand the room back to systemd:
+the operator's act), then hand the rooms back to systemd. With several
+rooms a bare `room resume` (no `--room-id`) is enough: it releases
+stop-all for **every** room, records the release in each, and runs
+nothing:
 
 ```sh
 cd /var/lib/room
-sudo -u room room resume --days 0   # records the release, runs nothing
+sudo -u room room resume            # several rooms: records the release, runs nothing
+sudo -u room room resume --days 0   # one room: the same
 sudo systemctl start room
 ```
+
+v1: the kill file is one switch for every room, so the release is one act
+recorded in every room it stopped (each room whose log has a `kill.pulled`
+with no release after it); `room resume --room-id <id>` records it there
+too, and in `<id>`. `room resume` without `--room-id` only releases
+stop-all: it answers no room's intervention window (D18; that stays
+`room resume --room-id <id>`), except that a window open in a room stop-all
+stopped is ended by its release, as in v0. `room start` releases a pulled
+kill file the same way, after its own checks pass.
 
 (`room resume` without `--days 0` runs the room in your terminal instead.)
 `room resume` while the service runs and waits in an intervention window
 answers that window instead.
 
+**A foreground `room resume` never sends mail.** Only `room run` (the
+service) runs the outbox; an approval waits, approved, until the service
+runs again.
+
+**Unparking one room while the others run.** The service holds the room
+lock, so a parked room cannot be resumed beside it, and a restart parks it
+again while the cap is unchanged. Stop, resume, start:
+
+```sh
+sudo systemctl stop room                       # the other rooms stop too, cleanly
+sudoedit /var/lib/room/room.toml               # raise the cap that parked it
+cd /var/lib/room && sudo -u room room resume --room-id <id> --days 0
+sudo systemctl start room                      # every room continues
+```
+
 Reading the room never needs the service stopped: `room read report`,
 `room read costs`, `room read transcript`, `room export` (all from
 `/var/lib/room` as `room`).
+
+<!-- v1 Task 9 -->
+### Watching from your laptop: `room serve` over an SSH tunnel (D31)
+
+`room serve` is a read-only web view of `room.db`: the rooms, each room's
+transcript with a live tail (new turns appear as they are spoken), personas
+with every version and diff, memories with audit verdicts and quarantine
+marks, lineage, rules and votes, escape attempts, actions with their send
+status, daily reports, and spend against the caps. It opens the DB
+read-only, beside the running service; it never writes, never migrates and
+has no way to approve, deny, reply or nudge (that stays in the CLI). It
+never shows a key, `[smtp]` or `[contact]`.
+
+It has no login, so it listens on loopback only (`127.0.0.1:8737` by
+default) and the only way in is an SSH tunnel (§7: settled). On the VPS:
+
+```sh
+cd /var/lib/room && sudo -u room room serve      # 127.0.0.1:8737
+```
+
+(or run it under `tmux`/a second unit; it needs nothing but read access to
+`room.db` and its directory). On your laptop:
+
+```sh
+ssh -L 8737:127.0.0.1:8737 <vps>
+```
+
+then open <http://127.0.0.1:8737/>. Do not open port 8737 in the firewall.
+`--bind <addr>` listens elsewhere; anything but loopback prints a warning,
+and is not a supported way to reach it.
+
+The terminal equivalent of the live tail is
+`room read transcript --follow` (Ctrl-C stops it; `--poll-ms` sets how
+often it looks).
+
+A reader's connection keeps `room.db-wal` and `room.db-shm` present (empty
+when no writer is running); that is normal and harmless. The view polls
+the log once a second per open transcript page.
 
 ## 7. Backups and restore
 

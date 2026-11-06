@@ -147,10 +147,13 @@ impl Rig {
              [paths]\ndb = \"{db}\"\nexports = \"exports\"\nkill_file = \"{kill}\"\nseeds = \"{seeds}\"\n\n\
              [world]\n{population}rounds_per_day = 2\nmin_day_seconds = 0\n{world}\n\
              [persona]\nmutation_rate = 0.0\n",
-            population = if knobs.contains("population") {
-                ""
-            } else {
-                "population = 3\n"
+            population = match (knobs.contains("population"), knobs.contains("room_cap")) {
+                (true, true) => "",
+                (true, false) => "room_cap = 1\n",
+                (false, true) => "population = 3\n",
+                // v1 Task 3 (R7): `room_cap` defaults to 3; these v0
+                // scenarios run one room, as v0 did.
+                (false, false) => "population = 3\nroom_cap = 1\n",
             },
             db = self.path("room.db").display(),
             kill = self.path("KILL").display(),
@@ -341,6 +344,19 @@ fn approve_changes_state() {
 fn replay_into_fresh_db_matches() {
     let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
     rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    // Final whole-branch review M1: a room-less event (the R3 marker of
+    // `room upgrade`) is replayed too, from the DB and from the export.
+    {
+        let mut s = rig.store();
+        let marker = s.new_event(
+            room_core::event::Actor::operator(),
+            room_core::kinds::EventKind::StoreUpgraded(room_core::kinds::StoreUpgraded {
+                from_user_version: 1,
+                events_replayed: 1,
+            }),
+        );
+        s.append(marker).unwrap();
+    }
     let into = rig.path("replay.db");
     rig.ok(&["replay", ROOM, "--into", into.to_str().unwrap()]);
     let live = rig.store();
@@ -377,6 +393,11 @@ fn replay_into_fresh_db_matches() {
     ]);
     let f = Store::open(&from_file, Arc::new(SystemClock), Arc::new(SeqIdGen::new())).unwrap();
     assert_eq!(f.dump().unwrap(), live.dump().unwrap());
+    assert!(
+        f.upgrade_marker_seq().unwrap().is_some(),
+        "the marker was lost"
+    );
+    assert!(rig.path("exports/_shared/events.jsonl").is_file());
 
     // Never into an existing file.
     let again = rig.run(&["replay", ROOM, "--into", into.to_str().unwrap()]);
@@ -398,6 +419,27 @@ fn start_refuses_unpriced_model() {
     let err = stderr(&out);
     assert!(err.contains("paid/unpriced-1"), "{err}");
     assert!(!err.contains("sk-paid-test-value"), "{err}");
+    assert!(!rig.path("room.db").exists(), "nothing written");
+}
+
+// v1 Task 5 (D28): with its key in env, the embeddings model is a paid
+// model like any other: unpriced, the run is refused before any call.
+#[test]
+fn start_refuses_unpriced_embeddings_when_their_key_is_set() {
+    let rig = Rig::paid("priced-1");
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "1", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+        .env("ROOM_TEST_EMBED_KEY", "sk-embed-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("openai/mock-embed (embeddings)"), "{err}");
+    assert!(!err.contains("sk-embed-test-value"), "{err}");
     assert!(!rig.path("room.db").exists(), "nothing written");
 }
 
@@ -845,8 +887,13 @@ fn run_of_a_collapsed_room_exits_5_and_writes_nothing() {
         "action_queue.search.json",
         "population = 1\n[social]\ninnovator_fixed = false\n",
     );
-    let out = rig.ok(&["run", "--room-id", ROOM]);
-    assert!(out.contains("collapsed"), "{out}");
+    // v1 Task 3: every room of the run collapsed, so nothing is left to
+    // run: 5 (and `room.ended` is recorded).
+    let out = rig.run(&["run", "--room-id", ROOM]);
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("collapsed"), "{stdout}");
+    assert_eq!(rig.kinds().last().map(String::as_str), Some("room.ended"));
     let before = rig.store().last_seq().unwrap();
     let out = rig.run(&["run"]);
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
@@ -894,4 +941,324 @@ fn run_leaves_an_open_intervention_window_open() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(status.code(), Some(4));
+}
+
+// v1 Task 1 (D4 → "refuse more than `room_cap` rooms"). Ways it can fail:
+// a second room is still refused under a cap of 2; a room id is started
+// twice; the start beyond the cap writes something or clears the kill
+// switch; two rooms cannot hold the same seed.
+#[test]
+fn start_refuses_beyond_room_cap() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "room_cap = 2\n",
+    );
+    rig.ok(&["start", "--room-id", "room-a", "--days", "0"]);
+    let again = rig.run(&["start", "--room-id", "room-a", "--days", "0"]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(stderr(&again).contains("room-a"), "{}", stderr(&again));
+    rig.ok(&["start", "--room-id", "room-b", "--days", "0"]);
+    // Both rooms seat the fixed Moderator: one seed id, two rows.
+    let moderators: i64 = rig
+        .store()
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM personas WHERE persona_id = 'moderator'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(moderators, 2);
+    rig.ok(&["stop-all"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["start", "--room-id", "room-c", "--days", "0"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("world.room_cap"), "{err}");
+    assert!(err.contains("room resume"), "{err}");
+    assert!(rig.path("KILL").exists(), "a refused start clears nothing");
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+// v1 Task 3 (D24, R7): `room run` starts missing rooms up to `room_cap`
+// (`room_1`, `room_2`, …) and continues the ones room.db holds. Ways it
+// can fail: it starts one room only; a second run starts more rooms
+// instead of continuing; the casts are the same; named rooms over the cap
+// write something; stop-all is cleared or ignored.
+#[test]
+fn run_starts_room_cap_rooms_then_continues_them() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        // 3 rooms × $3 soft fit the rig's $10 day.
+        "room_cap = 3\ncost_pressure_usd_per_day = 3.0\n",
+    );
+    let before_any = rig.run(&[
+        "run",
+        "--room-id",
+        "a",
+        "--room-id",
+        "b",
+        "--room-id",
+        "c",
+        "--room-id",
+        "d",
+    ]);
+    assert_eq!(before_any.status.code(), Some(1));
+    assert!(
+        stderr(&before_any).contains("world.room_cap"),
+        "{}",
+        stderr(&before_any)
+    );
+    assert!(rig.kinds().is_empty(), "a refused plan writes nothing");
+
+    let out = rig.ok(&["run", "--days", "1", "--seed", "7"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(out.contains(&format!("room {r} started")), "{out}");
+    }
+    assert_eq!(count(&rig, "room.started"), 3);
+    assert_eq!(count(&rig, "day.ended"), 3);
+    let store = rig.store();
+    let casts: Vec<Vec<String>> = ["room_1", "room_2", "room_3"]
+        .iter()
+        .map(|r| {
+            let row = store
+                .room_row(&room_core::id::RoomId::new(*r))
+                .unwrap()
+                .unwrap();
+            row.seating.iter().map(|p| p.as_str().to_owned()).collect()
+        })
+        .collect();
+    for c in &casts {
+        assert!(c.contains(&"moderator".to_owned()) && c.contains(&"innovator".to_owned()));
+    }
+    // Each room drew its own cast (`hash(seed, n)`; seed 7 is fixed here).
+    assert!(
+        casts[0] != casts[1] && casts[1] != casts[2] && casts[0] != casts[2],
+        "{casts:?}"
+    );
+    drop(store);
+
+    let out = rig.ok(&["run", "--days", "1"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r} continued at day 2")),
+            "{out}"
+        );
+    }
+    assert_eq!(count(&rig, "room.started"), 3);
+    assert_eq!(count(&rig, "day.ended"), 6);
+
+    rig.ok(&["stop-all"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["run"]);
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(rig.path("KILL").exists());
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+// v1 Task 3 fix round 1 (R11): releasing stop-all is one operator act,
+// recorded in every room it held. Ways it can fail: only one room records
+// the release; `room resume` without `--room-id` is refused with several
+// rooms; a room's restart comes before (or without) its release.
+#[test]
+fn releasing_stop_all_is_recorded_in_every_room_it_held() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "room_cap = 3\ncost_pressure_usd_per_day = 3.0\npause_every_days = 1\n\
+         pause_timeout_hours = 24\n",
+    );
+    let mut child = rig
+        .cmd()
+        .args(["run", "--seed", "7", "--prices"])
+        .arg(rig.path("prices.json"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Every room ends day 1 and waits in its window.
+    wait_for("three windows", 60, || count(&rig, "room.paused") == 3);
+    rig.ok(&["stop-all"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the process ignored stop-all");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(4));
+    assert_eq!(count(&rig, "kill.pulled"), 3, "stop-all stops every room");
+
+    // One release, no room named: recorded in all three, nothing run.
+    let out = rig.ok(&["resume"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r}: stop-all released")),
+            "{out}"
+        );
+    }
+    assert!(!rig.path("KILL").exists());
+    assert_eq!(count(&rig, "day.started"), 3, "a bare release runs nothing");
+
+    let out = rig.ok(&["run", "--days", "1"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r} continued at day 2")),
+            "{out}"
+        );
+    }
+    let store = rig.store();
+    for r in ["room_1", "room_2", "room_3"] {
+        let ev = store
+            .session_events(&room_core::id::SessionId::new(r))
+            .unwrap();
+        let pos = |f: &dyn Fn(&room_core::event::Event) -> bool| {
+            ev.iter()
+                .position(f)
+                .unwrap_or_else(|| panic!("{r}: missing"))
+        };
+        let kill = pos(&|e| e.body.name() == "kill.pulled");
+        let release = pos(&|e| {
+            matches!(&e.body, room_core::kinds::EventKind::RoomResumed(x)
+                if x.reason.starts_with("the operator released stop-all"))
+                && e.actor.kind == room_core::event::ActorKind::Operator
+        });
+        let restart = pos(&|e| {
+            matches!(&e.body, room_core::kinds::EventKind::RoomResumed(x)
+                if x.reason.contains("room run"))
+        });
+        assert!(
+            kill < release && release < restart,
+            "{r}: {kill} {release} {restart}"
+        );
+        assert_eq!(
+            ev.iter().filter(|e| e.body.name() == "day.ended").count(),
+            2,
+            "{r}"
+        );
+    }
+}
+
+// v1 Task 9
+
+/// Lines a child writes to stdout, collected on a thread so the test can
+/// poll them without blocking.
+fn collect_stdout(child: &mut std::process::Child) -> Arc<std::sync::Mutex<String>> {
+    use std::io::BufRead as _;
+    let out = Arc::new(std::sync::Mutex::new(String::new()));
+    let stdout = child.stdout.take().unwrap();
+    let sink = out.clone();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { return };
+            let mut s = sink.lock().unwrap();
+            s.push_str(&line);
+            s.push('\n');
+        }
+    });
+    out
+}
+
+#[test]
+fn default_bind_is_loopback() {
+    // The default is loopback (D31, §7: SSH tunnel only).
+    let help = rig_help(&["serve", "--help"]);
+    assert!(help.contains("127.0.0.1:8737"), "{help}");
+    let default: std::net::SocketAddr = room_web::DEFAULT_BIND.parse().unwrap();
+    assert!(default.ip().is_loopback());
+    assert_eq!(default.port(), 8737);
+    assert!(room_web::bind_warning(&default).is_none());
+    for addr in ["0.0.0.0:8737", "[::]:8737", "192.168.1.5:8737"] {
+        let w = room_web::bind_warning(&addr.parse().unwrap()).expect(addr);
+        assert!(w.contains("not loopback"), "{w}");
+    }
+
+    // A real serve on a loopback port the test picks (port 0: any free).
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    let mut child = rig
+        .cmd()
+        .args(["serve", "--bind", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = collect_stdout(&mut child);
+    let mut addr = None;
+    wait_for("serve to listen", 20, || {
+        addr = out
+            .lock()
+            .unwrap()
+            .lines()
+            .find_map(|l| l.split("http://").nth(1))
+            .and_then(|a| a.split_whitespace().next())
+            .map(str::to_owned);
+        addr.is_some()
+    });
+    let addr = addr.unwrap();
+    let page = {
+        use std::io::{Read as _, Write as _};
+        let mut s = std::net::TcpStream::connect(&addr).unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut page = String::new();
+        s.read_to_string(&mut page).unwrap();
+        page
+    };
+    child.kill().unwrap();
+    let res = child.wait_with_output().unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains(ROOM), "{page}");
+    assert!(!stderr(&res).contains("warning"), "{}", stderr(&res));
+}
+
+fn rig_help(args: &[&str]) -> String {
+    let out = room().args(args).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn read_follow_prints_new_turns() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    // A short poll and a bounded loop: the follower exits on its own.
+    let mut child = rig
+        .cmd()
+        .args([
+            "read",
+            "transcript",
+            "--follow",
+            "--poll-ms",
+            "20",
+            "--max-polls",
+            "1500",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = collect_stdout(&mut child);
+    wait_for("the transcript so far", 20, || {
+        out.lock().unwrap().contains("## Day 1")
+    });
+    assert!(!out.lock().unwrap().contains("## Day 2"));
+
+    rig.ok(&["resume", "--days", "1"]);
+    let full = rig.ok(&["read", "transcript"]);
+    assert!(full.contains("## Day 2"), "{full}");
+    wait_for("day 2's turns", 20, || {
+        out.lock().unwrap().trim_end() == full.trim_end()
+    });
+    child.kill().unwrap();
+    let res = child.wait_with_output().unwrap();
+    let text = out.lock().unwrap().clone();
+    // The follow output is the full transcript, in order, nothing twice.
+    assert_eq!(text.matches("## Day 1").count(), 1, "{text}");
+    assert_eq!(text.matches("## Day 2").count(), 1, "{text}");
+    assert!(text.find("## Day 1") < text.find("## Day 2"));
+    assert_eq!(text.trim_end(), full.trim_end(), "{}", stderr(&res));
 }

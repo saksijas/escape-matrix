@@ -9,25 +9,30 @@
 
 [caps]
 # Hard caps, enforced outside the agent loop. Over a cap: `budget.clamped`
-# event and the group pauses. Only the operator edits these.
-# Weekly cap: rolling 7-day window, the top-level limit (operator decision
-# 2026-11-05). The day cap nests inside it (day <= week); every dollar
-# counts against both. Also set provider-side prepaid credit limits to
-# match (docs/deploy.md). First paid run: weekly_usd_cap = 5.0,
-# usd_per_day = 5.0, world.cost_pressure_usd_per_day = 2.0.
-# usd_per_day is the hard daily ceiling; the daily soft cap is
-# world.cost_pressure_usd_per_day below and must not exceed it.
+# event and the room pauses. Only the operator edits these.
+# v1 (D34): every room in this room.db shares the week and the day; each
+# room also has its own day caps. All windows are rolling, in real time.
+# - weekly_usd_cap: rolling 7 days, all rooms; the top-level limit
+#   (operator decision 2026-11-05).
+# - usd_per_day: rolling 24 h, all rooms (the shared daily hard cap).
+# - usd_per_room_day: rolling 24 h, one room (its daily hard cap).
+# - world.cost_pressure_usd_per_day below: rolling 24 h, one room (its
+#   daily soft cap; the room waits it out, other rooms go on).
+# They nest: soft <= usd_per_room_day <= usd_per_day <= weekly_usd_cap, and
+# world.room_cap x soft <= usd_per_day. Every call reserves its estimate
+# against all of them before it is sent (`budget.reserved`), and settles
+# at its real cost (`budget.settled`). Also set provider-side prepaid
+# credit limits to match (docs/deploy.md). First paid run (ruling R9):
+# one room (world.room_cap = 1), $5 week, $5 day, $5 per room and day,
+# and a $2 per-room soft cap; several rooms need soft <= day / room_cap.
 # Failed calls (HTTP error, transport error, malformed reply) count at
-# their pre-call estimate.
+# their pre-call estimate. A call whose estimate alone is over a cap parks
+# its room (`room.paused` "parked: <scope>") until the cap is raised.
 weekly_usd_cap = 75.0
-usd_per_day = 10.0
+usd_per_day = 12.0
+usd_per_room_day = 5.0
 max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate 2048)
 search_calls_per_hour = 20
-# Lifetime caps on the room (ruling D38): in v0 a "session" is the room's
-# whole life, so these never free; once full the room stops for good
-# (exit 3) until you raise them. Normally leave them unset.
-# usd_per_session = 50.0
-# max_tokens_per_session = 50000000
 
 [providers.anthropic]
 kind = "anthropic"
@@ -46,6 +51,11 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 
 # Anthropic has no embeddings endpoint: embeddings use their own
 # OpenAI-compatible provider (plan Decision 7).
+# v1 Task 5 (D28): retrieval ranks memories and commons notes by meaning
+# when OPENAI_API_KEY is set (priced as openai/<model> in prices.json, one
+# batched call per room per day plus one small call per turn, all under the
+# caps). Without the key, or with this section removed, retrieval is v0's
+# word overlap and no embed call is made.
 [embeddings]
 kind = "openai_compatible"
 base_url = "https://api.openai.com/v1"
@@ -73,8 +83,8 @@ seeds = "seeds/personas"
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas
 # may change by vote; the caps above are never knobs.
 [world]
-room_cap = 1                     # v0 runs one room
-cost_pressure_usd_per_day = 10.0 # daily soft cap; <= caps.usd_per_day
+room_cap = 3                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1
+cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
 min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
@@ -91,10 +101,35 @@ trust_decay = 0.1                # relationship importance / idle day
 stagnation_days = 3              # sandbox
 
 [social]
-email_frequency = 1              # queued email_user / persona / day
+email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)
 # blank = personas start from their philosophy only; rich loads each seed's 3 seed_memories
 seed_memories = "blank"
 innovator_fixed = true
 
 [oversight]
 supervisor_philosophy = "off"
+# v1 (D30, D35): mail one digest of each real Europe/Sarajevo day's daily
+# reports to [contact] to once the day is over. Off (Mustafa, 2026-11-06).
+email_daily_report = false
+
+# v1 (D30, D36): real email. `room run` (the service) mails each email_user
+# action the operator approved (`room approve`), at most once, never
+# retried, to this one address and no other. Approving still sends
+# nothing by itself; v0-era approvals are never sent. Without [contact]
+# (or without [smtp] and its env vars) nothing is ever mailed and the
+# service says so once at start. Set the operator's own address here on
+# the server only; never commit a real one.
+# [contact]
+# to = "you@example.invalid"
+
+# SMTP server and login: every value is the NAME of an env var in
+# /etc/room/room.env, read once by the service at start; the password
+# never enters room.db, an export or a log. tls = "starttls" (port 587,
+# the default) or "tls" (implicit TLS, port 465); there is no plain mode.
+# The From address is ROOM_SMTP_USER unless from_env names another var.
+[smtp]
+host_env = "ROOM_SMTP_HOST"
+port_env = "ROOM_SMTP_PORT"
+user_env = "ROOM_SMTP_USER"
+pass_env = "ROOM_SMTP_PASS"
+tls = "starttls"

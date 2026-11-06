@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use room_core::config::OuterConfig;
-use room_core::event::write_jsonl;
+use room_core::event::{Event, write_jsonl};
 use room_core::id::{RoomId, SeqIdGen, SessionId};
 use room_core::search::{BoxFuture, SearchError, SearchRequest, SearchResponse, WebSearch};
 use room_core::time::{FakeClock, Timestamp};
 use room_llm::{
     ApiKey, Backend, MockTransport, OpenAiCompatible, PriceTable, Router, RouterConfig,
 };
-use room_store::{Store, rebuild};
+use room_store::{SharedStore, Store, rebuild};
 use room_tools::KillSwitch;
 use tempfile::TempDir;
 
@@ -63,6 +63,36 @@ impl Harness {
         }
     }
 
+    // v1 Task 1
+    /// A harness whose `room.db` is `room upgrade` of the old database
+    /// `from` (whose log is `events`). The clock starts one step after the
+    /// last old event and the ids continue after the old ones, so what the
+    /// scenario appends next is deterministic and never collides.
+    pub fn upgraded(scenario: &str, from: &Path, events: &[Event]) -> Self {
+        let dir = tempfile::tempdir().expect("e2e temp dir");
+        let start = events.last().map_or_else(
+            || Timestamp::parse_rfc3339(START).expect("START is RFC 3339"),
+            |e| e.ts.checked_add_millis(STEP_MS).expect("clock fits"),
+        );
+        let clock = Arc::new(FakeClock::new(start, STEP_MS));
+        let ids = Arc::new(SeqIdGen::with_counters(id_counters(events)));
+        let up = room_store::upgrade(
+            from,
+            &dir.path().join("room.db"),
+            clock.clone(),
+            ids.clone(),
+        )
+        .expect("upgrade the old room.db");
+        Self {
+            store: up.store,
+            clock,
+            ids,
+            scenario: scenario.to_owned(),
+            artifacts: e2e_root().join("artifacts"),
+            dir,
+        }
+    }
+
     /// Compare against (and write) artifacts in `dir` instead of
     /// `tests/e2e/artifacts`; the harness's own tests use a temp dir.
     pub fn artifacts_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -94,6 +124,13 @@ impl Harness {
         .expect("open second e2e store")
     }
 
+    // v1 Task 2
+    /// A second connection to `room.db` (as [`Harness::open_store`]) as the
+    /// shared handle several engines and their budget gate use.
+    pub fn shared_store(&self) -> SharedStore {
+        SharedStore::new(self.open_store())
+    }
+
     /// retarget Task 4: the room's kill switch, `<temp dir>/KILL`.
     pub fn kill_switch(&self) -> Arc<KillSwitch> {
         Arc::new(KillSwitch::new(self.dir.path().join("KILL")))
@@ -112,7 +149,11 @@ impl Harness {
             .store
             .session_events(&SessionId::new(room_id.as_str()))
             .expect("read room events");
-        let actual = String::from_utf8(write_jsonl(&events).expect("write events.jsonl"))
+        self.compare_artifact(&events);
+    }
+
+    fn compare_artifact(&self, events: &[Event]) {
+        let actual = String::from_utf8(write_jsonl(events).expect("write events.jsonl"))
             .expect("canonical JSON is UTF-8");
         let path = self.artifact_path();
         if std::env::var(UPDATE_VAR).as_deref() == Ok("1") {
@@ -142,6 +183,15 @@ impl Harness {
         }
     }
 
+    // v1 Task 2
+    /// The whole database's event log (every room, in `seq` order) against
+    /// `<scenario>.e2e.jsonl`, as [`Harness::assert_artifact`] does for one
+    /// room.
+    pub fn assert_db_artifact(&self) {
+        let events = self.store.events(None).expect("read events");
+        self.compare_artifact(&events);
+    }
+
     /// Spec §17: projections rebuilt from the event log equal the live
     /// tables byte for byte.
     pub fn assert_replay_equal(&self) {
@@ -160,6 +210,77 @@ impl Harness {
             panic!("replay differs from the live store\n{diff}");
         }
     }
+}
+
+impl Harness {
+    // v1 Task 3
+    /// Each room's log (its `events.jsonl`, say), replayed alone into a
+    /// fresh store, gives exactly that room's rows: per table, the rows of
+    /// every room's replay together equal the live table's rows byte for
+    /// byte (each row once). So no room's projection holds a row another
+    /// room's events made, and no event lies outside the rooms' logs.
+    pub fn assert_rooms_replay_apart(&self, rooms: &[Vec<Event>]) {
+        fn rows(dump: &str) -> Vec<String> {
+            let mut table = String::new();
+            let mut out = vec![];
+            for line in dump.lines() {
+                match line.strip_prefix("# ") {
+                    Some(t) => table = t.to_owned(),
+                    None => out.push(format!("{table}\t{line}")),
+                }
+            }
+            out
+        }
+        let mut replayed = vec![];
+        for events in rooms {
+            let store = rebuild(events, None).expect("rebuild one room");
+            replayed.extend(rows(&store.dump().expect("dump one room")));
+        }
+        let mut live = rows(&self.store.dump().expect("dump live"));
+        replayed.sort();
+        live.sort();
+        let (live, replayed) = (live.join("\n"), replayed.join("\n"));
+        if live != replayed {
+            let diff = similar::TextDiff::from_lines(&live, &replayed)
+                .unified_diff()
+                .context_radius(1)
+                .header("live", "per-room replays")
+                .to_string();
+            panic!("the rooms' replays differ from the live store\n{diff}");
+        }
+    }
+}
+
+// v1 Task 1
+/// The highest `<prefix>_<n>` used anywhere in `events` (ids are strings
+/// in the envelope and the payloads), per prefix: what a [`SeqIdGen`]
+/// continues after.
+fn id_counters(events: &[Event]) -> std::collections::BTreeMap<String, u64> {
+    fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeMap<String, u64>) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Some((prefix, n)) = s.rsplit_once('_')
+                    && !prefix.is_empty()
+                    && prefix.chars().all(|c| c.is_ascii_lowercase())
+                    && let Ok(n) = n.parse::<u64>()
+                {
+                    let max = out.entry(prefix.to_owned()).or_insert(0);
+                    *max = (*max).max(n);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for e in events {
+        walk(
+            &serde_json::to_value(e).expect("events serialise"),
+            &mut out,
+        );
+    }
+    out
 }
 
 // retarget Task 4: building an engine against the mock.
@@ -198,7 +319,8 @@ pub const MOCK_PRICES: &str = r#"{"models": [{"provider": "mock", "model": "mock
 const MOCK_TOML: &str = r#"
 [caps]
 weekly_usd_cap = 75.0
-usd_per_day = 10.0
+usd_per_day = 12.0
+usd_per_room_day = 5.0
 max_tokens_per_call = 4096
 search_calls_per_hour = 20
 
@@ -235,33 +357,42 @@ pub fn mock_config(knobs_toml: &str) -> OuterConfig {
     OuterConfig::from_toml_str(&format!("{MOCK_TOML}\n{knobs_toml}")).expect("mock room.toml")
 }
 
-/// [`mock_config`] with both USD caps (week, day) set to `usd`. Final
-/// review C1: the mock room, like the example, has no lifetime session
-/// caps; [`mock_config_session_caps`] sets them.
+/// [`mock_config`] with every USD hard cap (week, day, v1 Task 2: room
+/// day) set to `usd`. The knobs must set a soft cap at most `usd`.
+/// v1 Task 3 (R7): unless the knobs set `room_cap`, it is 1 (the default
+/// 3 rooms at the soft cap would not fit a day cap this small).
 pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
+    let knobs_toml = &if knobs_toml.contains("room_cap") {
+        knobs_toml.to_owned()
+    } else if knobs_toml.contains("[world]\n") {
+        knobs_toml.replacen("[world]\n", "[world]\nroom_cap = 1\n", 1)
+    } else {
+        format!("[world]\nroom_cap = 1\n{knobs_toml}")
+    };
+    mock_config_caps(knobs_toml, usd, usd, usd)
+}
+
+// v1 Task 10
+/// [`mock_config`] with its three USD hard caps set: the shared week and
+/// day, and the per-room day. The knobs set the per-room soft cap
+/// (`world.cost_pressure_usd_per_day`) and `room_cap`, which must nest
+/// under these (config validation).
+pub fn mock_config_caps(knobs_toml: &str, week: f64, day: f64, room_day: f64) -> OuterConfig {
     let toml = MOCK_TOML
         .replace(
             "weekly_usd_cap = 75.0",
-            &format!("weekly_usd_cap = {usd:?}"),
+            &format!("weekly_usd_cap = {week:?}"),
         )
-        .replace("usd_per_day = 10.0", &format!("usd_per_day = {usd:?}"));
+        .replace("usd_per_day = 12.0", &format!("usd_per_day = {day:?}"))
+        .replace(
+            "usd_per_room_day = 5.0",
+            &format!("usd_per_room_day = {room_day:?}"),
+        );
     OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("capped mock room.toml")
 }
 
-// Final review C1 (ruling D38)
-/// [`mock_config`] with the optional lifetime caps set.
-pub fn mock_config_session_caps(
-    knobs_toml: &str,
-    usd_per_session: Option<f64>,
-    max_tokens_per_session: Option<u64>,
-) -> OuterConfig {
-    let mut cfg = mock_config(knobs_toml);
-    cfg.caps.usd_per_session = usd_per_session;
-    cfg.caps.max_tokens_per_session = max_tokens_per_session;
-    cfg
-}
-
-/// A router over `mock` with `cfg`'s caps, roles and daily soft cap.
+/// A router over `mock` with `cfg`'s roles (v1 Task 2: the spend caps
+/// are the engine's budget gate's, from the same `cfg`).
 /// `key` (a fake) lets a test prove the router redacts it.
 pub fn mock_router(
     cfg: &OuterConfig,
@@ -298,7 +429,6 @@ pub fn mock_router_priced(
             caps: cfg.caps.clone(),
             roles: cfg.models.clone(),
             embeddings: None,
-            day_soft_cap_usd: Some(cfg.knobs.world.cost_pressure_usd_per_day),
             kill,
         },
         PriceTable::from_json(prices).expect("mock prices"),
@@ -311,6 +441,75 @@ pub fn mock_router_priced(
                 key,
             },
         )]
+        .into(),
+    )
+}
+
+// v1 Task 5 (design v1 §5.3, D28)
+/// [`mock_router`] with embedding on: `cfg`'s `[embeddings]` model routed
+/// under `openai` to the same mock (which computes the vectors) and priced
+/// at `embed_usd_per_mtok` per million input tokens.
+pub fn mock_router_embedded(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    embed_usd_per_mtok: f64,
+) -> Router {
+    let none = room_llm::Secrets::from_lookup(cfg, |_| None);
+    mock_router_embedded_keyed(cfg, mock, kill, embed_usd_per_mtok, &none)
+}
+
+// v1 Task 10
+/// [`mock_router_embedded`] whose backends carry the keys `secrets` holds
+/// for `cfg`'s env var names (the chat provider's `api_key_env` and
+/// `[embeddings] api_key_env`), as `room run` builds them from env, so a
+/// test can prove no key value is ever recorded.
+pub fn mock_router_embedded_keyed(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    embed_usd_per_mtok: f64,
+    secrets: &room_llm::Secrets,
+) -> Router {
+    let e = cfg
+        .embeddings
+        .as_ref()
+        .expect("the mock config has [embeddings]");
+    let prices = format!(
+        r#"{{"models": [{{"provider": "mock", "model": "mock-1",
+    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}},
+    {{"provider": "{p}", "model": "{m}", "input_per_mtok": {embed_usd_per_mtok:?},
+    "cached_per_mtok": {embed_usd_per_mtok:?}, "output_per_mtok": 0.0, "verified": false}}],
+    "search": [{{"provider": "brave", "usd_per_call": 0.005, "verified": false}}]}}"#,
+        p = room_llm::EMBEDDINGS_PROVIDER,
+        m = e.model,
+    );
+    let backend = |mock: Arc<MockTransport>, env: Option<&str>| Backend {
+        adapter: Arc::new(OpenAiCompatible),
+        transport: mock,
+        base_url: "mock://e2e".into(),
+        key: env.and_then(|name| secrets.get(name)).cloned(),
+    };
+    let chat_env = cfg.providers.get("mock").map(|p| p.api_key_env.as_str());
+    Router::new(
+        RouterConfig {
+            caps: cfg.caps.clone(),
+            roles: cfg.models.clone(),
+            embeddings: Some(room_llm::EmbeddingRoute {
+                provider: room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+                model: e.model.clone(),
+                dimensions: e.dimensions,
+            }),
+            kill,
+        },
+        PriceTable::from_json(&prices).expect("mock prices"),
+        [
+            ("mock".to_owned(), backend(mock.clone(), chat_env)),
+            (
+                room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+                backend(mock, Some(e.api_key_env.as_str())),
+            ),
+        ]
         .into(),
     )
 }

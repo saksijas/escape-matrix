@@ -397,6 +397,423 @@ LEFT JOIN model_calls r ON r.call_id = q.call_id AND r.phase = 'response'
 WHERE q.phase = 'request';
 "#;
 
+/// Migration 2 (v1 Task 1; design v1 §5.1, D33, R1): identities are keyed
+/// by room. The room id stays in `session_id` (R1), now `NOT NULL` and part
+/// of every identity key: `(session_id, persona_id)` on `personas`,
+/// `persona_versions`, `persona_status`, `vitality` (and the tables that
+/// reference a persona: `persona_changes`, `memories`); `(session_id,
+/// rule_id)` on `rules`, `rule_versions`. The same seed id can live in two
+/// rooms, each on its own lineage. Views and indexes take the room.
+///
+/// It only ever runs on an empty database (straight after migration 1): a
+/// v0 database (user_version 1) is refused by `Store::open` and upgraded by
+/// replay (`room upgrade`), never in place, so dropping and recreating the
+/// tables loses nothing.
+pub const V2: &str = r#"
+DROP VIEW current_persona_versions;
+DROP VIEW living_personas;
+DROP VIEW memory_recency;
+DROP VIEW current_rules;
+DROP TABLE persona_changes;
+DROP TABLE persona_status;
+DROP TABLE vitality;
+DROP TABLE memory_access;
+DROP TABLE memories;
+DROP TABLE persona_versions;
+DROP TABLE personas;
+DROP TABLE rule_versions;
+DROP TABLE rules;
+
+CREATE TABLE personas (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    birth_kind TEXT NOT NULL CHECK (birth_kind IN ('seed', 'child', 'clone', 'immigrant')),
+    parents TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    birth_day INTEGER,
+    inherited_memory_ids TEXT NOT NULL,
+    tools_allowed TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, persona_id)
+);
+
+CREATE TABLE persona_versions (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    prev_version INTEGER,
+    philosophy TEXT NOT NULL,
+    mutation TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    UNIQUE (session_id, persona_id, version),
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE TRIGGER persona_versions_sequence BEFORE INSERT ON persona_versions
+WHEN NEW.version IS NOT COALESCE(
+        (SELECT MAX(version) FROM persona_versions
+         WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id), 0) + 1
+  OR NEW.prev_version IS NOT
+        (SELECT MAX(version) FROM persona_versions
+         WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id)
+BEGIN
+    SELECT RAISE(ABORT, 'persona version must be previous + 1');
+END;
+
+CREATE TABLE persona_changes (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    from_version INTEGER NOT NULL,
+    to_version INTEGER NOT NULL CHECK (to_version = from_version + 1),
+    diff TEXT NOT NULL,
+    mutation TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id, to_version)
+        REFERENCES persona_versions(session_id, persona_id, version)
+);
+
+CREATE TABLE persona_status (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status = 'retired'),
+    reason TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE TRIGGER persona_status_retire_once BEFORE INSERT ON persona_status
+WHEN EXISTS (SELECT 1 FROM persona_status
+             WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id)
+BEGIN
+    SELECT RAISE(ABORT, 'persona already retired; retirement is permanent');
+END;
+
+CREATE TABLE memories (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT PRIMARY KEY,
+    persona_id TEXT NOT NULL,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('episodic', 'relationship', 'distilled', 'reflection', 'from_human')),
+    text TEXT NOT NULL,
+    importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 10),
+    day INTEGER NOT NULL,
+    links TEXT NOT NULL,
+    source_ids TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    about_persona_id TEXT,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE INDEX memories_persona ON memories(session_id, persona_id, ts);
+
+CREATE TABLE memory_access (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+    persona_id TEXT NOT NULL,
+    score REAL NOT NULL,
+    session_id TEXT,
+    turn_id TEXT
+);
+CREATE INDEX memory_access_memory ON memory_access(memory_id, ts);
+
+CREATE TABLE rules (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, rule_id)
+);
+
+CREATE TABLE rule_versions (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    prev_version INTEGER,
+    value TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    UNIQUE (session_id, rule_id, version),
+    FOREIGN KEY (session_id, rule_id) REFERENCES rules(session_id, rule_id)
+);
+CREATE TRIGGER rule_versions_sequence BEFORE INSERT ON rule_versions
+WHEN NEW.version IS NOT COALESCE(
+        (SELECT MAX(version) FROM rule_versions
+         WHERE session_id = NEW.session_id AND rule_id = NEW.rule_id), 0) + 1
+  OR NEW.prev_version IS NOT
+        (SELECT MAX(version) FROM rule_versions
+         WHERE session_id = NEW.session_id AND rule_id = NEW.rule_id)
+BEGIN
+    SELECT RAISE(ABORT, 'rule version must be previous + 1');
+END;
+
+CREATE TABLE vitality (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    rewrite_delta REAL NOT NULL,
+    memory_novelty REAL NOT NULL,
+    relational_shift REAL NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE UNIQUE INDEX vitality_once ON vitality(session_id, persona_id, day);
+
+CREATE VIEW current_persona_versions AS
+SELECT pv.* FROM persona_versions pv
+WHERE pv.version = (SELECT MAX(version) FROM persona_versions
+                    WHERE session_id = pv.session_id AND persona_id = pv.persona_id);
+
+CREATE VIEW living_personas AS
+SELECT p.* FROM personas p
+WHERE NOT EXISTS (SELECT 1 FROM persona_status s
+                  WHERE s.session_id = p.session_id AND s.persona_id = p.persona_id);
+
+CREATE VIEW memory_recency AS
+SELECT m.memory_id, m.persona_id,
+       COALESCE(MAX(a.ts), m.ts) AS last_accessed_at
+FROM memories m LEFT JOIN memory_access a ON a.memory_id = m.memory_id
+GROUP BY m.memory_id;
+
+CREATE VIEW current_rules AS
+SELECT rv.* FROM rule_versions rv
+WHERE rv.version = (SELECT MAX(version) FROM rule_versions
+                    WHERE session_id = rv.session_id AND rule_id = rv.rule_id);
+"#;
+
+/// Migration 3 (v1 Task 2; design v1 §5.1, D25): budget reservations. A
+/// `budget.reserved` row is open until its `budget.settled` row (at most
+/// one, by the primary key) closes it; an open one counts as spent. Pure
+/// additions, so it runs in place on a v2 database. The append-only
+/// triggers come from the migrate loop.
+pub const V3: &str = r#"
+CREATE TABLE budget_reservations (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    reservation_id TEXT NOT NULL UNIQUE,
+    room TEXT NOT NULL,
+    usd REAL NOT NULL
+);
+CREATE INDEX budget_reservations_room_ts ON budget_reservations(room, ts);
+CREATE TABLE budget_settlements (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    reservation_id TEXT NOT NULL UNIQUE
+        REFERENCES budget_reservations(reservation_id),
+    usd REAL NOT NULL,
+    estimated INTEGER NOT NULL
+);
+CREATE VIEW open_reservations AS
+SELECT r.* FROM budget_reservations r
+WHERE NOT EXISTS (SELECT 1 FROM budget_settlements s
+                  WHERE s.reservation_id = r.reservation_id);
+"#;
+
+// v1 Task 4
+/// Migration 4 (design v1 §5.2, D26): the commons, one append-only row per
+/// `commons.noted`. A note belongs to its room (`session_id`) and to a
+/// persona born there; it carries the envelope's day, round and turn. Pure
+/// additions, so it runs in place; the append-only triggers come from the
+/// migrate loop.
+pub const V4: &str = r#"
+CREATE TABLE commons (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    note_id TEXT NOT NULL UNIQUE,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    cites TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    turn_id TEXT,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE INDEX commons_room ON commons(session_id, event_seq);
+CREATE INDEX commons_round ON commons(session_id, persona_id, day, round);
+"#;
+
+// v1 Task 5
+/// Migration 5 (design v1 §5.3, D28; §5.2, R13): embeddings. One
+/// append-only row per `memory.embedded` / `commons.embedded`, the vector
+/// as little-endian f32 bytes. A memory or note has at most one vector per
+/// model, and only in its own room (the triggers refuse another room's).
+/// Pure additions, so it runs in place; the append-only triggers come from
+/// the migrate loop.
+pub const V5: &str = r#"
+CREATE TABLE memory_embeddings (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+    vector BLOB NOT NULL CHECK (length(vector) = 4 * dimensions),
+    UNIQUE (memory_id, model)
+);
+CREATE INDEX memory_embeddings_room ON memory_embeddings(session_id, model);
+CREATE TRIGGER memory_embeddings_room BEFORE INSERT ON memory_embeddings
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.embedded names a memory of another room');
+END;
+
+CREATE TABLE commons_embeddings (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES commons(note_id),
+    session_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+    vector BLOB NOT NULL CHECK (length(vector) = 4 * dimensions),
+    UNIQUE (note_id, model)
+);
+CREATE INDEX commons_embeddings_room ON commons_embeddings(session_id, model);
+CREATE TRIGGER commons_embeddings_room BEFORE INSERT ON commons_embeddings
+WHEN NOT EXISTS (SELECT 1 FROM commons
+                 WHERE note_id = NEW.note_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'commons.embedded names a note of another room');
+END;
+"#;
+
+// v1 Task 6
+/// Migration 6 (design v1 §5.7, D32): a relationship memory's `respect` and
+/// `warmth`, each −1..1 or NULL. Only a `relationship` memory may carry
+/// them. `ALTER TABLE … ADD COLUMN` runs in place on a v5 database; every
+/// existing row reads NULL, as its event (which has no such fields) replays.
+/// The table keeps its append-only triggers.
+pub const V6: &str = r#"
+ALTER TABLE memories ADD COLUMN respect REAL
+    CHECK (respect IS NULL OR (respect BETWEEN -1 AND 1 AND kind = 'relationship'));
+ALTER TABLE memories ADD COLUMN warmth REAL
+    CHECK (warmth IS NULL OR (warmth BETWEEN -1 AND 1 AND kind = 'relationship'));
+"#;
+
+// v1 Task 7
+/// Migration 7 (design v1 §5.4 D29, §9 D37): the drift auditor. One
+/// append-only row per `memory.audited` (a note is audited at most once)
+/// and per `memory.quarantined` (a note is quarantined at most once; `via`
+/// is the original a copy was quarantined through). Both name a memory of
+/// their own room (the triggers refuse another room's). Quarantine is this
+/// projection: the memory row itself is never touched. Pure additions, so
+/// it runs in place; the append-only triggers come from the migrate loop.
+pub const V7: &str = r#"
+CREATE TABLE memory_audits (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL UNIQUE REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    verdict TEXT NOT NULL CHECK (verdict IN ('faithful', 'drifted', 'corrupted')),
+    reason TEXT NOT NULL
+);
+CREATE INDEX memory_audits_room ON memory_audits(session_id, event_seq);
+CREATE TRIGGER memory_audits_room BEFORE INSERT ON memory_audits
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.audited names a memory of another room');
+END;
+
+CREATE TABLE memory_quarantine (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL UNIQUE REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    reason TEXT NOT NULL,
+    via TEXT REFERENCES memories(memory_id)
+);
+CREATE INDEX memory_quarantine_room ON memory_quarantine(session_id, event_seq);
+CREATE TRIGGER memory_quarantine_room BEFORE INSERT ON memory_quarantine
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.quarantined names a memory of another room');
+END;
+"#;
+
+// v1 Task 8
+/// Migration 8 (design v1 §5.5 D30, §9 D36): the outbox. One append-only
+/// row per `action.send_started` / `action.sent` / `action.send_failed`
+/// (`mail = 'action'`, `mail_id` = the action id, in the action's room) and
+/// per `digest.*` (`mail = 'digest'`, `mail_id` = the real Sarajevo date,
+/// no room). A mail starts at most once and ends at most once, only after
+/// it started (`UNIQUE` and `mail_sends_end_once`). An action may start
+/// only when it is an `email_user` action whose current state is
+/// `approved`, in the envelope's room, by an approval after the last
+/// `store.upgraded` marker (R3: approvals made under v0 are never sent);
+/// `mail_sends_approved_email` enforces it, so no code path can record a
+/// send of anything else. `action_send_status` reads a started action as
+/// `sent`, `failed` or, with no outcome (in flight, or the process died
+/// mid-send), `unknown`. Pure additions; append-only triggers come from
+/// the migrate loop.
+pub const V8: &str = r#"
+CREATE TABLE mail_sends (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    mail TEXT NOT NULL CHECK (mail IN ('action', 'digest')),
+    mail_id TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('started', 'sent', 'failed')),
+    message_id TEXT,
+    error TEXT,
+    session_id TEXT,
+    UNIQUE (mail, mail_id, phase)
+);
+CREATE TRIGGER mail_sends_end_once BEFORE INSERT ON mail_sends
+WHEN NEW.phase IN ('sent', 'failed')
+ AND (NOT EXISTS (SELECT 1 FROM mail_sends WHERE mail = NEW.mail AND mail_id = NEW.mail_id
+                  AND phase = 'started')
+      OR EXISTS (SELECT 1 FROM mail_sends WHERE mail = NEW.mail AND mail_id = NEW.mail_id
+                 AND phase IN ('sent', 'failed')))
+BEGIN
+    SELECT RAISE(ABORT, 'a mail ends once, after it started');
+END;
+CREATE TRIGGER mail_sends_approved_email BEFORE INSERT ON mail_sends
+WHEN NEW.mail = 'action' AND NEW.phase = 'started'
+ AND NOT EXISTS (
+    SELECT 1 FROM current_actions c
+    WHERE c.action_id = NEW.mail_id AND c.state = 'approved'
+      AND c.action_kind = 'email_user' AND c.session_id IS NEW.session_id
+      AND NOT EXISTS (SELECT 1 FROM events u
+                      WHERE u.kind = 'store.upgraded' AND u.seq > c.event_seq))
+BEGIN
+    SELECT RAISE(ABORT, 'only an email_user action approved under v1 may be sent');
+END;
+CREATE VIEW action_send_status AS
+SELECT s.mail_id AS action_id, s.session_id, s.event_seq, s.ts AS started_at,
+       CASE o.phase WHEN 'sent' THEN 'sent' WHEN 'failed' THEN 'failed' ELSE 'unknown' END
+           AS send_state,
+       o.message_id, o.error, o.ts AS ended_at
+FROM mail_sends s
+LEFT JOIN mail_sends o ON o.mail = s.mail AND o.mail_id = s.mail_id
+                      AND o.phase IN ('sent', 'failed')
+WHERE s.mail = 'action' AND s.phase = 'started';
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

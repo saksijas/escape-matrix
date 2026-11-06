@@ -5,8 +5,8 @@
 //! order: a non-blank `query` (else `malformed`); the per-hour call cap
 //! `caps.search_calls_per_hour`, counted from the event log by clock time
 //! (else `clamped`, nothing sent, no cost); the kill switch and the USD caps
-//! through [`room_llm::Router::check_search`] (a clamp pauses the room as a
-//! model call's would). Then the provider is called once. `tool.result`
+//! through [`room_llm::Router::reserve_search`] (v1 Task 2: a reservation
+//! at the shared gate; a clamp pauses the room as a model call's would). Then the provider is called once. `tool.result`
 //! keeps the provider's body verbatim in `result.raw`, is marked
 //! `untrusted`, and carries the search's price as its envelope `cost` (an
 //! error counts at the same price, flagged `estimated`), so the caps sum
@@ -20,7 +20,7 @@ use std::sync::Arc;
 use room_core::event::{Actor, Cost};
 use room_core::id::{PersonaId, TurnId};
 use room_core::json::Finite;
-use room_core::kinds::{EventKind, RoomPaused, ToolOutcome};
+use room_core::kinds::ToolOutcome;
 use room_core::search::{
     BoxFuture, SearchError, SearchHit, SearchRequest, SearchResponse, WebSearch,
 };
@@ -235,6 +235,9 @@ pub(crate) struct SearchOutcome {
     pub untrusted: bool,
     pub error: Option<String>,
     pub cost: Option<Cost>,
+    /// v1 Task 2: the gate's reservation for a sent search; settled with
+    /// the `tool.result` that carries `cost`.
+    pub reservation: Option<room_llm::Reservation>,
 }
 
 impl SearchOutcome {
@@ -245,6 +248,7 @@ impl SearchOutcome {
             untrusted: false,
             error: None,
             cost: None,
+            reservation: None,
         }
     }
 }
@@ -294,12 +298,12 @@ pub(crate) async fn run(
 
     // Per-hour cap, from the log (a restart does not reset it).
     let limit = engine.router.caps().search_calls_per_hour;
-    let now = engine.store.clock().now();
+    let now = engine.clock().now();
     let since = now
         .checked_add_millis(-HOUR_MS)
         .map(|t| t.to_rfc3339())
         .unwrap_or_default();
-    let (sent, oldest) = engine.store.searches_since(&since)?;
+    let (sent, oldest) = engine.store.lock().searches_since(&since)?;
     if sent >= limit {
         let again = oldest
             .and_then(|t| room_core::time::Timestamp::parse_rfc3339(&t).ok())
@@ -329,11 +333,10 @@ pub(crate) async fn run(
         kind: CallKind::Turn,
     };
     let provider = engine.search_provider.clone();
-    let usd = match engine
-        .router
-        .check_search(&mut engine.store, &ctx, &provider)
-    {
-        Ok(usd) => usd,
+    // v1 Task 2: reserved through the shared gate; settled with the
+    // `tool.result` that carries its cost (turn.rs).
+    let (reservation, usd) = match engine.router.reserve_search(&engine.gate, &ctx, &provider) {
+        Ok(r) => r,
         Err(RouterError::Killed) => {
             engine.mark_killed();
             return Err(EngineError::Killed);
@@ -343,33 +346,21 @@ pub(crate) async fn run(
             counter,
             est_usd,
             est_tokens,
+            permanent,
         }) => {
-            let reason = format!(
-                "budget wall: {} {} cap reached",
-                crate::turn::enum_name(&scope),
-                crate::turn::enum_name(&counter)
-            );
-            let paused = engine.append(
-                engine
-                    .event_now(
-                        Actor::system("engine"),
-                        EventKind::RoomPaused(RoomPaused {
-                            reason: reason.clone(),
-                        }),
-                    )
-                    .turn(turn_id.clone()),
-            )?;
             // v0 Task 14 (D22): with what the pause waits on.
-            engine.mark_budget_paused(
-                reason.clone(),
+            let reason = crate::turn::budget_pause(
+                engine,
                 crate::engine::BudgetHold {
                     scope,
                     counter,
                     est_usd,
                     est_tokens,
-                    pause_event: paused.id,
+                    pause_event: room_core::id::EventId::new(""),
+                    permanent,
                 },
-            );
+                Some(turn_id),
+            )?;
             return Ok(SearchOutcome::plain(
                 ToolOutcome::Clamped,
                 format!("web_search was not sent: {reason}. The room pauses."),
@@ -406,6 +397,7 @@ pub(crate) async fn run(
                 untrusted: true,
                 error: None,
                 cost: Some(priced(usd, false)),
+                reservation: Some(reservation),
             })
         }
         Err(e) => {
@@ -417,6 +409,7 @@ pub(crate) async fn run(
                 error: Some(e.to_string()),
                 // The provider may have billed it: count it at its price.
                 cost: Some(priced(usd, true)),
+                reservation: Some(reservation),
             })
         }
     }

@@ -7,6 +7,6 @@
     "I left a corner empty in a room and it became everyone's favourite spot.",
     "Someone thanked me for talking them out of something that would never have fit."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

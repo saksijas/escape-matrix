@@ -205,6 +205,9 @@ async fn tool_denial() {
 
     // Day 2: asking Mustafa to raise the cap is allowed, and is queued; the
     // day-1 results reach this turn's prompt.
+    // v1 Task 8 (D35): the limit is per real day, so sim day 2 is held on
+    // the next real (Sarajevo) day.
+    h.clock.advance_millis(86_400_000);
     engine.day = 2;
     take_turn(&mut engine, &innovator, 0, None).await.unwrap();
     let events = h.store.session_events(&engine.session_id()).unwrap();

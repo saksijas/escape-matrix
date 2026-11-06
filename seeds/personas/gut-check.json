@@ -7,6 +7,6 @@
     "My gut was confidently wrong once, and I learned to say so out loud.",
     "A room went quiet when I asked how everyone felt, and then it got honest."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -7,6 +7,6 @@
     "An outsider asked a naive question that my whole field had been avoiding.",
     "I corrected someone once with a detail only a practitioner would know, and they asked me to teach them instead of arguing."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

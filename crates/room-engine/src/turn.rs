@@ -37,7 +37,8 @@ use crate::rules;
 use crate::votes::{self, CallSite};
 // v0 Task 7
 use crate::prompt::PromptMemory;
-use crate::retrieval::{K, score_all};
+use crate::prompt::feelings; // v1 Task 6
+use crate::retrieval::K;
 use room_core::id::MemoryId;
 use room_core::json::Finite;
 use room_core::kinds::MemoryAccessed;
@@ -49,6 +50,14 @@ use room_tools::tools::{BLEND, MUTATE};
 // v0 Task 11
 use crate::search;
 use room_tools::tools::WEB_SEARCH;
+// v1 Task 4
+use crate::commons;
+use room_tools::tools::NOTE_COMMONS;
+// v1 Task 5
+use crate::memory;
+use crate::prompt::CommonsLine;
+use crate::retrieval::{Query, score_memories, score_notes};
+use room_core::json::Embedding;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -74,6 +83,7 @@ pub struct TurnRecord {
 fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, EngineError> {
     engine
         .store
+        .lock()
         .living_persona(&engine.room_id, persona_id)?
         .ok_or_else(|| EngineError::UnknownPersona(persona_id.clone()))
 }
@@ -88,11 +98,12 @@ fn last_tool_results(
 ) -> Result<(Vec<ToolResultLine>, Vec<Untrusted>), StoreError> {
     let mut lines = vec![];
     let mut untrusted = vec![];
-    for id in engine
+    let fetched = engine
         .store
-        .last_turn_tool_call_ids(&engine.room_id, persona_id)?
-    {
-        let Some(row) = engine.store.tool_result(&engine.room_id, &id)? else {
+        .lock()
+        .last_turn_tool_call_ids(&engine.room_id, persona_id)?;
+    for id in fetched {
+        let Some(row) = engine.store.lock().tool_result(&engine.room_id, &id)? else {
             continue;
         };
         let text = match row.result.get("message").and_then(Value::as_str) {
@@ -161,19 +172,15 @@ struct Injected {
     /// Every injected memory once, with its score: the retrieved ones in
     /// score order, then relationship memories not already among them.
     accessed: Vec<(MemoryId, f64)>,
+    /// v1 Task 5 (R13): older commons notes among the top [`K`], best
+    /// first. Not memories: no `memory.accessed` is recorded for them.
+    recalled: Vec<CommonsLine>,
 }
 
-// v0 Task 7
-/// Retrieval for this turn, and the relationship blurbs: for each other
-/// living persona, the speaker's latest `relationship` memory about it,
-/// or "nothing between you yet". Every injected text is capped at
-/// [`crate::prompt::ECHO_CAP`].
-fn inject(
-    engine: &Engine,
-    persona_id: &PersonaId,
-    recent: &[TranscriptLine],
-    day_summary: &str,
-) -> Result<Injected, StoreError> {
+// v1 Task 5
+/// The retrieval query of a turn: the last [`QUERY_TURNS`] turns plus the
+/// day summary, one per line (v0's query text).
+fn query_text(recent: &[TranscriptLine], day_summary: &str) -> String {
     let mut query: Vec<&str> = recent
         .iter()
         .rev()
@@ -182,26 +189,86 @@ fn inject(
         .map(|t| t.text.as_str())
         .collect();
     query.push(day_summary);
-    let all = score_all(
-        &engine.store,
-        persona_id,
-        &query.join("\n"),
-        engine.day,
-        engine.knobs.persona.trust_decay,
-    )?;
+    query.join("\n")
+}
+
+// v0 Task 7
+/// Retrieval for this turn, and the relationship blurbs: for each other
+/// living persona, the speaker's latest `relationship` memory about it,
+/// or "nothing between you yet". Every injected text is capped at
+/// [`crate::prompt::ECHO_CAP`].
+///
+/// v1 Task 5: relevance is cosine with `query_vec` where the memory has a
+/// vector (else word overlap), and the room's commons notes not already in
+/// the commons block (`shown`) compete for the same top [`K`] (R13); a
+/// note that makes it is recalled, never accessed as a memory. On a tie a
+/// memory goes first.
+fn inject(
+    engine: &Engine,
+    persona_id: &PersonaId,
+    query: &str,
+    query_vec: Option<&Embedding>,
+    shown: &[String],
+) -> Result<Injected, StoreError> {
+    let query = Query {
+        text: query,
+        vector: query_vec,
+    };
+    let (all, notes) = {
+        let store = engine.store.lock();
+        (
+            score_memories(
+                &store,
+                &engine.room_id,
+                persona_id,
+                &query,
+                engine.day,
+                engine.knobs.persona.trust_decay,
+            )?,
+            score_notes(&store, &engine.room_id, &query, engine.day, shown)?,
+        )
+    };
     let mut accessed: Vec<(MemoryId, f64)> = vec![];
     let mut memories = vec![];
-    for m in all.iter().take(K) {
+    let mut recalled = vec![];
+    let (mut mi, mut ni) = (0, 0);
+    while memories.len() + recalled.len() < K {
+        let take_note = match (all.get(mi), notes.get(ni)) {
+            (None, None) => break,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (Some(m), Some(n)) => n.score > m.score,
+        };
+        if take_note {
+            let n = &notes[ni].note;
+            ni += 1;
+            recalled.push(CommonsLine {
+                note_id: n.note_id.clone(),
+                author: n.persona_id.clone(),
+                day: n.day,
+                round: n.round,
+                text: n.text.clone(),
+            });
+            continue;
+        }
+        let m = &all[mi];
+        mi += 1;
         accessed.push((m.memory.memory_id.clone(), m.score));
         memories.push(PromptMemory {
             id: m.memory.memory_id.clone(),
             kind: m.memory.kind,
-            text: cap(&m.memory.text),
+            // v1 Task 6: a retrieved relationship memory shows its numbers.
+            text: format!(
+                "{}{}",
+                cap(&m.memory.text),
+                feelings(m.memory.respect, m.memory.warmth)
+            ),
             day: m.memory.day,
         });
     }
     let mut others: Vec<LivingPersona> = engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
         .filter(|p| &p.persona_id != persona_id)
@@ -211,7 +278,8 @@ fn inject(
     for p in others {
         let latest = engine
             .store
-            .relationships_about(persona_id, &p.persona_id)?
+            .lock()
+            .relationships_about(&engine.room_id, persona_id, &p.persona_id)?
             .into_iter()
             .next();
         let blurb = match latest {
@@ -223,7 +291,13 @@ fn inject(
                         .map_or(0.0, |s| s.score);
                     accessed.push((m.memory_id.clone(), score));
                 }
-                format!("{}. You remember: {}", p.name, cap(&m.text))
+                // v1 Task 6: the speaker's own numbers, after the text.
+                format!(
+                    "{}. You remember: {}{}",
+                    p.name,
+                    cap(&m.text),
+                    feelings(m.respect, m.warmth)
+                )
             }
             None => format!("{}; nothing between you yet.", p.name),
         };
@@ -236,6 +310,7 @@ fn inject(
         memories,
         relationships,
         accessed,
+        recalled,
     })
 }
 
@@ -297,7 +372,7 @@ pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
 /// today's turns are the latest ones, so the turns to summarise are
 /// today's minus its last `recent_len`.
 fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError> {
-    let today = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let today = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
     let earlier = today.len().saturating_sub(recent_len);
     let turns: Vec<(u32, String, String)> = today
         .into_iter()
@@ -311,6 +386,7 @@ fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError>
 fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
     Ok(engine
         .store
+        .lock()
         .recent_turns(&engine.room_id, CONTEXT_TURNS)?
         .into_iter()
         .map(|t| TranscriptLine {
@@ -342,7 +418,7 @@ pub async fn take_turn(
     } else {
         Actor::persona(persona_id.as_str(), speaker.version)
     };
-    let turn_id = TurnId::new(engine.store.ids().next_id(prefix::TURN));
+    let turn_id = TurnId::new(engine.ids().next_id(prefix::TURN));
 
     let reason = match challenge {
         Some(target) => format!("chair: challenge {target}"),
@@ -363,7 +439,7 @@ pub async fn take_turn(
     )?;
 
     // v0 Task 6: the current rules and open votes.
-    let rules = rules::prompt_table(&engine.store, &engine.room_id)?;
+    let rules = rules::prompt_table(&engine.store.lock(), &engine.room_id)?;
     let open_votes = votes::prompt_lines(engine, persona_id)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
@@ -385,7 +461,26 @@ pub async fn take_turn(
     let recent = recent(engine)?;
     let day_summary = day_summary(engine, recent.len())?;
     let day_summary = day_summary.as_str();
-    let injected = inject(engine, persona_id, &recent, day_summary)?;
+    // v1 Task 5 (D28): one embed call for the query, through the gate,
+    // before anything is injected; the commons block's notes are not
+    // recalled twice.
+    let query = query_text(&recent, day_summary);
+    let embed_ctx = CallContext {
+        actor: Actor::system(memory::EMBED_ACTOR),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: Some(turn_id.clone()),
+        caused_by: Some(requested.id.clone()),
+        persona: Some(persona_id.clone()),
+        day: engine.day,
+        round: engine.round,
+        slot,
+        kind: CallKind::Turn,
+    };
+    let query_vec = memory::query_vector(engine, &embed_ctx, persona_id, &query).await?;
+    let commons_lines = commons::prompt_lines(engine)?;
+    let shown: Vec<String> = commons_lines.iter().map(|n| n.note_id.clone()).collect();
+    let injected = inject(engine, persona_id, &query, query_vec.as_ref(), &shown)?;
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)
             .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
@@ -405,6 +500,7 @@ pub async fn take_turn(
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
+    // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
@@ -424,6 +520,8 @@ pub async fn take_turn(
         challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
+        commons: &commons_lines,      // v1 Task 4
+        recalled: &injected.recalled, // v1 Task 5
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -488,7 +586,7 @@ pub async fn take_turn(
     );
     let mut tool_call_ids = vec![];
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -537,23 +635,36 @@ pub async fn take_turn(
             tool_call_ids.push(call_id);
             continue;
         }
+        // v1 Task 8 (D35): per persona per real Europe/Sarajevo day (the
+        // day this call is made in), not per sim day.
         let emails = if call.name == CONTACT_USER {
-            engine.store.actions_requested_on(
-                &engine.room_id,
-                persona_id,
-                EMAIL_USER,
-                engine.day,
-            )?
+            match room_core::time::sarajevo_day_bounds(&room_core::time::sarajevo_day(called.ts)) {
+                Some((from, to)) => engine.store.lock().actions_requested_between(
+                    &engine.room_id,
+                    persona_id,
+                    EMAIL_USER,
+                    from,
+                    to,
+                )?,
+                None => u32::MAX, // unreachable for a valid timestamp: refuse, never queue
+            }
+        } else {
+            0
+        };
+        // v1 Task 4
+        let notes = if call.name == NOTE_COMMONS {
+            commons::notes_this_round(engine, persona_id)?
         } else {
             0
         };
         let dispatch = gateway.dispatch(
-            &**engine.store.ids(),
+            &**engine.ids(),
             &ToolRequest {
                 persona: persona_id,
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: emails,
+                notes_this_round: notes, // v1 Task 4
             },
         );
         if let Some(record) = dispatch.record {
@@ -573,6 +684,7 @@ pub async fn take_turn(
         let mut untrusted = false;
         let mut error = None;
         let mut cost = None;
+        let mut reservation = None; // v1 Task 2
         // v0 Task 6: rules and votes run here, so the result says what came of them.
         let (outcome_kind, result) = match (&dispatch.outcome, &call.arguments) {
             (GatewayOutcome::Deferred, Some(args)) if call.name == WEB_SEARCH => {
@@ -580,7 +692,18 @@ pub async fn take_turn(
                 untrusted = s.untrusted;
                 error = s.error;
                 cost = s.cost;
+                reservation = s.reservation;
                 (s.outcome, s.result)
+            }
+            // v1 Task 4: the note is written here, so the result names it.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                commons::note(engine, &site, args)?
             }
             (GatewayOutcome::Deferred, Some(args)) => {
                 let site = CallSite {
@@ -609,7 +732,16 @@ pub async fn take_turn(
             .turn(turn_id.clone())
             .caused_by(called.id);
         result_event.cost = cost; // v0 Task 11: a search's price
-        engine.append(result_event)?;
+        match reservation {
+            // v1 Task 2: the result carries the search's cost; its settle
+            // goes with it, in one transaction.
+            Some(r) => {
+                engine.gate.settle_with(r, result_event)?;
+            }
+            None => {
+                engine.append(result_event)?;
+            }
+        }
         tool_call_ids.push(call_id);
     }
 
@@ -646,49 +778,70 @@ pub(crate) async fn call_model(
     req: ChatRequest,
     turn_id: Option<&TurnId>,
 ) -> Result<ChatOutcome, EngineError> {
-    match engine.router.chat(&mut engine.store, ctx, role, req).await {
+    match engine.router.chat(&engine.gate, ctx, role, req).await {
         Ok(o) => Ok(o),
         Err(RouterError::Killed) => {
             engine.mark_killed();
             Err(EngineError::Killed)
         }
+        // Final whole-branch review M4: another room failed mid-retry.
+        Err(RouterError::Halted) => Err(engine.halted_by_router()),
         Err(RouterError::Clamped {
             scope,
             counter,
             est_usd,
             est_tokens,
+            permanent,
         }) => {
-            let reason = format!(
-                "budget wall: {} {} cap reached",
-                enum_name(&scope),
-                enum_name(&counter)
-            );
-            let mut paused = engine.event_now(
-                Actor::system("engine"),
-                EventKind::RoomPaused(RoomPaused {
-                    reason: reason.clone(),
-                }),
-            );
-            if let Some(turn) = turn_id {
-                paused = paused.turn(turn.clone());
-            }
-            let paused = engine.append(paused)?;
-            // v0 Task 6: the pause latches. v0 Task 14 (D22): with what it
-            // waits on.
-            engine.mark_budget_paused(
-                reason.clone(),
+            let reason = budget_pause(
+                engine,
                 crate::engine::BudgetHold {
                     scope,
                     counter,
                     est_usd,
                     est_tokens,
-                    pause_event: paused.id,
+                    pause_event: room_core::id::EventId::new(""),
+                    permanent,
                 },
-            );
+                turn_id,
+            )?;
             Err(EngineError::Paused { reason })
         }
         Err(e) => Err(EngineError::Router(e)),
     }
+}
+
+/// Records the `room.paused` of a budget clamp and latches the pause with
+/// what it waits on (v0 Task 6, Task 14 D22); returns the reason. v1 Task
+/// 2 (D34): a clamp no wait can free parks the room, reason
+/// `parked: <scope>`; any other is the v0 `budget wall: …` and is waited
+/// out. `hold.pause_event` is filled in here.
+pub(crate) fn budget_pause(
+    engine: &mut Engine,
+    mut hold: crate::engine::BudgetHold,
+    turn_id: Option<&TurnId>,
+) -> Result<String, EngineError> {
+    let reason = if hold.permanent {
+        format!("parked: {}", enum_name(&hold.scope))
+    } else {
+        format!(
+            "budget wall: {} {} cap reached",
+            enum_name(&hold.scope),
+            enum_name(&hold.counter)
+        )
+    };
+    let mut paused = engine.event_now(
+        Actor::system("engine"),
+        EventKind::RoomPaused(RoomPaused {
+            reason: reason.clone(),
+        }),
+    );
+    if let Some(turn) = turn_id {
+        paused = paused.turn(turn.clone());
+    }
+    hold.pause_event = engine.append(paused)?.id;
+    engine.mark_budget_paused(reason.clone(), hold);
+    Ok(reason)
 }
 
 /// The serde name of a budget enum, e.g. `week`, `day_soft`, `usd`.

@@ -381,7 +381,11 @@ async fn a_refused_rewrite_keeps_the_valid_memories() {
         "the reflection is not failed"
     );
     let innovator = PersonaId::new("innovator");
-    let v = h.store.current_version(&innovator).unwrap().unwrap();
+    let v = h
+        .store
+        .current_version(&RoomId::new(ROOM), &innovator)
+        .unwrap()
+        .unwrap();
     assert_eq!(v.version, 1, "no version written");
     let result = ev
         .iter()

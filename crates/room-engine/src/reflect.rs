@@ -7,7 +7,9 @@
 //! the gateway allows only `reflect` here, so any other tool is an unknown
 //! tool). The first `reflect` call is checked: 3–5 memories, each
 //! `episodic | relationship | reflection` with text and importance 1–10;
-//! a `relationship` memory names another persona of the room. Evidence ids
+//! a `relationship` memory names another persona of the room (v1 Task 6:
+//! and may carry `respect` and `warmth`, each a finite number in −1..1;
+//! either on any other kind is invalid). Evidence ids
 //! that are neither a memory nor an event of this room are dropped (and
 //! listed in the `tool.result`). Valid → one `memory.written` per memory
 //! (by the persona, day = the engine's day) and `tool.result` `ok`. A
@@ -42,10 +44,13 @@ use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineError};
 use crate::memory::{self, IMPORTANCE_MAX, IMPORTANCE_MIN, NewMemory};
+// v1 Task 6
+use crate::memory::{FEELING_MAX, FEELING_MIN};
 use crate::personas::MODERATOR_ID;
 use crate::prompt::{cap, clean, one_line};
 use crate::tools::schemas;
 use crate::turn::{GATEWAY_ACTOR, call_model, echo};
+use room_core::json::Finite;
 
 /// Output budget for one reflection call (the router clamps it). Final
 /// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024.
@@ -53,7 +58,15 @@ pub const REFLECT_MAX_TOKENS: u32 = 2048;
 /// The actor of `reflection.failed`.
 pub const REFLECT_ACTOR: &str = "reflect";
 
-const MEMORY_KEYS: &[&str] = &["kind", "text", "importance", "about_persona_id", "evidence"];
+const MEMORY_KEYS: &[&str] = &[
+    "kind",
+    "text",
+    "importance",
+    "about_persona_id",
+    "evidence",
+    "respect", // v1 Task 6
+    "warmth",
+];
 const TOP_KEYS: &[&str] = &["memories", "rewrite_philosophy"];
 
 /// One checked memory of a reflection.
@@ -63,6 +76,9 @@ struct Checked {
     importance: u8,
     about: Option<PersonaId>,
     evidence: Vec<String>,
+    // v1 Task 6
+    respect: Option<Finite>,
+    warmth: Option<Finite>,
 }
 
 /// A reflection that passed the checks.
@@ -95,8 +111,11 @@ pub const REWRITE_VIA: &str = "reflect";
 /// v0 Task 8: a persona whose reflection on this day is already finished
 /// (a resumed day) is skipped; slots stay the seat index.
 pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
-    let living = engine.store.living_personas(&engine.room_id)?;
-    let done = engine.store.reflected_on(&engine.room_id, engine.day)?;
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    let done = engine
+        .store
+        .lock()
+        .reflected_on(&engine.room_id, engine.day)?;
     for (slot, persona) in living.iter().enumerate() {
         if done.contains(&persona.persona_id) {
             continue;
@@ -127,6 +146,9 @@ fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
          other persona; set about_persona_id to its id), reflection (what it means to you). \
          Give each an importance from {IMPORTANCE_MIN} to {IMPORTANCE_MAX}. Evidence is a \
          list of the ids shown in brackets. These memories are what you will remember.\n\
+         A relationship memory may also carry respect (how much you trust their judgement) \
+         and warmth (how much you like them), each a number from -1 to 1. They can \
+         disagree: you may respect someone you dislike.\n\
          You may also rewrite your philosophy with rewrite_philosophy {{text, reason, \
          evidence}}. A rewrite is permanent; nothing is ever undone.\n"
     );
@@ -138,6 +160,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     let _ = writeln!(s, "Day {}.", engine.day);
     let others: Vec<String> = engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
         .filter(|o| o.persona_id != p.persona_id)
@@ -146,7 +169,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     if !others.is_empty() {
         let _ = writeln!(s, "\nThe others in the room: {}.", others.join(", "));
     }
-    let turns = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let turns = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
     if turns.is_empty() {
         let _ = writeln!(s, "\nNobody spoke today.");
     } else {
@@ -159,6 +182,33 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
                 t.round,
                 clean(t.persona_id.as_str()),
                 clean(&one_line(&cap(&t.text)))
+            );
+        }
+    }
+    // v1 Task 7 (D37): told once, in the first reflection after the
+    // auditor quarantined one of its notes (the day after).
+    let notices =
+        engine
+            .store
+            .lock()
+            .quarantine_notices(&engine.room_id, &p.persona_id, engine.day)?;
+    if !notices.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nThe room's auditor judged these notes of yours corrupted against the memories \
+             they came from. They stay, unchanged, but you will not recall them again and \
+             no newborn inherits them:"
+        );
+        for n in notices {
+            let copy = n
+                .via
+                .map(|v| format!(" (a copy of {})", clean(v.as_str())))
+                .unwrap_or_default();
+            let _ = writeln!(
+                s,
+                "- Your note {}{copy} was quarantined: {}",
+                clean(n.memory_id.as_str()),
+                clean(&one_line(&cap(&n.reason)))
             );
         }
     }
@@ -279,7 +329,7 @@ fn handle(
     let mut failure: Option<String> = None;
     let mut accepted = false;
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -298,12 +348,13 @@ fn handle(
                 .caused_by(response_event.clone()),
         )?;
         let dispatch = gateway.dispatch(
-            &**engine.store.ids(),
+            &**engine.ids(),
             &ToolRequest {
                 persona,
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: 0,
+                notes_this_round: 0, // v1 Task 4: not offered here
             },
         );
         if let Some(record) = dispatch.record {
@@ -392,7 +443,9 @@ fn write_all(
                 about: m.about,
                 source_ids: vec![],
                 evidence: m.evidence,
-                links: vec![], // v0 Task 10
+                links: vec![],      // v0 Task 10
+                respect: m.respect, // v1 Task 6
+                warmth: m.warmth,
             },
         )?;
         ids.push(memory.memory_id.to_string());
@@ -448,6 +501,21 @@ fn write_all(
     Ok((ToolOutcome::Ok, result))
 }
 
+// v1 Task 6
+/// A memory's optional `respect` / `warmth`: absent or null, or a finite
+/// number from −1 to 1 inclusive. `Err` says why, as every reflection check.
+fn feeling(m: &Map<String, Value>, name: &str, what: &str) -> Result<Option<Finite>, String> {
+    let bad = || format!("{what} has a {name} that is not a number from -1 to 1");
+    match m.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => match n.as_f64().map(Finite::new) {
+            Some(Ok(x)) if (FEELING_MIN..=FEELING_MAX).contains(&x.get()) => Ok(Some(x)),
+            _ => Err(bad()),
+        },
+        Some(_) => Err(bad()),
+    }
+}
+
 fn unknown_key(obj: &Map<String, Value>, allowed: &[&str], what: &str) -> Option<String> {
     obj.keys()
         .find(|k| !allowed.contains(&k.as_str()))
@@ -478,7 +546,8 @@ fn check_rewrite(
     };
     let current = engine
         .store
-        .current_version(persona)?
+        .lock()
+        .current_version(&engine.room_id, persona)?
         .map(|v| v.philosophy)
         .unwrap_or_default();
     if text == current {
@@ -505,7 +574,7 @@ fn check_rewrite(
                 "rewrite_philosophy has evidence that is not text".into()
             ));
         };
-        if engine.store.is_evidence(&engine.room_id, e)? {
+        if engine.store.lock().is_evidence(&engine.room_id, e)? {
             if !evidence.iter().any(|x| x == e) {
                 evidence.push(e.to_owned());
             }
@@ -624,7 +693,9 @@ fn check(
         let about = match m.get("about_persona_id") {
             None | Some(Value::Null) => None,
             Some(Value::String(a)) => {
-                if a == persona.as_str() || !engine.store.persona_in_room(&engine.room_id, a)? {
+                if a == persona.as_str()
+                    || !engine.store.lock().persona_in_room(&engine.room_id, a)?
+                {
                     return Ok(Err(format!(
                         "{what} is about `{}`, who is not another persona of the room",
                         cap(a)
@@ -643,6 +714,20 @@ fn check(
                 "{what} is a relationship memory; set about_persona_id"
             )));
         }
+        // v1 Task 6 (design v1 §5.7, D32)
+        let respect = match feeling(m, "respect", &what) {
+            Ok(x) => x,
+            Err(r) => return Ok(Err(r)),
+        };
+        let warmth = match feeling(m, "warmth", &what) {
+            Ok(x) => x,
+            Err(r) => return Ok(Err(r)),
+        };
+        if kind != MemoryKind::Relationship && (respect.is_some() || warmth.is_some()) {
+            return Ok(Err(format!(
+                "{what} has respect or warmth, but only a relationship memory carries them"
+            )));
+        }
         let mut evidence = vec![];
         match m.get("evidence") {
             None | Some(Value::Null) => {}
@@ -651,7 +736,7 @@ fn check(
                     let Some(e) = e.as_str() else {
                         return Ok(Err(format!("{what} has evidence that is not text")));
                     };
-                    if engine.store.is_evidence(&engine.room_id, e)? {
+                    if engine.store.lock().is_evidence(&engine.room_id, e)? {
                         if !evidence.iter().any(|x: &String| x == e) {
                             evidence.push(e.to_owned());
                         }
@@ -668,6 +753,8 @@ fn check(
             importance,
             about,
             evidence,
+            respect, // v1 Task 6
+            warmth,
         });
     }
     Ok(Ok(Accepted {

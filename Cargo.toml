@@ -8,6 +8,8 @@ members = [
     "crates/room-engine",
     "crates/room-cli",
     "crates/room-e2e", # retarget Task 2
+    "crates/room-mail", # v1 Task 8
+    "crates/room-web", # v1 Task 9
 ]
 
 [workspace.package]
@@ -41,6 +43,20 @@ similar = "2"
 # the build needs no cmake/aws-lc (only `cc`); see v0-as-built.md.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# v1 Task 8 (D30, D36): SMTP over rustls (ring provider, the OS's root
+# certificates), no OpenSSL; async on tokio. Europe/Sarajevo from the tz
+# database for the real-day schedules (D35).
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls", "ring", "rustls-native-certs"] }
+# Final whole-branch review I1: lettre's own base64, for the SMTP scrub.
+base64 = "0.23"
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+room-mail = { path = "crates/room-mail" }
+# v1 Task 9 (D31): the read-only web view. axum over hyper/HTTP 1 only, no
+# default features (no JSON/forms extractors: nothing is ever posted).
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "query"] }
+tokio-stream = "0.1"
+tower = { version = "0.5", features = ["util"] }
+room-web = { path = "crates/room-web" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

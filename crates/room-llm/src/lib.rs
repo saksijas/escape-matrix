@@ -2,10 +2,13 @@
 //!
 //! Adapters are pure: they build an [`HttpRequest`] and parse a response
 //! body. An [`HttpTransport`] sends it. The [`Router`] checks the kill
-//! switch and the outer hard caps, records every call as `model.request` /
-//! `model.response` (headers redacted) and prices it.
+//! switch, reserves through the shared [`BudgetGate`] (v1 Task 2), records
+//! every call as `model.request` / `model.response` (headers redacted) and
+//! prices it.
 
 mod adapter;
+// v1 Task 2
+mod gate;
 mod http;
 mod mock;
 mod price;
@@ -18,10 +21,17 @@ pub use http::{
     CallKey, CallKind, HttpGet, HttpRequest, HttpResponse, HttpTransport, ReqwestTransport,
     TransportError, redact,
 };
-pub use mock::{KeyPart, MockChat, MockFixture, MockTransport, mock_embedding};
+pub use mock::{
+    KeyPart, MockChat, MockEmbedding, MockEmbeddingFailure, MockFixture, MockTransport,
+    mock_embedding,
+}; // v1 Task 5: MockEmbedding, MockEmbeddingFailure
 pub use price::{Price, PriceError, PriceTable, SearchPrice};
 pub use router::CapRoom; // v0 Task 14
+// v1 Task 2
+pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation};
 // Final review I1
+pub use router::scrub; // v1 Task 8
+pub use router::{AUDITOR_ACTOR, HaltSignal}; // final whole-branch review C1, M4
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,
@@ -119,8 +129,8 @@ impl Transports {
 }
 
 impl Router {
-    /// The router `room start` runs: caps and roles from `room.toml`, the
-    /// daily soft cap from `world.cost_pressure_usd_per_day`, keys from
+    /// The router `room start` runs: caps and roles from `room.toml` (v1
+    /// Task 2: the spend caps live in the [`BudgetGate`]), keys from
     /// `secrets`. A `mock://<path>` `base_url` serves that fixture file
     /// through the OpenAI-compatible adapter (the mock's reply format),
     /// whatever the provider's `kind`.
@@ -157,24 +167,26 @@ impl Router {
                 "providers.{EMBEDDINGS_PROVIDER} collides with the embeddings backend name"
             )));
         }
-        let e = &cfg.embeddings;
-        let embeddings = match transports.backend(e.kind, &e.base_url, &e.api_key_env, secrets)? {
-            Some(b) => {
-                backends.insert(EMBEDDINGS_PROVIDER.to_owned(), b);
-                Some(EmbeddingRoute {
-                    provider: EMBEDDINGS_PROVIDER.to_owned(),
-                    model: e.model.clone(),
-                    dimensions: e.dimensions,
-                })
-            }
+        // v1 Task 5: no `[embeddings]`, no route (retrieval stays lexical).
+        let embeddings = match &cfg.embeddings {
             None => None,
+            Some(e) => match transports.backend(e.kind, &e.base_url, &e.api_key_env, secrets)? {
+                Some(b) => {
+                    backends.insert(EMBEDDINGS_PROVIDER.to_owned(), b);
+                    Some(EmbeddingRoute {
+                        provider: EMBEDDINGS_PROVIDER.to_owned(),
+                        model: e.model.clone(),
+                        dimensions: e.dimensions,
+                    })
+                }
+                None => None,
+            },
         };
         Ok(Router::new(
             RouterConfig {
                 caps: cfg.caps.clone(),
                 roles: cfg.models.clone(),
                 embeddings,
-                day_soft_cap_usd: Some(cfg.knobs.world.cost_pressure_usd_per_day),
                 kill,
             },
             prices,

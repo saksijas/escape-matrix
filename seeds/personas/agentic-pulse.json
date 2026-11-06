@@ -7,6 +7,6 @@
     "I keep a list of demos that never shipped; it is long.",
     "The first time an agent finished a task I had not fully specified, I wrote down the date."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

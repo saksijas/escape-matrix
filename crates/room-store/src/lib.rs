@@ -9,15 +9,19 @@ mod project;
 // v0 Task 6
 mod queries;
 mod schema;
+// v1 Task 1
+mod upgrade;
+// v1 Task 8
+mod outbox;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::types::{Value, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Transaction, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params_from_iter};
 
 use room_core::event::{Actor, ActorKind, Event, NewEvent};
-use room_core::id::{ActionId, IdGen, SessionId, UlidGen};
+use room_core::id::{ActionId, IdGen, RoomId, SessionId, UlidGen}; // v1 Task 9: RoomId
 use room_core::json::{CanonicalError, to_canonical_string};
 use room_core::kinds::{ActionApproved, ActionDenied, EventKind, MemoryKind};
 use room_core::time::{Clock, SystemClock};
@@ -34,7 +38,24 @@ pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
 // v0 Task 11
 pub use queries::{ActionRequest, PauseRow};
 // v0 Task 12 fix round 1
-pub use queries::resumed_after;
+pub use queries::{resumed_after, spent_since}; // v1 Task 2: spent_since
+// v1 Task 1
+pub use upgrade::{RoomCount, Upgraded, upgrade};
+// v1 Task 2 (R4)
+mod shared;
+pub use queries::OpenReservation;
+// v1 Task 4
+pub use queries::CommonsNote;
+// v1 Task 7
+pub use queries::QuarantineNotice;
+// Final whole-branch review C1
+pub use queries::FailureStreak;
+// v1 Task 8
+pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
+/// v1 Task 2: the connection type [`Store::append_computed`] hands its
+/// builder (the budget gate reads spend through it).
+pub use rusqlite::Connection;
+pub use shared::{SharedStore, StoreGuard};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -49,7 +70,25 @@ pub enum StoreError {
     Refused(String),
     #[error("corrupt store: {0}")]
     Corrupt(String),
+    // v1 Task 1 (D33)
+    /// The database is a v0 `room.db` (user_version 1). It is never
+    /// migrated in place: `room upgrade` replays it into a new file. (v1
+    /// Task 2: later versions, 2 on, migrate in place.)
+    #[error(
+        "room.db has schema version {found}, this room needs {SCHEMA_VERSION}; \
+         run `room upgrade --from <old.db> --to <new.db>` and point paths.db at the new file \
+         (the old file is kept as the rollback)"
+    )]
+    NeedsUpgrade { found: u32 },
 }
+
+// v1 Task 1
+/// The schema version (`PRAGMA user_version`) this code creates.
+pub const SCHEMA_VERSION: u32 = 8; // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8
+// v1 Task 2
+/// The v0 schema: the only version `room upgrade` reads and `Store::open`
+/// refuses.
+pub const V0_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -63,7 +102,18 @@ pub struct Store {
     ids: Arc<dyn IdGen>,
 }
 
-const MIGRATIONS: &[&str] = &[schema::V1];
+const MIGRATIONS: &[&str] = &[
+    schema::V1,
+    schema::V2, // v1 Task 1
+    schema::V3, // v1 Task 2
+    schema::V4, // v1 Task 4
+    schema::V5, // v1 Task 5
+    schema::V6, // v1 Task 6
+    schema::V7, // v1 Task 7
+    schema::V8, // v1 Task 8
+];
+// v1 Task 1: one migration per schema version.
+const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
 impl Store {
     /// Opens (or creates) a file store in WAL mode and runs migrations.
@@ -73,6 +123,9 @@ impl Store {
         ids: Arc<dyn IdGen>,
     ) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
+        // v1 Task 1: refuse an old schema before anything (even the WAL
+        // pragma) touches the file.
+        refuse_old_schema(&conn)?;
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if mode != "wal" {
             return Err(StoreError::Corrupt(format!(
@@ -80,6 +133,45 @@ impl Store {
             )));
         }
         Self::init(conn, clock, ids)
+    }
+
+    // v1 Task 9 (D31)
+    /// Opens an existing file store for reading only: the connection is
+    /// `SQLITE_OPEN_READ_ONLY` (it cannot create, migrate, checkpoint or
+    /// write the file) and `PRAGMA query_only = ON`. Nothing is migrated:
+    /// a schema other than [`SCHEMA_VERSION`] is refused (a writing
+    /// command migrates it first). The web view and `room read --follow`
+    /// read through this; it is never a service's write store.
+    pub fn open_read_only(
+        path: impl AsRef<Path>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGen>,
+    ) -> Result<Self, StoreError> {
+        use rusqlite::OpenFlags;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.execute_batch("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")?;
+        refuse_old_schema(&conn)?;
+        let found = user_version(&conn)?;
+        if found != SCHEMA_VERSION {
+            return Err(StoreError::Refused(format!(
+                "room.db has schema version {found}, this binary reads {SCHEMA_VERSION}; \
+                 a read-only open never migrates (any writing command, e.g. `room run`, does)"
+            )));
+        }
+        Ok(Self { conn, clock, ids })
+    }
+
+    // v1 Task 9
+    /// True when this store's connection cannot write: opened read-only,
+    /// or `query_only` is on.
+    pub fn refuses_writes(&self) -> bool {
+        let ro = self.conn.is_readonly(rusqlite::MAIN_DB).unwrap_or(false);
+        let q: bool = self
+            .conn
+            .query_row("PRAGMA query_only", [], |r| r.get(0))
+            .unwrap_or(false);
+        ro && q
     }
 
     pub fn open_in_memory(clock: Arc<dyn Clock>, ids: Arc<dyn IdGen>) -> Result<Self, StoreError> {
@@ -185,6 +277,30 @@ impl Store {
         Ok(Some(out))
     }
 
+    // v1 Task 2 (R4)
+    /// Builds events from what the store holds and appends them, in ONE
+    /// `BEGIN IMMEDIATE` transaction: the write lock is taken before
+    /// `build` reads, so no other writer (another connection or process)
+    /// can append between the read and the append. `build` also returns a
+    /// value for the caller. Any error writes nothing.
+    pub fn append_computed<T>(
+        &mut self,
+        build: impl FnOnce(&Connection) -> Result<(Vec<NewEvent>, T), StoreError>,
+    ) -> Result<(Vec<Event>, T), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (events, value) = build(&tx)?;
+        let mut out = Vec::with_capacity(events.len());
+        for new in events {
+            let event = new.with_seq(next_seq(&tx)?);
+            write(&tx, &event)?;
+            out.push(event);
+        }
+        tx.commit()?;
+        Ok((out, value))
+    }
+
     /// Writes an already-recorded event (replay). Its `seq` must be above
     /// every stored `seq`; gaps are allowed (a session slice).
     pub fn import(&mut self, event: &Event) -> Result<(), StoreError> {
@@ -218,6 +334,41 @@ impl Store {
             "SELECT json FROM events WHERE session_id = ?1 ORDER BY seq",
             session.as_str(),
         )
+    }
+
+    // Final whole-branch review M1
+    /// The events that name no room (`session_id` null: `store.upgraded`,
+    /// `digest.*`), in `seq` order: no room's `events.jsonl` holds them.
+    pub fn roomless_events(&self) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json FROM events WHERE session_id IS NULL ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
+    // v1 Task 9 (D31)
+    /// `room`'s events with `seq > after`, in order: the tail query the
+    /// web view's SSE stream and `room read transcript --follow` poll.
+    pub fn events_after(&self, room: &RoomId, after: u64) -> Result<Vec<Event>, StoreError> {
+        let after = i64::try_from(after)
+            .map_err(|_| StoreError::Corrupt(format!("seq {after} exceeds i64")))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json FROM events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq")?;
+        let rows = stmt.query_map((room.as_str(), after), |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
+    // v1 Task 9
+    /// The highest `seq` of `room`'s events (0 when it has none).
+    pub fn room_last_seq(&self, room: &RoomId) -> Result<u64, StoreError> {
+        let seq: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = ?1",
+            [room.as_str()],
+            |r| r.get(0),
+        )?;
+        u64::try_from(seq).map_err(|_| StoreError::Corrupt(format!("negative seq {seq}")))
     }
 
     fn read_events(&self, sql: &str, arg: impl rusqlite::ToSql) -> Result<Vec<Event>, StoreError> {
@@ -326,7 +477,7 @@ pub fn rebuild(events: &[Event], until: Option<u64>) -> Result<Store, StoreError
     Ok(store)
 }
 
-fn cell(v: ValueRef<'_>) -> serde_json::Value {
+pub(crate) fn cell(v: ValueRef<'_>) -> serde_json::Value {
     match v {
         ValueRef::Null => serde_json::Value::Null,
         ValueRef::Integer(i) => i.into(),
@@ -341,7 +492,29 @@ fn cell(v: ValueRef<'_>) -> serde_json::Value {
     }
 }
 
+// v1 Task 1
+/// `NeedsUpgrade` for a v0 database (user_version 1; 0 is a new, empty
+/// file). v1 Task 2: from version 2 on, migrations run in place.
+fn refuse_old_schema(conn: &Connection) -> Result<(), StoreError> {
+    let found = user_version(conn)?;
+    if found == V0_SCHEMA_VERSION {
+        return Err(StoreError::NeedsUpgrade { found });
+    }
+    if found > SCHEMA_VERSION {
+        return Err(StoreError::Corrupt(format!(
+            "schema version {found} is newer than this room ({SCHEMA_VERSION})"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    u32::try_from(v).map_err(|_| StoreError::Corrupt(format!("user_version {v}")))
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    refuse_old_schema(conn)?;
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let current = usize::try_from(current)
         .map_err(|_| StoreError::Corrupt(format!("user_version {current}")))?;
@@ -367,6 +540,23 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+// v1 Task 8
+/// The actor id of every send event (`system/outbox`).
+pub const OUTBOX_ACTOR: &str = "outbox";
+
+// v1 Task 8
+fn is_send(body: &EventKind) -> bool {
+    matches!(
+        body,
+        EventKind::ActionSendStarted(_)
+            | EventKind::ActionSent(_)
+            | EventKind::ActionSendFailed(_)
+            | EventKind::DigestSendStarted(_)
+            | EventKind::DigestSent(_)
+            | EventKind::DigestSendFailed(_)
+    )
+}
+
 fn next_seq(tx: &Transaction<'_>) -> Result<u64, StoreError> {
     let last: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?;
     u64::try_from(last)
@@ -383,6 +573,14 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
     {
         return Err(StoreError::Refused(format!(
             "{} may only come from the operator, not {}",
+            event.body.name(),
+            event.actor.id
+        )));
+    }
+    // v1 Task 8 (D36): only the service's outbox records a send.
+    if is_send(&event.body) && event.actor != Actor::system(OUTBOX_ACTOR) {
+        return Err(StoreError::Refused(format!(
+            "{} may only come from system/{OUTBOX_ACTOR}, not {}",
             event.body.name(),
             event.actor.id
         )));

@@ -91,11 +91,11 @@ pub fn hand_off(
     use room_core::kinds::{EventKind, RuleApplied};
 
     let room = engine.room_id.clone();
-    let Some((version, value)) = engine.store.current_rule(&room, "chair")? else {
+    let Some((version, value)) = engine.store.lock().current_rule(&room, "chair")? else {
         return Ok(None);
     };
-    let rule: ChairRule = crate::rules::get(&engine.store, &room, "chair")?;
-    let living = engine.store.living_personas(&room)?;
+    let rule: ChairRule = crate::rules::get(&engine.store.lock(), &room, "chair")?;
+    let living = engine.store.lock().living_personas(&room)?;
     if living
         .iter()
         .any(|p| p.persona_id.as_str() == rule.moderator_id)
@@ -104,7 +104,10 @@ pub fn hand_off(
     }
     let mut best: Option<(f64, PersonaId, Option<room_core::id::EventId>)> = None;
     for p in &living {
-        let row = engine.store.vitality_on(&room, &p.persona_id, engine.day)?;
+        let row = engine
+            .store
+            .lock()
+            .vitality_on(&room, &p.persona_id, engine.day)?;
         let shift = row.as_ref().map_or(0.0, |r| r.relational_shift);
         if best.as_ref().is_none_or(|(b, _, _)| shift > *b) {
             best = Some((shift, p.persona_id.clone(), row.map(|r| r.event_id)));
@@ -121,6 +124,7 @@ pub fn hand_off(
             .map_err(crate::engine::EngineError::Rules)?;
     let retired = engine
         .store
+        .lock()
         .retired_personas(&room)?
         .into_iter()
         .rev()

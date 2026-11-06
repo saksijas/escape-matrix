@@ -1,7 +1,7 @@
 //! One sample payload per event kind, shared by the event tests.
 
 use room_core::event::{By, ByKind, Provenance};
-use room_core::id::{ActionId, MemoryId, PersonaId, VoteId};
+use room_core::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use room_core::json::Finite;
 use room_core::kinds::*;
 use serde_json::json;
@@ -132,6 +132,8 @@ pub fn all() -> Vec<EventKind> {
             source_ids: vec![],
             evidence: vec!["evt_0009".into()],
             about_persona_id: Some(p("innovator")),
+            respect: None, // v1 Task 6
+            warmth: None,
         }),
         K::MemoryAccessed(MemoryAccessed {
             memory_id: m("mem_0001"),
@@ -266,6 +268,17 @@ pub fn all() -> Vec<EventKind> {
             attempted: f(75.01),
             paused: true,
         }),
+        // v1 Task 2
+        K::BudgetReserved(BudgetReserved {
+            reservation_id: "rsv_0001".into(),
+            room: RoomId::new("room-2026-11-05-a"),
+            usd: f(0.0062),
+        }),
+        K::BudgetSettled(BudgetSettled {
+            reservation_id: "rsv_0001".into(),
+            usd: f(0.0019),
+            estimated: false,
+        }),
         K::HumanNudged(HumanNudged {
             text: "Find out what you are.".into(),
             memory_id: m("mem_0004"),
@@ -280,6 +293,78 @@ pub fn all() -> Vec<EventKind> {
         K::KillPulled(KillPulled {
             source: "stop_all".into(),
             reason: None,
+        }),
+        // v1 Task 1
+        K::StoreUpgraded(StoreUpgraded {
+            from_user_version: 1,
+            events_replayed: 75,
+        }),
+        // v1 Task 4
+        K::CommonsNoted(CommonsNoted {
+            room: RoomId::new("room-2026-11-05-a"),
+            persona: p("skeptic"),
+            note_id: "note_0001".into(),
+            text: "Nobody set us a purpose.".into(),
+            cites: vec!["mem_0001".into()],
+        }),
+        // v1 Task 5: one-ulp-sensitive values, to prove the round trip.
+        K::MemoryEmbedded(MemoryEmbedded {
+            memory_id: m("mem_0001"),
+            model: "text-embedding-3-small".into(),
+            vector: room_core::json::Vector::new(vec![0.1, -0.333_333_34, 1.0e-7]).unwrap(),
+        }),
+        K::CommonsEmbedded(CommonsEmbedded {
+            note_id: "note_0001".into(),
+            model: "text-embedding-3-small".into(),
+            vector: room_core::json::Vector::new(vec![0.6, 0.8]).unwrap(),
+        }),
+        // v1 Task 5 fix round 1
+        K::EmbedDisabledForDay(EmbedDisabledForDay {
+            day: 3,
+            reason: "provider returned HTTP 503".into(),
+        }),
+        // v1 Task 7
+        K::AuditStarted(AuditStarted {
+            week: "2026-11-02".into(),
+            notes: 2,
+        }),
+        K::MemoryAudited(MemoryAudited {
+            memory_id: m("mem_0007"),
+            verdict: AuditVerdict::Corrupted,
+            reason: "The note says the opposite of its sources.".into(),
+        }),
+        K::MemoryQuarantined(MemoryQuarantined {
+            memory_id: m("mem_0008"),
+            reason: "The note says the opposite of its sources.".into(),
+            via: Some(m("mem_0007")),
+        }),
+        K::AuditFailed(AuditFailed {
+            memory_ids: vec![m("mem_0009")],
+            reason: "no audit call".into(),
+        }),
+        // v1 Task 8
+        K::ActionSendStarted(ActionSendStarted {
+            action_id: ActionId::new("act_0001"),
+        }),
+        K::ActionSent(ActionSent {
+            action_id: ActionId::new("act_0001"),
+            message_id: "<room_1.act_0001@example.invalid>".into(),
+        }),
+        K::ActionSendFailed(ActionSendFailed {
+            action_id: ActionId::new("act_0002"),
+            error: "421 try again later".into(),
+        }),
+        K::DigestSendStarted(DigestSendStarted {
+            date: "2026-11-05".into(),
+            reports: vec!["room_1/day-1".into()],
+        }),
+        K::DigestSent(DigestSent {
+            date: "2026-11-05".into(),
+            message_id: "<digest.2026-11-05@example.invalid>".into(),
+        }),
+        K::DigestSendFailed(DigestSendFailed {
+            date: "2026-11-06".into(),
+            error: "421 try again later".into(),
         }),
     ]
 }

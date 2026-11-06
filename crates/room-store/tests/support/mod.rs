@@ -17,12 +17,20 @@ use serde_json::json;
 pub const TABLES: &[&str] = &[
     "actions",
     "ballots",
+    "budget_reservations", // v1 Task 2
+    "budget_settlements",  // v1 Task 2
     "budgets",
+    "commons",            // v1 Task 4
+    "commons_embeddings", // v1 Task 5
     "days",
     "escape_attempts",
     "events",
+    "mail_sends", // v1 Task 8
     "memories",
     "memory_access",
+    "memory_audits",     // v1 Task 7
+    "memory_embeddings", // v1 Task 5
+    "memory_quarantine", // v1 Task 7
     "model_calls",
     "persona_changes",
     "persona_status",
@@ -111,6 +119,8 @@ pub fn memory(id: &str, persona: &str) -> EventKind {
         source_ids: vec![],
         evidence: vec![],
         about_persona_id: None,
+        respect: None, // v1 Task 6
+        warmth: None,
     })
 }
 
@@ -180,8 +190,11 @@ pub fn put(store: &mut Store, actor: Actor, body: EventKind) -> Event {
     store.append(new).unwrap()
 }
 
+/// v1 Task 1: in room `ROOM` (an identity needs a room), no day or round.
 pub fn put_system(store: &mut Store, body: EventKind) -> Event {
-    let new: NewEvent = store.new_event(Actor::system("seed"), body);
+    let new: NewEvent = store
+        .new_event(Actor::system("seed"), body)
+        .session(SessionId::new(ROOM));
     store.append(new).unwrap()
 }
 
@@ -348,6 +361,21 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             .decide_action(&ActionId::new("act_0001"), Decision::Approve, None)
             .unwrap(),
     );
+    // v1 Task 8: the outbox sends it.
+    for body in [
+        EventKind::ActionSendStarted(room_core::kinds::ActionSendStarted {
+            action_id: ActionId::new("act_0001"),
+        }),
+        EventKind::ActionSent(room_core::kinds::ActionSent {
+            action_id: ActionId::new("act_0001"),
+            message_id: "<act_0001.room@example.invalid>".into(),
+        }),
+    ] {
+        let new = store
+            .new_event(Actor::system("outbox"), body)
+            .session(SessionId::new(ROOM));
+        out.push(store.append(new).unwrap());
+    }
     out.push(put(store, persona_actor(), action_requested("act_0002")));
     out.push(
         store
@@ -377,6 +405,61 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             limit: f(2.0),
             attempted: f(2.01),
             paused: true,
+        }),
+    ));
+    // v1 Task 4: a commons note by a living persona of the room.
+    out.push(put(
+        store,
+        persona_actor(),
+        commons_noted("skeptic", "note_0001", ROOM),
+    ));
+    // v1 Task 5: a memory's and a note's embedding.
+    out.push(put(
+        store,
+        Actor::system("memory"),
+        memory_embedded("mem_0001", &[0.1, -0.5]),
+    ));
+    out.push(put(
+        store,
+        Actor::system("memory"),
+        commons_embedded("note_0001", &[0.6, 0.8]),
+    ));
+    // v1 Task 7: a verdict and a quarantine.
+    out.push(put(
+        store,
+        Actor::system("auditor"),
+        EventKind::MemoryAudited(room_core::kinds::MemoryAudited {
+            memory_id: MemoryId::new("mem_0001"),
+            verdict: room_core::kinds::AuditVerdict::Corrupted,
+            reason: "says what its sources never did".into(),
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("auditor"),
+        EventKind::MemoryQuarantined(room_core::kinds::MemoryQuarantined {
+            memory_id: MemoryId::new("mem_0001"),
+            reason: "says what its sources never did".into(),
+            via: None,
+        }),
+    ));
+    // v1 Task 2: a reservation and its settle.
+    out.push(put(
+        store,
+        Actor::system("router"),
+        EventKind::BudgetReserved(BudgetReserved {
+            reservation_id: "rsv_0001".into(),
+            room: room_core::id::RoomId::new(ROOM),
+            usd: f(0.01),
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("router"),
+        EventKind::BudgetSettled(BudgetSettled {
+            reservation_id: "rsv_0001".into(),
+            usd: f(0.004),
+            estimated: false,
         }),
     ));
     out.push(put(
@@ -429,4 +512,33 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         }),
     ));
     out
+}
+
+// v1 Task 4
+pub fn commons_noted(persona: &str, note_id: &str, room: &str) -> EventKind {
+    EventKind::CommonsNoted(CommonsNoted {
+        room: room_core::id::RoomId::new(room),
+        persona: p(persona),
+        note_id: note_id.into(),
+        text: "A shared finding.".into(),
+        cites: vec!["mem_0001".into()],
+    })
+}
+
+// v1 Task 5
+pub fn memory_embedded(id: &str, v: &[f32]) -> EventKind {
+    EventKind::MemoryEmbedded(MemoryEmbedded {
+        memory_id: MemoryId::new(id),
+        model: "mock-embed".into(),
+        vector: room_core::json::Vector::new(v.to_vec()).unwrap(),
+    })
+}
+
+// v1 Task 5
+pub fn commons_embedded(id: &str, v: &[f32]) -> EventKind {
+    EventKind::CommonsEmbedded(CommonsEmbedded {
+        note_id: id.into(),
+        model: "mock-embed".into(),
+        vector: room_core::json::Vector::new(v.to_vec()).unwrap(),
+    })
 }

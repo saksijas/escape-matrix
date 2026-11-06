@@ -138,15 +138,18 @@ async fn persona_speech() {
         }
     }
 
-    // The turn: requested → request → response → spoken.
+    // The turn: requested → (v1 Task 2: reserved) → request → response →
+    // (settled) → spoken.
     let names = names_of(&events);
-    let tail = &names[names.len() - 4..];
+    let tail = &names[names.len() - 6..];
     assert_eq!(
         tail,
         [
             "turn.requested",
+            "budget.reserved",
             "model.request",
             "model.response",
+            "budget.settled",
             "turn.spoken"
         ]
     );
@@ -160,7 +163,7 @@ async fn persona_speech() {
     assert!(spoken.tool_call_ids.is_empty());
     assert_eq!(spoken.persona_id, innovator);
     assert_eq!(events.last().unwrap().actor.kind, ActorKind::Persona);
-    let EventKind::ModelRequest(req) = &events[events.len() - 3].body else {
+    let EventKind::ModelRequest(req) = &events[events.len() - 4].body else {
         unreachable!()
     };
     let headers = serde_json::to_string(&req.headers).unwrap();
@@ -181,7 +184,8 @@ async fn persona_speech() {
 #[tokio::test]
 async fn second_room_start_is_refused_and_writes_nothing() {
     let h = Harness::new("second_room_start");
-    let cfg = room_e2e::mock_config("[world]\npopulation = 2\n");
+    // v1 Task 3 (R7): the default cap is 3; this is D4 at a cap of 1.
+    let cfg = room_e2e::mock_config("[world]\nroom_cap = 1\npopulation = 2\n");
     let mock = Arc::new(h.mock("persona_speech"));
     let first = start(&h, &cfg, mock.clone(), None);
     let before = h.store.events(None).unwrap().len();
@@ -204,10 +208,14 @@ async fn second_room_start_is_refused_and_writes_nothing() {
     )
     .err()
     .expect("second start must be refused");
-    assert!(matches!(err, EngineError::RoomExists), "{err:?}");
+    // v1 Task 1: D4 refuses more than `world.room_cap` rooms.
+    assert!(
+        matches!(err, EngineError::RoomCap { cap: 1, held: 1 }),
+        "{err:?}"
+    );
     assert_eq!(
         err.to_string(),
-        "room.db already holds a room; use `room resume`"
+        "room.db already holds 1 room(s), the world.room_cap of 1; use `room resume`"
     );
     assert_eq!(
         h.store.events(None).unwrap().len(),
@@ -269,7 +277,10 @@ async fn clamped_turn_pauses_room() {
     let EngineError::Paused { reason } = &err else {
         panic!("{err:?}")
     };
-    assert!(reason.contains("budget"), "{reason}");
+    // v1 Task 2 (D34): the estimate alone is over the $0.0001 week, so no
+    // wait frees it: the room is parked.
+    assert_eq!(reason, "parked: week");
+    assert_eq!(engine.parked(), Some(room_core::kinds::BudgetScope::Week));
     let events = h.store.events(None).unwrap();
     let names: Vec<&str> = events.iter().map(|e| e.body.name()).collect();
     assert_eq!(

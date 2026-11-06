@@ -16,6 +16,14 @@
 //!
 //! v0 Task 14 (ruling D22): a run waits out a budget pause on a rolling
 //! cap window, so `3` now means a wall no wait can free.
+//!
+//! v1 Task 3 (D24, D34): `room run` runs up to `world.room_cap` rooms in
+//! one process and exits once none is left running. Over the rooms'
+//! endings the first that applies wins: `4` (stop-all), `1` (a room
+//! failed; a restart continues every room), `5` (every room collapsed,
+//! now or before), `3` (a room parked, the others parked or collapsed),
+//! `0` (the `--days` limit). `room start` and `room resume` run one room
+//! and keep v0's codes (a collapse is `0`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -68,9 +76,18 @@ enum Command {
     /// Rebuild a room's projections into a fresh DB from its events.
     Replay(cmd::replay::ReplayArgs),
     // v0 Task 14
-    /// What the service runs: start the room if the DB holds none, else
-    /// continue it. Never releases `stop-all` (exit 4; `room resume` does).
+    /// What the service runs: continue every room the DB holds and start
+    /// missing ones up to `world.room_cap`, side by side. Never releases
+    /// `stop-all` (exit 4; `room resume` does).
     Run(cmd::run::RunArgs),
+    // v1 Task 1
+    /// Replay a v0 room.db into a new database with the current schema
+    /// (the old file is kept, read-only, as the rollback).
+    Upgrade(cmd::upgrade::UpgradeArgs),
+    // v1 Task 9
+    /// Serve the read-only web view (127.0.0.1:8737 by default; open it
+    /// through an SSH tunnel).
+    Serve(cmd::serve::ServeArgs),
 }
 
 fn main() -> ExitCode {
@@ -93,6 +110,8 @@ fn main() -> ExitCode {
         Command::Export(a) => cmd::export::run(&ctx, a),
         Command::Replay(a) => cmd::replay::run(&ctx, a),
         Command::Run(a) => cmd::run::run(&ctx, a), // v0 Task 14
+        Command::Upgrade(a) => cmd::upgrade::run(a), // v1 Task 1
+        Command::Serve(a) => cmd::serve::run(&ctx, a), // v1 Task 9
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

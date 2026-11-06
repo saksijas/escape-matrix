@@ -91,8 +91,8 @@ pub async fn one(
     engine: &mut Engine,
     cause: Option<EventId>,
 ) -> Result<Option<(PersonaId, BirthKind)>, EngineError> {
-    let index = engine.store.births_on(&engine.room_id, engine.day)?;
-    let rule: BirthRule = rules::get(&engine.store, &engine.room_id, "birth")?;
+    let index = engine.store.lock().births_on(&engine.room_id, engine.day)?;
+    let rule: BirthRule = rules::get(&engine.store.lock(), &engine.room_id, "birth")?;
     let (day, n) = (engine.day.to_string(), index.to_string());
     let drawn = rule.kind(Rng::for_draw(engine.rng_seed, &["birth", &day, &n]).unit());
     let mut order = vec![drawn];
@@ -116,10 +116,10 @@ pub async fn one(
 
 /// The two parent candidates, best first.
 fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
-    let chair: ChairRule = rules::get(&engine.store, &engine.room_id, "chair")?;
+    let chair: ChairRule = rules::get(&engine.store.lock(), &engine.room_id, "chair")?;
     // Fix round 1: the one stagnation window (`stagnation.days`).
     let window = rules::get::<crate::evolution::StagnationRule>(
-        &engine.store,
+        &engine.store.lock(),
         &engine.room_id,
         "stagnation",
     )?
@@ -127,17 +127,19 @@ fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
     let to = engine.day;
     let from = (to + 1).saturating_sub(window.max(1));
     let mut ranked: Vec<(f64, usize, LivingPersona)> = vec![];
-    for (i, p) in engine
+    let fetched = engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
-        .enumerate()
-    {
+        .enumerate();
+    for (i, p) in fetched {
         if p.persona_id.as_str() == chair.moderator_id {
             continue;
         }
         let rows = engine
             .store
+            .lock()
             .vitality_window(&engine.room_id, &p.persona_id, from, to)?;
         if rows.is_empty() {
             continue;
@@ -149,17 +151,20 @@ fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
     Ok(ranked.into_iter().take(2).map(|(_, _, p)| p).collect())
 }
 
-/// `persona`'s best distilled notes: by importance, then newest.
+/// `persona`'s best distilled notes: by importance, then newest. v1 Task
+/// 7 (D29): a quarantined note is never inherited.
 fn top_distilled(
     engine: &Engine,
     persona: &PersonaId,
     n: usize,
 ) -> Result<Vec<Memory>, EngineError> {
+    let quarantined = engine.store.lock().quarantined(&engine.room_id)?; // v1 Task 7
     let mut notes: Vec<(usize, Memory)> = engine
         .store
-        .memories_for(persona)?
+        .lock()
+        .memories_for(&engine.room_id, persona)?
         .into_iter()
-        .filter(|m| m.kind == MemoryKind::Distilled)
+        .filter(|m| m.kind == MemoryKind::Distilled && !quarantined.contains(&m.memory_id))
         .enumerate()
         .collect();
     notes.sort_by(|a, b| b.1.importance.cmp(&a.1.importance).then(b.0.cmp(&a.0)));
@@ -255,7 +260,7 @@ impl BirthBatch {
         links: Vec<String>,
     ) {
         let body = EventKind::MemoryWritten(MemoryWritten {
-            memory_id: MemoryId::new(engine.store.ids().next_id(prefix::MEMORY)),
+            memory_id: MemoryId::new(engine.ids().next_id(prefix::MEMORY)),
             persona_id: self.persona.clone(),
             kind,
             text,
@@ -265,6 +270,8 @@ impl BirthBatch {
             source_ids: vec![],
             evidence: vec![],
             about_persona_id: about,
+            respect: None, // v1 Task 6
+            warmth: None,
         });
         self.events
             .push(engine.event_now(actor(), body).caused_by(self.born.clone()));
@@ -286,7 +293,7 @@ impl BirthBatch {
 
     /// Writes the whole birth; returns the v1 event id.
     fn commit(self, engine: &mut Engine) -> Result<EventId, EngineError> {
-        engine.store.append_all(self.events)?;
+        engine.store.lock().append_all(self.events)?;
         Ok(self.v1)
     }
 }
@@ -369,13 +376,14 @@ async fn child(
     let gen_of = |p: &PersonaId| -> Result<u32, EngineError> {
         Ok(engine
             .store
+            .lock()
             .persona_row(&room, p)?
             .map_or(0, |r| r.generation))
     };
     let generation = gen_of(&a.persona_id)?.max(gen_of(&b.persona_id)?) + 1;
     let mut notes = top_distilled(engine, &a.persona_id, INHERIT_PER_PARENT)?;
     notes.extend(top_distilled(engine, &b.persona_id, INHERIT_PER_PARENT)?);
-    let id = PersonaId::new(engine.store.ids().next_id(prefix::PERSONA));
+    let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let pair = format!("{}+{}", a.persona_id, b.persona_id);
     let mut batch = BirthBatch::new(
         engine,
@@ -399,6 +407,9 @@ async fn child(
         Mutation::Blend,
         format!("birth: child of {} and {}", a.persona_id, b.persona_id),
     );
+    // v1 Task 6 (design v1 §5.7, D32): a child gets the parents' distilled
+    // notes and these two stubs, never a parent's relationship memories (or
+    // their respect and warmth); `relationships.rs` child_inherits_no_grudge.
     batch.inherit(engine, &notes);
     let stub = format!(
         "I am the child of {} ({}) and {} ({}).",
@@ -430,9 +441,10 @@ fn clone(
     index: u32,
 ) -> Result<Option<PersonaId>, EngineError> {
     let room = engine.room_id.clone();
-    let done = engine.store.cloned_from(&room)?;
+    let done = engine.store.lock().cloned_from(&room)?;
     let pool: Vec<_> = engine
         .store
+        .lock()
         .retired_personas(&room)?
         .into_iter()
         .filter(|r| !done.contains(&r.persona_id))
@@ -443,14 +455,16 @@ fn clone(
     let (day, n) = (engine.day.to_string(), index.to_string());
     let mut rng = Rng::for_draw(engine.rng_seed, &["birth-clone", &day, &n]);
     let orig = &pool[usize::try_from(rng.below(pool.len() as u64)).expect("index fits usize")];
-    let (Some(row), Some(version)) = (
-        engine.store.persona_row(&room, &orig.persona_id)?,
-        engine.store.current_version(&orig.persona_id)?,
-    ) else {
+    let row = engine.store.lock().persona_row(&room, &orig.persona_id)?;
+    let version = engine
+        .store
+        .lock()
+        .current_version(&room, &orig.persona_id)?;
+    let (Some(row), Some(version)) = (row, version) else {
         return Err(EngineError::UnknownPersona(orig.persona_id.clone()));
     };
     let notes = top_distilled(engine, &orig.persona_id, usize::MAX)?;
-    let id = PersonaId::new(engine.store.ids().next_id(prefix::PERSONA));
+    let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let mut batch = BirthBatch::new(
         engine,
         cause,
@@ -461,7 +475,9 @@ fn clone(
             parents: vec![orig.persona_id.clone()],
             generation: row.generation + 1,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
-            tools_allowed: row.tools_allowed.clone(),
+            // v1 Task 4 (D5): a clone is a new birth, so it gets the
+            // commons tool even when its original was born without it.
+            tools_allowed: with_commons(&row.tools_allowed),
         },
         version.philosophy,
         birth_provenance(
@@ -481,13 +497,26 @@ fn clone(
     Ok(Some(id))
 }
 
+// v1 Task 4
+/// `tools` with `note_commons` appended when it is missing.
+fn with_commons(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    if !out.iter().any(|t| t == room_tools::tools::NOTE_COMMONS) {
+        out.push(room_tools::tools::NOTE_COMMONS.to_owned());
+    }
+    out
+}
+
 fn immigrant(
     engine: &mut Engine,
     cause: Option<EventId>,
     index: u32,
 ) -> Result<Option<PersonaId>, EngineError> {
     let library = engine.seed_library()?;
-    let pool = engine.store.unseated_seeds(&engine.room_id, &library)?;
+    let pool = engine
+        .store
+        .lock()
+        .unseated_seeds(&engine.room_id, &library)?;
     if pool.is_empty() {
         return Ok(None);
     }

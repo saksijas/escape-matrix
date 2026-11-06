@@ -40,7 +40,11 @@ fn due_day(engine: &Engine) -> Option<u32> {
 
 /// Whole hours waited when the pause has outlived `pause_timeout_hours`.
 fn timed_out(engine: &Engine, pause: &PauseRow) -> Result<Option<u32>, EngineError> {
-    timed_out_at(&engine.store, pause, engine.knobs.world.pause_timeout_hours)
+    timed_out_at(
+        &engine.store.lock(),
+        pause,
+        engine.knobs.world.pause_timeout_hours,
+    )
 }
 
 // v0 Task 12: an unreadable pause time is corruption (it used to read as
@@ -97,7 +101,7 @@ fn record_silence(
         .caused_by(silent.id.clone());
     let room = engine.room_id.clone();
     let seq = pause.seq;
-    let written = engine.store.append_all_if(
+    let written = engine.store.lock().append_all_if(
         |c| Ok(!resumed_after(c, &room, seq)?),
         vec![silent, resumed],
     )?;
@@ -111,10 +115,11 @@ pub(crate) fn gate(engine: &mut Engine) -> Result<bool, EngineError> {
     let Some(day) = due_day(engine) else {
         return Ok(false);
     };
-    match engine
+    let fetched = engine
         .store
-        .last_pause(&engine.room_id, INTERVENTION_REASON)?
-    {
+        .lock()
+        .last_pause(&engine.room_id, INTERVENTION_REASON)?;
+    match fetched {
         Some(p) if p.day == Some(day) => {
             if p.resumed {
                 return Ok(false);
@@ -154,6 +159,7 @@ pub(crate) fn resume_window(
 ) -> Result<bool, EngineError> {
     let Some(p) = engine
         .store
+        .lock()
         .last_pause(&engine.room_id, INTERVENTION_REASON)?
         .filter(|p| !p.resumed)
     else {
@@ -181,6 +187,7 @@ pub(crate) fn resume_window(
     let room = engine.room_id.clone();
     let written = engine
         .store
+        .lock()
         .append_all_if(|c| Ok(!resumed_after(c, &room, p.seq)?), vec![resumed])?;
     Ok(written.is_some())
 }

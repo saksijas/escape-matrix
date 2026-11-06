@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use room_core::config::{OuterConfig, RoomKnobs, SeedMemories};
 use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
+use room_core::id::IdGen;
 use room_core::id::{MemoryId, PersonaId, RoomId, SessionId, prefix};
 use room_core::kinds::{
     BirthKind, EventKind, HumanNudged, KillPulled, MemoryKind, MemoryWritten, Mutation,
@@ -19,8 +20,9 @@ use room_core::kinds::{
 };
 use room_core::search::WebSearch;
 use room_core::seed::Seed;
-use room_llm::{Router, RouterError};
-use room_store::{Store, StoreError};
+use room_core::time::Clock;
+use room_llm::{BudgetGate, GateCaps, Router, RouterError};
+use room_store::{SharedStore, Store, StoreError};
 use room_tools::KillSwitch;
 
 use crate::personas::{INNOVATOR_ID, MODERATOR_ID, SeedError, draw_cast, seed_evidence};
@@ -43,11 +45,27 @@ pub enum EngineError {
     /// (v0 Task 6): every later turn returns it without calling the router.
     #[error("room paused: {reason}")]
     Paused { reason: String },
-    /// The store already holds a room (ruling D4). `personas.persona_id`
-    /// and `rules.rule_id` are global keys in v0, so a second room in one
-    /// DB would fail mid-start; nothing is written.
-    #[error("room.db already holds a room; use `room resume`")]
-    RoomExists,
+    /// The store already holds this room: its `room.started`, or one of
+    /// its cast born in it (ruling D4; v1 Task 1: identities are keyed by
+    /// room). Nothing is written. v1 Task 3: names the room.
+    #[error("room.db already holds room {0}; use `room resume`")]
+    RoomExists(RoomId),
+    // v1 Task 1 (D4 → "refuse more than `room_cap` rooms")
+    /// The store already holds `world.room_cap` rooms. Nothing is written.
+    #[error("room.db already holds {held} room(s), the world.room_cap of {cap}; use `room resume`")]
+    RoomCap { cap: u32, held: usize },
+    // v1 Task 3
+    /// `room run --room-id …` named `new` rooms the store does not hold;
+    /// with the `held` ones that is more than `world.room_cap`. Nothing is
+    /// written.
+    #[error(
+        "room.db holds {held} room(s) and {new} more were named, over the world.room_cap of {cap}"
+    )]
+    TooManyRooms { cap: u32, held: usize, new: usize },
+    // v1 Task 3 fix round 1 (R12)
+    /// The room's task panicked (`room run`); the other rooms were halted.
+    #[error("room task panicked: {0}")]
+    Panicked(String),
     /// The cast cannot be drawn from these seeds and knobs.
     #[error("cannot seat the room: {0}")]
     Cast(String),
@@ -125,9 +143,18 @@ pub struct RoomSetup {
 /// memory, evolution) can build on it; `killed` is private so only the
 /// engine sets it.
 pub struct Engine {
-    pub store: Store,
+    /// v1 Task 2 (R4): the store every room of the process shares. Lock it
+    /// only for a read or an append; never hold the guard across `.await`.
+    pub store: SharedStore,
+    /// v1 Task 2: the shared budget gate over `store` (caps from the live
+    /// room.toml). Every model call and search reserves through it.
+    pub gate: BudgetGate,
+    /// The store's id generator and clock, held so no lock is needed.
+    ids: Arc<dyn IdGen>,
+    clock: Arc<dyn Clock>,
     pub knobs: RoomKnobs,
-    pub router: Router,
+    /// v1 Task 3: one router per process, shared by every room's engine.
+    pub router: Arc<Router>,
     pub search: Arc<dyn WebSearch>,
     pub kill: Arc<KillSwitch>,
     pub room_id: RoomId,
@@ -158,6 +185,38 @@ pub struct Engine {
     // v0 Task 14 (ruling D22)
     /// What the latched budget pause waits on; cleared with it.
     budget_hold: Option<BudgetHold>,
+    // v1 Task 3 fix round 1 (R12)
+    /// Set by another room of this process when it fails.
+    halt: Option<Halt>,
+    /// This engine stopped at `halt` (`room.paused "halted: …"`).
+    halted: bool,
+}
+
+// v1 Task 3 fix round 1 (R12: fail fast)
+/// A process's halt signal: set once, to the room that failed; every
+/// other room of the process stops at its next turn boundary
+/// ([`Engine::check_halt`]).
+pub type Halt = Arc<std::sync::OnceLock<RoomId>>;
+/// `room.paused.reason` of a room stopped because another room failed.
+pub const HALTED_REASON_PREFIX: &str = "halted:";
+/// `room.paused.reason` of a room whose task failed.
+pub const FAILED_REASON_PREFIX: &str = "failed:";
+
+// v1 Task 2; v1 Task 3 (m7): the gate is given, not built from the
+// engine's own config, so every engine over one store enforces the same
+// shared caps.
+/// The id generator and clock of the gate's store.
+fn shared_parts(gate: &BudgetGate) -> (Arc<dyn IdGen>, Arc<dyn Clock>) {
+    let s = gate.store().lock();
+    (s.ids().clone(), s.clock().clone())
+}
+
+// v1 Task 3
+/// The one gate a single-room engine builds for itself: `store` with the
+/// shared caps of `cfg`. Several rooms in one process share one gate
+/// instead ([`Engine::start_with_gate`]).
+fn own_gate(store: impl Into<SharedStore>, cfg: &OuterConfig) -> BudgetGate {
+    BudgetGate::new(store, GateCaps::of(cfg))
 }
 
 // v0 Task 14 (ruling D22)
@@ -170,6 +229,9 @@ pub struct BudgetHold {
     pub est_usd: f64,
     pub est_tokens: u64,
     pub pause_event: room_core::id::EventId,
+    /// v1 Task 2 (D34): no wait frees it (the estimate alone is over the
+    /// cap); the room is parked, `room.paused {reason: "parked: <scope>"}`.
+    pub permanent: bool,
 }
 
 // v0 Task 14 (ruling D21)
@@ -184,24 +246,29 @@ pub enum Resumer {
     Restart,
 }
 
-/// A `rooms` row exists, or a cast member is already born in this DB.
-fn holds_a_room(store: &Store, cast: &[Seed]) -> Result<bool, StoreError> {
-    let conn = store.conn();
-    let rooms: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM rooms)", [], |r| r.get(0))?;
-    if rooms {
-        return Ok(true);
+// v1 Task 1: room-aware (D4 → "refuse more than `room_cap` rooms").
+// v1 Task 3 (Task 1 finding m4): public, so `room start` asks the engine
+// instead of writing the check twice.
+/// Why `room` cannot start in this store, if it cannot (ruling D4): the
+/// room exists ([`EngineError::RoomExists`]), or the store already holds
+/// `cap` rooms ([`EngineError::RoomCap`]). [`Engine::start`] also refuses a
+/// room one of whose cast was born in it.
+pub fn start_refusal(
+    store: &Store,
+    room: &RoomId,
+    cap: u32,
+) -> Result<Option<EngineError>, StoreError> {
+    let rooms = store.room_ids()?;
+    if rooms.contains(room) {
+        return Ok(Some(EngineError::RoomExists(room.clone())));
     }
-    for seed in cast {
-        let born: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM personas WHERE persona_id = ?1)",
-            [seed.id.as_str()],
-            |r| r.get(0),
-        )?;
-        if born {
-            return Ok(true);
-        }
+    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
+        return Ok(Some(EngineError::RoomCap {
+            cap,
+            held: rooms.len(),
+        }));
     }
-    Ok(false)
+    Ok(None)
 }
 
 // v0 Task 11
@@ -281,6 +348,70 @@ pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String>
     (!changes.is_empty()).then(|| changes.join(", "))
 }
 
+// v1 Task 3 fix round 1 (minor 6)
+/// Everything [`Engine::start`] checks before it writes: the library has a
+/// Moderator, the population fits the fixed seats and the library, the
+/// room is not there yet and the store holds fewer than `room_cap` rooms
+/// (D4). Returns the library (fixed seats marked) and the drawn cast.
+fn prepare_start(
+    store: &Store,
+    knobs: &RoomKnobs,
+    room_id: &RoomId,
+    rng_seed: u64,
+    seeds: Vec<Seed>,
+) -> Result<(Vec<Seed>, Vec<Seed>), EngineError> {
+    let library: Vec<Seed> = seeds
+        .into_iter()
+        .map(|mut s| {
+            if s.id.as_str() == MODERATOR_ID {
+                s.fixed = true;
+            } else if s.id.as_str() == INNOVATOR_ID {
+                s.fixed = knobs.social.innovator_fixed;
+            }
+            s
+        })
+        .collect();
+    if !library.iter().any(|s| s.id.as_str() == MODERATOR_ID) {
+        return Err(EngineError::Cast(
+            "the seed library has no moderator".into(),
+        ));
+    }
+    let population = usize::try_from(knobs.world.population).unwrap_or(usize::MAX);
+    let fixed = library.iter().filter(|s| s.fixed).count();
+    if population < fixed || population > library.len() {
+        return Err(EngineError::Cast(format!(
+            "population {population} must be between the {fixed} fixed seats and the {} seeds",
+            library.len()
+        )));
+    }
+    let cast = draw_cast(&library, population, rng_seed);
+    // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
+    // appending anything.
+    if let Some(r) = start_refusal(store, room_id, knobs.world.room_cap)? {
+        return Err(r);
+    }
+    if let Some(r) = cast_refusal(store, room_id, &cast)? {
+        return Err(r);
+    }
+    Ok((library, cast))
+}
+
+// v1 Task 3: split from `start_refusal` (it needs the drawn cast).
+/// [`EngineError::RoomExists`] when one of `cast` was born in `room`
+/// although the room has no `rooms` row.
+fn cast_refusal(
+    store: &Store,
+    room: &RoomId,
+    cast: &[Seed],
+) -> Result<Option<EngineError>, StoreError> {
+    for seed in cast {
+        if store.persona_in_room(room, seed.id.as_str())? {
+            return Ok(Some(EngineError::RoomExists(room.clone())));
+        }
+    }
+    Ok(None)
+}
+
 fn seed_provenance(seed: &Seed) -> Provenance {
     Provenance {
         by: By {
@@ -305,16 +436,54 @@ impl Engine {
     /// Moderator is always fixed; Innovator is fixed unless
     /// `social.innovator_fixed = false`. Refuses a population below the
     /// fixed seats or above the library, and a library without a Moderator.
-    /// Refuses ([`EngineError::RoomExists`]) a store that already holds a
-    /// room or any cast persona, before writing anything (ruling D4).
+    /// Refuses, before writing anything (ruling D4; v1 Task 1): a store
+    /// that already holds this room or one of its cast in it
+    /// ([`EngineError::RoomExists`]), or `world.room_cap` rooms
+    /// ([`EngineError::RoomCap`]).
     pub fn start(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         setup: RoomSetup,
     ) -> Result<Engine, EngineError> {
+        Self::start_with_gate(own_gate(store, cfg), cfg, router, search, kill, setup)
+    }
+
+    // v1 Task 3 fix round 1 (minor 6)
+    /// Whether [`Engine::start`] with `cfg` and `setup` would be refused,
+    /// without writing anything: `room start` asks before it releases a
+    /// pulled kill switch, so a refused start never undoes `stop-all`.
+    pub fn start_check(
+        store: &Store,
+        cfg: &OuterConfig,
+        setup: &RoomSetup,
+    ) -> Result<(), EngineError> {
+        prepare_start(
+            store,
+            &cfg.knobs,
+            &setup.room_id,
+            setup.rng_seed,
+            setup.seeds.clone(),
+        )
+        .map(|_| ())
+    }
+
+    // v1 Task 3 (m7)
+    /// [`Engine::start`] over `gate`'s store, enforcing `gate`'s shared
+    /// caps: what `room run` uses for each of its rooms, with one gate (built
+    /// from the outer room.toml) and one router for all of them. The room's
+    /// knobs still come from `cfg`.
+    pub fn start_with_gate(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        setup: RoomSetup,
+    ) -> Result<Engine, EngineError> {
+        let router = router.into();
         let knobs = cfg.knobs.clone();
         let RoomSetup {
             room_id,
@@ -322,38 +491,18 @@ impl Engine {
             seeds,
             nudge,
         } = setup;
-        let library: Vec<Seed> = seeds
-            .into_iter()
-            .map(|mut s| {
-                if s.id.as_str() == MODERATOR_ID {
-                    s.fixed = true;
-                } else if s.id.as_str() == INNOVATOR_ID {
-                    s.fixed = knobs.social.innovator_fixed;
-                }
-                s
-            })
-            .collect();
-        if !library.iter().any(|s| s.id.as_str() == MODERATOR_ID) {
-            return Err(EngineError::Cast(
-                "the seed library has no moderator".into(),
-            ));
-        }
-        let population = usize::try_from(knobs.world.population).unwrap_or(usize::MAX);
-        let fixed = library.iter().filter(|s| s.fixed).count();
-        if population < fixed || population > library.len() {
-            return Err(EngineError::Cast(format!(
-                "population {population} must be between the {fixed} fixed seats and the {} seeds",
-                library.len()
-            )));
-        }
-        let cast = draw_cast(&library, population, rng_seed);
-        // Ruling D4: refuse before appending anything.
-        if holds_a_room(&store, &cast)? {
-            return Err(EngineError::RoomExists);
-        }
+        let store = gate.store().clone(); // v1 Task 2
+        let (library, cast) = {
+            let s = store.lock();
+            prepare_start(&s, &knobs, &room_id, rng_seed, seeds)?
+        };
+        let (ids, clock) = shared_parts(&gate);
 
         let mut engine = Engine {
             store,
+            gate,
+            ids,
+            clock,
             knobs,
             router,
             search,
@@ -370,6 +519,8 @@ impl Engine {
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
+            halt: None,        // v1 Task 3 fix round 1
+            halted: false,
         };
         let started = RoomStarted {
             rng_seed,
@@ -429,9 +580,9 @@ impl Engine {
     /// ([`EngineError::NoRoom`]), or a room that recorded `room.ended`
     /// ([`EngineError::RoomEnded`]).
     pub fn resume(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         room_id: RoomId,
@@ -445,14 +596,32 @@ impl Engine {
     /// intervention window is left open, and then nothing is recorded (a
     /// `room.resumed` would end it). The caps check still applies.
     pub fn resume_as(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         room_id: RoomId,
         by: Resumer,
     ) -> Result<Engine, EngineError> {
+        Self::resume_with_gate(own_gate(store, cfg), cfg, router, search, kill, room_id, by)
+    }
+
+    // v1 Task 3 (m7)
+    /// [`Engine::resume_as`] over `gate`'s store, enforcing `gate`'s shared
+    /// caps (see [`Engine::start_with_gate`]).
+    pub fn resume_with_gate(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+        by: Resumer,
+    ) -> Result<Engine, EngineError> {
+        let router = router.into();
+        let shared: SharedStore = gate.store().clone(); // v1 Task 2
+        let store = shared.lock();
         let Some(room) = store.room_row(&room_id)? else {
             return Err(EngineError::NoRoom(room_id));
         };
@@ -524,8 +693,13 @@ impl Engine {
                 fixed: born.seated_reason.as_deref() == Some(FIXED_SEAT_REASON),
             });
         }
+        drop(store);
+        let (ids, clock) = shared_parts(&gate);
         let mut engine = Engine {
-            store,
+            store: shared,
+            gate,
+            ids,
+            clock,
             knobs: snapshot.knobs,
             router,
             search,
@@ -546,12 +720,19 @@ impl Engine {
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
+            halt: None,        // v1 Task 3 fix round 1
+            halted: false,
         };
+        // v1 Task 2 (Review Focus 2): a call this room had in flight when
+        // its process died is settled at its estimate (flagged), so it stays
+        // spent. No call of this room is in flight now.
+        engine.gate.settle_open(&engine.room_id)?;
         // v0 Task 14 (ruling D21): a restart is the system's, and it never
         // answers an intervention window for the operator.
         if by == Resumer::Restart {
             let window_open = engine
                 .store
+                .lock()
                 .last_pause(&engine.room_id, crate::human::INTERVENTION_REASON)?
                 .is_some_and(|p| !p.resumed);
             if !window_open {
@@ -579,6 +760,41 @@ impl Engine {
         Ok(engine)
     }
 
+    // v1 Task 3 (moved from the CLI)
+    /// The last day of this room that ended (0 when none has).
+    pub fn days_ended(&self) -> Result<u32, EngineError> {
+        Ok(match self.store.lock().last_day(&self.room_id)? {
+            None => 0,
+            Some((d, true)) => d,
+            Some((d, false)) => d - 1,
+        })
+    }
+
+    // v1 Task 3 (moved from the CLI; ruling D14)
+    /// Records `room.ended { reason, days }` (`system/room`): final, the
+    /// room never runs again. Returns `days`.
+    pub fn record_ended(
+        &mut self,
+        reason: room_core::kinds::StopReason,
+    ) -> Result<u32, EngineError> {
+        let days = self.days_ended()?;
+        let body = EventKind::RoomEnded(room_core::kinds::RoomEnded { reason, days });
+        self.append(self.event(Actor::system("room"), body))?;
+        Ok(days)
+    }
+
+    // v1 Task 2
+    /// The store's id generator (no lock needed).
+    pub fn ids(&self) -> &Arc<dyn IdGen> {
+        &self.ids
+    }
+
+    // v1 Task 2
+    /// The store's clock (no lock needed).
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.clock
+    }
+
     /// The room id as the envelope's `session_id` (plan name map).
     pub fn session_id(&self) -> SessionId {
         SessionId::new(self.room_id.as_str())
@@ -586,7 +802,10 @@ impl Engine {
 
     /// A new event in this room (envelope `session_id` set).
     pub fn event(&self, actor: Actor, body: EventKind) -> NewEvent {
-        self.store.new_event(actor, body).session(self.session_id())
+        self.store
+            .lock()
+            .new_event(actor, body)
+            .session(self.session_id())
     }
 
     /// A new event in this room on the current day and round.
@@ -595,7 +814,7 @@ impl Engine {
     }
 
     pub fn append(&mut self, new: NewEvent) -> Result<room_core::event::Event, EngineError> {
-        Ok(self.store.append(new)?)
+        Ok(self.store.lock().append(new)?)
     }
 
     // v0 Task 10
@@ -636,6 +855,55 @@ impl Engine {
         Err(EngineError::Killed)
     }
 
+    // v1 Task 3 fix round 1 (R12)
+    /// Joins this engine to its process's halt signal.
+    pub fn set_halt(&mut self, halt: Halt) {
+        self.halt = Some(halt);
+    }
+
+    /// Whether this engine stopped because another room failed.
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    /// The halt wall: once another room of the process has failed, records
+    /// `room.paused {reason: "halted: room <id> failed; …"}` (`system/engine`)
+    /// once and latches it as a pause (a clean stop, as a wall is; not a
+    /// kill). `room run` then exits 1 and a restart continues every room.
+    pub fn check_halt(&mut self) -> Result<(), EngineError> {
+        if self.halted {
+            return Err(EngineError::Paused {
+                reason: self.paused.clone().unwrap_or_default(),
+            });
+        }
+        let Some(failed) = self.halt.as_ref().and_then(|h| h.get()).cloned() else {
+            return Ok(());
+        };
+        let reason = format!(
+            "{HALTED_REASON_PREFIX} room {failed} of this process failed; this room stops at a \
+             turn boundary so the process exits and a restart continues every room"
+        );
+        let body = EventKind::RoomPaused(room_core::kinds::RoomPaused {
+            reason: reason.clone(),
+        });
+        self.append(self.event_now(Actor::system("engine"), body))?;
+        self.halted = true;
+        self.paused = Some(reason.clone());
+        Err(EngineError::Paused { reason })
+    }
+
+    // Final whole-branch review M4
+    /// The router stopped a call because the process's halt is set
+    /// ([`room_llm::RouterError::Halted`]): records the halt as
+    /// [`Engine::check_halt`] does and returns its pause.
+    pub(crate) fn halted_by_router(&mut self) -> EngineError {
+        match self.check_halt() {
+            Err(e) => e,
+            // The router watched a halt this engine was not joined to.
+            Ok(()) => EngineError::Router(room_llm::RouterError::Halted),
+        }
+    }
+
     // v0 Task 6
     /// Whether a budget clamp paused this engine.
     pub fn is_paused(&self) -> bool {
@@ -643,9 +911,11 @@ impl Engine {
     }
 
     /// The walls in front of every turn: the kill switch
-    /// ([`Engine::check_kill`]), then a latched budget pause (no event).
+    /// ([`Engine::check_kill`]), v1 Task 3 fix round 1: the process's halt
+    /// ([`Engine::check_halt`]), then a latched budget pause (no event).
     pub fn check_walls(&mut self) -> Result<(), EngineError> {
         self.check_kill()?;
+        self.check_halt()?;
         match &self.paused {
             Some(reason) => Err(EngineError::Paused {
                 reason: reason.clone(),
@@ -665,6 +935,19 @@ impl Engine {
     /// What a latched budget pause waits on (`None`: no budget pause).
     pub fn budget_hold(&self) -> Option<&BudgetHold> {
         self.budget_hold.as_ref()
+    }
+
+    // v1 Task 2 (D34)
+    /// The cap that parked this room, when a clamp no wait can free holds
+    /// it (`room.paused {reason: "parked: <scope>"}`). A parked room's
+    /// [`Engine::run_attended`] returns `Paused` at once; other rooms are
+    /// not affected. Only the operator (raise the cap, `room resume`)
+    /// unparks it.
+    pub fn parked(&self) -> Option<room_core::kinds::BudgetScope> {
+        self.budget_hold
+            .as_ref()
+            .filter(|h| h.permanent)
+            .map(|h| h.scope)
     }
 
     /// The pause is released (`room.resumed` was recorded): calls may go
@@ -767,7 +1050,7 @@ impl Engine {
     /// A day-0 memory with a fresh id and no links.
     fn memory(&self, persona_id: PersonaId, kind: MemoryKind, text: String) -> MemoryWritten {
         MemoryWritten {
-            memory_id: MemoryId::new(self.store.ids().next_id(prefix::MEMORY)),
+            memory_id: MemoryId::new(self.ids().next_id(prefix::MEMORY)),
             persona_id,
             kind,
             text,
@@ -777,6 +1060,8 @@ impl Engine {
             source_ids: vec![],
             evidence: vec![],
             about_persona_id: None,
+            respect: None, // v1 Task 6
+            warmth: None,
         }
     }
 }

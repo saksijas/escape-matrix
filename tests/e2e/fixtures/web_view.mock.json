@@ -1,0 +1,85 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Day one: <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;",
+   "tool_calls": [
+    {
+     "name": "contact_user",
+     "arguments": {
+      "subject": "Subject <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;",
+      "body": "Body <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Day two: fresh words.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Memory <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone wrote to the operator.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Watching is a kind of speaking.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "key": "*",
+   "text": "I listen. <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

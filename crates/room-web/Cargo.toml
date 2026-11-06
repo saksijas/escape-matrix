@@ -1,0 +1,26 @@
+[package]
+name = "room-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Read-only web view of room.db (v1 Task 9, D31): GET pages and an SSE transcript tail."
+
+[dependencies]
+room-core.workspace = true
+room-store.workspace = true
+room-engine.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-stream.workspace = true
+
+[dev-dependencies]
+room-e2e = { path = "../room-e2e" }
+room-llm.workspace = true
+tower.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

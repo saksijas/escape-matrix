@@ -96,7 +96,7 @@ fn propose(
         }
     };
     let patch = patch.unwrap_or(Value::Null);
-    let vote_id = VoteId::new(engine.store.ids().next_id(prefix::VOTE));
+    let vote_id = VoteId::new(engine.ids().next_id(prefix::VOTE));
     let proposed = engine.append(
         engine
             .event_now(
@@ -157,7 +157,7 @@ fn cast(
         "no" => Ballot::No,
         other => return failed(format!("A vote is yes or no, not {other:?}.")),
     };
-    let open = engine.store.open_votes(&engine.room_id)?;
+    let open = engine.store.lock().open_votes(&engine.room_id)?;
     let Some(vote) = open.iter().find(|v| v.vote_id.as_str() == vote_id) else {
         let ids: Vec<&str> = open.iter().map(|v| v.vote_id.as_str()).collect();
         return failed(if ids.is_empty() {
@@ -169,7 +169,7 @@ fn cast(
             )
         });
     };
-    let ballots = engine.store.ballots_for(&vote.vote_id)?;
+    let ballots = engine.store.lock().ballots_for(&vote.vote_id)?;
     if ballots.iter().any(|b| &b.voter == site.persona) {
         return failed(format!(
             "You already voted in {vote_id}; a ballot cannot be changed."
@@ -216,7 +216,7 @@ fn call_vote(
             )),
         ));
     };
-    let vote_id = VoteId::new(engine.store.ids().next_id(prefix::VOTE));
+    let vote_id = VoteId::new(engine.ids().next_id(prefix::VOTE));
     engine.append(
         engine
             .event_now(
@@ -249,6 +249,7 @@ fn call_vote(
 fn living_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
     Ok(engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
         .map(|p| p.persona_id)
@@ -259,13 +260,14 @@ fn living_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
 /// turn since (called after each turn). Votes span day boundaries (D10).
 pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
     let living = living_ids(engine)?;
-    for vote in engine.store.open_votes(&engine.room_id)? {
-        let spoke = engine.store.spoke_since(
+    let fetched = engine.store.lock().open_votes(&engine.room_id)?;
+    for vote in fetched {
+        let spoke = engine.store.lock().spoke_since(
             &engine.room_id,
             vote.called_seq,
             vote.called_turn.as_deref(),
         )?;
-        let ballots = engine.store.ballots_for(&vote.vote_id)?;
+        let ballots = engine.store.lock().ballots_for(&vote.vote_id)?;
         let done = living
             .iter()
             .all(|p| spoke.contains(p) || ballots.iter().any(|b| &b.voter == p));
@@ -277,7 +279,7 @@ pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
 }
 
 fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(), EngineError> {
-    let ballots = engine.store.ballots_for(&vote.vote_id)?;
+    let ballots = engine.store.lock().ballots_for(&vote.vote_id)?;
     let counted = |b: &str| {
         ballots
             .iter()
@@ -339,6 +341,7 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
     };
     let from = engine
         .store
+        .lock()
         .current_rule(&engine.room_id, rule)?
         .map(|(v, _)| v);
     let applied = engine.append(
@@ -385,7 +388,8 @@ pub fn prompt_lines(
     persona: &PersonaId,
 ) -> Result<Vec<OpenVoteLine>, EngineError> {
     let mut lines = vec![];
-    for vote in engine.store.open_votes(&engine.room_id)? {
+    let fetched = engine.store.lock().open_votes(&engine.room_id)?;
+    for vote in fetched {
         let what = match (&vote.rule, &vote.patch, &vote.question) {
             (Some(rule), Some(patch), _) => {
                 let value = patch.get("value").unwrap_or(patch);
@@ -396,6 +400,7 @@ pub fn prompt_lines(
         };
         let mine = engine
             .store
+            .lock()
             .ballots_for(&vote.vote_id)?
             .into_iter()
             .find(|b| &b.voter == persona);

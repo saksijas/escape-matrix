@@ -143,7 +143,8 @@ pub(crate) async fn forced_call<T>(
     }
 }
 
-fn record<T>(
+// v1 Task 7: shared with the drift auditor.
+pub(crate) fn record<T>(
     engine: &mut Engine,
     tool: &str,
     actor: &Actor,
@@ -155,7 +156,7 @@ fn record<T>(
     let mut accepted: Option<Accepted<T>> = None;
     let mut failure: Option<String> = None;
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -274,10 +275,14 @@ pub async fn random(
     persona: &PersonaId,
     caused_by: Option<EventId>,
 ) -> Result<Option<PersonaVersion>, EngineError> {
-    let Some(p) = engine.store.living_persona(&engine.room_id, persona)? else {
+    let Some(p) = engine
+        .store
+        .lock()
+        .living_persona(&engine.room_id, persona)?
+    else {
         return Err(EngineError::UnknownPersona(persona.clone()));
     };
-    let ops: Vec<String> = rules::get(&engine.store, &engine.room_id, "mutation_operators")?;
+    let ops: Vec<String> = rules::get(&engine.store.lock(), &engine.room_id, "mutation_operators")?;
     if ops.is_empty() {
         return Ok(None);
     }
@@ -291,7 +296,7 @@ pub async fn random(
     let foreign: Option<(String, String)> = if op == "adopt_foreign_value" {
         // Fix round 1: never its own lineage (a clone's original seed, a
         // child's parents and their ancestors).
-        let own = lineage(&engine.store, &engine.room_id, persona)?;
+        let own = lineage(&engine.store.lock(), &engine.room_id, persona)?;
         let mut pool: Vec<(String, String)> = engine
             .seed_library()?
             .into_iter()
@@ -301,6 +306,7 @@ pub async fn random(
         if pool.is_empty() {
             pool = engine
                 .store
+                .lock()
                 .living_personas(&engine.room_id)?
                 .into_iter()
                 .filter(|o| !own.contains(&o.persona_id))

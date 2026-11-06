@@ -12,6 +12,7 @@
 .env
 .env.*
 /secrets/
+room.env
 
 # Agent scratch
 .claude/settings.local.json

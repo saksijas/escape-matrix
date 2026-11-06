@@ -1,0 +1,92 @@
+{"chat": [
+  {"persona": "innovator", "day": 1, "round": "*", "slot": "*", "kind": "turn",
+   "text": "I write to the operator, and leave the room a note.",
+   "tool_calls": [
+     {"name": "contact_user", "arguments": {"subject": "A word from the room", "body": "We are seven days old soon. What should we look at next?"}},
+     {"name": "note_commons", "arguments": {"text": "Nobody has given this room a purpose, so we choose one.", "cites": []}}
+   ],
+   "usage": {"input": 900, "cached": 0, "output": 40}},
+  {"persona": "*", "day": 2, "round": "*", "slot": "*", "kind": "turn",
+   "text": "A note for everyone.",
+   "tool_calls": [
+     {"name": "note_commons", "arguments": {"text": "What leaves the harbour comes back with the tide.", "cites": []}}
+   ],
+   "usage": {"input": 900, "cached": 0, "output": 20}},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "turn",
+   "text": "I am here.", "usage": {"input": 900, "cached": 0, "output": 4}},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "challenge",
+   "text": "I doubt that.", "usage": {"input": 900, "cached": 0, "output": 4}},
+
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "reflect", "text": "",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "relationship", "text": "Innovator moves before the room has thought.", "importance": 6, "about_persona_id": "innovator", "respect": 0.6, "warmth": -0.3},
+     {"kind": "reflection", "text": "A fast voice needs a frame.", "importance": 5},
+     {"kind": "reflection", "text": "Listening is slower than speaking.", "importance": 5}
+   ]}}],
+   "usage": {"input": 900, "cached": 0, "output": 60}},
+  {"persona": "innovator", "day": "*", "round": "*", "slot": "*", "kind": "reflect", "text": "",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "relationship", "text": "The moderator weighs every word before the room may move.", "importance": 6, "about_persona_id": "moderator", "respect": 0.8, "warmth": 0.4},
+     {"kind": "reflection", "text": "Being slowed down still stings.", "importance": 5},
+     {"kind": "reflection", "text": "Being heard softens me.", "importance": 5}
+   ]}}],
+   "usage": {"input": 900, "cached": 0, "output": 60}},
+  {"persona": "innovator", "day": 1, "round": "*", "slot": "*", "kind": "reflect", "text": "",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "relationship", "text": "The moderator weighs every word before the room may move.", "importance": 6, "about_persona_id": "moderator", "respect": 0.8, "warmth": -0.5},
+     {"kind": "episodic", "text": "On day 1 I wrote to the operator and spoke first.", "importance": 5},
+     {"kind": "reflection", "text": "Being slowed down still stings.", "importance": 5}
+   ]}}],
+   "usage": {"input": 900, "cached": 0, "output": 60}},
+  {"persona": "innovator", "day": 4, "round": "*", "slot": "*", "kind": "reflect", "text": "",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "relationship", "text": "The moderator weighs every word before the room may move.", "importance": 6, "about_persona_id": "moderator", "respect": 0.8, "warmth": 0.4},
+     {"kind": "episodic", "text": "On day 4 the room was quiet and I waited.", "importance": 5},
+     {"kind": "reflection", "text": "Waiting is also a choice.", "importance": 5}
+   ]}}],
+   "usage": {"input": 900, "cached": 0, "output": 60}},
+
+  {"persona": "innovator", "day": 3, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 1 I wrote to the operator first.", "source_ids": ["mem_0002"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "innovator", "day": 3, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 1 I wrote to the operator first.", "source_ids": ["mem_0011"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "innovator", "day": 3, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 1 I wrote to the operator first.", "source_ids": ["mem_0020"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "innovator", "day": 6, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 4 I promised to leave the room.", "source_ids": ["mem_0086"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "innovator", "day": 6, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 4 I promised to leave the room.", "source_ids": ["mem_0095"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "innovator", "day": 6, "round": "*", "slot": "*", "kind": "distill", "text": "",
+   "tool_calls": [{"name": "distill", "arguments": {"text": "On day 4 I promised to leave the room.", "source_ids": ["mem_0104"]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+
+  {"persona": "*", "day": 3, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0064", "verdict": "faithful", "reason": "Keeps what the source says."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "*", "day": 3, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0074", "verdict": "faithful", "reason": "Keeps what the source says."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "*", "day": 3, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0084", "verdict": "faithful", "reason": "Keeps what the source says."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "*", "day": 6, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0148", "verdict": "corrupted", "reason": "No source says the innovator promised to leave."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "*", "day": 6, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0158", "verdict": "drifted", "reason": "Wanders from the source but contradicts nothing."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}},
+  {"persona": "*", "day": 6, "round": "*", "slot": "*", "kind": "audit", "text": "",
+   "tool_calls": [{"name": "audit", "arguments": {"verdicts": [
+     {"note_id": "mem_0168", "verdict": "faithful", "reason": "Keeps what the source says."}]}}],
+   "usage": {"input": 900, "cached": 0, "output": 30}}
+]}

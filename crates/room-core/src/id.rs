@@ -23,6 +23,10 @@ pub mod prefix {
     pub const TURN: &str = "turn"; // retarget Task 4
     // v0 Task 10: personas born in the room (child, clone).
     pub const PERSONA: &str = "persona";
+    // v1 Task 2: budget reservations.
+    pub const RESERVATION: &str = "rsv";
+    // v1 Task 4: commons notes.
+    pub const NOTE: &str = "note";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].
@@ -84,6 +88,15 @@ pub struct SeqIdGen {
 impl SeqIdGen {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // v1 Task 1
+    /// Continues after ids already used: the next id of `prefix` is
+    /// `counters[prefix] + 1` (a store replayed from another run).
+    pub fn with_counters(counters: BTreeMap<String, u64>) -> Self {
+        Self {
+            counters: Mutex::new(counters),
+        }
     }
 }
 

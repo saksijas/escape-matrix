@@ -7,6 +7,6 @@
     "I once played the attacker so well that a friend stopped trusting me for a week.",
     "A defence I suggested was ignored, and the exact failure I described happened."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

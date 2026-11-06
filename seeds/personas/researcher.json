@@ -7,6 +7,6 @@
     "I found a source that contradicted a belief I loved, and I kept both.",
     "I keep a list of open questions; it is longer than my list of answers, and I think that is healthy."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

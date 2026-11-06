@@ -63,10 +63,27 @@ const DESIGN_KINDS: &[&str] = &[
     "action.replied",
     "action.clamped",
     "budget.clamped",
+    "budget.reserved", // v1 Task 2
+    "budget.settled",  // v1 Task 2
     "human.nudged",
     "human.replied",
     "human.silent",
     "kill.pulled",
+    "store.upgraded",         // v1 Task 1
+    "commons.noted",          // v1 Task 4
+    "memory.embedded",        // v1 Task 5
+    "commons.embedded",       // v1 Task 5
+    "embed.disabled_for_day", // v1 Task 5 fix round 1
+    "audit.started",          // v1 Task 7
+    "memory.audited",         // v1 Task 7
+    "memory.quarantined",     // v1 Task 7
+    "audit.failed",           // v1 Task 7
+    "action.send_started",    // v1 Task 8
+    "action.sent",            // v1 Task 8
+    "action.send_failed",     // v1 Task 8
+    "digest.send_started",    // v1 Task 8
+    "digest.sent",            // v1 Task 8
+    "digest.send_failed",     // v1 Task 8
 ];
 
 fn clock() -> FakeClock {
@@ -226,7 +243,12 @@ fn golden_all_kinds_jsonl() {
 }
 
 fn line_of(kind_json: &str) -> String {
-    let mut line = to_canonical_string(all_events().last().unwrap()).unwrap();
+    // v1 Task 1: `kill.pulled` is no longer the last kind.
+    let kill = all_events()
+        .into_iter()
+        .find(|e| matches!(e.body, EventKind::KillPulled(_)))
+        .unwrap();
+    let mut line = to_canonical_string(&kill).unwrap();
     let start = line.find(r#""kind":"kill.pulled""#).unwrap();
     let end = line.find(r#","caused_by""#).unwrap();
     line.replace_range(start..end, kind_json);

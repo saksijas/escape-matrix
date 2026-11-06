@@ -7,6 +7,6 @@
     "A missed connection taught me to always leave a buffer.",
     "I once realised the traveller did not want to arrive sooner; they wanted to arrive rested."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

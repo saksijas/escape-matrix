@@ -20,7 +20,18 @@ pub struct ReadArgs {
 #[derive(Debug, Subcommand)]
 pub enum ReadWhat {
     /// Every spoken turn, as Markdown.
-    Transcript,
+    Transcript {
+        // v1 Task 9 (D31)
+        /// Keep printing new turns as the room speaks them (until Ctrl-C).
+        #[arg(long)]
+        follow: bool,
+        /// How often `--follow` polls the log, in milliseconds.
+        #[arg(long, default_value_t = 1000, requires = "follow")]
+        poll_ms: u64,
+        /// Stop `--follow` after this many polls (tests; default: never).
+        #[arg(long, hide = true, requires = "follow")]
+        max_polls: Option<u64>,
+    },
     /// A persona's current philosophy and provenance (JSON).
     Persona {
         id: String,
@@ -55,11 +66,20 @@ pub enum ReadWhat {
 
 pub fn run(ctx: &Ctx, a: ReadArgs) -> CmdResult {
     let cfg = load_config(&ctx.config)?;
+    // v1 Task 9
+    if let ReadWhat::Transcript {
+        follow: true,
+        poll_ms,
+        max_polls,
+    } = a.what
+    {
+        return follow(&cfg, a.room_id.as_deref(), poll_ms, max_polls);
+    }
     let store = open_store(&cfg, true)?;
     let room = resolve_room(&store, a.room_id.as_deref())?;
     let e = |e: room_engine::engine::EngineError| e.to_string();
     let out = match a.what {
-        ReadWhat::Transcript => export::transcript_md(&store, &room).map_err(e)?,
+        ReadWhat::Transcript { .. } => export::transcript_md(&store, &room).map_err(e)?,
         ReadWhat::Persona { id, history } => {
             let persona = PersonaId::new(id.as_str());
             let mut versions = export::persona_versions(&store, &room, &persona).map_err(e)?;
@@ -139,4 +159,51 @@ pub fn run(ctx: &Ctx, a: ReadArgs) -> CmdResult {
         println!();
     }
     Ok(Exit::Ok)
+}
+
+// v1 Task 9 (D31)
+/// `room read transcript --follow`: the transcript so far, then every turn
+/// spoken after it, polled every `poll_ms` through the tail query the web
+/// view uses ([`export::transcript_after`] over `Store::events_after`).
+/// The store is opened read-only (never migrated, never written), so it
+/// can follow a DB a running `room run` writes. The output is byte-equal
+/// to `room read transcript` for the same log.
+fn follow(
+    cfg: &room_core::config::OuterConfig,
+    room: Option<&str>,
+    poll_ms: u64,
+    max_polls: Option<u64>,
+) -> CmdResult {
+    use std::io::Write as _;
+    let store = super::open_store_read_only(cfg)?;
+    let room = resolve_room(&store, room)?;
+    let e = |e: room_engine::engine::EngineError| e.to_string();
+    let mut out = export::transcript_md_head(&room);
+    let mut at = export::MdCursor::default();
+    let mut after = 0;
+    let mut polls = 0u64;
+    loop {
+        let tail = export::transcript_after(&store, &room, after).map_err(e)?;
+        for t in &tail.turns {
+            export::turn_md(&mut out, t, &mut at);
+        }
+        after = tail.last_seq;
+        if !out.is_empty() {
+            let mut stdout = std::io::stdout().lock();
+            // A closed pipe (`| head`) ends the follow, not an error.
+            if stdout
+                .write_all(out.as_bytes())
+                .and_then(|()| stdout.flush())
+                .is_err()
+            {
+                return Ok(Exit::Ok);
+            }
+            out.clear();
+        }
+        polls += 1;
+        if max_polls.is_some_and(|m| polls >= m) {
+            return Ok(Exit::Ok);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+    }
 }

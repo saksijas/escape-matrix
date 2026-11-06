@@ -7,6 +7,6 @@
     "I once set a deadline so tight that we cut the part that mattered; I still think about that.",
     "Someone asked me what I would do with a whole year, and I did not have an answer."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -27,11 +27,23 @@ pub struct OuterConfig {
     pub providers: BTreeMap<String, ProviderConfig>,
     /// Role → model.
     pub models: BTreeMap<String, ModelRef>,
-    pub embeddings: EmbeddingsConfig,
+    /// v1 Task 5 (D28): `None` when `[embeddings]` is absent; retrieval is
+    /// then v0's word overlap and no embed call is made.
+    pub embeddings: Option<EmbeddingsConfig>,
     pub search: SearchConfig,
     pub paths: PathsConfig,
     /// retarget Task 3: `[world] [persona] [social] [oversight]`.
     pub knobs: RoomKnobs,
+    // v1 Task 8 (D30, §7)
+    /// `[contact]`: the one recipient of every email the service sends,
+    /// set by the operator at deploy. `None`: nothing is ever sent.
+    /// Service-level, never in the snapshot (no address enters the log).
+    pub contact: Option<ContactConfig>,
+    // v1 Task 8 (D30, D36)
+    /// `[smtp]`: env var *names* of the SMTP server and credentials, read
+    /// once by the service at start. `None`: nothing is ever sent. Never in
+    /// the snapshot.
+    pub smtp: Option<SmtpConfig>,
     // Ruling D41
     /// The directory of the `room.toml` this was read from, set by the
     /// loader (never parsed, never in the snapshot). Relative paths in
@@ -47,7 +59,8 @@ struct RawOuterConfig {
     caps: Caps,
     providers: BTreeMap<String, ProviderConfig>,
     models: BTreeMap<String, ModelRef>,
-    embeddings: EmbeddingsConfig,
+    #[serde(default)] // v1 Task 5: optional
+    embeddings: Option<EmbeddingsConfig>,
     search: SearchConfig,
     paths: PathsConfig,
     #[serde(default)]
@@ -58,6 +71,10 @@ struct RawOuterConfig {
     social: Social,
     #[serde(default)]
     oversight: Oversight,
+    #[serde(default)] // v1 Task 8
+    contact: Option<ContactConfig>,
+    #[serde(default)] // v1 Task 8
+    smtp: Option<SmtpConfig>,
 }
 
 impl From<RawOuterConfig> for OuterConfig {
@@ -75,6 +92,8 @@ impl From<RawOuterConfig> for OuterConfig {
                 social: r.social,
                 oversight: r.oversight,
             },
+            contact: r.contact, // v1 Task 8
+            smtp: r.smtp,
             config_dir: None, // ruling D41: set by the loader
         }
     }
@@ -97,10 +116,14 @@ pub struct RoomKnobs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct World {
-    /// v0 runs exactly one room.
+    /// v1 Task 1: how many rooms one `room.db` may hold (D4: `room start`
+    /// refuses more). At least 1; `1` keeps v0 behaviour. v1 Task 3 (R7):
+    /// default 3, and `room run` starts missing rooms up to it.
     pub room_cap: u32,
-    /// Daily soft cap: crossing it pauses the room until the next day. Must
-    /// not exceed the hard `caps.usd_per_day`.
+    /// Daily soft cap of one room (v1 Task 2, D34: per room, rolling 24 h
+    /// real time): crossing it pauses that room until its window has room
+    /// again; other rooms go on. At most `caps.usd_per_room_day`, and
+    /// `room_cap` × it at most `caps.usd_per_day`.
     pub cost_pressure_usd_per_day: f64,
     /// *sandbox*. Moderator + Innovator + random seats.
     pub population: u32,
@@ -118,8 +141,8 @@ pub struct World {
 impl Default for World {
     fn default() -> Self {
         Self {
-            room_cap: 1,
-            cost_pressure_usd_per_day: 10.0,
+            room_cap: 3,                    // v1 Task 3 (R7)
+            cost_pressure_usd_per_day: 3.5, // v1 Task 2 (D34)
             population: 5,
             rounds_per_day: 10,
             min_day_seconds: 60,
@@ -173,7 +196,8 @@ pub enum SeedMemories {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Social {
-    /// Queued `email_user` actions per persona per day.
+    /// Queued `email_user` actions per persona per day. v1 Task 8 (D35):
+    /// per real Europe/Sarajevo day, not per sim day.
     pub email_frequency: u32,
     pub seed_memories: SeedMemories,
     pub innovator_fixed: bool,
@@ -193,14 +217,83 @@ impl Default for Social {
 #[serde(default, deny_unknown_fields)]
 pub struct Oversight {
     pub supervisor_philosophy: String,
+    // v1 Task 8 (D30, D35, §7)
+    /// Mail one digest of each real Europe/Sarajevo day's daily reports to
+    /// `[contact] to` once that day is over. Off by default (Mustafa,
+    /// 2026-11-06). Left out of the snapshot while off, so older snapshots
+    /// read back unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub email_daily_report: bool,
 }
 
 impl Default for Oversight {
     fn default() -> Self {
         Self {
             supervisor_philosophy: "off".to_owned(),
+            email_daily_report: false, // v1 Task 8
         }
     }
+}
+
+// v1 Task 8
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+// v1 Task 8 (D30, §7)
+/// `[contact]`: who the service mails. Exactly one address; personas can
+/// never set it, and no other recipient exists in code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactConfig {
+    pub to: String,
+}
+
+// v1 Task 8 (D30, D36)
+/// `[smtp]`: every value is the *name* of an env var (in
+/// `/etc/room/room.env`), read once by the service at start; `from_env`
+/// is optional (the sender is then the SMTP user). `tls` is how the
+/// connection is secured: `starttls` (default, port 587) or `tls`
+/// (implicit TLS, port 465). There is no plain-text mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmtpConfig {
+    pub host_env: String,
+    pub port_env: String,
+    pub user_env: String,
+    pub pass_env: String,
+    #[serde(default)]
+    pub from_env: Option<String>,
+    #[serde(default)]
+    pub tls: SmtpTls,
+}
+
+// v1 Task 8
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpTls {
+    /// STARTTLS required (submission, port 587).
+    #[default]
+    Starttls,
+    /// Implicit TLS (submissions, port 465).
+    Tls,
+}
+
+// v1 Task 8 (§7)
+/// `addr` is one plain mailbox address (`local@domain`): no display name,
+/// list, whitespace or header characters. The value is never echoed.
+pub fn is_single_address(addr: &str) -> bool {
+    let Some((local, domain)) = addr.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && addr.matches('@').count() == 1
+        && addr
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !",;:<>\"()[]\\".contains(c))
 }
 
 /// The four random mutation operators (design §5.4).
@@ -244,16 +337,24 @@ impl RoomKnobs {
 
     fn validate(&self, caps: &Caps) -> Result<(), ConfigError> {
         let (w, p) = (&self.world, &self.persona);
-        if w.room_cap != 1 {
-            return invalid("world.room_cap must be 1 (v0 runs one room)");
-        }
+        // v1 Task 1: D4 refuses more than `room_cap` rooms.
+        nonzero("world.room_cap", u64::from(w.room_cap))?;
         positive(
             "world.cost_pressure_usd_per_day",
             w.cost_pressure_usd_per_day,
         )?;
-        if w.cost_pressure_usd_per_day > caps.usd_per_day {
+        // v1 Task 2 (D34): soft per room <= hard per room, and every room
+        // at its soft cap fits under the shared daily hard cap.
+        if w.cost_pressure_usd_per_day > caps.usd_per_room_day {
             return invalid(
-                "world.cost_pressure_usd_per_day (soft) must not exceed caps.usd_per_day (hard)",
+                "world.cost_pressure_usd_per_day (per-room soft) must not exceed \
+                 caps.usd_per_room_day (per-room hard)",
+            );
+        }
+        if f64::from(w.room_cap) * w.cost_pressure_usd_per_day > caps.usd_per_day {
+            return invalid(
+                "world.room_cap × world.cost_pressure_usd_per_day must not exceed \
+                 caps.usd_per_day (every room at its soft cap must fit the shared day)",
             );
         }
         nonzero("world.population", u64::from(w.population))?;
@@ -272,13 +373,13 @@ impl RoomKnobs {
 
 /// Hard caps, enforced outside the agent loop.
 ///
-/// Final review C1 (ruling D38): the v0 walls are the rolling week
-/// (`weekly_usd_cap`), the rolling 24 h hard cap (`usd_per_day`) and the
-/// daily soft cap (`world.cost_pressure_usd_per_day`). In v0 a "session" is
-/// the room's whole life, so `usd_per_session` and `max_tokens_per_session`
-/// are *lifetime* caps on the room: optional, absent by default, and not
-/// checked when absent. A configured one that fills pauses the room for
-/// good (exit 3) until the operator raises it.
+/// v1 Task 2 (D34): several rooms share one `room.db`. Shared by every
+/// room: the rolling week (`weekly_usd_cap`) and the rolling 24 h hard cap
+/// (`usd_per_day`). Per room: the rolling 24 h hard cap
+/// (`usd_per_room_day`) and the daily soft cap
+/// (`world.cost_pressure_usd_per_day`). All windows are real time. The v0
+/// lifetime caps (`usd_per_session`, `max_tokens_per_session`) are gone:
+/// `usd_per_room_day` replaces them.
 ///
 /// Compatibility: `room.started.config` snapshots are read back on every
 /// resume, so a field added here later must take `#[serde(default)]` (and
@@ -286,18 +387,23 @@ impl RoomKnobs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Caps {
-    /// Rolling 7-day hard cap; the top-level outer limit.
+    /// Rolling 7-day hard cap over every room; the top-level outer limit.
     pub weekly_usd_cap: f64,
-    /// Rolling 24 h hard cap.
+    /// Rolling 24 h hard cap over every room.
     pub usd_per_day: f64,
-    /// Lifetime USD cap on the room. Normally unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usd_per_session: Option<f64>,
+    /// v1 Task 2 (D34): rolling 24 h hard cap of one room.
+    #[serde(default = "default_usd_per_room_day")]
+    pub usd_per_room_day: f64,
     pub max_tokens_per_call: u32,
-    /// Lifetime input + output token cap on the room. Normally unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tokens_per_session: Option<u64>,
     pub search_calls_per_hour: u32,
+}
+
+/// v1 Task 2 (D34): the per-room daily hard cap a snapshot from before it
+/// existed reads with.
+pub const DEFAULT_USD_PER_ROOM_DAY: f64 = 5.0;
+
+fn default_usd_per_room_day() -> f64 {
+    DEFAULT_USD_PER_ROOM_DAY
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,15 +517,12 @@ impl OuterConfig {
         if c.usd_per_day > c.weekly_usd_cap {
             return invalid("caps.usd_per_day must not exceed caps.weekly_usd_cap");
         }
-        // Final review C1 (D38): lifetime caps, checked only when set; no
-        // longer nested under the daily cap.
-        if let Some(usd) = c.usd_per_session {
-            positive("caps.usd_per_session", usd)?;
+        // v1 Task 2 (D34): the per-room day nests in the shared day.
+        positive("caps.usd_per_room_day", c.usd_per_room_day)?;
+        if c.usd_per_room_day > c.usd_per_day {
+            return invalid("caps.usd_per_room_day must not exceed caps.usd_per_day");
         }
         nonzero("caps.max_tokens_per_call", u64::from(c.max_tokens_per_call))?;
-        if let Some(tokens) = c.max_tokens_per_session {
-            nonzero("caps.max_tokens_per_session", tokens)?;
-        }
         nonzero(
             "caps.search_calls_per_hour",
             u64::from(c.search_calls_per_hour),
@@ -441,12 +544,27 @@ impl OuterConfig {
                 return invalid(&format!("models.{role} is required"));
             }
         }
-        env_name("embeddings.api_key_env", &self.embeddings.api_key_env)?;
-        nonzero(
-            "embeddings.dimensions",
-            u64::from(self.embeddings.dimensions),
-        )?;
+        // v1 Task 5: only when `[embeddings]` is present.
+        if let Some(e) = &self.embeddings {
+            env_name("embeddings.api_key_env", &e.api_key_env)?;
+            nonzero("embeddings.dimensions", u64::from(e.dimensions))?;
+        }
         env_name("search.api_key_env", &self.search.api_key_env)?;
+        // v1 Task 8
+        if let Some(contact) = &self.contact {
+            if !is_single_address(&contact.to) {
+                return invalid("contact.to must be one plain email address (local@domain)");
+            }
+        }
+        if let Some(smtp) = &self.smtp {
+            env_name("smtp.host_env", &smtp.host_env)?;
+            env_name("smtp.port_env", &smtp.port_env)?;
+            env_name("smtp.user_env", &smtp.user_env)?;
+            env_name("smtp.pass_env", &smtp.pass_env)?;
+            if let Some(from) = &smtp.from_env {
+                env_name("smtp.from_env", from)?;
+            }
+        }
         self.knobs.validate(c)?; // retarget Task 3
         Ok(())
     }

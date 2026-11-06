@@ -1,9 +1,9 @@
 //! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
 //!
 //! The evolution room has no idea board, no trait trials and no way back:
-//! no kind restores an older version, un-retires or reprieves. There is no
-//! budget reservation either: the as-built router checks caps before each
-//! call (design §5.5).
+//! no kind restores an older version, un-retires or reprieves. v1 Task 2
+//! (design v1 §5.1) re-adds the budget reservation: every call reserves its
+//! estimate (`budget.reserved`) and settles it (`budget.settled`).
 //!
 //! Every float is a [`Finite`]; every payload rejects unknown fields.
 
@@ -13,8 +13,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::event::Provenance;
-use crate::id::{ActionId, MemoryId, PersonaId, VoteId};
-use crate::json::Finite;
+use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
+use crate::json::{Finite, Vector}; // v1 Task 5: Vector
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -76,10 +76,34 @@ event_kinds! {
     ActionReplied(ActionReplied) = "action.replied",
     ActionClamped(ActionClamped) = "action.clamped",
     BudgetClamped(BudgetClamped) = "budget.clamped",
+    // v1 Task 2 (design v1 §5.1)
+    BudgetReserved(BudgetReserved) = "budget.reserved",
+    BudgetSettled(BudgetSettled) = "budget.settled",
     HumanNudged(HumanNudged) = "human.nudged",
     HumanReplied(HumanReplied) = "human.replied",
     HumanSilent(HumanSilent) = "human.silent",
     KillPulled(KillPulled) = "kill.pulled",
+    // v1 Task 1 (R3)
+    StoreUpgraded(StoreUpgraded) = "store.upgraded",
+    // v1 Task 4 (design v1 §5.2, D26)
+    CommonsNoted(CommonsNoted) = "commons.noted",
+    // v1 Task 5 (design v1 §5.3, D28)
+    MemoryEmbedded(MemoryEmbedded) = "memory.embedded",
+    CommonsEmbedded(CommonsEmbedded) = "commons.embedded",
+    // v1 Task 5 fix round 1 (R16)
+    EmbedDisabledForDay(EmbedDisabledForDay) = "embed.disabled_for_day",
+    // v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+    AuditStarted(AuditStarted) = "audit.started",
+    MemoryAudited(MemoryAudited) = "memory.audited",
+    MemoryQuarantined(MemoryQuarantined) = "memory.quarantined",
+    AuditFailed(AuditFailed) = "audit.failed",
+    // v1 Task 8 (design v1 §5.5 D30, §9 D35 D36)
+    ActionSendStarted(ActionSendStarted) = "action.send_started",
+    ActionSent(ActionSent) = "action.sent",
+    ActionSendFailed(ActionSendFailed) = "action.send_failed",
+    DigestSendStarted(DigestSendStarted) = "digest.send_started",
+    DigestSent(DigestSent) = "digest.sent",
+    DigestSendFailed(DigestSendFailed) = "digest.send_failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -115,6 +139,10 @@ snake_enums! {
     pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
     /// Design §5.1 `birth_kind`.
     pub enum BirthKind { Seed, Child, Clone, Immigrant, }
+    /// v1 Task 7 (D29): the drift auditor's verdict on a distilled note.
+    /// `drifted` (the topic wandered, the facts held) is recorded only;
+    /// `corrupted` quarantines the note and its copies.
+    pub enum AuditVerdict { Faithful, Drifted, Corrupted, }
     pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
@@ -122,8 +150,11 @@ snake_enums! {
     /// `Day` is the hard daily ceiling (`caps.usd_per_day`); `DaySoft`
     /// (`day_soft`) is the `cost_pressure` soft cap, recorded when it binds
     /// below the ceiling: the room pauses until the rolling 24 h window has
-    /// room again (retarget Task 3).
-    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, }
+    /// room again (retarget Task 3). v1 Task 2 (D34): `Week` and `Day` are
+    /// shared by every room; `RoomDay` (`caps.usd_per_room_day`) and
+    /// `DaySoft` are one room's, over its own rolling 24 h. `Session` (the
+    /// dropped lifetime caps) is no longer produced; old logs keep it.
+    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, RoomDay, }
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
 }
 
@@ -305,6 +336,18 @@ payloads! {
         pub evidence: Vec<String>,
         /// The other persona a `relationship` memory is about.
         pub about_persona_id: Option<PersonaId>,
+        // v1 Task 6 (design v1 §5.7, D32)
+        /// A `relationship` memory's respect for the other persona's
+        /// judgement, −1..1, as the persona wrote it. Absent on every other
+        /// memory, on a relationship written without it and in v0 logs, and
+        /// never serialised when absent (old lines stay byte-identical).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub respect: Option<Finite>,
+        // v1 Task 6
+        /// A `relationship` memory's warmth toward the other persona, −1..1;
+        /// absent as `respect` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub warmth: Option<Finite>,
     }
 
     /// One per memory injected into a turn (envelope `turn_id`). Access is
@@ -490,6 +533,27 @@ payloads! {
         pub paused: bool,
     }
 
+    // v1 Task 2 (design v1 §5.1, D25)
+    /// The gate reserved `usd` (a call's pre-call estimate) for `room`
+    /// against every cap; the call may now be sent. Open until its
+    /// `budget.settled`, and counted as spent while open.
+    pub struct BudgetReserved {
+        pub reservation_id: String,
+        pub room: RoomId,
+        pub usd: Finite,
+    }
+
+    /// The reservation closed at `usd`: the real cost, or the estimate
+    /// (`estimated`) when the call failed or the process died with it in
+    /// flight. The spend itself is carried once, by an envelope `cost`:
+    /// the event recorded with this settle (`model.response`, a search's
+    /// `tool.result`), or, when there is none, this event's own.
+    pub struct BudgetSettled {
+        pub reservation_id: String,
+        pub usd: Finite,
+        pub estimated: bool,
+    }
+
     /// `room nudge`: lands as the Moderator's memory `memory_id`.
     pub struct HumanNudged {
         pub text: String,
@@ -513,5 +577,150 @@ payloads! {
         /// e.g. `stop_all`.
         pub source: String,
         pub reason: Option<String>,
+    }
+
+    /// v1 Task 1 (D33, R3): `room upgrade` replayed a v0 `room.db` into
+    /// this one. The operator's, with no room: everything before it in
+    /// `seq` order came from the old database. An action approved before it
+    /// was approved under v0 and is never sent (D36).
+    pub struct StoreUpgraded {
+        /// The old database's schema version (`PRAGMA user_version`).
+        pub from_user_version: u32,
+        /// How many events were replayed, unchanged, from the old database.
+        pub events_replayed: u64,
+    }
+
+    // v1 Task 4 (design v1 §5.2, D26)
+    /// A persona's `note_commons`: one note on its room's append-only
+    /// notice board. `text` is verbatim (at most 500 characters; it is
+    /// neutralised only when shown in a prompt); `cites` are the ids it
+    /// named that exist in `room` (memory, event or note ids), in the
+    /// order given. `room` equals the envelope's `session_id`. The actor
+    /// is the persona; the envelope carries the day, round and turn.
+    pub struct CommonsNoted {
+        pub room: RoomId,
+        pub persona: PersonaId,
+        pub note_id: String,
+        pub text: String,
+        pub cites: Vec<String>,
+    }
+
+    // v1 Task 5 (design v1 §5.3, D28)
+    /// The embedding of a memory, as the provider returned it from one
+    /// `model.response` (`caused_by`). A memory has at most one per
+    /// `model`; the vector is stored as an f32 BLOB.
+    pub struct MemoryEmbedded {
+        pub memory_id: MemoryId,
+        pub model: String,
+        pub vector: Vector,
+    }
+
+    // v1 Task 5 (design v1 §5.2, R13)
+    /// The embedding of a commons note of the envelope's room, as
+    /// [`MemoryEmbedded`] is for a memory. A note is never a memory.
+    pub struct CommonsEmbedded {
+        pub note_id: String,
+        pub model: String,
+        pub vector: Vector,
+    }
+
+    // v1 Task 5 fix round 1 (R16)
+    /// An embed call of the envelope's room failed (provider or transport,
+    /// after the router's retries; never a budget clamp): the room makes no
+    /// more embed calls on sim `day`, and retrieval is word overlap until
+    /// the next day. `reason` is the error, scrubbed of keys, one line.
+    pub struct EmbedDisabledForDay {
+        pub day: u32,
+        pub reason: String,
+    }
+
+    // v1 Task 7 (design v1 §5.4 D29, §9 D35)
+    /// The drift auditor's pass of the envelope's room for the real
+    /// Europe/Sarajevo `week` (its Monday, `2026-11-09`) began, over `notes`
+    /// unaudited original distilled notes. At most one pass per room and
+    /// week; the actor is `system/auditor`.
+    pub struct AuditStarted {
+        pub week: String,
+        pub notes: u32,
+    }
+
+    // v1 Task 7
+    /// The auditor's verdict on one original distilled note, judged against
+    /// its sources (`caused_by` = the `tool.called` it came in). A note is
+    /// audited at most once; its copies are judged through it.
+    pub struct MemoryAudited {
+        pub memory_id: MemoryId,
+        pub verdict: AuditVerdict,
+        pub reason: String,
+    }
+
+    // v1 Task 7 (D37)
+    /// A note is quarantined: never recalled or inherited again, never
+    /// edited. `via` = `None` for the note judged `corrupted`, or that
+    /// original for a copy whose `links` lead to it (`caused_by` = the
+    /// original's `memory.audited`).
+    pub struct MemoryQuarantined {
+        pub memory_id: MemoryId,
+        pub reason: String,
+        pub via: Option<MemoryId>,
+    }
+
+    // v1 Task 7
+    /// An audit call gave no usable verdicts (two malformed replies, or a
+    /// provider failure after the router's retries): `memory_ids` stay
+    /// unaudited for the room's next weekly pass. `reason` is one line.
+    pub struct AuditFailed {
+        pub memory_ids: Vec<MemoryId>,
+        pub reason: String,
+    }
+
+    // v1 Task 8 (D36)
+    /// The service's outbox is about to hand an approved `email_user`
+    /// action to the SMTP server (actor `system/outbox`; the envelope's
+    /// room is the action's; `caused_by` = its `action.approved`).
+    /// Recorded before the send and at most once per action: an action
+    /// with one is never sent again, even after a crash.
+    pub struct ActionSendStarted {
+        pub action_id: ActionId,
+    }
+
+    // v1 Task 8
+    /// The SMTP server accepted the mail; `message_id` is its
+    /// `Message-ID` header (`caused_by` = the `action.send_started`).
+    pub struct ActionSent {
+        pub action_id: ActionId,
+        pub message_id: String,
+    }
+
+    // v1 Task 8
+    /// The send failed; there is no automatic retry. `error` is one line,
+    /// scrubbed of the SMTP credentials (`caused_by` = the
+    /// `action.send_started`).
+    pub struct ActionSendFailed {
+        pub action_id: ActionId,
+        pub error: String,
+    }
+
+    // v1 Task 8 (D30, D35)
+    /// The outbox is about to mail the digest of the real Europe/Sarajevo
+    /// day `date` (`YYYY-MM-DD`): `reports` are its daily reports as
+    /// `<room>/day-<n>`, in log order. No room; actor `system/outbox`; at
+    /// most once per date.
+    pub struct DigestSendStarted {
+        pub date: String,
+        pub reports: Vec<String>,
+    }
+
+    // v1 Task 8
+    pub struct DigestSent {
+        pub date: String,
+        pub message_id: String,
+    }
+
+    // v1 Task 8
+    /// As [`ActionSendFailed`]: one scrubbed line, never retried.
+    pub struct DigestSendFailed {
+        pub date: String,
+        pub error: String,
     }
 }

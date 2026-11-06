@@ -7,6 +7,6 @@
     "I spent an hour on the perfect hook and the throwaway one did better.",
     "A viewer told me they trusted me because I once said no to something."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

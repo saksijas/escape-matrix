@@ -7,6 +7,6 @@
     "A story I thought minor turned out to be the beginning of something huge.",
     "I learned to say reported, not confirmed, and to mean it."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

@@ -7,6 +7,18 @@
 //!   process sees it on its next poll. No key is needed for this.
 //! - no process runs it: continue the room from its event log
 //!   (`Engine::resume`) and run it, like `room start` does.
+//!
+//! v1 Task 3 fix round 1 (R11): stop-all is one switch for every room, so
+//! releasing it is one operator act, recorded in every room it holds (each
+//! room whose log has a `kill.pulled` with no release after it):
+//! - `room resume --room-id X` (or the DB's only room): releases it for
+//!   every such room and X, then continues and runs X as before;
+//! - `room resume` without `--room-id` in a DB of several rooms is allowed
+//!   only to release stop-all: it records the release in every room it
+//!   holds and runs nothing (`room run` continues them all). It answers no
+//!   intervention window of a room stop-all did not hold (D18): that stays
+//!   a per-room act, `room resume --room-id <id>`. A held room's open
+//!   window is ended by its release, as in v0.
 
 use std::path::PathBuf;
 
@@ -73,6 +85,29 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
         None => try_lock(cfg)?
             .ok_or_else(|| "another room process started meanwhile; try again".to_owned())?,
     };
+    let mut store = store;
+    let kill = kill_switch(cfg);
+    // Fix round 1 (R11): several rooms, no room named: only a release.
+    if a.room_id.is_none() && store.room_ids().map_err(|e| e.to_string())?.len() > 1 {
+        if !kill.is_pulled() {
+            // The usual "holds N rooms; pass --room-id".
+            resolve_room(&store, None)?;
+        }
+        let released = room_engine::actions::release_stop_all_rooms(&mut store, &kill, None, None)
+            .map_err(|e| e.to_string())?;
+        for e in &released {
+            if let Some(r) = &e.session_id {
+                println!("room {r}: stop-all released ({})", e.id);
+            }
+        }
+        println!(
+            "stop-all released in {} room(s); {} removed. `room run` continues every room; an \
+             intervention window is answered per room with `room resume --room-id <id>`",
+            released.len(),
+            kill.path().display()
+        );
+        return Ok(Exit::Ok);
+    }
     let room = resolve_room(&store, a.room_id.as_deref())?;
     // D14: `Collapsed` (like a finished run) is final.
     if let Some((reason, days)) = ended_reason(&store, &room)? {
@@ -82,16 +117,20 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
     }
     // Ruling D20: `room resume` is the operator's decision to release
     // `stop-all`. The release is recorded first, then the file removed.
-    let mut store = store;
-    let kill = kill_switch(cfg);
+    // Fix round 1 (R11): in every room it holds, and in this one.
     if kill.is_pulled() {
-        let e = room_engine::actions::release_stop_all(&mut store, &room, &kill)
-            .map_err(|e| e.to_string())?;
-        println!(
-            "room {room}: stop-all released ({}); {} removed",
-            e.id,
-            kill.path().display()
-        );
+        let released =
+            room_engine::actions::release_stop_all_rooms(&mut store, &kill, Some(&room), None)
+                .map_err(|e| e.to_string())?;
+        for e in &released {
+            if let Some(r) = &e.session_id {
+                println!(
+                    "room {r}: stop-all released ({}); {} removed",
+                    e.id,
+                    kill.path().display()
+                );
+            }
+        }
     }
     // `cfg` builds nothing here (the router and search came from `boot`);
     // `Engine::resume` reads from it only the operational paths

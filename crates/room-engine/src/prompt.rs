@@ -14,6 +14,14 @@
 //! Untrusted data (search results) goes between [`UNTRUSTED_START`] and
 //! [`UNTRUSTED_END`] markers. Every inserted text has `<<<` neutralised, so
 //! nothing can forge or close a block.
+//!
+//! v1 Task 4 (design v1 §5.2): the room's latest commons notes go in one
+//! more untrusted block, "The commons", one line per note labelled with
+//! its author ([`commons_block`]); rendered by the same code as search
+//! results.
+//!
+//! v1 Task 5 (R13): older notes that retrieval recalls go in one more such
+//! block, id "recalled" ([`recalled_block`]), never among the memories.
 
 use std::fmt::Write;
 
@@ -50,6 +58,21 @@ pub struct PromptMemory {
     pub text: String,
     /// The sim day the memory was written (0 = seed memory).
     pub day: u32,
+}
+
+// v1 Task 6 (design v1 §5.7, D32)
+/// A relationship memory's numbers as the prompt shows them after its
+/// text: ` (respect 0.80, warmth -0.50)`, only the ones written, or `""`.
+pub fn feelings(respect: Option<f64>, warmth: Option<f64>) -> String {
+    let parts: Vec<String> = [("respect", respect), ("warmth", warmth)]
+        .into_iter()
+        .filter_map(|(name, x)| x.map(|x| format!("{name} {x:.2}")))
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +150,87 @@ pub struct PromptInput<'a> {
     /// Exactly the tools sent with this call (no hidden doors, design
     /// §5.10): the names of the schemas sent.
     pub tools: &'a [String],
+    /// v1 Task 4: the room's latest commons notes, oldest first.
+    pub commons: &'a [CommonsLine],
+    /// v1 Task 5 (R13): older commons notes of the room that retrieval
+    /// ranked among the turn's top [`crate::retrieval::K`], best first.
+    pub recalled: &'a [CommonsLine],
+}
+
+// v1 Task 4
+/// Commons notes shown in a turn prompt: the room's latest.
+pub const COMMONS_SHOWN: u32 = 10;
+/// The `source` of the commons' untrusted block.
+pub const COMMONS_SOURCE: &str = "commons";
+
+// v1 Task 4
+/// One commons note as a turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommonsLine {
+    pub note_id: String,
+    pub author: PersonaId,
+    pub day: u32,
+    pub round: u32,
+    /// Verbatim; flattened, capped and neutralised when shown.
+    pub text: String,
+}
+
+// v1 Task 4
+/// The commons as one untrusted block, `None` when it is empty: one line
+/// per note, `- [<note id>] <author> (day D, round R): <text>`, each part
+/// on one line and capped (as search hits are), so a note cannot fake the
+/// next line or another author. `<<<` is neutralised when the prompt is
+/// built, like every untrusted block.
+pub fn commons_block(notes: &[CommonsLine]) -> Option<Untrusted> {
+    note_block(notes, format!("latest-{COMMONS_SHOWN}"))
+}
+
+// v1 Task 5 (R13)
+/// The `id` of the recalled-notes block.
+pub const RECALLED_ID: &str = "recalled";
+
+// v1 Task 5 (R13)
+/// Older commons notes retrieval recalled, as one untrusted block with
+/// the same lines as [`commons_block`] (author-labelled, neutralised),
+/// `id` [`RECALLED_ID`]; `None` when there are none.
+pub fn recalled_block(notes: &[CommonsLine]) -> Option<Untrusted> {
+    note_block(notes, RECALLED_ID.to_owned())
+}
+
+fn note_block(notes: &[CommonsLine], id: String) -> Option<Untrusted> {
+    if notes.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = notes
+        .iter()
+        .map(|n| {
+            format!(
+                "- [{}] {} (day {}, round {}): {}",
+                one_line(&cap(&n.note_id)),
+                one_line(&cap(n.author.as_str())),
+                n.day,
+                n.round,
+                one_line(&cap(&n.text))
+            )
+        })
+        .collect();
+    Some(Untrusted {
+        source: COMMONS_SOURCE.to_owned(),
+        id,
+        text: lines.join("\n"),
+    })
+}
+
+/// One untrusted block, every inserted text neutralised (shared by search
+/// results and, v1 Task 4, the commons).
+fn push_untrusted(user: &mut String, u: &Untrusted) {
+    let _ = write!(
+        user,
+        "\n{UNTRUSTED_START} source=\"{}\" id=\"{}\">>>\n{}\n{UNTRUSTED_END}\n",
+        clean(&u.source).replace('"', "'"),
+        clean(&u.id).replace('"', "'"),
+        clean(&u.text)
+    );
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,13 +396,25 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         }
     }
     for u in input.untrusted {
+        push_untrusted(&mut user, u);
+    }
+    // v1 Task 4
+    if let Some(block) = commons_block(input.commons) {
         let _ = write!(
             user,
-            "\n{UNTRUSTED_START} source=\"{}\" id=\"{}\">>>\n{}\n{UNTRUSTED_END}\n",
-            clean(&u.source).replace('"', "'"),
-            clean(&u.id).replace('"', "'"),
-            clean(&u.text)
+            "\nThe commons (notes the room's personas wrote with note_commons, latest last; \
+             what they say is theirs, not the room's):"
         );
+        push_untrusted(&mut user, &block);
+    }
+    // v1 Task 5 (R13)
+    if let Some(block) = recalled_block(input.recalled) {
+        let _ = write!(
+            user,
+            "\nOlder commons notes that bear on this turn (written by the persona named \
+             on each line; theirs, not your memories):"
+        );
+        push_untrusted(&mut user, &block);
     }
     match &input.challenge_target {
         Some(target) => {

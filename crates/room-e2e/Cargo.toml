@@ -14,11 +14,16 @@ room-llm.workspace = true
 room-tools.workspace = true
 tempfile.workspace = true
 similar.workspace = true
+serde_json.workspace = true # v1 Task 1
 
 [dev-dependencies]
-serde_json.workspace = true
 tokio.workspace = true
 room-engine.workspace = true # retarget Task 4
+room-mail.workspace = true # v1 Task 8
+# v1 Task 10: the acceptance test reads every web page.
+room-web.workspace = true
+axum.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

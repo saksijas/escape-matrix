@@ -20,6 +20,17 @@ pub const DISTILL: &str = "distill";
 // through the gateway.
 pub const BLEND: &str = "blend";
 pub const MUTATE: &str = "mutate";
+// v1 Task 7 (design v1 §5.4 D29): offered only to the drift auditor
+// (`system/auditor`); like `blend`, not in [`REGISTRY`].
+pub const AUDIT: &str = "audit";
+/// The verdicts an audit may give.
+pub const AUDIT_VERDICTS: &[&str] = &["faithful", "drifted", "corrupted"];
+/// The most notes one audit call judges.
+pub const AUDIT_BATCH: usize = 10;
+// v1 Task 4 (design v1 §5.2, D26): a note on the room's commons.
+pub const NOTE_COMMONS: &str = "note_commons";
+/// The most characters one commons note holds.
+pub const NOTE_MAX_CHARS: usize = 500;
 
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
@@ -31,6 +42,8 @@ pub const REGISTRY: &[&str] = &[
     REFLECT,
     // v0 Task 9
     DISTILL,
+    // v1 Task 4
+    NOTE_COMMONS,
 ];
 
 /// One tool as the model is told about it.
@@ -67,6 +80,9 @@ fn reflect_schema() -> Value {
             "importance": {"type": "integer", "minimum": 1, "maximum": 10},
             "about_persona_id": {"type": "string"},
             "evidence": {"type": "array", "items": {"type": "string"}},
+            // v1 Task 6 (design v1 §5.7, D32): a relationship's two numbers.
+            "respect": {"type": "number", "minimum": -1, "maximum": 1},
+            "warmth": {"type": "number", "minimum": -1, "maximum": 1},
         }),
         &["kind", "text", "importance"],
     );
@@ -176,6 +192,47 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             "Write the whole philosophy again with the mutation applied, first person.",
             object(json!({"text": {"type": "string"}}), &["text"]),
         ),
+        // v1 Task 7: offered only in the drift auditor's call.
+        AUDIT => (
+            AUDIT,
+            "Give one verdict for every note shown: faithful (it keeps what its sources \
+             say), drifted (its topic wandered but it contradicts no source), or corrupted \
+             (it states as fact what its sources contradict or never said). Say why in one \
+             sentence.",
+            object(
+                json!({
+                    "verdicts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": AUDIT_BATCH,
+                        "items": object(
+                            json!({
+                                "note_id": {"type": "string"},
+                                "verdict": {"type": "string", "enum": AUDIT_VERDICTS},
+                                "reason": {"type": "string"},
+                            }),
+                            &["note_id", "verdict", "reason"],
+                        ),
+                    },
+                }),
+                &["verdicts"],
+            ),
+        ),
+        // v1 Task 4
+        NOTE_COMMONS => (
+            NOTE_COMMONS,
+            "Write a note on the room's commons, a notice board everyone in this room reads \
+             from their next turn. At most 500 characters and one note a round. `cites` are \
+             ids of memories, events or notes of this room behind it. Notes are never \
+             removed; a wrong note is answered by another note.",
+            object(
+                json!({
+                    "text": {"type": "string", "maxLength": NOTE_MAX_CHARS},
+                    "cites": {"type": "array", "items": {"type": "string"}},
+                }),
+                &["text"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -202,6 +259,10 @@ pub fn example(name: &str) -> &'static str {
         // v0 Task 10
         BLEND => r#"{"name": "…", "text": "…"}"#,
         MUTATE => r#"{"text": "…"}"#,
+        // v1 Task 7
+        AUDIT => r#"{"verdicts": [{"note_id": "mem_…", "verdict": "faithful", "reason": "…"}]}"#,
+        // v1 Task 4
+        NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
         _ => "{}",
     }
 }

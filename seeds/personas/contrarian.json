@@ -7,6 +7,6 @@
     "A room agreed with me too quickly, and I knew I had said something wrong.",
     "Someone told me I was tiring. They were right that day."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

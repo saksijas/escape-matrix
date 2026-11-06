@@ -7,6 +7,6 @@
     "I priced a minute of footage before committing, and it saved a whole budget.",
     "The cheapest render I ever made was the one people remembered, because the story was good."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

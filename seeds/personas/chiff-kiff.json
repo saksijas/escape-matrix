@@ -7,6 +7,6 @@
     "I once routed something to the wrong place and watched it bounce for days.",
     "I was thanked for a meeting that did not happen."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

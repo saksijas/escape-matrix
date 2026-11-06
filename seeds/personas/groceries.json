@@ -7,6 +7,6 @@
     "A shop's closing time once mattered more than any plan made that day.",
     "Someone thanked me for remembering the small thing they always forget."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

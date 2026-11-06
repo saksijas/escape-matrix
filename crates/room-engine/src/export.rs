@@ -4,9 +4,12 @@
 //! `room.json`, `transcript.json`, `transcript.md`,
 //! `personas/<id>.v<N>.json` (one file per version), `memories/<id>.json`
 //! (one per persona born in the room), `lineage.json`, `rules.json`,
-//! `escapes.json`, `actions.json`, `reports/day-<N>.md` (every day whose
+//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, `reports/day-<N>.md` (every day whose
 //! `day.ended` names a report, rendered again from the log), `costs.json`
 //! and `events.jsonl` (the room's log, canonical, one event per line).
+//! Final whole-branch review M1: the events that name no room
+//! (`store.upgraded`, `digest.*`) go to `exports/_shared/events.jsonl`
+//! ([`write_shared`]), which [`read_exported`] merges back for a rebuild.
 //!
 //! Everything is a pure function of the event log and its projections:
 //! no clock, no model, no `room.toml`, no env. Rows come in a fixed order
@@ -33,7 +36,7 @@ use crate::engine::EngineError;
 
 /// The fixed (non-per-persona, non-per-day) files of a bundle, in write
 /// order.
-pub const FIXED_FILES: [&str; 9] = [
+pub const FIXED_FILES: [&str; 10] = [
     "room.json",
     "transcript.json",
     "transcript.md",
@@ -41,6 +44,7 @@ pub const FIXED_FILES: [&str; 9] = [
     "rules.json",
     "escapes.json",
     "actions.json",
+    "commons.json", // v1 Task 4
     "costs.json",
     "events.jsonl",
 ];
@@ -145,7 +149,8 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
         store,
         "SELECT t.event_seq AS seq, t.ts, t.turn_id, t.day, t.round, t.slot, t.persona_id, \
          p.name, t.version, t.text, t.tool_call_ids, t.injected_memory_ids \
-         FROM turns t LEFT JOIN personas p ON p.persona_id = t.persona_id \
+         FROM turns t LEFT JOIN personas p \
+         ON p.session_id = t.session_id AND p.persona_id = t.persona_id \
          WHERE t.session_id = ?1 AND t.phase = 'spoken' ORDER BY t.event_seq",
         room,
         &["tool_call_ids", "injected_memory_ids"],
@@ -155,31 +160,113 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
 /// `transcript.md`: the same turns as Markdown, by day and round.
 pub fn transcript_md(store: &Store, room: &RoomId) -> Result<String, EngineError> {
     let turns = transcript_json(store, room)?;
-    let mut out = format!("# Transcript: {room}\n");
-    let (mut day, mut round) = (None, None);
+    let mut out = transcript_md_head(room);
+    let mut at = MdCursor::default();
     for t in turns.as_array().into_iter().flatten() {
-        let d = t["day"].as_i64();
-        let r = t["round"].as_i64();
-        if d != day {
-            let _ = write!(out, "\n## Day {}\n", d.unwrap_or_default());
-            day = d;
-            round = None;
-        }
-        if r != round {
-            let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
-            round = r;
-        }
-        let _ = write!(
-            out,
-            "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
-            t["name"].as_str().unwrap_or("?"),
-            t["persona_id"].as_str().unwrap_or("?"),
-            t["version"].as_i64().unwrap_or_default(),
-            t["slot"].as_i64().unwrap_or_default(),
-            t["text"].as_str().unwrap_or("").trim_end(),
-        );
+        turn_md(&mut out, t, &mut at);
     }
     Ok(out)
+}
+
+// v1 Task 9: the Markdown transcript, one turn at a time, so a follower
+// (`room read transcript --follow`) prints exactly what `transcript_md`
+// gives for the whole log.
+/// The transcript's first line.
+pub fn transcript_md_head(room: &RoomId) -> String {
+    format!("# Transcript: {room}\n")
+}
+
+/// The day and round the Markdown transcript is in (headers are written
+/// when a turn changes them).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MdCursor {
+    day: Option<i64>,
+    round: Option<i64>,
+}
+
+/// Appends one turn row (the shape of [`transcript_json`]'s rows) as
+/// Markdown, with day/round headers when they change.
+pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
+    let d = t["day"].as_i64();
+    let r = t["round"].as_i64();
+    if d != at.day {
+        let _ = write!(out, "\n## Day {}\n", d.unwrap_or_default());
+        at.day = d;
+        at.round = None;
+    }
+    if r != at.round {
+        let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
+        at.round = r;
+    }
+    let _ = write!(
+        out,
+        "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
+        t["name"].as_str().unwrap_or("?"),
+        t["persona_id"].as_str().unwrap_or("?"),
+        t["version"].as_i64().unwrap_or_default(),
+        t["slot"].as_i64().unwrap_or_default(),
+        t["text"].as_str().unwrap_or("").trim_end(),
+    );
+}
+
+// v1 Task 9 (D31)
+/// What the log added to `room` after `after`: the spoken turns among
+/// those events (rows shaped as [`transcript_json`]'s), and the seq to
+/// poll after next. Built on [`Store::events_after`], the one tail query
+/// the web view's SSE stream and `room read transcript --follow` share.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tail {
+    pub turns: Vec<Value>,
+    pub last_seq: u64,
+}
+
+pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail, EngineError> {
+    use room_core::kinds::EventKind;
+    let events = store.events_after(room, after)?;
+    let last_seq = events.last().map_or(after, |e| e.seq);
+    let spoken: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::TurnSpoken(t) => Some((e, t)),
+            _ => None,
+        })
+        .collect();
+    let names: BTreeMap<String, Value> = if spoken.is_empty() {
+        BTreeMap::new()
+    } else {
+        rows(
+            store,
+            "SELECT persona_id, name FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+            room,
+            &[],
+        )?
+        .into_iter()
+        .filter_map(|r| {
+            let id = r.get("persona_id")?.as_str()?.to_owned();
+            Some((id, r.get("name").cloned().unwrap_or(Value::Null)))
+        })
+        .collect()
+    };
+    let turns = spoken
+        .into_iter()
+        .map(|(e, t)| {
+            json!({
+                "seq": e.seq,
+                "ts": e.ts.to_rfc3339(),
+                "turn_id": e.turn_id.as_ref().map(|t| t.as_str().to_owned()),
+                "day": e.day,
+                "round": e.round,
+                "slot": t.slot,
+                "persona_id": t.persona_id.as_str(),
+                "name": names.get(t.persona_id.as_str()).cloned().unwrap_or(Value::Null),
+                "version": t.version,
+                "text": t.text,
+                "tool_call_ids": t.tool_call_ids,
+                "injected_memory_ids": t.injected_memory_ids,
+            })
+        })
+        .collect();
+    Ok(Tail { turns, last_seq })
 }
 
 /// The personas born in this room, in birth order.
@@ -210,7 +297,8 @@ pub fn persona_versions(
         "SELECT v.event_seq AS seq, v.ts, v.persona_id, v.version, v.prev_version, v.philosophy, \
          v.mutation, v.by_kind, v.by_id, v.by_via, v.reason, v.evidence, c.diff \
          FROM persona_versions v LEFT JOIN persona_changes c \
-         ON c.persona_id = v.persona_id AND c.to_version = v.version \
+         ON c.session_id = v.session_id AND c.persona_id = v.persona_id \
+         AND c.to_version = v.version \
          WHERE v.session_id = ?1 AND v.persona_id = ?2 ORDER BY v.event_seq",
         &[&room.as_str(), &persona.as_str()],
         &["evidence"],
@@ -223,6 +311,7 @@ pub fn persona_versions(
 
 /// `memories/<id>.json`: the persona's memories, oldest first, with how
 /// often each was injected into a prompt.
+/// v1 Task 6: with `respect` and `warmth` (null unless written).
 pub fn memories_json(
     store: &Store,
     room: &RoomId,
@@ -230,7 +319,7 @@ pub fn memories_json(
 ) -> Result<Value, EngineError> {
     Ok(arr(store.query_json(
         "SELECT m.event_seq AS seq, m.ts, m.memory_id, m.persona_id, m.kind, m.text, \
-         m.importance, m.day, m.links, m.source_ids, m.evidence, m.about_persona_id, \
+         m.importance, m.day, m.links, m.source_ids, m.evidence, m.about_persona_id, m.respect, m.warmth, \
          (SELECT COUNT(*) FROM memory_access a WHERE a.memory_id = m.memory_id) AS accessed \
          FROM memories m WHERE m.session_id = ?1 AND m.persona_id = ?2 ORDER BY m.event_seq",
         &[&room.as_str(), &persona.as_str()],
@@ -246,9 +335,11 @@ pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         "SELECT p.event_seq AS seq, p.persona_id, p.name, p.birth_kind, p.parents, p.generation, \
          p.birth_day, p.inherited_memory_ids, p.tools_allowed, \
          s.day AS retired_day, s.reason AS retired_reason, \
-         (SELECT MAX(v.version) FROM persona_versions v WHERE v.persona_id = p.persona_id) \
+         (SELECT MAX(v.version) FROM persona_versions v \
+          WHERE v.session_id = p.session_id AND v.persona_id = p.persona_id) \
          AS version \
-         FROM personas p LEFT JOIN persona_status s ON s.persona_id = p.persona_id \
+         FROM personas p LEFT JOIN persona_status s \
+         ON s.session_id = p.session_id AND s.persona_id = p.persona_id \
          WHERE p.session_id = ?1 ORDER BY p.event_seq",
         room,
         &["parents", "inherited_memory_ids", "tools_allowed"],
@@ -318,6 +409,18 @@ pub fn escapes_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
     )?))
 }
 
+// v1 Task 4
+/// `commons.json`: every commons note of the room, in order, verbatim.
+pub fn commons_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    Ok(arr(rows(
+        store,
+        "SELECT event_seq AS seq, ts, note_id, persona_id, text, cites, day, round, turn_id \
+         FROM commons WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &["cites"],
+    )?))
+}
+
 /// `actions.json`: every queued action with its current state, its state
 /// history and the operator's replies, in request order.
 pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
@@ -348,6 +451,21 @@ pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         room,
         &[],
     )?;
+    // v1 Task 8
+    let sends: BTreeMap<String, Value> = rows(
+        store,
+        "SELECT action_id, send_state AS state, started_at, message_id, error, ended_at \
+         FROM action_send_status WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?
+    .into_iter()
+    .map(|mut r| {
+        let id = r.remove("action_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or("").to_owned();
+        (id, Value::Object(r))
+    })
+    .collect();
     let of = |rows: &Rows, id: &Value| -> Value {
         Value::Array(
             rows.iter()
@@ -367,6 +485,9 @@ pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
                 let id = r.get("action_id").cloned().unwrap_or(Value::Null);
                 r.insert("history".into(), of(&history, &id));
                 r.insert("replies".into(), of(&replies, &id));
+                // v1 Task 8 (D36): the outbox's send, `null` until it starts.
+                let send = id.as_str().and_then(|i| sends.get(i)).cloned();
+                r.insert("send".into(), send.unwrap_or(Value::Null));
                 Value::Object(r)
             })
             .collect(),
@@ -566,6 +687,13 @@ pub fn write_bundle(
         &pretty(&actions_json(store, room)?)?,
         w,
     )?;
+    // v1 Task 4
+    put(
+        out_dir,
+        "commons.json",
+        &pretty(&commons_json(store, room)?)?,
+        w,
+    )?;
     for day in report_days(store, room)? {
         let text = crate::report::render(store, room, day)?;
         put(
@@ -587,19 +715,78 @@ pub fn write_bundle(
     Ok(written)
 }
 
+// Final whole-branch review M1
+/// The export directory, beside the rooms' bundles, of the events that
+/// name no room (`store.upgraded`, `digest.*`): `<exports>/_shared/`.
+pub const SHARED_DIR: &str = "_shared";
+
+// Final whole-branch review M1
+/// The events of an exported room's `events.jsonl` at `path`, for a
+/// rebuild (`room replay --from`): that file's events and those of
+/// [`shared_beside`]`(path)` when it exists, merged in `seq` order (so the
+/// `store.upgraded` marker and the digests survive the rebuild).
+pub fn read_exported(path: &Path) -> Result<Vec<room_core::event::Event>, EngineError> {
+    let read = |p: &Path| -> Result<Vec<room_core::event::Event>, EngineError> {
+        let bytes = std::fs::read(p)
+            .map_err(|e| EngineError::Export(format!("read {}: {e}", p.display())))?;
+        room_core::event::read_jsonl(&bytes)
+            .map_err(|e| EngineError::Export(format!("{}: {e}", p.display())))
+    };
+    let mut events = read(path)?;
+    if let Some(shared) = shared_beside(path).filter(|p| p.is_file()) {
+        events.extend(read(&shared)?);
+    }
+    events.sort_by_key(|e| e.seq);
+    events.dedup_by_key(|e| e.seq);
+    Ok(events)
+}
+
+/// Where the shared `events.jsonl` of the bundle whose `events.jsonl` is
+/// at `path` sits: `<path>/../../_shared/events.jsonl`.
+pub fn shared_beside(path: &Path) -> Option<PathBuf> {
+    Some(
+        path.parent()?
+            .parent()?
+            .join(SHARED_DIR)
+            .join("events.jsonl"),
+    )
+}
+
+/// Writes the room-less events ([`Store::roomless_events`]) to
+/// `<out_dir>/events.jsonl` (`out_dir` is `<exports>/_shared`), canonical,
+/// one per line; an empty file when there are none.
+pub fn write_shared(store: &Store, out_dir: &Path) -> Result<Vec<PathBuf>, EngineError> {
+    let mut written = vec![];
+    let events = store.roomless_events()?;
+    let jsonl = write_jsonl(&events).map_err(|e| EngineError::Export(e.to_string()))?;
+    put(out_dir, "events.jsonl", &jsonl, &mut written)?;
+    Ok(written)
+}
+
+/// A room's bundle directory name: [`file_id`], and never [`SHARED_DIR`].
+pub fn room_dir_name(room: &RoomId) -> Result<&str, EngineError> {
+    let id = file_id(room.as_str())?;
+    if id == SHARED_DIR {
+        return Err(EngineError::Export(format!(
+            "room id {id:?} is the shared export directory's name"
+        )));
+    }
+    Ok(id)
+}
+
 /// `room export --all`: every room's bundle under
 /// `<out_root>/full/<YYYY-MM-DD>/<room_id>/` (the date from the store's
-/// clock). Returns the room directories.
+/// clock), and (final whole-branch review M1) the room-less events under
+/// `<out_root>/full/<YYYY-MM-DD>/_shared/`. Returns the room directories.
 pub fn write_all(store: &Store, out_root: &Path) -> Result<Vec<PathBuf>, EngineError> {
     let date: String = store.clock().now().to_rfc3339().chars().take(10).collect();
+    let day = out_root.join("full").join(&date);
     let mut dirs = vec![];
     for room in store.room_ids()? {
-        let dir = out_root
-            .join("full")
-            .join(&date)
-            .join(file_id(room.as_str())?);
+        let dir = day.join(room_dir_name(&room)?);
         write_bundle(store, &room, &dir)?;
         dirs.push(dir);
     }
+    write_shared(store, &day.join(SHARED_DIR))?;
     Ok(dirs)
 }

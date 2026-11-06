@@ -18,8 +18,10 @@ room-store.workspace = true
 room-llm.workspace = true
 room-tools.workspace = true
 room-engine.workspace = true
+room-mail.workspace = true # v1 Task 8
+room-web.workspace = true # v1 Task 9
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] } # v1 Task 9: net for `room serve`
 # The one-process-per-room.db lock (an exclusive SQLite transaction).
 rusqlite.workspace = true
 
@@ -30,6 +32,7 @@ room-engine.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+room-web.workspace = true # v1 Task 9
 
 [lints]
 workspace = true

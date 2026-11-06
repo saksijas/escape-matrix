@@ -70,17 +70,22 @@ pub async fn run(engine: &mut Engine) -> Result<(), EngineError> {
     else {
         return Ok(());
     };
-    let living = engine.store.living_personas(&engine.room_id)?;
-    let done = engine.store.distilled_on(&engine.room_id, engine.day)?;
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    let done = engine
+        .store
+        .lock()
+        .distilled_on(&engine.room_id, engine.day)?;
     for (slot, persona) in living.iter().enumerate() {
         if done.contains(&persona.persona_id) {
             continue;
         }
         // Fix round 1 (D13): oldest first (the query's order), at most
         // DISTILL_BATCH.
-        let mut episodes = engine
-            .store
-            .undistilled_episodes_older_than(&persona.persona_id, cutoff)?;
+        let mut episodes = engine.store.lock().undistilled_episodes_older_than(
+            &engine.room_id,
+            &persona.persona_id,
+            cutoff,
+        )?;
         episodes.truncate(DISTILL_BATCH);
         if episodes.is_empty() {
             continue;
@@ -248,7 +253,7 @@ fn handle(
     let mut failure: Option<String> = None;
     let mut accepted = false;
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -267,12 +272,13 @@ fn handle(
                 .caused_by(response_event.clone()),
         )?;
         let dispatch = gateway.dispatch(
-            &**engine.store.ids(),
+            &**engine.ids(),
             &ToolRequest {
                 persona,
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: 0,
+                notes_this_round: 0, // v1 Task 4: not offered here
             },
         );
         if let Some(record) = dispatch.record {
@@ -361,6 +367,8 @@ fn write_note(
             source_ids: source_ids.clone(),
             evidence: vec![],
             links: vec![], // v0 Task 10
+            respect: None, // v1 Task 6: a note carries no feelings
+            warmth: None,
         },
     )?;
     engine.append(

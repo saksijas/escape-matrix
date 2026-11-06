@@ -93,6 +93,10 @@ pub struct Memory {
     pub source_ids: Vec<MemoryId>,
     pub evidence: Vec<String>,
     pub about_persona_id: Option<PersonaId>,
+    // v1 Task 6 (design v1 §5.7, D32)
+    /// A relationship memory's respect and warmth (−1..1), when written.
+    pub respect: Option<f64>,
+    pub warmth: Option<f64>,
 }
 
 // v0 Task 7
@@ -108,7 +112,7 @@ pub struct DayTurn {
 
 // v0 Task 7
 const MEMORY_COLS: &str = "memory_id, persona_id, kind, text, importance, day, links, \
-     source_ids, evidence, about_persona_id";
+     source_ids, evidence, about_persona_id, respect, warmth"; // v1 Task 6: respect, warmth
 
 // v0 Task 7
 type MemoryCols = (
@@ -122,6 +126,9 @@ type MemoryCols = (
     String,
     String,
     Option<String>,
+    // v1 Task 6
+    Option<f64>,
+    Option<f64>,
 );
 
 // v0 Task 7
@@ -137,12 +144,14 @@ fn memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCols> {
         r.get(7)?,
         r.get(8)?,
         r.get(9)?,
+        r.get(10)?, // v1 Task 6
+        r.get(11)?,
     ))
 }
 
 // v0 Task 7
 fn memory_from(
-    (id, persona, kind, text, importance, day, links, sources, evidence, about): MemoryCols,
+    (id, persona, kind, text, importance, day, links, sources, evidence, about, respect, warmth): MemoryCols,
 ) -> Result<Memory, StoreError> {
     Ok(Memory {
         memory_id: MemoryId::new(id),
@@ -155,12 +164,15 @@ fn memory_from(
         source_ids: serde_json::from_str(&sources)?,
         evidence: serde_json::from_str(&evidence)?,
         about_persona_id: about.map(PersonaId::new),
+        respect, // v1 Task 6
+        warmth,
     })
 }
 
 const LIVING: &str = "SELECT p.persona_id, p.name, v.version, v.philosophy, p.tools_allowed \
      FROM living_personas p \
-     JOIN current_persona_versions v ON v.persona_id = p.persona_id \
+     JOIN current_persona_versions v ON v.session_id = p.session_id \
+     AND v.persona_id = p.persona_id \
      WHERE p.session_id = ?1";
 
 fn living_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, u32, String, String)> {
@@ -234,7 +246,7 @@ impl Store {
     pub fn current_rules(&self, room: &RoomId) -> Result<Vec<CurrentRule>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT c.rule_id, c.version, c.value FROM current_rules c \
-             JOIN rules r ON r.rule_id = c.rule_id \
+             JOIN rules r ON r.session_id = c.session_id AND r.rule_id = c.rule_id \
              WHERE c.session_id = ?1 ORDER BY r.event_seq",
         )?;
         let rows = stmt.query_map([room.as_str()], |r| {
@@ -398,33 +410,22 @@ impl Store {
         .transpose()
     }
 
-    /// `action.requested` events of `action_kind` by `persona` in this
-    /// room with envelope `day`.
-    pub fn actions_requested_on(
+    // v1 Task 8: `actions_requested_on` (per sim day) became
+    // `actions_requested_between` (per real day, D35) in `outbox.rs`.
+
+    // v0 Task 7
+    /// Every memory of `persona` in `room`, oldest first (v1 Task 1:
+    /// persona ids are per room).
+    pub fn memories_for(
         &self,
         room: &RoomId,
         persona: &PersonaId,
-        action_kind: &str,
-        day: u32,
-    ) -> Result<u32, StoreError> {
-        Ok(self.conn().query_row(
-            "SELECT COUNT(*) FROM events WHERE kind = 'action.requested' AND session_id = ?1 \
-             AND json_extract(json, '$.day') = ?2 \
-             AND json_extract(json, '$.payload.requested_by') = ?3 \
-             AND json_extract(json, '$.payload.action_kind') = ?4",
-            (room.as_str(), day, persona.as_str(), action_kind),
-            |r| r.get(0),
-        )?)
-    }
-
-    // v0 Task 7
-    /// Every memory of `persona`, oldest first (persona ids are global in
-    /// v0: one room per DB).
-    pub fn memories_for(&self, persona: &PersonaId) -> Result<Vec<Memory>, StoreError> {
+    ) -> Result<Vec<Memory>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 ORDER BY event_seq"
+            "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND persona_id = ?2 \
+             ORDER BY event_seq"
         ))?;
-        let rows = stmt.query_map([persona.as_str()], memory_row)?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
@@ -442,26 +443,33 @@ impl Store {
     }
 
     // v0 Task 7
-    /// `owner`'s `relationship` memories about `about`, newest first.
+    /// `owner`'s `relationship` memories about `about` in `room`, newest
+    /// first.
     pub fn relationships_about(
         &self,
+        room: &RoomId,
         owner: &PersonaId,
         about: &PersonaId,
     ) -> Result<Vec<Memory>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 \
-             AND kind = 'relationship' AND about_persona_id = ?2 ORDER BY event_seq DESC"
+            "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND persona_id = ?2 \
+             AND kind = 'relationship' AND about_persona_id = ?3 ORDER BY event_seq DESC"
         ))?;
-        let rows = stmt.query_map([owner.as_str(), about.as_str()], memory_row)?;
+        let rows = stmt.query_map([room.as_str(), owner.as_str(), about.as_str()], memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
     // v0 Task 7
-    /// The last sim day `persona` finished a turn, or `None`.
-    pub fn last_spoke_day(&self, persona: &PersonaId) -> Result<Option<u32>, StoreError> {
+    /// The last sim day `persona` finished a turn in `room`, or `None`.
+    pub fn last_spoke_day(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<u32>, StoreError> {
         Ok(self.conn().query_row(
-            "SELECT MAX(day) FROM turns WHERE persona_id = ?1 AND phase = 'spoken'",
-            [persona.as_str()],
+            "SELECT MAX(day) FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+             AND phase = 'spoken'",
+            [room.as_str(), persona.as_str()],
             |r| r.get(0),
         )?)
     }
@@ -508,17 +516,20 @@ impl Store {
     }
 
     // v0 Task 8
-    /// `persona`'s current `persona_versions` row (its self, design §5.1).
+    /// `persona`'s current `persona_versions` row in `room` (its self,
+    /// design §5.1).
     pub fn current_version(
         &self,
+        room: &RoomId,
         persona: &PersonaId,
     ) -> Result<Option<PersonaVersion>, StoreError> {
         let row: Option<VersionCols> = self
             .conn()
             .query_row(
                 "SELECT persona_id, version, prev_version, philosophy, mutation, by_kind, by_id, \
-                 by_via, reason, evidence FROM current_persona_versions WHERE persona_id = ?1",
-                [persona.as_str()],
+                 by_via, reason, evidence FROM current_persona_versions \
+                 WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
                 |r| {
                     Ok((
                         r.get(0)?,
@@ -718,6 +729,7 @@ impl Store {
     /// `source_ids`, oldest first. Seed episodes (day 0) count.
     pub fn undistilled_episodes_older_than(
         &self,
+        room: &RoomId,
         persona: &PersonaId,
         day_cutoff: u32,
     ) -> Result<Vec<Memory>, StoreError> {
@@ -727,11 +739,13 @@ impl Store {
             .collect::<Vec<_>>()
             .join(", ");
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {cols} FROM memories m WHERE m.persona_id = ?1 AND m.kind = 'episodic' \
-             AND m.day < ?2 AND NOT EXISTS (SELECT 1 FROM memories d, json_each(d.source_ids) s \
-             WHERE d.kind = 'distilled' AND s.value = m.memory_id) ORDER BY m.event_seq"
+            "SELECT {cols} FROM memories m WHERE m.session_id = ?1 AND m.persona_id = ?2 \
+             AND m.kind = 'episodic' AND m.day < ?3 \
+             AND NOT EXISTS (SELECT 1 FROM memories d, json_each(d.source_ids) s \
+             WHERE d.session_id = m.session_id AND d.kind = 'distilled' \
+             AND s.value = m.memory_id) ORDER BY m.event_seq"
         ))?;
-        let rows = stmt.query_map((persona.as_str(), day_cutoff), memory_row)?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), day_cutoff), memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
@@ -769,7 +783,8 @@ impl Store {
                   WHERE e.kind = 'persona.seated' AND e.session_id = ?1 \
                   AND json_extract(e.json, '$.payload.persona_id') = ?2 ORDER BY e.seq LIMIT 1) \
                  FROM personas p JOIN persona_versions v \
-                 ON v.persona_id = p.persona_id AND v.version = 1 \
+                 ON v.session_id = p.session_id AND v.persona_id = p.persona_id \
+                 AND v.version = 1 \
                  WHERE p.session_id = ?1 AND p.persona_id = ?2",
                 [room.as_str(), persona.as_str()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -932,14 +947,19 @@ fn vitality_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<VitalityRow> {
 
 // v0 Task 10
 impl Store {
-    /// Every version of `persona`, oldest first, with its envelope day.
-    pub fn versions_by_day(&self, persona: &PersonaId) -> Result<Vec<VersionDay>, StoreError> {
+    /// Every version of `persona` in `room`, oldest first, with its
+    /// envelope day.
+    pub fn versions_by_day(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<VersionDay>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT v.version, json_extract(e.json, '$.day'), v.philosophy \
              FROM persona_versions v JOIN events e ON e.seq = v.event_seq \
-             WHERE v.persona_id = ?1 ORDER BY v.version",
+             WHERE v.session_id = ?1 AND v.persona_id = ?2 ORDER BY v.version",
         )?;
-        let rows = stmt.query_map([persona.as_str()], |r| {
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
             Ok(VersionDay {
                 version: r.get(0)?,
                 day: r.get(1)?,
@@ -1174,13 +1194,23 @@ impl Store {
 
     // v0 Task 11
     /// USD recorded (any room) after `since` (RFC 3339, exclusive) and up
-    /// to `until_seq`: the sum the router's caps check, cut at a seq.
+    /// to `until_seq`: the sum the gate's caps check, cut at a seq (v1 Task
+    /// 2: settled costs plus reservations still open at the cut).
     pub fn spent_between(&self, since: &str, until_seq: u64) -> Result<f64, StoreError> {
         let until = i64::try_from(until_seq).unwrap_or(i64::MAX);
         Ok(self.conn().query_row(
             "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1 AND seq <= ?2",
             (since, until),
-            |r| r.get(0),
+            |r| r.get::<_, f64>(0),
+        )? + self.conn().query_row(
+            // v1 Task 2 fix round 1: a reservation still open at the cut
+            // counts at its estimate, as the gate counts it.
+            "SELECT COALESCE(SUM(r.usd), 0.0) FROM budget_reservations r \
+             WHERE r.ts > ?1 AND r.event_seq <= ?2 AND NOT EXISTS \
+             (SELECT 1 FROM budget_settlements s \
+              WHERE s.reservation_id = r.reservation_id AND s.event_seq <= ?2)",
+            (since, until),
+            |r| r.get::<_, f64>(0),
         )?)
     }
 
@@ -1269,7 +1299,8 @@ pub struct PauseRow {
 
 // v0 Task 12: the read commands and the export bundle.
 impl Store {
-    /// Every room in this DB (`rooms`), in start order. v0 holds one.
+    /// Every room in this DB (`rooms`), in start order (at most
+    /// `world.room_cap`, D4).
     pub fn room_ids(&self) -> Result<Vec<RoomId>, StoreError> {
         let mut stmt = self
             .conn()
@@ -1369,5 +1400,485 @@ impl Store {
             Ok((seq, serde_json::from_str(&json)?))
         })
         .transpose()
+    }
+}
+
+// v1 Task 2 (design v1 §5.1, D25)
+/// A `budget.reserved` with no `budget.settled` yet: a call in flight, or
+/// one a dead process left (counted as spent until settled).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenReservation {
+    pub reservation_id: String,
+    pub usd: f64,
+    /// The `budget.reserved` event itself.
+    pub event: room_core::event::Event,
+}
+
+// v1 Task 2
+/// USD spent after `since` (RFC 3339, exclusive): every envelope cost plus
+/// every open reservation, over all rooms or, with `room`, over that room
+/// only. Never under-counts: a call in flight counts at its estimate. Takes
+/// a connection so the budget gate can read inside its write transaction.
+pub fn spent_since(
+    conn: &rusqlite::Connection,
+    since: &str,
+    room: Option<&RoomId>,
+) -> Result<f64, StoreError> {
+    let (costs, open): (f64, f64) = match room {
+        None => (
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1",
+                [since],
+                |r| r.get(0),
+            )?,
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM open_reservations WHERE ts > ?1",
+                [since],
+                |r| r.get(0),
+            )?,
+        ),
+        Some(room) => (
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?2 AND ts > ?1",
+                (since, room.as_str()),
+                |r| r.get(0),
+            )?,
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM open_reservations \
+                 WHERE room = ?2 AND ts > ?1",
+                (since, room.as_str()),
+                |r| r.get(0),
+            )?,
+        ),
+    };
+    Ok(costs + open)
+}
+
+impl Store {
+    // v1 Task 2
+    /// `room`'s open reservations, oldest first.
+    pub fn open_reservations(&self, room: &RoomId) -> Result<Vec<OpenReservation>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT o.reservation_id, o.usd, e.json FROM open_reservations o \
+             JOIN events e ON e.seq = o.event_seq WHERE o.room = ?1 ORDER BY o.event_seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (reservation_id, usd, json) = row?;
+            Ok(OpenReservation {
+                reservation_id,
+                usd,
+                event: serde_json::from_str(&json)?,
+            })
+        })
+        .collect()
+    }
+}
+
+// v1 Task 4
+/// One commons note as the prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommonsNote {
+    pub note_id: String,
+    pub room: RoomId,
+    pub persona_id: PersonaId,
+    pub text: String,
+    pub cites: Vec<String>,
+    pub day: u32,
+    pub round: u32,
+}
+
+// v1 Task 4
+impl Store {
+    /// The latest `n` commons notes of `room`, oldest first.
+    pub fn commons_latest(&self, room: &RoomId, n: u32) -> Result<Vec<CommonsNote>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM \
+             (SELECT * FROM commons WHERE session_id = ?1 ORDER BY event_seq DESC LIMIT ?2) \
+             ORDER BY event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), n), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, u32>(5)?,
+                r.get::<_, u32>(6)?,
+            ))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (note_id, room, persona, text, cites, day, round) = row?;
+            out.push(CommonsNote {
+                note_id,
+                room: RoomId::new(room),
+                persona_id: PersonaId::new(persona),
+                text,
+                cites: serde_json::from_str(&cites)?,
+                day,
+                round,
+            });
+        }
+        Ok(out)
+    }
+
+    /// How many commons notes `persona` wrote in `room` on `day`, `round`.
+    pub fn commons_notes_by(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM commons WHERE session_id = ?1 AND persona_id = ?2 \
+             AND day = ?3 AND round = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Whether `id` names a memory, an event or a commons note of `room`
+    /// (what a note may cite).
+    pub fn is_commons_cite(&self, room: &RoomId, id: &str) -> Result<bool, StoreError> {
+        Ok(self.is_evidence(room, id)?
+            || self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM commons WHERE note_id = ?1 AND session_id = ?2)",
+                [id, room.as_str()],
+                |r| r.get(0),
+            )?)
+    }
+}
+
+// v1 Task 5 (design v1 §5.3, D28; §5.2, R13)
+impl Store {
+    /// The `model` vectors of `persona`'s memories in `room`, by memory id.
+    pub fn memory_vectors(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        model: &str,
+    ) -> Result<std::collections::BTreeMap<MemoryId, room_core::json::Embedding>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT e.memory_id, e.vector FROM memory_embeddings e \
+             JOIN memories m ON m.memory_id = e.memory_id \
+             WHERE e.session_id = ?1 AND m.persona_id = ?2 AND e.model = ?3",
+        )?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), model), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, blob) = row?;
+            out.insert(MemoryId::new(id), vector(model, &blob)?);
+        }
+        Ok(out)
+    }
+
+    /// The `model` vectors of `room`'s commons notes, by note id.
+    pub fn note_vectors(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<std::collections::BTreeMap<String, room_core::json::Embedding>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT note_id, vector FROM commons_embeddings WHERE session_id = ?1 AND model = ?2",
+        )?;
+        let rows = stmt.query_map((room.as_str(), model), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, blob) = row?;
+            out.insert(id, vector(model, &blob)?);
+        }
+        Ok(out)
+    }
+
+    /// Memories of `room`'s living personas with no `model` vector, in log
+    /// order (v1 Task 7: none quarantined).
+    pub fn unembedded_memories(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<Vec<Memory>, StoreError> {
+        let cols: Vec<String> = MEMORY_COLS
+            .split(',')
+            .map(|c| format!("m.{}", c.trim()))
+            .collect();
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {} FROM memories m \
+             JOIN living_personas p ON p.session_id = m.session_id AND p.persona_id = m.persona_id \
+             WHERE m.session_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_embeddings e \
+                 WHERE e.memory_id = m.memory_id AND e.model = ?2) \
+             AND NOT EXISTS (SELECT 1 FROM memory_quarantine q \
+                 WHERE q.memory_id = m.memory_id) \
+             ORDER BY m.event_seq", // v1 Task 7: never a quarantined note
+            cols.join(", ")
+        ))?;
+        let rows = stmt.query_map((room.as_str(), model), memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// `room`'s commons notes with no `model` vector, oldest first.
+    pub fn unembedded_notes(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        self.notes_where(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons c \
+             WHERE session_id = ?1 AND NOT EXISTS (SELECT 1 FROM commons_embeddings e \
+                 WHERE e.note_id = c.note_id AND e.model = ?2) ORDER BY event_seq",
+            (room.as_str(), model),
+        )
+    }
+
+    // v1 Task 5 fix round 1 (R16)
+    /// Whether `room` latched embedding off for sim `day`
+    /// (`embed.disabled_for_day`).
+    pub fn embed_disabled_on(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'embed.disabled_for_day' AND json_extract(json, '$.payload.day') = ?2)",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Every commons note of `room`, oldest first.
+    pub fn commons_all(&self, room: &RoomId) -> Result<Vec<CommonsNote>, StoreError> {
+        self.notes_where(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons \
+             WHERE session_id = ?1 ORDER BY event_seq",
+            [room.as_str()],
+        )
+    }
+
+    fn notes_where(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        let mut stmt = self.conn().prepare(sql)?;
+        let rows = stmt.query_map(params, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, u32>(5)?,
+                r.get::<_, u32>(6)?,
+            ))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (note_id, room, persona, text, cites, day, round) = row?;
+            out.push(CommonsNote {
+                note_id,
+                room: RoomId::new(room),
+                persona_id: PersonaId::new(persona),
+                text,
+                cites: serde_json::from_str(&cites)?,
+                day,
+                round,
+            });
+        }
+        Ok(out)
+    }
+}
+
+// v1 Task 5
+fn vector(model: &str, blob: &[u8]) -> Result<room_core::json::Embedding, StoreError> {
+    room_core::json::Embedding::from_le_bytes(model, blob)
+        .map_err(|e| StoreError::Corrupt(format!("stored vector: {e}")))
+}
+
+// v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+/// A quarantine one persona is told of in a reflection prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuarantineNotice {
+    pub memory_id: MemoryId,
+    pub reason: String,
+    /// The original a copy was quarantined through.
+    pub via: Option<MemoryId>,
+}
+
+// v1 Task 7
+/// [`MEMORY_COLS`] qualified with `m.`.
+fn memory_cols_m() -> String {
+    MEMORY_COLS
+        .split(',')
+        .map(|c| format!("m.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// v1 Task 7 (design v1 §5.4 D29, §9 D35 D37)
+impl Store {
+    /// Every quarantined memory of `room` (`memory.quarantined`).
+    pub fn quarantined(&self, room: &RoomId) -> Result<BTreeSet<MemoryId>, StoreError> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT memory_id FROM memory_quarantine WHERE session_id = ?1")?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(MemoryId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `room`'s original distilled notes (no `links`: not a copy; with
+    /// `source_ids`) that have no verdict and are not quarantined, of any
+    /// persona living or retired, in log order.
+    pub fn unaudited_notes(&self, room: &RoomId) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {} FROM memories m WHERE m.session_id = ?1 AND m.kind = 'distilled' \
+             AND json_array_length(m.links) = 0 AND json_array_length(m.source_ids) > 0 \
+             AND NOT EXISTS (SELECT 1 FROM memory_audits a WHERE a.memory_id = m.memory_id) \
+             AND NOT EXISTS (SELECT 1 FROM memory_quarantine q WHERE q.memory_id = m.memory_id) \
+             ORDER BY m.event_seq",
+            memory_cols_m()
+        ))?;
+        let rows = stmt.query_map([room.as_str()], memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// The memory `id` of `room`, or `None`.
+    pub fn memory_in(&self, room: &RoomId, id: &MemoryId) -> Result<Option<Memory>, StoreError> {
+        let row = self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND memory_id = ?2"
+                ),
+                (room.as_str(), id.as_str()),
+                memory_row,
+            )
+            .optional()?;
+        row.map(memory_from).transpose()
+    }
+
+    /// Every distilled copy of `original` in `room`: notes whose `links`
+    /// name it, and copies of those in turn, in log order.
+    pub fn copies_of(&self, room: &RoomId, original: &MemoryId) -> Result<Vec<Memory>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "WITH RECURSIVE c(id) AS ( \
+                 SELECT ?2 \
+                 UNION SELECT d.memory_id FROM memories d, json_each(d.links) l, c \
+                 WHERE d.session_id = ?1 AND d.kind = 'distilled' AND l.value = c.id) \
+             SELECT {} FROM memories m WHERE m.session_id = ?1 \
+             AND m.memory_id IN (SELECT id FROM c) AND m.memory_id <> ?2 \
+             ORDER BY m.event_seq",
+            memory_cols_m()
+        ))?;
+        let rows = stmt.query_map((room.as_str(), original.as_str()), memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// The latest `audit.started` of `room`: its week and sim day.
+    pub fn last_audit(&self, room: &RoomId) -> Result<Option<(String, u32)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.payload.week'), json_extract(json, '$.day') \
+                 FROM events WHERE session_id = ?1 AND kind = 'audit.started' \
+                 ORDER BY seq DESC LIMIT 1",
+                [room.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// What `persona` is told in its reflection on sim `day` (D37): the
+    /// quarantines of its own memories recorded on `day − 1`, in log
+    /// order. The auditor runs after that day's reflections, so `day` is
+    /// the first reflection after the quarantine, and no later day shows it.
+    pub fn quarantine_notices(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Vec<QuarantineNotice>, StoreError> {
+        let Some(prev) = day.checked_sub(1) else {
+            return Ok(vec![]);
+        };
+        let mut stmt = self.conn().prepare(
+            "SELECT q.memory_id, q.reason, q.via FROM memory_quarantine q \
+             JOIN memories m ON m.memory_id = q.memory_id \
+             WHERE q.session_id = ?1 AND m.persona_id = ?2 AND q.day = ?3 \
+             ORDER BY q.event_seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), prev), |r| {
+            Ok(QuarantineNotice {
+                memory_id: MemoryId::new(r.get::<_, String>(0)?),
+                reason: r.get(1)?,
+                via: r.get::<_, Option<String>>(2)?.map(MemoryId::new),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+// Final whole-branch review C1
+/// A room's current run of failed chat calls: the first failed chat
+/// `model.response` after its last ok one, and the latest failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureStreak {
+    /// `ts` of the first failure of the run (RFC 3339).
+    pub since_ts: String,
+    /// The latest failure's HTTP status (`None`: a transport error).
+    pub last_status: Option<u16>,
+    /// The latest failure's recorded error text (keys already scrubbed).
+    pub last_error: Option<String>,
+}
+
+impl Store {
+    // Final whole-branch review C1
+    /// `room`'s failure streak, or `None` when its latest chat
+    /// `model.response` is ok (or it has none). Counts only responses to a
+    /// `model.request {purpose: "chat"}` (linked by `caused_by`), so
+    /// embedding calls (their own per-day latch) stay out, and skips the
+    /// actor `exclude_actor` (`system/<id>`: the auditor, whose failures
+    /// are soft). A budget pause writes no response, so it never resets
+    /// the streak; a restart reads the same log, so it keeps it.
+    pub fn failure_streak(
+        &self,
+        room: &str,
+        exclude_actor: &str,
+    ) -> Result<Option<FailureStreak>, StoreError> {
+        let mut stmt = self.conn().prepare_cached(
+            "WITH chat AS ( \
+                 SELECT r.seq AS seq, r.ts AS ts, \
+                        json_extract(r.json, '$.payload.outcome') AS outcome, \
+                        json_extract(r.json, '$.payload.status') AS status, \
+                        json_extract(r.json, '$.payload.error') AS error \
+                 FROM events r JOIN events q ON q.id = r.caused_by \
+                 WHERE r.session_id = ?1 AND r.kind = 'model.response' \
+                 AND q.kind = 'model.request' \
+                 AND json_extract(q.json, '$.payload.purpose') = 'chat' \
+                 AND NOT (r.actor_kind = 'system' AND r.actor_id = ?2)), \
+             run AS (SELECT * FROM chat WHERE outcome <> 'ok' AND seq > \
+                 COALESCE((SELECT MAX(seq) FROM chat WHERE outcome = 'ok'), 0)) \
+             SELECT (SELECT ts FROM run ORDER BY seq LIMIT 1), status, error \
+             FROM run ORDER BY seq DESC LIMIT 1",
+        )?;
+        Ok(stmt
+            .query_row((room, exclude_actor), |r| {
+                Ok(FailureStreak {
+                    since_ts: r.get(0)?,
+                    last_status: r.get(1)?,
+                    last_error: r.get(2)?,
+                })
+            })
+            .optional()?)
     }
 }

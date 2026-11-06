@@ -7,6 +7,6 @@
     "I made something beautiful that nobody could use, and I keep a picture of it as a warning.",
     "A stranger understood my work without explanation, and that was the best review I have had."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

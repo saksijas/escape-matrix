@@ -1,0 +1,184 @@
+{
+ "embeddings": [
+  {
+   "contains": "ocean currents",
+   "vector": [
+    1.0,
+    0.2,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "contains": "tide drags",
+   "vector": [
+    0.9,
+    0.3,
+    0.1,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "contains": "Accounting ships",
+   "vector": [
+    0.1,
+    0.0,
+    0.2,
+    0.95,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "contains": "harbour",
+   "vector": [
+    0.95,
+    0.25,
+    0.0,
+    0.0,
+    0.05,
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ],
+ "chat": [
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I note the harbour.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "The harbour empties when the water goes out.",
+      "cites": []
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I note lunch.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "Lunch was late again.",
+      "cites": []
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": 0,
+   "kind": "turn",
+   "text": "ocean currents carry ships away",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I doubt that.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "I reflect.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "reflection",
+        "text": "The tide drags vessels out to open water.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Accounting ships invoices every Friday.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Listening is slower than speaking.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  }
+ ],
+ "embedding_failures": [
+  {
+   "day": 2,
+   "status": 503
+  }
+ ]
+}

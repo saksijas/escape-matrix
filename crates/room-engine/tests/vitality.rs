@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use room_core::event::{Actor, By, ByKind, Provenance};
-use room_core::id::{MemoryId, PersonaId, SeqIdGen, SessionId};
+use room_core::id::{MemoryId, PersonaId, RoomId, SeqIdGen, SessionId};
 use room_core::kinds::{
     BirthKind, EventKind, MemoryKind, MemoryWritten, Mutation, PersonaBorn, PersonaVersioned,
 };
@@ -94,6 +94,8 @@ fn memory(s: &mut Store, id: &str, kind: MemoryKind, day: u32, text: &str, about
         source_ids: vec![],
         evidence: vec![],
         about_persona_id: about.map(PersonaId::new),
+        respect: None, // v1 Task 6
+        warmth: None,
     });
     let e = s
         .new_event(Actor::system("test"), body)
@@ -108,7 +110,14 @@ fn ids(names: &[&str]) -> Vec<PersonaId> {
 }
 
 fn compute(s: &Store, id: &str, day: u32, living: &[&str]) -> Vitality {
-    vitality::compute(s, &PersonaId::new(id), day, &ids(living)).unwrap()
+    vitality::compute(
+        s,
+        &RoomId::new(ROOM),
+        &PersonaId::new(id),
+        day,
+        &ids(living),
+    )
+    .unwrap()
 }
 
 #[test]

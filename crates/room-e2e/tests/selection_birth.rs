@@ -353,7 +353,7 @@ async fn birth_falls_back_when_one_parent() {
     for (_, b) in &born[..2] {
         let orig = h
             .store
-            .current_version(&b.parents[0])
+            .current_version(&RoomId::new(ROOM), &b.parents[0])
             .unwrap()
             .unwrap()
             .philosophy;
@@ -645,8 +645,10 @@ async fn birth_batch_failure_writes_nothing() {
     let mut engine = start(&h, ROOM, &cfg, mock.clone());
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     // Forced failure: `persona_0001`, the id the child will get, is taken
-    // by a persona of another room, so the birth's `persona.born` is
-    // refused (global persona ids in v0) — after its blend was accepted.
+    // in this room, so the birth's `persona.born` is refused — after its
+    // blend was accepted. v1 Task 1: persona ids are keyed by room, so the
+    // squatter must be born here (another room may hold the same id); it
+    // has no version, so it is never a living persona and never speaks.
     let squatter = EventKind::PersonaBorn(room_core::kinds::PersonaBorn {
         persona_id: PersonaId::new("persona_0001"),
         name: "Squatter".into(),
@@ -656,14 +658,12 @@ async fn birth_batch_failure_writes_nothing() {
         inherited_memory_ids: vec![],
         tools_allowed: vec![],
     });
-    engine
-        .append(
-            engine
-                .store
-                .new_event(Actor::system("test"), squatter)
-                .session(SessionId::new("room-elsewhere")),
-        )
-        .unwrap();
+    let squatter = engine
+        .store
+        .lock()
+        .new_event(Actor::system("test"), squatter)
+        .session(SessionId::new(ROOM));
+    engine.append(squatter).unwrap();
     // Day 2: the first blend answers HTTP 400 (fixture; a 500 would be retried); resume.
     assert!(engine.run(Some(1)).await.is_err());
     drop(engine);

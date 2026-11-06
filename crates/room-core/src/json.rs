@@ -144,3 +144,60 @@ impl Embedding {
         Self::new(model, vector)
     }
 }
+
+// v1 Task 5 (design v1 §5.3, D28)
+/// A bare embedding vector for an event payload (`memory.embedded`,
+/// `commons.embedded`, whose model is a field beside it): the same JSON
+/// rules as [`Embedding`]: written as f64 values (exact for every f32),
+/// read back only if each value is an exact f32, never empty, never
+/// non-finite, so a JSON round trip is bit-exact.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vector(Vec<f32>);
+
+impl Vector {
+    pub fn new(v: Vec<f32>) -> Result<Self, EmbeddingError> {
+        if v.is_empty() {
+            return Err(EmbeddingError::Empty);
+        }
+        if let Some(i) = v.iter().position(|x| !x.is_finite()) {
+            return Err(EmbeddingError::NonFinite(i));
+        }
+        Ok(Self(v))
+    }
+
+    pub fn as_slice(&self) -> &[f32] {
+        &self.0
+    }
+
+    /// Little-endian f32 bytes (the SQLite BLOB form).
+    pub fn to_le_bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+}
+
+impl From<&Embedding> for Vector {
+    fn from(e: &Embedding) -> Self {
+        Self(e.vector.clone())
+    }
+}
+
+impl Serialize for Vector {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        f32s_as_f64s(&self.0, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Vector {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = Vec::<f64>::deserialize(d)?;
+        let mut v = Vec::with_capacity(raw.len());
+        for (i, x) in raw.into_iter().enumerate() {
+            let y = x as f32; // checked exact below
+            if f64::from(y) != x {
+                return Err(serde::de::Error::custom(EmbeddingError::NotF32(i)));
+            }
+            v.push(y);
+        }
+        Self::new(v).map_err(serde::de::Error::custom)
+    }
+}

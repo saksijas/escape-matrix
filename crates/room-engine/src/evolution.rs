@@ -55,6 +55,7 @@ pub const STAGNATION_REASON: &str = "stagnation";
 fn born_today(engine: &Engine, persona: &room_core::id::PersonaId) -> Result<bool, EngineError> {
     Ok(engine
         .store
+        .lock()
         .persona_row(&engine.room_id, persona)?
         .is_some_and(|r| r.birth_day == Some(engine.day)))
 }
@@ -63,20 +64,20 @@ fn born_today(engine: &Engine, persona: &room_core::id::PersonaId) -> Result<boo
 pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     let room = engine.room_id.clone();
     let day = engine.day;
-    let living = engine.store.living_personas(&room)?;
+    let living = engine.store.lock().living_personas(&room)?;
     let ids: Vec<_> = living.iter().map(|p| p.persona_id.clone()).collect();
 
     // 1. Vitality.
     for id in &ids {
-        if born_today(engine, id)? || engine.store.vitality_on(&room, id, day)?.is_some() {
+        if born_today(engine, id)? || engine.store.lock().vitality_on(&room, id, day)?.is_some() {
             continue;
         }
-        let v = vitality::compute(&engine.store, id, day, &ids)?;
+        let v = vitality::compute(&engine.store.lock(), &engine.room_id, id, day, &ids)?;
         vitality::record(engine, id, &v)?;
     }
 
     // 2. Stagnation → retirement, the same tick.
-    let rule: StagnationRule = rules::get(&engine.store, &room, "stagnation")?;
+    let rule: StagnationRule = rules::get(&engine.store.lock(), &room, "stagnation")?;
     for id in &ids {
         let Some(from) = (day + 1).checked_sub(rule.days) else {
             continue;
@@ -84,7 +85,7 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         if rule.days == 0 || from == 0 {
             continue;
         }
-        let rows = engine.store.vitality_window(&room, id, from, day)?;
+        let rows = engine.store.lock().vitality_window(&room, id, from, day)?;
         let consecutive = rows.len() == rule.days as usize
             && rows.iter().zip(from..=day).all(|(r, d)| r.day == d);
         let stagnant = rows.iter().all(|r| {
@@ -93,7 +94,8 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         if !(consecutive && stagnant) {
             continue;
         }
-        let flag = match engine.store.stagnation_flag(&room, id, day)? {
+        let fetched = engine.store.lock().stagnation_flag(&room, id, day)?;
+        let flag = match fetched {
             Some(f) => f,
             None => {
                 let last = rows.last().map(|r| r.event_id.clone()).expect("days > 0");
@@ -130,14 +132,15 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     chair::hand_off(engine)?;
 
     // 4a. A child born before a crash, without its mutation yet.
-    for p in engine.store.living_personas(&room)? {
-        let Some(row) = engine.store.persona_row(&room, &p.persona_id)? else {
+    let fetched = engine.store.lock().living_personas(&room)?;
+    for p in fetched {
+        let Some(row) = engine.store.lock().persona_row(&room, &p.persona_id)? else {
             continue;
         };
         if row.birth_kind == BirthKind::Child
             && row.birth_day == Some(day)
             && p.version == 1
-            && !engine.store.mutated_on(&room, &p.persona_id, day)?
+            && !engine.store.lock().mutated_on(&room, &p.persona_id, day)?
         {
             mutation::random(engine, &p.persona_id, None).await?;
         }
@@ -147,19 +150,20 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     // birth is possible the room carries on below `population`; the shortfall
     // is recorded once a day as `rule.rejected { population }`. Only fewer
     // than two living collapses the room (the day loop's check).
-    let population: u32 = rules::get(&engine.store, &room, "population")?;
+    let population: u32 = rules::get(&engine.store.lock(), &room, "population")?;
     loop {
-        let living = engine.store.living_personas(&room)?.len();
+        let living = engine.store.lock().living_personas(&room)?.len();
         if living >= population as usize {
             break;
         }
         let cause = engine
             .store
+            .lock()
             .unreplaced_retirements(&room)?
             .into_iter()
             .next();
         if birth::one(engine, cause).await?.is_none() {
-            if !engine.store.population_short_on(&room, day)? {
+            if !engine.store.lock().population_short_on(&room, day)? {
                 let body = EventKind::RuleRejected(RuleRejected {
                     rule: "population".into(),
                     patch: json!({ "value": population }),
@@ -175,11 +179,12 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     }
 
     // 5. Forced mutation, a dial.
-    let rate: f64 = rules::get(&engine.store, &room, "mutation_rate")?;
+    let rate: f64 = rules::get(&engine.store.lock(), &room, "mutation_rate")?;
     let day_s = day.to_string();
-    for p in engine.store.living_personas(&room)? {
+    let fetched = engine.store.lock().living_personas(&room)?;
+    for p in fetched {
         if born_today(engine, &p.persona_id)?
-            || engine.store.mutated_on(&room, &p.persona_id, day)?
+            || engine.store.lock().mutated_on(&room, &p.persona_id, day)?
         {
             continue;
         }

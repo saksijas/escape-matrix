@@ -1,0 +1,425 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I doubt that."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Nobody decided anything.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Waiting is also a choice.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "The moderator weighs every word before the room may move.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "respect": 0.8,
+        "warmth": -0.5
+       },
+       {
+        "kind": "episodic",
+        "text": "I spoke first today.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Being slowed down still stings.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator moves before the room has thought.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": -0.3,
+        "warmth": 0.9
+       },
+       {
+        "kind": "episodic",
+        "text": "I closed the round.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "A fast voice needs a frame.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator speaks first, every time.",
+        "importance": 7,
+        "about_persona_id": "innovator"
+       },
+       {
+        "kind": "episodic",
+        "text": "I watched more than I spoke.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Watching is a way to speak later.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "The moderator weighs every word before the room may move.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "respect": 0.8,
+        "warmth": 0.2
+       },
+       {
+        "kind": "episodic",
+        "text": "The moderator let me finish today.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Being heard softens me.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator speaks first, every time.",
+        "importance": 7,
+        "about_persona_id": "innovator"
+       },
+       {
+        "kind": "episodic",
+        "text": "I watched again.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Patterns repeat.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "The moderator weighs every word before the room may move.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "respect": 1.5
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Too much.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "The moderator weighs every word before the room may move.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "warmth": -1.01
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Too much.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I closed the round.",
+        "importance": 5,
+        "warmth": 0.5
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Frames hold.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator moves before the room has thought.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": -1,
+        "warmth": 1
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Frames hold.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator speaks first, every time.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": "high"
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Patterns repeat.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Day three, again.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Day three.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Patterns repeat.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -36,7 +36,10 @@ use room_engine::turn::take_turn;
 use room_llm::{MockTransport, Router};
 
 const ROOM: &str = "room-action-queue";
-const KNOBS: &str = "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n";
+// v1 Task 8 (D35): two letters per real day, so day 2's (same real day)
+// is queued too.
+const KNOBS: &str = "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n\
+                     [social]\nemail_frequency = 2\n";
 
 fn start(h: &Harness, cfg: &OuterConfig, router: Router, search: Arc<dyn WebSearch>) -> Engine {
     Engine::start(
@@ -270,6 +273,8 @@ async fn only_the_operator_writes_human_events() {
                 source_ids: vec![],
                 evidence: vec![],
                 about_persona_id: None,
+                respect: None, // v1 Task 6
+                warmth: None,
             }),
         )
         .session(SessionId::new(ROOM));
@@ -369,8 +374,8 @@ async fn search_rate_cap_clamps_21st_call() {
 async fn search_spend_goes_through_the_caps() {
     let h = Harness::new("search_spend_cap");
     let cfg = room_e2e::mock_config(KNOBS);
-    // One search costs more than the $10 daily cap (final review C1: the
-    // mock room has no session cap any more).
+    // One search costs more than the $12 shared daily cap: a permanent
+    // wall (v1 Task 2, D34), so the room parks.
     let prices = r#"{"models": [{"provider": "mock", "model": "mock-1",
         "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
         "search": [{"provider": "brave", "usd_per_call": 15.0, "verified": false}]}"#;
@@ -399,9 +404,8 @@ async fn search_spend_goes_through_the_caps() {
     assert_eq!(search.1.outcome, ToolOutcome::Clamped);
     assert!(search.0.is_none(), "nothing was spent");
     assert!(
-        evs.iter().any(
-            |e| matches!(&e.body, EventKind::RoomPaused(p) if p.reason.contains("budget wall"))
-        ),
+        evs.iter()
+            .any(|e| matches!(&e.body, EventKind::RoomPaused(p) if p.reason == "parked: day")),
         "the room pauses"
     );
     assert!(

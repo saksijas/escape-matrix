@@ -7,6 +7,6 @@
     "I said no to something on the numbers, and later saw it was the only thing anyone remembered.",
     "I keep a column for what we choose to do anyway; it began as a joke."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

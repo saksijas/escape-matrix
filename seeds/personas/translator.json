@@ -7,6 +7,6 @@
     "Two people stopped arguing when I pointed out they meant different things by one word.",
     "I kept a list of words with no equivalent, and it taught me more than any dictionary."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

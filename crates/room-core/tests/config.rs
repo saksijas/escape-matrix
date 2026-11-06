@@ -10,6 +10,10 @@
 //! - A knob default drifts from design §5.7, a typo'd knob is ignored, or
 //!   a missing knob section fails instead of taking the defaults.
 //! - The daily soft cap (`cost_pressure`) sits above the hard daily cap.
+//! - v1 Task 2 (D34): the per-room soft cap sits above the per-room hard
+//!   cap, the per-room hard cap above the shared daily cap, or `room_cap`
+//!   rooms at their soft cap together exceed the shared daily cap; a
+//!   dropped lifetime cap (`usd_per_session`) is silently ignored.
 //! - The sandbox rule seeds miss a rule or carry a value other than the knob.
 
 use room_core::config::{
@@ -27,12 +31,11 @@ fn with(from: &str, to: &str) -> String {
 #[test]
 fn example_parses_and_validates() {
     let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    // v1 Task 2 (D34): the shared week and day, the per-room day.
     assert_eq!(cfg.caps.weekly_usd_cap, 75.0);
-    assert!(cfg.caps.usd_per_day <= cfg.caps.weekly_usd_cap);
-    assert!(cfg.caps.usd_per_day > 0.0);
-    // Final review C1 (ruling D38): no lifetime caps by default.
-    assert_eq!(cfg.caps.usd_per_session, None);
-    assert_eq!(cfg.caps.max_tokens_per_session, None);
+    assert_eq!(cfg.caps.usd_per_day, 12.0);
+    assert_eq!(cfg.caps.usd_per_room_day, 5.0);
+    assert_eq!(cfg.knobs.world.cost_pressure_usd_per_day, 3.5);
     assert_eq!(cfg.providers["anthropic"].kind, ProviderKind::Anthropic);
     assert_eq!(cfg.providers["anthropic"].api_key_env, "ANTHROPIC_API_KEY");
     assert_eq!(
@@ -41,8 +44,12 @@ fn example_parses_and_validates() {
     );
     assert!(cfg.models.contains_key("moderator"));
     assert!(cfg.models.contains_key("persona"));
-    assert_eq!(cfg.embeddings.kind, ProviderKind::OpenAiCompatible);
-    assert!(cfg.embeddings.dimensions > 0);
+    let embeddings = cfg
+        .embeddings
+        .as_ref()
+        .expect("v1 Task 5: on in the example");
+    assert_eq!(embeddings.kind, ProviderKind::OpenAiCompatible);
+    assert!(embeddings.dimensions > 0);
     assert_eq!(cfg.search.kind, SearchKind::Brave);
     assert_eq!(cfg.search.api_key_env, "BRAVE_API_KEY");
 }
@@ -95,48 +102,93 @@ fn non_positive_cap_is_rejected() {
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("caps.usd_per_day")));
 }
 
-// Final review C1 (ruling D38): the per-session caps are lifetime caps on
-// the room, so they are optional, absent by default, and no longer have to
-// sit under the daily cap.
+// v1 Task 2 (D34): the lifetime session caps are gone; `usd_per_room_day`
+// replaces them. A room.toml that still sets one is refused, not ignored.
 #[test]
-fn session_caps_are_optional_and_not_nested_under_the_day_cap() {
+fn session_caps_are_gone() {
     let line = EXAMPLE
         .lines()
         .find(|l| l.starts_with("max_tokens_per_call"))
         .unwrap();
-    let set = format!("{line}\nusd_per_session = 1000.0\nmax_tokens_per_session = 50000000");
-    let cfg = OuterConfig::from_toml_str(&with(line, &set)).unwrap();
-    assert_eq!(cfg.caps.usd_per_session, Some(1000.0));
-    assert_eq!(cfg.caps.max_tokens_per_session, Some(50_000_000));
-    let zero = format!("{line}\nmax_tokens_per_session = 0");
-    let err = OuterConfig::from_toml_str(&with(line, &zero)).unwrap_err();
-    assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("max_tokens_per_session")));
-    let neg = format!("{line}\nusd_per_session = -1.0");
-    let err = OuterConfig::from_toml_str(&with(line, &neg)).unwrap_err();
-    assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("usd_per_session")));
+    for set in [
+        "usd_per_session = 50.0",
+        "max_tokens_per_session = 50000000",
+    ] {
+        let err = OuterConfig::from_toml_str(&with(line, &format!("{line}\n{set}"))).unwrap_err();
+        assert!(matches!(err, ConfigError::Parse(_)), "{set}: {err:?}");
+    }
 }
 
 // Final review minor: a `room.started.config` recorded before a field was
-// added must still deserialise on resume. Every field added to the config
-// after the first paid run needs `#[serde(default)]` (or an `Option` with
-// a default); this guards the C1 caps and the snapshot shape.
+// added must still deserialise on resume. v1 Task 2: a snapshot from before
+// `usd_per_room_day` reads with its default.
 #[test]
-fn an_older_snapshot_without_the_optional_session_caps_resumes() {
-    let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+fn an_older_snapshot_without_the_room_day_cap_resumes() {
+    let mut cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
     let mut snap = cfg.snapshot();
-    let caps = snap["caps"].as_object_mut().unwrap();
-    assert!(
-        !caps.contains_key("usd_per_session") && !caps.contains_key("max_tokens_per_session"),
-        "absent caps are left out of the snapshot: {caps:?}"
-    );
+    // v1 Task 8: `[contact]` and `[smtp]` are the service's, never in a
+    // room's snapshot (no address or SMTP name enters the log).
+    assert!(snap.get("contact").is_none() && snap.get("smtp").is_none());
+    assert!(cfg.smtp.is_some(), "the example names the SMTP env vars");
+    cfg.smtp = None;
     let back: OuterConfig = serde_json::from_value(snap.clone()).unwrap();
     assert_eq!(back, cfg);
-    // A snapshot from before C1 carried both caps as numbers: still reads.
-    snap["caps"]["usd_per_session"] = json!(2.0);
-    snap["caps"]["max_tokens_per_session"] = json!(400000);
+    snap["caps"]
+        .as_object_mut()
+        .unwrap()
+        .remove("usd_per_room_day");
     let old: OuterConfig = serde_json::from_value(snap).unwrap();
-    assert_eq!(old.caps.usd_per_session, Some(2.0));
-    assert_eq!(old.caps.max_tokens_per_session, Some(400_000));
+    assert_eq!(old.caps.usd_per_room_day, 5.0);
+}
+
+// v1 Task 2 (D34): soft per room <= hard per room <= shared day <= week,
+// and `room_cap` rooms at their soft cap fit under the shared day.
+#[test]
+fn config_rejects_soft_caps_above_daily_hard() {
+    let ok = |toml: &str| OuterConfig::from_toml_str(toml).unwrap();
+    let bad = |toml: &str, field: &str| {
+        let err = OuterConfig::from_toml_str(toml).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Invalid(ref m) if m.contains(field)),
+            "{field}: {err:?}"
+        );
+    };
+    // Three rooms at $3.50 = $10.50 <= $12 (v1 Task 3, R7: the example's
+    // default).
+    ok(EXAMPLE);
+    // Four rooms at $3.50 = $14 > $12.
+    bad(&with("room_cap = 3", "room_cap = 4"), "world.room_cap");
+    // The soft cap above the per-room hard cap.
+    bad(
+        &with(
+            "cost_pressure_usd_per_day = 3.5",
+            "cost_pressure_usd_per_day = 5.01",
+        ),
+        "cost_pressure_usd_per_day",
+    );
+    // Equal is allowed (one room, so the shared day fits it; v1 Task 3).
+    ok(&with(
+        "cost_pressure_usd_per_day = 3.5",
+        "cost_pressure_usd_per_day = 5.0",
+    )
+    .replacen("room_cap = 3", "room_cap = 1", 1));
+    // The per-room hard cap above the shared daily cap.
+    bad(
+        &with("usd_per_room_day = 5.0", "usd_per_room_day = 12.5"),
+        "caps.usd_per_room_day",
+    );
+    ok(&with("usd_per_room_day = 5.0", "usd_per_room_day = 12.0"));
+    for v in ["0.0", "-1.0", "nan"] {
+        bad(
+            &with("usd_per_room_day = 5.0", &format!("usd_per_room_day = {v}")),
+            "caps.usd_per_room_day",
+        );
+    }
+    // The shared daily cap above the week.
+    bad(
+        &with("weekly_usd_cap = 75.0", "weekly_usd_cap = 11.0"),
+        "caps.usd_per_day",
+    );
 }
 
 #[test]
@@ -186,7 +238,7 @@ fn day_cap_above_weekly_cap_is_rejected() {
         .lines()
         .find(|l| l.starts_with("weekly_usd_cap"))
         .unwrap();
-    // Example day cap is 10.0; a weekly cap below it is inconsistent.
+    // Example day cap is 12.0; a weekly cap below it is inconsistent.
     let err = OuterConfig::from_toml_str(&with(line, "weekly_usd_cap = 4.0")).unwrap_err();
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("usd_per_day")));
 }
@@ -217,8 +269,8 @@ fn without_knobs() -> String {
 fn knob_defaults_match_design() {
     let k = RoomKnobs::default();
     let w = &k.world;
-    assert_eq!(w.room_cap, 1);
-    assert_eq!(w.cost_pressure_usd_per_day, 10.0);
+    assert_eq!(w.room_cap, 3); // v1 Task 3 (R7)
+    assert_eq!(w.cost_pressure_usd_per_day, 3.5); // v1 Task 2 (D34)
     assert_eq!(w.population, 5);
     assert_eq!(w.rounds_per_day, 10);
     assert_eq!(w.min_day_seconds, 60);
@@ -291,7 +343,7 @@ fn cost_pressure_above_daily_cap_rejected() {
         .find(|l| l.starts_with("cost_pressure_usd_per_day"))
         .unwrap();
     let err =
-        OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 10.01")).unwrap_err();
+        OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 5.01")).unwrap_err();
     assert!(
         matches!(err, ConfigError::Invalid(ref m) if m.contains("cost_pressure_usd_per_day")),
         "{err:?}"
@@ -305,8 +357,14 @@ fn cost_pressure_above_daily_cap_rejected() {
             "{bad}: {err:?}"
         );
     }
-    // Equal to the hard daily cap is allowed.
-    OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 10.0")).unwrap();
+    // Equal to the per-room hard daily cap is allowed (v1 Task 2; v1 Task 3:
+    // with one room, so the shared day fits it).
+    OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 5.0").replacen(
+        "room_cap = 3",
+        "room_cap = 1",
+        1,
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -333,7 +391,7 @@ fn knob_ranges_are_checked() {
             "stagnation_days = 0",
             "persona.stagnation_days",
         ),
-        ("room_cap = 1", "room_cap = 2", "world.room_cap"),
+        ("room_cap = 3", "room_cap = 0", "world.room_cap"),
     ] {
         let err = OuterConfig::from_toml_str(&with(from, to)).unwrap_err();
         assert!(

@@ -1,21 +1,24 @@
 # Room: the 24/7 evolution room (v0 Task 14; rulings D21, D22).
 # Install: docs/deploy.md. Copy to /etc/systemd/system/room.service.
 #
-# `room run` starts the room when room.db holds none and continues it
-# otherwise. It never releases `room stop-all`: with the kill file present
-# it exits 4 and writes nothing. Only the operator's `room resume` releases
-# the brake (recorded as the operator's act, D20).
+# `room run` continues every room room.db holds and starts missing ones up
+# to world.room_cap (v1 Task 3), all in one process; it exits once no room
+# is left running. It never releases `room stop-all`: with the kill file
+# present it exits 4 and writes nothing. Only the operator's `room resume`
+# releases the brake (recorded as the operator's act, D20).
 #
-# Exit codes (crates/room-cli/src/main.rs):
-#   0  stopped as asked (a --days limit) or the room collapsed (final)
+# Exit codes (crates/room-cli/src/main.rs; mixed endings: 4, 1, 5, 3, 0):
+#   0  stopped as asked (a --days limit)
 #   1  refused or failed (config, keys, prices, DB, or a provider outage
-#      longer than the router's ~10-minute retry window): restarted,
-#      rate-limited
-#   3  a budget wall no wait can free (a configured lifetime session cap, or
-#      one call's estimate over a cap by itself): raise the cap, then
-#      `room resume`
-#   4  stop-all is pulled: never restarted around
-#   5  the room has ended (collapsed): nothing to run
+#      longer than the ~10-minute retry window, counted per room from its
+#      first failed call since its last ok one, across budget pauses and
+#      restarts), in any room: restarted, rate-limited; the restart
+#      continues every room
+#   3  a room is parked at a budget wall no wait can free (one call's
+#      estimate over a cap by itself), the others parked or collapsed:
+#      raise the cap, then `room resume`
+#   4  stop-all is pulled (it stops every room): never restarted around
+#   5  every room has ended (collapsed): nothing to run
 # A daily/weekly cap does not exit: the process waits for the rolling
 # window to have room (D22).
 
@@ -25,8 +28,11 @@ After=network-online.target
 Wants=network-online.target
 # Twenty failed starts in an hour stop the restarts (a bad key or config
 # must not loop forever). Short provider outages (429, 5xx, timeouts) never
-# reach systemd: the router retries them itself for up to ~10 minutes per
-# call (ruling D39).
+# reach systemd: the router retries them itself for up to ~10 minutes
+# (ruling D39). A longer one exits 1; a room still failing after a restart
+# fails again at its first failed attempt, so the start limit stops the
+# unit (`systemctl status room`: failed, start-limit-hit). Once the
+# provider is back: `systemctl reset-failed room`, then start it.
 StartLimitIntervalSec=3600
 StartLimitBurst=20
 

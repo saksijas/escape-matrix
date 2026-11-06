@@ -826,10 +826,11 @@ From design §5 (the how):
 | Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
 | Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
 | Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 ✅ Linux VPS deploy kit (`deploy/`: systemd unit running `room run`, env-file keys, daily backups; [`docs/deploy.md`](docs/deploy.md)), `room run` (starts or continues; never releases `stop-all`), the process waits out a daily/weekly budget pause |
-| First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
+| v1 (plan [`docs/plans/v1-plan.md`](docs/plans/v1-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md)) | **Built** on branch `v1-build` (Tasks 1–10 ✅): room-keyed schema and `room upgrade` from v0 · one shared budget gate (reserve before a call, settle after; week and day shared, per-room hard and soft day caps) · up to `world.room_cap` rooms (default 3) in one `room run` process · room commons (`note_commons`) · meaning-based retrieval with embeddings, word overlap as the fallback · relationship `respect` and `warmth` · weekly drift auditor with quarantine · real email of approved `email_user` actions, at most once, sent by the service · read-only web view `room serve` and `room read transcript --follow` · v1 acceptance (3 rooms × 7 sim days on the mock). Real interfaces: the v1 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
+| First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices ([`docs/HANDOVER.md`](docs/HANDOVER.md) has the checklist) |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 
-Open from PR #8, to settle after the first real runs (not v0 blockers): parallel rooms need **one shared budget reservation** (two rooms can each see money left and overshoot $75); relationships may need more than one importance number (competence vs liking, two memories of one exchange, grudges a child should not inherit as fact).
+PR #8's two open items are settled in v1: parallel rooms share **one budget gate with reservations** (two rooms can no longer each see money left and overshoot $75), and relationship memories carry **respect and warmth** besides their text (a child inherits no parent's grudge).
 
 ### How to run (mock)
 
@@ -851,10 +852,11 @@ bundle next to them. `--days N` is a run limit: the process stops after N
 days and the room stays alive, so `room resume --days N` continues it.
 Exit codes: 0 done (the `--days` limit reached, or the room collapsed —
 the only ending), 1 refused, 2 usage, 3 a budget wall no wait can free
-(a session cap; a daily or weekly cap is waited out), 4 kill switch
-(`room resume` releases `stop-all` and records that it did), 5 `room run`
-found an ended room. One `room.db` holds one room: delete `room.db*` to
-start a fresh one (a second `room start` is refused).
+(one call's estimate is over a cap by itself; a full rolling window is
+waited out), 4 kill switch (`room resume` releases `stop-all` and records
+that it did), 5 `room run` found every room ended. One `room.db` holds up
+to `world.room_cap` rooms (v1: default 3; `room start` beyond the cap is
+refused): delete `room.db*` to start afresh.
 
 `room run` is what the server's systemd unit runs: it starts the room
 when `room.db` holds none and continues it otherwise, but never releases
@@ -866,3 +868,51 @@ when `room.db` holds none and continues it otherwise, but never releases
 ```
 
 Deploying on a Linux VPS: [`docs/deploy.md`](docs/deploy.md).
+
+### How to run v1
+
+**Several rooms.** `room run` runs every room `room.db` holds and starts
+missing ones (`room_1`, `room_2`, …) up to `[world] room_cap` (default 3),
+side by side in one process, under one budget: the week
+(`caps.weekly_usd_cap`, default $75) and the day (`caps.usd_per_day`, $12)
+are shared by every room; each room has its own daily hard cap
+(`caps.usd_per_room_day`, $5) and soft cap (`[world]
+cost_pressure_usd_per_day`, $3.50). They must nest — soft ≤ per-room day ≤
+day ≤ week, and `room_cap` × soft ≤ day — or `room.toml` is refused. A room
+at a full rolling window waits; the others go on.
+
+```sh
+./target/release/room --config room.toml.example run \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1
+./target/release/room --config room.toml.example run --room-id room_2 \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1   # just one room
+```
+
+`room run` (the service) is also the only command that mails: it sends
+each `email_user` action you `room approve`d, at most once, to `[contact]
+to` over `[smtp]` (both off in the example; a `--mock` run never mails).
+Most other commands take `--room-id <id>` once the DB holds more than one
+room (`room read transcript --room-id room_1`).
+
+**Watching.** `room serve` is a read-only web view of `room.db` on
+`127.0.0.1:8737`. On a server, reach it only through an SSH tunnel:
+
+```sh
+ssh -L 8737:127.0.0.1:8737 <vps>      # then open http://127.0.0.1:8737/
+```
+
+In a terminal, `room read transcript --room-id room_1 --follow` prints new
+turns as they are spoken (Ctrl-C stops it).
+
+**From a v0 `room.db`.** v1 refuses to open a v0 database. Stop the room,
+then replay it into a new file (the old one is opened read-only and kept
+as the rollback), and point `paths.db` at the new file:
+
+```sh
+./target/release/room upgrade --from room.db --to room-v1.db
+```
+
+The v0 room keeps its id and history; approvals made under v0 are never
+mailed. Keys for a local paid run live in `room.env` at the repo root
+(git-ignored; `set -a; . ./room.env; set +a` before `room run`); on the
+server they are in `/etc/room/room.env`.

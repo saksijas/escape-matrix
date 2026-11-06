@@ -7,6 +7,6 @@
     "I asked who would bear the cost of a choice, and nobody in the room had thought of them.",
     "Someone accused me of slowing everything down. They were right, and I still think it was worth it."
   ],
-  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect"],
+  "tools_allowed": ["web_search", "propose_rule", "vote", "contact_user", "reflect", "note_commons"],
   "fixed": false
 }

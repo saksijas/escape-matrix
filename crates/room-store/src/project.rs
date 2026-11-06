@@ -36,6 +36,11 @@ impl Row {
         self.set("session_id", opt(e.session_id.as_ref().map(|s| s.as_str())))
     }
 
+    // v1 Task 1 (migration 2): an identity row is keyed by its room.
+    fn room(self, e: &Event) -> Result<Self, StoreError> {
+        Ok(self.set("session_id", session_required(e)?))
+    }
+
     fn turn(self, e: &Event) -> Self {
         self.set("turn_id", opt(e.turn_id.as_ref().map(|s| s.as_str())))
     }
@@ -100,7 +105,7 @@ fn enum_str<T: Serialize>(v: &T) -> Result<String, StoreError> {
 /// memory is its own `memory.written`), `persona.seated`,
 /// `stagnation.flagged`, `rule.proposed/voted/rejected`,
 /// `reflection.failed`, `action.replied/clamped`, `human.*` and
-/// `kill.pulled`.
+/// `kill.pulled`; v1 Task 1: `store.upgraded`.
 ///
 /// retarget Task 2: every evolution-room table of design §5.8.
 pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
@@ -203,7 +208,10 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     "about_persona_id",
                     opt(p.about_persona_id.as_ref().map(|id| id.as_str())),
                 )
-                .session(e),
+                // v1 Task 6
+                .set("respect", p.respect.map_or(Value::Null, real))
+                .set("warmth", p.warmth.map_or(Value::Null, real))
+                .room(e)?,
         ],
         K::MemoryAccessed(p) => vec![
             Row::new("memory_access", e)?
@@ -223,7 +231,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
                 .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
-                .session(e),
+                .room(e)?,
         ],
         K::PersonaVersioned(p) => {
             let mutation = enum_str(&p.mutation)?;
@@ -235,7 +243,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .set("philosophy", text(&p.philosophy))
                     .set("mutation", text(&mutation))
                     .provenance(&p.provenance)?
-                    .session(e),
+                    .room(e)?,
             ];
             if p.version > 1 {
                 rows.push(
@@ -246,7 +254,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                         .set("diff", text(&p.diff))
                         .set("mutation", text(mutation))
                         .provenance(&p.provenance)?
-                        .session(e),
+                        .room(e)?,
                 );
             }
             rows
@@ -257,7 +265,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("status", text("retired"))
                 .set("reason", text(&p.reason))
                 .set("day", int(p.day))
-                .session(e),
+                .room(e)?,
         ],
         K::VitalityComputed(p) => vec![
             Row::new("vitality", e)?
@@ -266,12 +274,16 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("rewrite_delta", real(p.rewrite_delta))
                 .set("memory_novelty", real(p.memory_novelty))
                 .set("relational_shift", real(p.relational_shift))
-                .session(e),
+                .room(e)?,
         ],
         K::RuleApplied(p) => {
             let mut rows = vec![];
             if p.from_version.is_none() {
-                rows.push(Row::new("rules", e)?.set("rule_id", text(&p.rule)));
+                rows.push(
+                    Row::new("rules", e)?
+                        .set("rule_id", text(&p.rule))
+                        .room(e)?, // v1 Task 1
+                );
             }
             rows.push(
                 Row::new("rule_versions", e)?
@@ -280,7 +292,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .set("prev_version", p.from_version.map_or(Value::Null, int))
                     .set("value", json(&p.value)?)
                     .provenance(&p.provenance)?
-                    .session(e),
+                    .room(e)?,
             );
             rows
         }
@@ -344,7 +356,94 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("attempted", real(p.attempted))
                 .set("paused", int(p.paused)),
         ],
+        // v1 Task 2
+        K::BudgetReserved(p) => vec![
+            Row::new("budget_reservations", e)?
+                .set("reservation_id", text(&p.reservation_id))
+                .set("room", text(p.room.as_str()))
+                .set("usd", real(p.usd)),
+        ],
+        K::BudgetSettled(p) => vec![
+            Row::new("budget_settlements", e)?
+                .set("reservation_id", text(&p.reservation_id))
+                .set("usd", real(p.usd))
+                .set("estimated", int(p.estimated)),
+        ],
+        // v1 Task 4: the payload's room is the envelope's.
+        K::CommonsNoted(p) => {
+            let room = session_required(e)?;
+            if room != text(p.room.as_str()) {
+                return Err(StoreError::Refused(format!(
+                    "commons.noted for room {} in another room's log",
+                    p.room
+                )));
+            }
+            vec![
+                Row::new("commons", e)?
+                    .set("note_id", text(&p.note_id))
+                    .set("session_id", room)
+                    .set("persona_id", text(p.persona.as_str()))
+                    .set("text", text(&p.text))
+                    .set("cites", json(&p.cites)?)
+                    .set("day", int(day_required(e)?))
+                    .set("round", int(round_required(e)?))
+                    .turn(e),
+            ]
+        }
+        // v1 Task 5: vectors as little-endian f32 BLOBs, in their room.
+        K::MemoryEmbedded(p) => vec![
+            Row::new("memory_embeddings", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("model", text(&p.model))
+                .set("dimensions", big(p.vector.as_slice().len() as u64)?)
+                .set("vector", Value::Blob(p.vector.to_le_bytes())),
+        ],
+        K::CommonsEmbedded(p) => vec![
+            Row::new("commons_embeddings", e)?
+                .set("note_id", text(&p.note_id))
+                .room(e)?
+                .set("model", text(&p.model))
+                .set("dimensions", big(p.vector.as_slice().len() as u64)?)
+                .set("vector", Value::Blob(p.vector.to_le_bytes())),
+        ],
+        // v1 Task 7 (D29, D37): verdicts and the quarantine, in their room.
+        K::MemoryAudited(p) => vec![
+            Row::new("memory_audits", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("verdict", text(enum_str(&p.verdict)?))
+                .set("reason", text(&p.reason)),
+        ],
+        K::MemoryQuarantined(p) => vec![
+            Row::new("memory_quarantine", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("reason", text(&p.reason))
+                .set("via", opt(p.via.as_ref().map(|m| m.as_str()))),
+        ],
+        // v1 Task 8 (D36): the outbox, in the action's room.
+        K::ActionSendStarted(p) => vec![mail_row(e, "action", p.action_id.as_str(), "started")?],
+        K::ActionSent(p) => vec![
+            mail_row(e, "action", p.action_id.as_str(), "sent")?
+                .set("message_id", text(&p.message_id)),
+        ],
+        K::ActionSendFailed(p) => vec![
+            mail_row(e, "action", p.action_id.as_str(), "failed")?.set("error", text(&p.error)),
+        ],
+        K::DigestSendStarted(p) => vec![mail_row(e, "digest", &p.date, "started")?],
+        K::DigestSent(p) => vec![
+            mail_row(e, "digest", &p.date, "sent")?.set("message_id", text(&p.message_id)),
+        ],
+        K::DigestSendFailed(p) => {
+            vec![mail_row(e, "digest", &p.date, "failed")?.set("error", text(&p.error))]
+        }
         K::RoomPaused(_)
+        | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
+        | K::AuditStarted(_) // v1 Task 7: events only
+        | K::AuditFailed(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)
         | K::RoomEnded(_)
@@ -360,7 +459,8 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::HumanNudged(_)
         | K::HumanReplied(_)
         | K::HumanSilent(_)
-        | K::KillPulled(_) => vec![],
+        | K::KillPulled(_)
+        | K::StoreUpgraded(_) => vec![], // v1 Task 1
     };
     Ok(rows)
 }
@@ -404,6 +504,15 @@ fn session_required(e: &Event) -> Result<Value, StoreError> {
         .as_ref()
         .map(|s| text(s.as_str()))
         .ok_or_else(|| StoreError::Refused(format!("{} needs a session_id", e.body.name())))
+}
+
+// v1 Task 8
+fn mail_row(e: &Event, mail: &str, mail_id: &str, phase: &str) -> Result<Row, StoreError> {
+    Ok(Row::new("mail_sends", e)?
+        .set("mail", text(mail))
+        .set("mail_id", text(mail_id))
+        .set("phase", text(phase))
+        .session(e))
 }
 
 fn decision_row(

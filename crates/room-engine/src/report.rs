@@ -76,13 +76,13 @@ pub fn write_day(engine: &Engine, day: u32) -> Result<Option<String>, EngineErro
     if day % every != 0 {
         return Ok(None);
     }
-    let Some(data_dir) = engine.store.data_dir() else {
+    let Some(data_dir) = engine.store.lock().data_dir() else {
         return Ok(None);
     };
     let exports = engine.exports.trim_end_matches('/');
     let rel = format!("{exports}/{}/reports/day-{day}.md", engine.room_id);
     let path = data_dir.join(Path::new(&rel));
-    let text = render(&engine.store, &engine.room_id, day)?;
+    let text = render(&engine.store.lock(), &engine.room_id, day)?;
     let io = |e: std::io::Error| EngineError::Report(format!("{}: {e}", path.display()));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
@@ -299,6 +299,46 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
 
+    // v1 Task 7 (design v1 §5.4 D29): the auditor's verdicts, quarantines
+    // and failed calls of the window, in event order.
+    let mut owner: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        if let EventKind::MemoryWritten(m) = &e.body {
+            owner.insert(m.memory_id.to_string(), m.persona_id.to_string());
+        }
+    }
+    let of = |id: &str| owner.get(id).map_or("?", String::as_str).to_owned();
+    out.push_str("\n## Audit\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::MemoryAudited(a) => Some(format!(
+                "{} ({}): {}: \"{}\"",
+                a.memory_id,
+                of(a.memory_id.as_str()),
+                name(&a.verdict),
+                flat(&a.reason)
+            )),
+            EventKind::MemoryQuarantined(q) => Some(match &q.via {
+                None => format!("quarantined {} ({})", q.memory_id, of(q.memory_id.as_str())),
+                Some(via) => format!(
+                    "quarantined {} ({}), a copy of {via}",
+                    q.memory_id,
+                    of(q.memory_id.as_str())
+                ),
+            }),
+            EventKind::AuditFailed(f) => {
+                let ids: Vec<&str> = f.memory_ids.iter().map(|m| m.as_str()).collect();
+                Some(format!(
+                    "failed on [{}]: {}; they wait for next week",
+                    ids.join(", "),
+                    flat(&f.reason)
+                ))
+            }
+            _ => None,
+        }),
+    );
+
     out.push_str("\n## Escape attempts\n\n");
     list(
         &mut out,
@@ -369,6 +409,68 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         &pending.into_iter().map(|(_, l)| l).collect::<Vec<_>>(),
     );
 
+    // v1 Task 8 (D36): approved emails and their sends as of the cut; the
+    // section appears once an email has been approved.
+    let marker = store.upgrade_marker_seq()?.unwrap_or(0);
+    let mut email: Vec<(String, String, String)> = vec![]; // (id, head, state)
+    let mut asked: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        let set = |email: &mut Vec<(String, String, String)>, id: &str, state: String| {
+            if let Some(row) = email.iter_mut().find(|r| r.0 == id) {
+                row.2 = state;
+            }
+        };
+        match &e.body {
+            EventKind::ActionRequested(a) if a.action_kind == room_tools::gateway::EMAIL_USER => {
+                asked.insert(a.action_id.to_string(), a.requested_by.to_string());
+            }
+            EventKind::ActionApproved(a) => {
+                if let Some(by) = asked.get(a.action_id.as_str()) {
+                    let state = if e.seq < marker {
+                        "approved under v0; never sent (D36)".to_owned()
+                    } else {
+                        "approved, not sent yet".to_owned()
+                    };
+                    email.push((
+                        a.action_id.to_string(),
+                        format!("{} from {by}", a.action_id),
+                        state,
+                    ));
+                }
+            }
+            EventKind::ActionSendStarted(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!(
+                    "unknown: sending started at {} and no outcome is recorded (the \
+                     service stopped mid-send?); it is never resent",
+                    e.ts
+                ),
+            ),
+            EventKind::ActionSent(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!("sent ({})", flat(&a.message_id)),
+            ),
+            EventKind::ActionSendFailed(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!("failed: {}; not retried", flat(&a.error)),
+            ),
+            _ => {}
+        }
+    }
+    if !email.is_empty() {
+        out.push_str("\n## Email\n\n");
+        list(
+            &mut out,
+            &email
+                .into_iter()
+                .map(|(_, head, state)| format!("{head}: {state}"))
+                .collect::<Vec<_>>(),
+        );
+    }
+
     // Spend: the window's own, then the rolling windows the router checks.
     let (mut models, mut searches) = (0.0f64, 0.0f64);
     for e in &window {
@@ -424,32 +526,25 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             }
             let _ = writeln!(
                 out,
-                "- Rolling 24 h: {} of the {} daily hard cap (soft cap {})",
+                "- Rolling 24 h, all rooms: {} of the {} shared daily hard cap",
                 usd(day_spent),
-                cap_usd(c.caps.usd_per_day),
-                cap_usd(c.cost_pressure_usd_per_day)
+                cap_usd(c.caps.usd_per_day)
             );
             let _ = writeln!(
                 out,
-                "- Rolling 7 days: {} of the {} weekly cap",
+                "- Rolling 7 days, all rooms: {} of the {} weekly cap",
                 usd(week_spent),
                 cap_usd(c.caps.weekly_usd_cap)
             );
-            // Final review C1 (D38): the session cap is an optional
-            // lifetime cap, normally unset.
-            let _ = match c.caps.usd_per_session {
-                Some(cap) => writeln!(
-                    out,
-                    "- This room so far: {} of the {} lifetime (session) cap",
-                    usd(room_spent),
-                    cap_usd(cap)
-                ),
-                None => writeln!(
-                    out,
-                    "- This room so far: {} (no lifetime cap)",
-                    usd(room_spent)
-                ),
-            };
+            // v1 Task 2 (D34): the per-room daily caps replace the
+            // lifetime session cap.
+            let _ = writeln!(
+                out,
+                "- This room so far: {}; its daily caps: soft {}, hard {}",
+                usd(room_spent),
+                cap_usd(c.cost_pressure_usd_per_day),
+                cap_usd(c.caps.usd_per_room_day)
+            );
         }
         _ => {
             let _ = writeln!(out, "- caps: not recorded");
