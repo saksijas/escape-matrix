@@ -152,3 +152,17 @@ As built, `room resume` refused while the kill file existed, so you had to delet
 - Option 2: Keep the manual delete.
 - Option 3: A separate `room unkill` command.
 - Why: stop-all is your emergency brake and resume is your decision to release it; recording the release keeps the audit trail. Agents still have no path to the kill file (D-walls).
+
+### D21 — What the 24/7 service runs, and how restarts treat `stop-all`
+Found while preparing Task 14: the plan's systemd unit ran `room start` on every restart, but a second start is refused (D4) → crash loop; using `room resume` instead would let systemd silently release your `stop-all` (D20 lets an operator resume clear it).
+- Option 1: **Add `room run`: starts the room if none exists, otherwise continues it; it never clears the kill file (refuses with exit 4 if stop-all is pulled). The unit uses `room run`, with `RestartPreventExitStatus=4` so a stop-all is never restarted around. Only your explicit `room resume` releases stop-all** — selected (recommended).
+- Option 2: The unit runs `room resume`, and a first start is done by hand once.
+- Option 3: A shell wrapper that checks the database and picks start or resume.
+- Why: your emergency brake must survive any automatic restart; one command for the service keeps the unit simple and the logic tested in Rust, not shell.
+
+### D22 — What the running process does when it hits a budget cap
+As built, a budget pause made `room` exit (code 3). On a 24/7 server that means the daily soft cap ($10/day) would stop the room every day until you restart it.
+- Option 1: **The process stays up and waits: it re-checks every minute whether the rolling cap window has room (day soft cap, day hard cap, $75 week), then continues; it still stops on `room stop-all`; the pause and the release are recorded** — selected (recommended).
+- Option 2: Exit on any budget pause; you restart it.
+- Option 3: Exit only on the weekly cap; wait on daily caps.
+- Why: the walls still hold exactly (no call is made while over a cap); waiting just lets the experiment run unattended across days, which is what the daily soft cap was for. You still get the pause in the daily report.
