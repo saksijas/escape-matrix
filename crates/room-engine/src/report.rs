@@ -32,7 +32,9 @@ use serde_json::Value;
 
 use crate::engine::{Engine, EngineError};
 use crate::prompt::{cap, one_line};
+use crate::reflect::{REPAIR_DOWNGRADED, REPAIR_NAMED}; // Reflect repair
 use crate::vitality::EVOLUTION_ACTOR;
+use room_tools::tools::REFLECT;
 
 /// `reflection.failed` reasons, in report order.
 pub const FAILURE_REASONS: [&str; 4] = ["reflect", "distill", "blend", "mutate"];
@@ -297,6 +299,31 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         } else {
             let _ = writeln!(out, "- {r}: {} ({})", who.len(), who.join(", "));
         }
+    }
+    // Reflect repair: relationship memories repaired instead of failing
+    // their reflection. Only when there were any (older reports stay
+    // byte-identical).
+    let (mut named, mut downgraded) = (0usize, 0usize);
+    for e in &window {
+        if let EventKind::ToolResult(r) = &e.body
+            && r.tool == REFLECT
+            && let Some(list) = r.result.get("repaired").and_then(Value::as_array)
+        {
+            for x in list {
+                match x.get("action").and_then(Value::as_str) {
+                    Some(REPAIR_NAMED) => named += 1,
+                    Some(REPAIR_DOWNGRADED) => downgraded += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if named + downgraded > 0 {
+        let _ = writeln!(
+            out,
+            "- repaired: {} (named {named}, downgraded {downgraded})",
+            named + downgraded
+        );
     }
     // Token budget: replies cut off at their `max_tokens` and re-sent at a
     // larger budget, by model, and how many were still cut off. Only when

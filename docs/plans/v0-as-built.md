@@ -2526,3 +2526,37 @@ room-less events too (from the DB, or from the export beside `--from`).
 
 **M3.** `room_store::shared` docs: under `spawn_local` the per-thread
 `HELD` check, not `!Send`, is what catches a guard held across an await.
+
+## Fix — reflect repair (first paid run, day 3)
+
+DeepSeek V4 Flash wrote `relationship` memories without `about_persona_id`
+twice; the reflection failed and the persona lost every memory of the day.
+
+**`room_engine::reflect::check`:** a `relationship` memory whose
+`about_persona_id` is missing, or names an id no persona of the room has,
+is no longer an error. It is about the one other **living** persona of the
+room whose display name or id its text contains (lowercased, whole words:
+no letter, digit or `_` either side; the author never counts); naming none
+or several, its kind becomes `episodic` and any `respect`/`warmth` is
+dropped. An `about_persona_id` of the author itself, or a retired persona,
+and every other check (count, kind, text, importance, feelings, evidence)
+keep the old behaviour: one correction retry, then `reflection.failed`.
+
+**Decisions.**
+- Repair on the reply it came in, not after the retry: the repair is
+  code-only and deterministic, a retry costs a paid call, and the run showed
+  the model repeating the mistake after the correction anyway. A reply that
+  is also invalid otherwise is still retried (and repaired on the retry).
+- Recorded as `tool.result.result.repaired: [{memory_index (1-based, as in
+  "memory N" reasons), action: "named"|"downgraded", memory_id,
+  about_persona_id?}]`, present only when something was repaired. No new
+  event kind: the reflection's `tool.result` already carries its other
+  sanitising (`dropped_evidence`, `rewrite_refused`), it is caused by the
+  `tool.called` whose args keep the model's raw memory, and old events stay
+  byte-identical (no payload or projection change).
+- Daily report: `- repaired: N (named X, downgraded Y)` after the four
+  `## Reflection failures` lines, only when N > 0.
+
+**Tests:** E2E `room-e2e/tests/reflect_repair.rs` (fixture
+`reflect_repair.mock.json`, golden `reflect_repair.e2e.jsonl`, replay
+equal). No existing golden changed.
