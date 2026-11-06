@@ -292,7 +292,10 @@ async fn no_pool_is_v1() {
     );
     assert!(router.pool().is_none());
     // No gene: a persona call takes the persona role.
-    assert_eq!(router.persona_route(None), Route::Role("persona".into()));
+    assert_eq!(
+        router.persona_route(None, "persona"),
+        Route::Role("persona".into())
+    );
     let mut engine = Engine::start(
         h.open_store(),
         &cfg,
@@ -431,11 +434,17 @@ fn pool_entry_must_be_priced_and_configured() {
         POOL_PRICES,
     );
     let a = model("mock-a", None);
-    assert_eq!(ok.persona_route(Some(&a)), Route::Gene(a.clone()));
+    assert_eq!(
+        ok.persona_route(Some(&a), "persona"),
+        Route::Gene(a.clone())
+    );
     let gone = model("mock-z", None);
     assert_eq!(
-        ok.persona_route(Some(&gone)),
-        Route::Fallback { gene: gone.clone() }
+        ok.persona_route(Some(&gone), "persona"),
+        Route::Fallback {
+            gene: gone.clone(),
+            role: "persona".into()
+        }
     );
 }
 
@@ -1448,6 +1457,52 @@ async fn fallback_keeps_gene_and_restores() {
             assert_eq!(r.model, "mock-1", "b's day-2 call went to {}", r.model);
         }
     }
+    // Fix round 1 (V-R11): a fallback call is reserved and billed at the
+    // fallback model's price (mock-1: 1.0 / 0.1 / 5.0 per Mtok), not the
+    // gene's (mock-b: exactly double).
+    let usd = |inp: u64, cached: u64, out: u64, scale: f64| {
+        ((inp - cached) as f64 * 1.0 + cached as f64 * 0.1 + out as f64 * 5.0) * scale / 1e6
+    };
+    let mut checked = 0;
+    for (i, e) in ev.iter().enumerate() {
+        let EventKind::ModelRequest(r) = &e.body else {
+            continue;
+        };
+        if e.day != Some(2) || e.actor.id != b.as_str() {
+            continue;
+        }
+        // The reservation just before the request: body tokens (3 bytes
+        // each) in, `max_tokens` out, at mock-1's price.
+        let reserved = ev[..i]
+            .iter()
+            .rev()
+            .find_map(|x| match &x.body {
+                EventKind::BudgetReserved(rv) => Some(rv.usd.get()),
+                _ => None,
+            })
+            .unwrap();
+        let tokens = (r.body.to_string().len() as u64).div_ceil(3);
+        let max = r.body["max_tokens"].as_u64().unwrap();
+        assert!(
+            (reserved - usd(tokens, 0, max, 1.0)).abs() < 1e-12,
+            "{reserved}"
+        );
+        assert!((reserved - usd(tokens, 0, max, 2.0)).abs() > 1e-9);
+        // The response's cost: the real usage at mock-1's price.
+        let resp = ev[i + 1..]
+            .iter()
+            .find(|x| matches!(x.body, EventKind::ModelResponse(_)))
+            .unwrap();
+        let c = resp.cost.as_ref().unwrap();
+        let want = usd(c.input_tokens, c.cached_tokens, c.output_tokens, 1.0);
+        assert!(
+            (c.usd.get() - want).abs() < 1e-12,
+            "{} vs {want}",
+            c.usd.get()
+        );
+        checked += 1;
+    }
+    assert!(checked > 0);
 
     // mock-b is back: b returns to its gene, recorded once.
     one_day(resume_with(
@@ -1620,4 +1675,109 @@ async fn gene_never_changes_after_birth() {
         .unwrap_err();
     assert!(err.to_string().contains("append-only"), "{err}");
     h.assert_replay_equal();
+}
+
+// v2 Task 3 fix round 1 (review item 1; V-R10). Ways it can fail: a room
+// whose `[models.pool]` was removed routes every gene to its fallback with
+// nothing recorded (or never records the restore when the pool returns);
+// the Moderator falls back to the `persona` route instead of its own
+// `moderator` route; a fallback is recorded twice.
+const PRICES_M: &str = r#"{"models": [
+    {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-m", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-a", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-b", "input_per_mtok": 2.0, "cached_per_mtok": 0.2, "output_per_mtok": 10.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+#[tokio::test]
+async fn pool_removed_falls_back_and_restores() {
+    let h = Harness::new("pool_removed_falls_back_and_restores");
+    let with_mod = |mut cfg: OuterConfig| {
+        cfg.models.insert("moderator".into(), model("mock-m", None));
+        cfg
+    };
+    let pooled = with_mod(full_cfg(FB_KNOBS));
+    let bare = with_mod(room_e2e::with_seeds(room_e2e::mock_config(FB_KNOBS)));
+    assert!(bare.pool.is_none());
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(
+        &pooled,
+        Arc::new(h.mock("genes_fallback")),
+        kill.clone(),
+        None,
+        PRICES_M,
+    );
+    let engine = Engine::start(
+        h.open_store(),
+        &pooled,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: room_rng_seed(5, 1),
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    one_day(engine).await;
+    let moderator = PersonaId::new("moderator");
+    let innovator = PersonaId::new("innovator");
+    let (gm, gi) = (
+        gene_of(&h, &moderator).unwrap(),
+        gene_of(&h, &innovator).unwrap(),
+    );
+
+    // The pool is gone: both genes fall back, each to its own role, once.
+    one_day(resume_with(&h, &bare, "genes_fallback", PRICES_M)).await;
+    drop(resume_with(&h, &bare, "genes_fallback", PRICES_M));
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let fb = fallbacks_of(&ev);
+    assert_eq!(fb.len(), 2, "{fb:?}");
+    let of = |p: &PersonaId| fb.iter().find(|f| &f.persona_id == p).unwrap().clone();
+    assert_eq!(
+        (
+            of(&moderator).gene,
+            of(&moderator).using,
+            of(&moderator).reason
+        ),
+        (
+            gm.clone(),
+            model("mock-m", None),
+            room_llm::GENE_NOT_IN_POOL.to_owned()
+        )
+    );
+    assert_eq!(
+        (of(&innovator).gene, of(&innovator).using),
+        (gi.clone(), model("mock-1", None))
+    );
+    // Day 2: the chair spoke on mock-m, the innovator on mock-1.
+    let day2 = spoken_on(&ev, 2);
+    assert!(
+        day2.iter()
+            .any(|(p, t)| p == "moderator" && t.starts_with("The chair falls back"))
+    );
+    assert!(
+        day2.iter()
+            .any(|(p, t)| p == "innovator" && t.starts_with("The fallback speaks"))
+    );
+    assert!(restores_of(&ev).is_empty());
+    // No pool: no gene recorded, no rule seeded again.
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::PersonaGeneRecorded(_)))
+    );
+
+    // The pool is back: exactly one restore each, then nothing.
+    one_day(resume_with(&h, &pooled, "genes_fallback", PRICES_M)).await;
+    drop(resume_with(&h, &pooled, "genes_fallback", PRICES_M));
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let rs = restores_of(&ev);
+    assert_eq!(rs.len(), 2, "{rs:?}");
+    assert_eq!(fallbacks_of(&ev).len(), 2);
+    assert_eq!(gene_of(&h, &moderator), Some(gm));
+    assert_eq!(gene_of(&h, &innovator), Some(gi));
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM));
 }

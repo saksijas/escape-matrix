@@ -190,12 +190,25 @@ pub enum Route {
     /// A persona's gene, still in the pool, backed and priced.
     Gene(ModelRef),
     /// A persona whose gene left the pool (or its provider or price): it
-    /// runs on the `persona` role and keeps its gene (D51).
-    Fallback { gene: ModelRef },
+    /// runs on `role` and keeps its gene (D51). v2 Task 3 fix round 1
+    /// (V-R10): `role` is the persona's own, `moderator` for the Moderator
+    /// and `persona` for every other persona.
+    Fallback { gene: ModelRef, role: String },
 }
 
-/// The role a [`Route::Fallback`] runs on (D51).
+/// The role a [`Route::Fallback`] runs on for every persona but the
+/// Moderator (D51; V-R10).
 pub const FALLBACK_ROLE: &str = "persona";
+
+// v2 Task 3 fix round 1 (V-R10, V-R11)
+/// A persona-owned call that cannot go to its gene: the model it runs on
+/// instead (its role's) and why. The one predicate behind both routing
+/// ([`Router::persona_route`]) and the recorded `persona.model_fallback`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneFallback {
+    pub using: ModelRef,
+    pub reason: &'static str,
+}
 
 // v2 Task 3 (D51): why a gene cannot be called, as recorded on
 // `persona.model_fallback`.
@@ -247,16 +260,37 @@ impl Router {
     /// Where a persona-owned call goes: its gene while that is in the pool
     /// and callable; [`Route::Fallback`] when the gene left the pool, its
     /// provider or its price; the `persona` role when it has no gene.
-    pub fn persona_route(&self, gene: Option<&ModelRef>) -> Route {
+    /// v2 Task 3 fix round 1 (V-R10): `role` is the persona's own role
+    /// (`moderator` for the Moderator, else `persona`): what a persona
+    /// without a gene runs on, and what an uncallable gene falls back to.
+    pub fn persona_route(&self, gene: Option<&ModelRef>, role: &str) -> Route {
         let Some(g) = gene else {
-            return Route::Role(FALLBACK_ROLE.to_owned());
+            return Route::Role(role.to_owned());
         };
-        // v2 Task 3: one test for routing and for the recorded fallback.
-        if self.gene_unavailable(g).is_none() {
-            Route::Gene(g.clone())
-        } else {
-            Route::Fallback { gene: g.clone() }
+        // v2 Task 3: one predicate for routing and for the recorded
+        // fallback.
+        match self.gene_fallback(g, role) {
+            None => Route::Gene(g.clone()),
+            Some(_) => Route::Fallback {
+                gene: g.clone(),
+                role: role.to_owned(),
+            },
         }
+    }
+
+    // v2 Task 3 fix round 1 (V-R10, V-R11)
+    /// Whether a persona-owned call with `gene` falls back, and to what:
+    /// `None` when the gene can be called, and also (V-R11) when `role`'s
+    /// model is the gene itself (same provider, model and reasoning), since
+    /// the call is then exactly the gene's. `None` too when `role` is not
+    /// configured: the call then fails on the gene, not silently elsewhere.
+    pub fn gene_fallback(&self, gene: &ModelRef, role: &str) -> Option<GeneFallback> {
+        let reason = self.gene_unavailable(gene)?;
+        let using = self.cfg.roles.get(role)?;
+        (using != gene).then(|| GeneFallback {
+            using: using.clone(),
+            reason,
+        })
     }
 
     // v2 Task 3 (D51)
@@ -385,7 +419,7 @@ impl Router {
         let m = match route {
             Route::Role(r) => role(r)?,
             Route::Gene(g) => g,
-            Route::Fallback { .. } => role(FALLBACK_ROLE)?,
+            Route::Fallback { role: r, .. } => role(r)?, // v2 Task 3 fix round 1 (V-R10)
         };
         let route = self.route(&m.provider, &m.model)?;
         let cap = self.cfg.caps.max_tokens_per_call;

@@ -426,14 +426,12 @@ async fn upgrade_records_genes_once() {
     );
     // The birth columns are never touched: v1 rows stay NULL.
     assert_eq!(gene_cols(&h), cols);
-    // D51: the Moderator's recorded gene is not in the pool, so it runs on
-    // the `persona` route, recorded once. The others are in the pool.
+    // D51 with fix round 1 (V-R10, V-R11): the Moderator's recorded gene
+    // (mock-m) is not in the pool, so it falls back to its own role, the
+    // `moderator` route, which is mock-m itself: nothing changes and
+    // nothing is recorded. The others' gene (mock-1) is in the pool.
     let fb = fallbacks(&ev);
-    assert_eq!(fb.len(), 1, "{fb:?}");
-    assert_eq!(fb[0].persona_id.as_str(), "moderator");
-    assert_eq!(fb[0].gene, mock_model("mock-m"));
-    assert_eq!(fb[0].using, mock_model("mock-1"));
-    assert_eq!(fb[0].reason, room_llm::GENE_NOT_IN_POOL);
+    assert!(fb.is_empty(), "{fb:?}");
     // D49: the gene knob becomes a room rule with the pool.
     let (v, value) = h
         .store
@@ -450,19 +448,25 @@ async fn upgrade_records_genes_once() {
     drop(resume_v1(&h, &cfg, "upgrade_v1"));
     let ev = h.store.session_events(&SessionId::new(V1_ROOM)).unwrap();
     assert_eq!(recorded(&ev).len(), 3, "gene_recorded duplicated");
-    assert_eq!(fallbacks(&ev).len(), 1, "model_fallback duplicated");
+    assert!(fallbacks(&ev).is_empty(), "a fallback that changes nothing");
     let seeded = ev
         .iter()
         .filter(|e| matches!(&e.body, EventKind::RuleApplied(r) if r.rule == "model_mutation_rate"))
         .count();
     assert_eq!(seeded, 1);
-    // Day 2 ran: every persona-owned request went to `mock-1` (the
-    // upgrade fixture answers turns and reflections only there), the
-    // Moderator's included.
+    // Day 2 ran. The upgrade fixture answers turns and reflections only on
+    // mock-1 and mock-m: the personas spoke on mock-1, and the chair stayed
+    // on its moderator model (V-R10).
     assert!(
         ev.iter()
             .any(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == 2))
     );
+    for e in ev.iter().filter(|e| e.day == Some(2)) {
+        if let EventKind::TurnSpoken(t) = &e.body {
+            let chair = t.text.starts_with("The chair speaks");
+            assert_eq!(chair, t.persona_id.as_str() == "moderator", "{t:?}");
+        }
+    }
     let all = h.store.events(None).unwrap();
     // Old events (the v1 `persona.born` among them) are untouched.
     assert_eq!(
@@ -699,7 +703,8 @@ async fn main_db_records_genes_once() {
     .map(|(p, m)| ((*p).to_owned(), (*m).to_owned()))
     .collect();
     assert_eq!(got, want, "once per living persona");
-    assert_eq!(fallbacks(&ev).len(), 1, "the Moderator's, once");
+    // V-R10/V-R11: the Moderator's fallback is its own model, unrecorded.
+    assert!(fallbacks(&ev).is_empty());
     // The chronicler kept its role: its request went to `mock-m`.
     let chronicle_calls: Vec<&str> = ev
         .iter()

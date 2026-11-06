@@ -1,6 +1,7 @@
 //! v2 Task 3 (design v2 §5.6, §6; D49, D51, D52): what the engine records
 //! about genes whenever it takes up a room, at each resume and each day
-//! start. Without a pool it does nothing, so a v1 room stays byte-equal.
+//! start. Without a pool and without genes it writes nothing, so a v1 room
+//! stays byte-equal.
 //!
 //! 1. **D49**: a room that gains a pool (a v1 room at its first v2 start)
 //!    gets the `model_mutation_rate` rule seeded, as a new pooled room
@@ -10,9 +11,11 @@
 //!    `moderator` route for the Moderator and the `persona` route for the
 //!    rest. Once recorded it has a gene, so it is never recorded again.
 //! 3. **D51**: each living persona whose gene cannot be called (not in the
-//!    pool, its provider not configured, or not priced) runs on the
-//!    `[models] persona` route; `persona.model_fallback` is recorded when
-//!    that starts or its `using`/`reason` changes, and
+//!    pool, its provider not configured, or not priced) runs on its own
+//!    role's route (fix round 1, V-R10: `moderator` for the Moderator,
+//!    `persona` for the rest), with or without a pool. Nothing is recorded
+//!    when that route is the gene itself (V-R11). `persona.model_fallback`
+//!    is recorded when a fallback starts or its `using`/`reason` changes, and
 //!    `persona.model_restored` when the gene can be called again. The
 //!    router is fixed for the life of a process, so a check at each resume
 //!    and day start sees every change. The gene itself never changes.
@@ -22,7 +25,7 @@ use room_core::id::EventId;
 use room_core::kinds::{
     EventKind, PersonaGeneRecorded, PersonaModelFallback, PersonaModelRestored, RuleApplied,
 };
-use room_llm::{FALLBACK_ROLE, RouterError};
+use room_llm::{FALLBACK_ROLE, GeneFallback, RouterError};
 use room_store::ModelSwitch;
 use serde_json::Value;
 
@@ -35,25 +38,25 @@ const ACTOR: &str = "genes";
 /// See the module docs. `cause` is the event that took the room up
 /// (`day.started`), when there is one.
 pub fn reconcile(engine: &mut Engine, cause: Option<EventId>) -> Result<(), EngineError> {
-    if engine.router.pool().is_none() {
-        return Ok(());
+    // v2 Task 3 fix round 1: only D49 and D52 need a pool. D51 runs
+    // always: a room whose pool was removed still has genes, and they fall
+    // back (and are restored when the pool returns). Without a pool and
+    // without genes it writes nothing, so a v1 room stays byte-equal.
+    let pooled = engine.router.pool().is_some();
+    if pooled {
+        seed_pool_rules(engine, cause.as_ref())?;
     }
-    seed_pool_rules(engine, cause.as_ref())?;
     let room = engine.room_id.clone();
     let living = engine.store.lock().living_personas(&room)?;
     for p in living {
         let id = p.persona_id;
+        let role = persona_role(&id);
         let known = engine.store.lock().persona_gene(&room, &id)?;
         let gene = match known {
             Some(g) => g,
-            None => {
+            None if pooled => {
                 // D52: what a gene-less persona really ran on (turn.rs:
                 // the Moderator's own calls take the `moderator` role).
-                let role = if id.as_str() == MODERATOR_ID {
-                    "moderator"
-                } else {
-                    "persona"
-                };
                 let model = role_model(engine, role)?;
                 let body = EventKind::PersonaGeneRecorded(PersonaGeneRecorded {
                     persona_id: id.clone(),
@@ -62,11 +65,12 @@ pub fn reconcile(engine: &mut Engine, cause: Option<EventId>) -> Result<(), Engi
                 append(engine, body, cause.as_ref())?;
                 model
             }
+            None => continue,
         };
         let last = engine.store.lock().model_switch(&room, &id)?;
-        match engine.router.gene_unavailable(&gene) {
-            Some(reason) => {
-                let using = role_model(engine, FALLBACK_ROLE)?;
+        // The router's own predicate: what routing does is what is recorded.
+        match engine.router.gene_fallback(&gene, role) {
+            Some(GeneFallback { using, reason }) => {
                 let same = matches!(&last, Some(ModelSwitch::Fallback { using: u, reason: r })
                     if *u == using && r == reason);
                 if !same {
@@ -91,6 +95,18 @@ pub fn reconcile(engine: &mut Engine, cause: Option<EventId>) -> Result<(), Engi
         }
     }
     Ok(())
+}
+
+// v2 Task 3 fix round 1 (V-R10)
+/// A persona's own role: what it runs on without a gene, and what its gene
+/// falls back to. `moderator` for the Moderator (as turn.rs, reflect.rs and
+/// distill.rs route it), `persona` for every other persona.
+pub fn persona_role(id: &room_core::id::PersonaId) -> &'static str {
+    if id.as_str() == MODERATOR_ID {
+        "moderator"
+    } else {
+        FALLBACK_ROLE
+    }
 }
 
 fn role_model(engine: &Engine, role: &str) -> Result<room_core::config::ModelRef, EngineError> {

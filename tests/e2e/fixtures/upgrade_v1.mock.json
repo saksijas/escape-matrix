@@ -122,6 +122,80 @@
      }
     }
    ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "The chair speaks on its own model.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-m"
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I challenge that; it is too easy.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-m"
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is done.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Ten rounds passed and everyone spoke in turn.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "The challenge turns kept us honest.",
+        "importance": 6
+       },
+       {
+        "kind": "reflection",
+        "text": "Saying the same thing ten times changes nothing.",
+        "importance": 7,
+        "evidence": [
+         "evt_0001"
+        ]
+       },
+       {
+        "kind": "episodic",
+        "text": "The moderator spoke last every round.",
+        "importance": 4
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-m"
   }
  ]
 }

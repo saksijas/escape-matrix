@@ -6,6 +6,34 @@
    "round": "*",
    "slot": "*",
    "kind": "turn",
+   "model": "mock-m",
+   "text": "The chair falls back to its own model.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "model": "mock-m",
+   "text": "The chair falls back to its own model, and challenges.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 6
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
    "model": "mock-1",
    "text": "The fallback speaks.",
    "usage": {

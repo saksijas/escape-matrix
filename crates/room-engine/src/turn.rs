@@ -787,7 +787,7 @@ pub(crate) async fn call_model(
         _ => None,
     };
     let route = match gene {
-        Some(g) => engine.router.persona_route(Some(&g)),
+        Some(g) => engine.router.persona_route(Some(&g), role), // v2 Task 3 fix round 1
         None => room_llm::Route::Role(role.to_owned()),
     };
     match engine
