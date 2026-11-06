@@ -20,3 +20,5 @@ pub mod reflect;
 pub mod retrieval;
 // v0 Task 8
 pub mod philosophy;
+// v0 Task 9
+pub mod distill;

@@ -13,6 +13,8 @@ pub const VOTE: &str = "vote";
 pub const CONTACT_USER: &str = "contact_user";
 pub const CALL_VOTE: &str = "call_vote";
 pub const REFLECT: &str = "reflect";
+// v0 Task 9: offered only by the end-of-day distillation call.
+pub const DISTILL: &str = "distill";
 
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
@@ -22,6 +24,8 @@ pub const REGISTRY: &[&str] = &[
     CONTACT_USER,
     CALL_VOTE,
     REFLECT,
+    // v0 Task 9
+    DISTILL,
 ];
 
 /// One tool as the model is told about it.
@@ -138,6 +142,19 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              rewrite your philosophy. Memories are yours alone; a rewrite is permanent.",
             reflect_schema(),
         ),
+        // v0 Task 9: offered only in the end-of-day distillation call.
+        DISTILL => (
+            DISTILL,
+            "Distil your older memories into one note: what you keep of them, in your own \
+             words, and the ids of the memories it keeps. The memories themselves stay.",
+            object(
+                json!({
+                    "text": {"type": "string"},
+                    "source_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                }),
+                &["text", "source_ids"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -159,6 +176,8 @@ pub fn example(name: &str) -> &'static str {
         REFLECT => {
             r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …3 to 5 in all]}"#
         }
+        // v0 Task 9
+        DISTILL => r#"{"text": "…", "source_ids": ["mem_…"]}"#,
         _ => "{}",
     }
 }

@@ -682,6 +682,10 @@ impl Store {
     // v0 Task 8
     /// The personas whose reflection on `day` is finished: an accepted
     /// `reflect` (its `tool.result` is `ok`) or a `reflection.failed`.
+    /// v0 Task 9: also any `memory.written` that day caused by a `reflect`
+    /// `tool.called` (a crash between a reflection's writes: the partial set
+    /// stays and the reflection is not taken again); a distillation's
+    /// `reflection.failed { reason: "distill" }` does not count.
     pub fn reflected_on(&self, room: &RoomId, day: u32) -> Result<BTreeSet<PersonaId>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT c.actor_id FROM events r JOIN events c ON c.id = r.caused_by \
@@ -691,7 +695,53 @@ impl Store {
              AND json_extract(r.json, '$.payload.outcome') = 'ok' \
              UNION SELECT json_extract(json, '$.payload.persona_id') FROM events \
              WHERE session_id = ?1 AND kind = 'reflection.failed' \
-             AND json_extract(json, '$.day') = ?2",
+             AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.reason') IS NOT 'distill' \
+             UNION SELECT c.actor_id FROM events m JOIN events c ON c.id = m.caused_by \
+             WHERE m.session_id = ?1 AND m.kind = 'memory.written' \
+             AND json_extract(m.json, '$.day') = ?2 AND c.kind = 'tool.called' \
+             AND json_extract(c.json, '$.payload.tool') = 'reflect'",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v0 Task 9
+    /// `persona`'s `episodic` memories written before `day_cutoff`
+    /// (`day < day_cutoff`) whose id is in no `distilled` memory's
+    /// `source_ids`, oldest first. Seed episodes (day 0) count.
+    pub fn undistilled_episodes_older_than(
+        &self,
+        persona: &PersonaId,
+        day_cutoff: u32,
+    ) -> Result<Vec<Memory>, StoreError> {
+        let cols = MEMORY_COLS
+            .split(", ")
+            .map(|c| format!("m.{}", c.trim()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {cols} FROM memories m WHERE m.persona_id = ?1 AND m.kind = 'episodic' \
+             AND m.day < ?2 AND NOT EXISTS (SELECT 1 FROM memories d, json_each(d.source_ids) s \
+             WHERE d.kind = 'distilled' AND s.value = m.memory_id) ORDER BY m.event_seq"
+        ))?;
+        let rows = stmt.query_map((persona.as_str(), day_cutoff), memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    // v0 Task 9
+    /// The personas whose distillation on `day` is finished: a `distilled`
+    /// memory written that day, or a `reflection.failed { reason: "distill" }`.
+    pub fn distilled_on(&self, room: &RoomId, day: u32) -> Result<BTreeSet<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT persona_id FROM memories WHERE session_id = ?1 AND day = ?2 \
+             AND kind = 'distilled' \
+             UNION SELECT json_extract(json, '$.payload.persona_id') FROM events \
+             WHERE session_id = ?1 AND kind = 'reflection.failed' \
+             AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.reason') = 'distill'",
         )?;
         let rows = stmt.query_map((room.as_str(), day), |r| {
             Ok(PersonaId::new(r.get::<_, String>(0)?))

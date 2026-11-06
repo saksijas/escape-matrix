@@ -1399,3 +1399,82 @@ its version and its `tool.result`) re-runs that reflection on resume, so
 part of it can be written twice (appends are not grouped in a transaction).
 Mid-day resume assumes the living set did not change mid-day (true in v0:
 retirement is an end-of-day act, Task 10).
+
+## Task 9 — as built: distillation into source-linked notes
+
+**Tool (`room_tools::tools`, fenced `v0 Task 9`):** `DISTILL = "distill"`,
+added to `REGISTRY` (so the gateway can allow it); schema
+`{text: string, source_ids: [string] (minItems 1)}`, both required,
+`additionalProperties: false`; `example(distill)`. Like `reflect`, it is
+never offered on an ordinary turn: `take_turn` filters both `reflect` and
+`distill` out of the birth `tools_allowed` (no seed lists `distill`).
+
+**Store (`queries.rs`, fenced `v0 Task 9`):**
+- `undistilled_episodes_older_than(persona, day_cutoff) -> Vec<Memory>`:
+  the persona's `episodic` memories with `day < day_cutoff` whose id is in
+  no `distilled` memory's `source_ids` (any persona's note, via
+  `json_each`), oldest first. Seed episodes (day 0) count.
+- `distilled_on(room, day) -> BTreeSet<PersonaId>`: a `distilled` memory
+  row with that `day`, or a `reflection.failed` that day with
+  `reason = "distill"`.
+- `reflected_on(room, day)` (Task 8) now also counts any `memory.written`
+  that day `caused_by` a `reflect` `tool.called` (carried from the Task 8
+  review: a crash between a reflection's writes keeps the partial set and
+  records nothing extra), and no longer counts a
+  `reflection.failed { reason: "distill" }`.
+
+**`room_engine::distill`:** `DISTILL_MAX_TOKENS = 1024`,
+`DISTILL_IMPORTANCE = 7`, `DISTILL_ACTOR = "distill"` (actor
+`system/distill`), `DISTILL_FAILED = "distill"`.
+`run(engine) -> Result<(), EngineError>`, called by `run_day` right after
+`reflect::run_reflection` and before `day.ended` (design §5.2 order;
+`Killed`/`Paused` become day outcomes). `cutoff = day − memory_retention_days`
+(none when negative). For each living persona in seating order: skip if in
+`distilled_on(room, day)`; skip if no undistilled episodes; `check_walls`;
+one `CallKind::Distill` call (`round` = the day's last, `slot` = seat
+index, no turn id, role/actor as for reflection, tools = `[distill]`,
+`tool_choice = Some("distill")` per D12). System prompt: identity,
+philosophy, the note instructions. User prompt: `Day d.`,
+`Your memories from before day <cutoff>:`, one line per episode
+`- [<mem id>] day k: <one_line(cap(text))>`, `Distil now.`.
+Tool calls are recorded as reflection's (`tool.called { attempt }` →
+gateway with allowlist `{distill}` → `tool.result`). The first `distill`
+is checked: keys ⊆ `text, source_ids`; non-blank `text`; `source_ids` a
+non-empty list of strings, every one among the prompt's ids (duplicates
+removed). Valid → `memory.written { kind: distilled, importance: 7,
+source_ids, evidence: [] }` (actor the persona, caused by `tool.called`) →
+`memory.distilled { memory_id, persona_id, source_ids }` (`system/distill`,
+caused by `tool.called`) → `tool.result ok {message, memory_id}`.
+Invalid → `tool.result malformed {message}`, one retry (assistant echo +
+"Your note was not accepted: <reason>. …"), still invalid →
+`reflection.failed { persona_id, reason: "distill" }` (`system/distill`,
+caused by the second response), nothing written. Raw episodes are never
+touched.
+
+**Idempotence keys:** an episode is distilled at most once — the source
+key is "id in any `distilled` memory's `source_ids`" (read from the
+`memories` projection, so the note itself is the key, not
+`memory.distilled`); a persona is asked at most once per day (success or
+failure) — the day key is `distilled_on`. Distilled text reaches turn
+prompts through the existing memory path (`cap` + `one_line`).
+
+**Fixture / golden:** new `distillation.mock.json` (days 1–4 main run;
+11–13 crash on the moderator's distill call, HTTP 500 once; 23 foreign id
+then valid; 24 foreign id then empty → failed); artifact
+`distillation.e2e.jsonl`. No other golden changed (no existing scenario
+runs past `memory_retention_days`).
+
+**Tests:** 155 pass, 0 ignored (151 before). room-e2e `distillation.rs` (4):
+`distillation` (retention 1; after day 3 exactly one note over the day-1
+episode ids, importance 7, rows byte-identical before/after, order
+reflection → distillation → `day.ended`, forced tool, day 4 note injected
+on one line and day 2 distilled; golden + replay),
+`distill_source_ids_must_be_inputs`, `distill_resume_is_idempotent`,
+`reflection_crash_after_first_memory_is_not_redone` (imports a log cut
+after the first reflection memory into a fresh store, then resumes).
+
+**Known limits:** a crash between the note's `memory.written` and its
+`memory.distilled` leaves the note without its `memory.distilled` event
+(nothing re-distils; the note's `source_ids` carry the same link). A note
+whose `source_ids` keep only part of the input leaves the rest for a later
+day. One call per persona carries every uncovered episode (no batch cap).

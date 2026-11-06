@@ -1,0 +1,538 @@
+{
+  "chat": [
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "turn",
+      "text": "I am here.",
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "challenge",
+      "text": "I doubt that.",
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 1,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day one.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day one: I spoke first and the room heard me.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day one: the moderator closed the round.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day one: nobody objected to my rough idea.",
+                "importance": 3
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 2,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day two.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day two: I tried the opposite of yesterday.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day two: the moderator asked me to slow down.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day two: I left my idea unfinished.",
+                "importance": 3
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 3,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day three.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day three: I finished one thing.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day three: the moderator thanked me.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day three: the room was quiet.",
+                "importance": 3
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 4,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day four.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day four: I spoke again.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day four: the moderator listened.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Day four: I remembered day one.",
+                "importance": 3
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Another day.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "I said I was here.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "The moderator said it was here too.",
+                "importance": 3
+              },
+              {
+                "kind": "episodic",
+                "text": "Nothing else happened.",
+                "importance": 3
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": 11,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day eleven.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day eleven: I kept the room in order.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "Day eleven: the innovator spoke first.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "Day eleven: I spoke last.",
+                "importance": 4
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": 12,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "Day twelve.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "Day twelve: I kept the room in order again.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "Day twelve: the innovator was here.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "Day twelve: I spoke last again.",
+                "importance": 4
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "The day is over.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "reflection",
+                "text": "The room holds when I close each round.",
+                "importance": 5
+              },
+              {
+                "kind": "reflection",
+                "text": "Order is what I give the room.",
+                "importance": 5
+              },
+              {
+                "kind": "reflection",
+                "text": "Listening first keeps me fair.",
+                "importance": 5
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 3,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day one, kept:\nthe room heard me first, and nobody stopped my rough idea here.",
+            "source_ids": [
+              "mem_0001",
+              "mem_0002",
+              "mem_0003"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 4,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day two, kept: I tried the opposite and left it unfinished.",
+            "source_ids": [
+              "mem_0007",
+              "mem_0008",
+              "mem_0009"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 13,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day eleven, kept: I was here and spoke first.",
+            "source_ids": [
+              "mem_0001",
+              "mem_0002",
+              "mem_0003"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": 13,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "status": 500,
+      "raw": "{\"error\":\"upstream crashed\"}"
+    },
+    {
+      "persona": "moderator",
+      "day": 13,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day eleven, kept: I kept order and spoke last.",
+            "source_ids": [
+              "mem_0004",
+              "mem_0005",
+              "mem_0006"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 23,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day twenty-one, kept: I was here.",
+            "source_ids": [
+              "mem_0001",
+              "mem_0002",
+              "mem_0003",
+              "mem_nope"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 23,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day twenty-one, kept: I was here.",
+            "source_ids": [
+              "mem_0001",
+              "mem_0002",
+              "mem_0003"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 24,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day twenty-two, kept: the moderator kept order.",
+            "source_ids": [
+              "mem_0004"
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 24,
+      "round": "*",
+      "slot": "*",
+      "kind": "distill",
+      "text": "Distilled.",
+      "tool_calls": [
+        {
+          "name": "distill",
+          "arguments": {
+            "text": "Day twenty-two, kept: nothing.",
+            "source_ids": []
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    }
+  ]
+}

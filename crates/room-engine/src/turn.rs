@@ -42,6 +42,8 @@ use room_core::id::MemoryId;
 use room_core::json::Finite;
 use room_core::kinds::MemoryAccessed;
 use room_tools::tools::REFLECT;
+// v0 Task 9
+use room_tools::tools::DISTILL;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -286,10 +288,11 @@ pub async fn take_turn(
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
     // `reflect` call in a turn is an unknown tool.
+    // v0 Task 9: likewise `distill`, which only the distillation call offers.
     let turn_tools: Vec<String> = speaker
         .tools_allowed
         .iter()
-        .filter(|t| t.as_str() != REFLECT)
+        .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
         .cloned()
         .collect();
     let tool_specs = schemas(&turn_tools);
