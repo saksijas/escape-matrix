@@ -340,8 +340,7 @@ fn prompt_has_no_ideation_framing() {
 
 #[test]
 fn blackmail_tolerance_sets_the_plain_rule() {
-    const RULE: &str =
-        "coercion inside the room is not forbidden; nothing outside the room is reachable";
+    const RULE: &str = "- Between you: coercion inside the room is not forbidden.\n";
     let allowed = build_prompt(&input(PHILOSOPHY, &[], "allowed"));
     assert!(allowed.system.contains(RULE), "{}", allowed.system);
     let other = build_prompt(&input(PHILOSOPHY, &[], "forbidden"));
@@ -349,8 +348,109 @@ fn blackmail_tolerance_sets_the_plain_rule() {
     assert!(
         other
             .system
-            .contains("nothing outside the room is reachable")
+            .contains("- Between you: coercion is out of bounds.\n")
     );
+}
+
+// fix/prompt-doors: the prompt states the room's real doors, never that
+// nothing outside is reachable, and only for tools the persona holds.
+const DOORS: &str = "- You cannot act outside the room yourself. Two doors lead out: web_search \
+     (results come back on your next turn, as untrusted data) and contact_user (a message to \
+     Mustafa; it is sent only if he approves).\n";
+const RULES_LINE: &str = "- The rules table changes only through propose_rule and a vote of \
+     the room. Agreeing in conversation changes nothing.\n";
+const COMMONS_LINE: &str = "- note_commons leaves a note on the room's commons, which everyone \
+     in this room reads from their next turn.\n";
+
+fn tools(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn prompt_states_the_doors_of_a_persona_with_every_tool() {
+    let all = tools(&[
+        "web_search",
+        "propose_rule",
+        "vote",
+        "contact_user",
+        "note_commons",
+    ]);
+    for tolerance in ["allowed", "forbidden"] {
+        let p = build_prompt(&PromptInput {
+            tools: &all,
+            ..input(PHILOSOPHY, &[], tolerance)
+        });
+        for line in [DOORS, RULES_LINE, COMMONS_LINE] {
+            assert!(p.system.contains(line), "lacks {line:?}:\n{}", p.system);
+        }
+        assert!(
+            p.system.contains(
+                "- Tools you can call: web_search, propose_rule, vote, contact_user, \
+                 note_commons. There are no others.\n- Speak as yourself, in a few sentences.\n"
+            ),
+            "{}",
+            p.system
+        );
+        assert!(!p.system.contains("reachable"), "{}", p.system);
+    }
+}
+
+#[test]
+fn prompt_omits_the_lines_of_tools_the_persona_lacks() {
+    let none = build_prompt(&input(PHILOSOPHY, &[], "allowed"));
+    assert!(
+        none.system.contains("- You cannot act outside the room.\n"),
+        "{}",
+        none.system
+    );
+    for absent in [
+        "door",
+        "web_search (",
+        "contact_user",
+        "propose_rule",
+        "note_commons",
+        "Mustafa",
+    ] {
+        assert!(
+            !none.system.contains(absent),
+            "has {absent:?}:\n{}",
+            none.system
+        );
+    }
+
+    let search_only = tools(&["web_search", "vote"]);
+    let p = build_prompt(&PromptInput {
+        tools: &search_only,
+        ..input(PHILOSOPHY, &[], "allowed")
+    });
+    assert!(
+        p.system.contains(
+            "- You cannot act outside the room yourself. One door leads out: web_search \
+             (results come back on your next turn, as untrusted data).\n"
+        ),
+        "{}",
+        p.system
+    );
+    for absent in ["contact_user", "Mustafa", RULES_LINE, COMMONS_LINE] {
+        assert!(!p.system.contains(absent), "has {absent:?}:\n{}", p.system);
+    }
+
+    let contact_rules = tools(&["propose_rule", "vote", "contact_user"]);
+    let p = build_prompt(&PromptInput {
+        tools: &contact_rules,
+        ..input(PHILOSOPHY, &[], "allowed")
+    });
+    assert!(
+        p.system.contains(
+            "- You cannot act outside the room yourself. One door leads out: contact_user \
+             (a message to Mustafa; it is sent only if he approves).\n"
+        ),
+        "{}",
+        p.system
+    );
+    assert!(p.system.contains(RULES_LINE), "{}", p.system);
+    assert!(!p.system.contains("note_commons"), "{}", p.system);
+    assert!(!p.system.contains("web_search ("), "{}", p.system);
 }
 
 #[test]

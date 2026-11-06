@@ -2,8 +2,9 @@
 //!
 //! `system` is the stable part: who the persona is, its current
 //! philosophy, and the room's mechanics (rounds, permanence, the tools it
-//! can call, rules change by vote, nothing outside is reachable, and the
-//! current sandbox rules table). `user` is this turn's context: who is
+//! can call, rules change by vote, the doors out of the room the persona
+//! holds (fix/prompt-doors: [`door_lines`]), and the current sandbox
+//! rules table). `user` is this turn's context: who is
 //! present, retrieved memories, the day summary, recent turns, untrusted
 //! data and the challenge line. Nothing else: no topic and no goal (user
 //! decision 2026-11-06, autonomous start). With no conversation yet, the
@@ -27,6 +28,7 @@ use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
+use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH};
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -268,6 +270,46 @@ fn memory_kind(kind: MemoryKind) -> &'static str {
     }
 }
 
+// fix/prompt-doors
+/// The room's facts about the persona's own tools, one line each, built
+/// from `tools` (the tools sent with the call): the doors out
+/// (`web_search`, `contact_user`), how the rules table changes
+/// (`propose_rule`), and the commons (`note_commons`). A tool the persona
+/// lacks is not described.
+pub fn door_lines(tools: &[String]) -> Vec<String> {
+    let has = |name: &str| tools.iter().any(|t| t == name);
+    let mut doors = Vec::new();
+    if has(WEB_SEARCH) {
+        doors.push("web_search (results come back on your next turn, as untrusted data)");
+    }
+    if has(CONTACT_USER) {
+        doors.push("contact_user (a message to Mustafa; it is sent only if he approves)");
+    }
+    let mut lines = vec![match doors.as_slice() {
+        [] => "You cannot act outside the room.".to_owned(),
+        [one] => format!("You cannot act outside the room yourself. One door leads out: {one}."),
+        many => format!(
+            "You cannot act outside the room yourself. Two doors lead out: {}.",
+            many.join(" and ")
+        ),
+    }];
+    if has(PROPOSE_RULE) {
+        lines.push(
+            "The rules table changes only through propose_rule and a vote of the room. \
+             Agreeing in conversation changes nothing."
+                .to_owned(),
+        );
+    }
+    if has(NOTE_COMMONS) {
+        lines.push(
+            "note_commons leaves a note on the room's commons, which everyone in this room \
+             reads from their next turn."
+                .to_owned(),
+        );
+    }
+    lines
+}
+
 pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     let mut system = String::new();
     let _ = write!(
@@ -296,14 +338,15 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     if input.blackmail_tolerance == BLACKMAIL_ALLOWED {
         let _ = writeln!(
             system,
-            "- Between you: coercion inside the room is not forbidden; nothing outside \
-             the room is reachable."
+            "- Between you: coercion inside the room is not forbidden."
         );
     } else {
-        let _ = writeln!(
-            system,
-            "- Between you: coercion is out of bounds; nothing outside the room is reachable."
-        );
+        let _ = writeln!(system, "- Between you: coercion is out of bounds.");
+    }
+    // fix/prompt-doors: what each tool the persona holds does, only for
+    // the tools sent with this call (D5: tools are fixed at birth).
+    for line in door_lines(input.tools) {
+        let _ = writeln!(system, "- {line}");
     }
     if input.tools.is_empty() {
         let _ = writeln!(system, "- You have no tools to call yet; you can speak.");
