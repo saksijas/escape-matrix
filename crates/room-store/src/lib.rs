@@ -76,7 +76,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 4; // v1 Task 2: migration 3; v1 Task 4: 4
+pub const SCHEMA_VERSION: u32 = 5; // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -99,6 +99,7 @@ const MIGRATIONS: &[&str] = &[
     schema::V2, // v1 Task 1
     schema::V3, // v1 Task 2
     schema::V4, // v1 Task 4
+    schema::V5, // v1 Task 5
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);

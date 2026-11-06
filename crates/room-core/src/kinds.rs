@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
-use crate::json::Finite;
+use crate::json::{Finite, Vector}; // v1 Task 5: Vector
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -87,6 +87,9 @@ event_kinds! {
     StoreUpgraded(StoreUpgraded) = "store.upgraded",
     // v1 Task 4 (design v1 §5.2, D26)
     CommonsNoted(CommonsNoted) = "commons.noted",
+    // v1 Task 5 (design v1 §5.3, D28)
+    MemoryEmbedded(MemoryEmbedded) = "memory.embedded",
+    CommonsEmbedded(CommonsEmbedded) = "commons.embedded",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -570,5 +573,24 @@ payloads! {
         pub note_id: String,
         pub text: String,
         pub cites: Vec<String>,
+    }
+
+    // v1 Task 5 (design v1 §5.3, D28)
+    /// The embedding of a memory, as the provider returned it from one
+    /// `model.response` (`caused_by`). A memory has at most one per
+    /// `model`; the vector is stored as an f32 BLOB.
+    pub struct MemoryEmbedded {
+        pub memory_id: MemoryId,
+        pub model: String,
+        pub vector: Vector,
+    }
+
+    // v1 Task 5 (design v1 §5.2, R13)
+    /// The embedding of a commons note of the envelope's room, as
+    /// [`MemoryEmbedded`] is for a memory. A note is never a memory.
+    pub struct CommonsEmbedded {
+        pub note_id: String,
+        pub model: String,
+        pub vector: Vector,
     }
 }

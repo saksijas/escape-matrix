@@ -21,7 +21,7 @@ pub use http::{
     CallKey, CallKind, HttpGet, HttpRequest, HttpResponse, HttpTransport, ReqwestTransport,
     TransportError, redact,
 };
-pub use mock::{KeyPart, MockChat, MockFixture, MockTransport, mock_embedding};
+pub use mock::{KeyPart, MockChat, MockEmbedding, MockFixture, MockTransport, mock_embedding}; // v1 Task 5: MockEmbedding
 pub use price::{Price, PriceError, PriceTable, SearchPrice};
 pub use router::CapRoom; // v0 Task 14
 // v1 Task 2
@@ -162,17 +162,20 @@ impl Router {
                 "providers.{EMBEDDINGS_PROVIDER} collides with the embeddings backend name"
             )));
         }
-        let e = &cfg.embeddings;
-        let embeddings = match transports.backend(e.kind, &e.base_url, &e.api_key_env, secrets)? {
-            Some(b) => {
-                backends.insert(EMBEDDINGS_PROVIDER.to_owned(), b);
-                Some(EmbeddingRoute {
-                    provider: EMBEDDINGS_PROVIDER.to_owned(),
-                    model: e.model.clone(),
-                    dimensions: e.dimensions,
-                })
-            }
+        // v1 Task 5: no `[embeddings]`, no route (retrieval stays lexical).
+        let embeddings = match &cfg.embeddings {
             None => None,
+            Some(e) => match transports.backend(e.kind, &e.base_url, &e.api_key_env, secrets)? {
+                Some(b) => {
+                    backends.insert(EMBEDDINGS_PROVIDER.to_owned(), b);
+                    Some(EmbeddingRoute {
+                        provider: EMBEDDINGS_PROVIDER.to_owned(),
+                        model: e.model.clone(),
+                        dimensions: e.dimensions,
+                    })
+                }
+                None => None,
+            },
         };
         Ok(Router::new(
             RouterConfig {

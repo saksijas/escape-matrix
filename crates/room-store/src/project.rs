@@ -387,6 +387,23 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .turn(e),
             ]
         }
+        // v1 Task 5: vectors as little-endian f32 BLOBs, in their room.
+        K::MemoryEmbedded(p) => vec![
+            Row::new("memory_embeddings", e)?
+                .set("memory_id", text(p.memory_id.as_str()))
+                .room(e)?
+                .set("model", text(&p.model))
+                .set("dimensions", big(p.vector.as_slice().len() as u64)?)
+                .set("vector", Value::Blob(p.vector.to_le_bytes())),
+        ],
+        K::CommonsEmbedded(p) => vec![
+            Row::new("commons_embeddings", e)?
+                .set("note_id", text(&p.note_id))
+                .room(e)?
+                .set("model", text(&p.model))
+                .set("dimensions", big(p.vector.as_slice().len() as u64)?)
+                .set("vector", Value::Blob(p.vector.to_le_bytes())),
+        ],
         K::RoomPaused(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)

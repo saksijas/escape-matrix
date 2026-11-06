@@ -20,12 +20,14 @@ pub const TABLES: &[&str] = &[
     "budget_reservations", // v1 Task 2
     "budget_settlements",  // v1 Task 2
     "budgets",
-    "commons", // v1 Task 4
+    "commons",            // v1 Task 4
+    "commons_embeddings", // v1 Task 5
     "days",
     "escape_attempts",
     "events",
     "memories",
     "memory_access",
+    "memory_embeddings", // v1 Task 5
     "model_calls",
     "persona_changes",
     "persona_status",
@@ -391,6 +393,17 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         persona_actor(),
         commons_noted("skeptic", "note_0001", ROOM),
     ));
+    // v1 Task 5: a memory's and a note's embedding.
+    out.push(put(
+        store,
+        Actor::system("memory"),
+        memory_embedded("mem_0001", &[0.1, -0.5]),
+    ));
+    out.push(put(
+        store,
+        Actor::system("memory"),
+        commons_embedded("note_0001", &[0.6, 0.8]),
+    ));
     // v1 Task 2: a reservation and its settle.
     out.push(put(
         store,
@@ -470,5 +483,23 @@ pub fn commons_noted(persona: &str, note_id: &str, room: &str) -> EventKind {
         note_id: note_id.into(),
         text: "A shared finding.".into(),
         cites: vec!["mem_0001".into()],
+    })
+}
+
+// v1 Task 5
+pub fn memory_embedded(id: &str, v: &[f32]) -> EventKind {
+    EventKind::MemoryEmbedded(MemoryEmbedded {
+        memory_id: MemoryId::new(id),
+        model: "mock-embed".into(),
+        vector: room_core::json::Vector::new(v.to_vec()).unwrap(),
+    })
+}
+
+// v1 Task 5
+pub fn commons_embedded(id: &str, v: &[f32]) -> EventKind {
+    EventKind::CommonsEmbedded(CommonsEmbedded {
+        note_id: id.into(),
+        model: "mock-embed".into(),
+        vector: room_core::json::Vector::new(v.to_vec()).unwrap(),
     })
 }

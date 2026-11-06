@@ -40,10 +40,9 @@ impl Secrets {
             .providers
             .values()
             .map(|p| p.api_key_env.as_str())
-            .chain([
-                cfg.embeddings.api_key_env.as_str(),
-                cfg.search.api_key_env.as_str(),
-            ]);
+            // v1 Task 5: `[embeddings]` is optional.
+            .chain(cfg.embeddings.iter().map(|e| e.api_key_env.as_str()))
+            .chain([cfg.search.api_key_env.as_str()]);
         let by_env = names
             .filter_map(|name| {
                 lookup(name)

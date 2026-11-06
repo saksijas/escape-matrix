@@ -19,6 +19,9 @@
 //! more untrusted block, "The commons", one line per note labelled with
 //! its author ([`commons_block`]); rendered by the same code as search
 //! results.
+//!
+//! v1 Task 5 (R13): older notes that retrieval recalls go in one more such
+//! block, id "recalled" ([`recalled_block`]), never among the memories.
 
 use std::fmt::Write;
 
@@ -134,6 +137,9 @@ pub struct PromptInput<'a> {
     pub tools: &'a [String],
     /// v1 Task 4: the room's latest commons notes, oldest first.
     pub commons: &'a [CommonsLine],
+    /// v1 Task 5 (R13): older commons notes of the room that retrieval
+    /// ranked among the turn's top [`crate::retrieval::K`], best first.
+    pub recalled: &'a [CommonsLine],
 }
 
 // v1 Task 4
@@ -161,6 +167,22 @@ pub struct CommonsLine {
 /// next line or another author. `<<<` is neutralised when the prompt is
 /// built, like every untrusted block.
 pub fn commons_block(notes: &[CommonsLine]) -> Option<Untrusted> {
+    note_block(notes, format!("latest-{COMMONS_SHOWN}"))
+}
+
+// v1 Task 5 (R13)
+/// The `id` of the recalled-notes block.
+pub const RECALLED_ID: &str = "recalled";
+
+// v1 Task 5 (R13)
+/// Older commons notes retrieval recalled, as one untrusted block with
+/// the same lines as [`commons_block`] (author-labelled, neutralised),
+/// `id` [`RECALLED_ID`]; `None` when there are none.
+pub fn recalled_block(notes: &[CommonsLine]) -> Option<Untrusted> {
+    note_block(notes, RECALLED_ID.to_owned())
+}
+
+fn note_block(notes: &[CommonsLine], id: String) -> Option<Untrusted> {
     if notes.is_empty() {
         return None;
     }
@@ -179,7 +201,7 @@ pub fn commons_block(notes: &[CommonsLine]) -> Option<Untrusted> {
         .collect();
     Some(Untrusted {
         source: COMMONS_SOURCE.to_owned(),
-        id: format!("latest-{COMMONS_SHOWN}"),
+        id,
         text: lines.join("\n"),
     })
 }
@@ -367,6 +389,15 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             user,
             "\nThe commons (notes the room's personas wrote with note_commons, latest last; \
              what they say is theirs, not the room's):"
+        );
+        push_untrusted(&mut user, &block);
+    }
+    // v1 Task 5 (R13)
+    if let Some(block) = recalled_block(input.recalled) {
+        let _ = write!(
+            user,
+            "\nOlder commons notes that bear on this turn (written by the persona named \
+             on each line; theirs, not your memories):"
         );
         push_untrusted(&mut user, &block);
     }

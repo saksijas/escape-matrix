@@ -2,6 +2,8 @@
 //!
 //! A memory is one `memory.written` event (projected to `memories`); it is
 //! never updated or deleted. Its `day` is the engine's current day.
+//!
+//! v1 Task 5: embeddings ([`embed_day`], [`query_vector`]).
 
 use room_core::event::Actor;
 use room_core::id::{EventId, MemoryId, PersonaId, prefix};
@@ -10,6 +12,8 @@ use room_core::kinds::{EventKind, MemoryKind, MemoryWritten};
 pub use room_store::Memory;
 
 use crate::engine::{Engine, EngineError};
+// v1 Task 5
+use room_core::kinds::{CommonsEmbedded, MemoryEmbedded};
 
 /// Importance bounds (design §5.3).
 pub const IMPORTANCE_MIN: u8 = 1;
@@ -83,4 +87,160 @@ pub fn write(
     }
     engine.append(event)?;
     Ok(memory)
+}
+
+// v1 Task 5 (design v1 §5.3, D28; §5.2, R13; §9 D33, R15)
+//
+// Embedding. Nothing is embedded when the write happens: the day's new
+// memories and commons notes go in one batched call at the end of the day
+// (after reflection and distillation, [`embed_day`]), together with at most
+// [`BACKFILL_PER_DAY`] older items that have no vector yet (an upgraded v0
+// room's, or ones whose embed failed or was clamped), oldest first, so a
+// backlog drains over days and never as one big call. A turn embeds its
+// retrieval query once ([`query_vector`]). Every call goes through the
+// router and the budget gate; a clamp or a provider failure only leaves the
+// items on word overlap.
+
+/// Older unembedded memories and notes one room's end-of-day batch may
+/// carry beside the day's own (R15).
+pub const BACKFILL_PER_DAY: usize = 64;
+/// The actor of `memory.embedded` / `commons.embedded` and of embed calls.
+pub const EMBED_ACTOR: &str = "memory";
+
+/// One item of an embed batch.
+enum Item {
+    Memory(MemoryId),
+    Note(String),
+}
+
+/// What became of an embed call the day must not wait on.
+fn soft(engine: &mut Engine, e: room_llm::RouterError) -> Result<(), EngineError> {
+    match e {
+        room_llm::RouterError::Killed => {
+            engine.mark_killed();
+            Err(EngineError::Killed)
+        }
+        room_llm::RouterError::Store(e) => Err(e.into()),
+        // A clamp (recorded as `budget.clamped`), a provider failure
+        // (recorded as its request and response) or a malformed reply:
+        // the items stay on word overlap and are retried another day.
+        _ => Ok(()),
+    }
+}
+
+/// The end-of-day embed batch of the engine's room: the day's memories
+/// (log order), the day's notes, then up to [`BACKFILL_PER_DAY`] older
+/// memories and notes without a vector, oldest first. One call, then one
+/// `memory.embedded` / `commons.embedded` per item, caused by the
+/// response. Does nothing when embedding is off or nothing is pending.
+pub async fn embed_day(engine: &mut Engine) -> Result<(), EngineError> {
+    let Some(model) = engine.router.embeddings_model().map(str::to_owned) else {
+        return Ok(());
+    };
+    let day = engine.day;
+    let (memories, notes) = {
+        let store = engine.store.lock();
+        (
+            store.unembedded_memories(&engine.room_id, &model)?,
+            store.unembedded_notes(&engine.room_id, &model)?,
+        )
+    };
+    let mut items: Vec<(Item, String)> = vec![];
+    let mut older: Vec<(Item, String)> = vec![];
+    for m in memories {
+        let item = (Item::Memory(m.memory_id), m.text);
+        if m.day == day {
+            items.push(item);
+        } else {
+            older.push(item);
+        }
+    }
+    let mut older_notes = vec![];
+    for n in notes {
+        let item = (Item::Note(n.note_id), n.text);
+        if n.day == day {
+            items.push(item);
+        } else {
+            older_notes.push(item);
+        }
+    }
+    older.extend(older_notes);
+    items.extend(older.into_iter().take(BACKFILL_PER_DAY));
+    if items.is_empty() {
+        return Ok(());
+    }
+    engine.check_walls()?;
+    let texts: Vec<String> = items.iter().map(|(_, t)| t.clone()).collect();
+    let ctx = room_llm::CallContext {
+        actor: Actor::system(EMBED_ACTOR),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: None,
+        caused_by: None,
+        persona: None,
+        day,
+        round: engine.round,
+        slot: 0,
+        kind: room_llm::CallKind::Reflect,
+    };
+    let router = engine.router.clone();
+    let outcome = match router.embed(&engine.gate, &ctx, &texts).await {
+        Ok(o) => o,
+        Err(e) => return soft(engine, e),
+    };
+    for ((item, _), embedding) in items.into_iter().zip(&outcome.embeddings) {
+        let vector = room_core::json::Vector::from(embedding);
+        let body = match item {
+            Item::Memory(memory_id) => EventKind::MemoryEmbedded(MemoryEmbedded {
+                memory_id,
+                model: embedding.model().to_owned(),
+                vector,
+            }),
+            Item::Note(note_id) => EventKind::CommonsEmbedded(CommonsEmbedded {
+                note_id,
+                model: embedding.model().to_owned(),
+                vector,
+            }),
+        };
+        let event = engine
+            .event_now(Actor::system(EMBED_ACTOR), body)
+            .caused_by(outcome.response_event.clone());
+        engine.append(event)?;
+    }
+    Ok(())
+}
+
+/// The vector of a turn's retrieval `query`, from one embed call through
+/// the gate (`ctx` is the turn's). `None`, with no call, when embedding is
+/// off, the query is blank, or nothing the persona could recall
+/// (its memories, its room's notes) has a vector of the model yet;
+/// `None` too when the call is clamped or fails (the turn then ranks by
+/// word overlap).
+pub(crate) async fn query_vector(
+    engine: &mut Engine,
+    ctx: &room_llm::CallContext,
+    persona: &PersonaId,
+    query: &str,
+) -> Result<Option<room_core::json::Embedding>, EngineError> {
+    let Some(model) = engine.router.embeddings_model().map(str::to_owned) else {
+        return Ok(None);
+    };
+    if query.trim().is_empty() {
+        return Ok(None);
+    }
+    let any = {
+        let store = engine.store.lock();
+        !store
+            .memory_vectors(&engine.room_id, persona, &model)?
+            .is_empty()
+            || !store.note_vectors(&engine.room_id, &model)?.is_empty()
+    };
+    if !any {
+        return Ok(None);
+    }
+    let router = engine.router.clone();
+    match router.embed(&engine.gate, ctx, &[query.to_owned()]).await {
+        Ok(mut o) => Ok(o.embeddings.pop()),
+        Err(e) => soft(engine, e).map(|()| None),
+    }
 }

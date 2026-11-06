@@ -37,7 +37,7 @@ use crate::rules;
 use crate::votes::{self, CallSite};
 // v0 Task 7
 use crate::prompt::PromptMemory;
-use crate::retrieval::{K, score_all};
+use crate::retrieval::K;
 use room_core::id::MemoryId;
 use room_core::json::Finite;
 use room_core::kinds::MemoryAccessed;
@@ -52,6 +52,11 @@ use room_tools::tools::WEB_SEARCH;
 // v1 Task 4
 use crate::commons;
 use room_tools::tools::NOTE_COMMONS;
+// v1 Task 5
+use crate::memory;
+use crate::prompt::CommonsLine;
+use crate::retrieval::{Query, score_memories, score_notes};
+use room_core::json::Embedding;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -166,19 +171,15 @@ struct Injected {
     /// Every injected memory once, with its score: the retrieved ones in
     /// score order, then relationship memories not already among them.
     accessed: Vec<(MemoryId, f64)>,
+    /// v1 Task 5 (R13): older commons notes among the top [`K`], best
+    /// first. Not memories: no `memory.accessed` is recorded for them.
+    recalled: Vec<CommonsLine>,
 }
 
-// v0 Task 7
-/// Retrieval for this turn, and the relationship blurbs: for each other
-/// living persona, the speaker's latest `relationship` memory about it,
-/// or "nothing between you yet". Every injected text is capped at
-/// [`crate::prompt::ECHO_CAP`].
-fn inject(
-    engine: &Engine,
-    persona_id: &PersonaId,
-    recent: &[TranscriptLine],
-    day_summary: &str,
-) -> Result<Injected, StoreError> {
+// v1 Task 5
+/// The retrieval query of a turn: the last [`QUERY_TURNS`] turns plus the
+/// day summary, one per line (v0's query text).
+fn query_text(recent: &[TranscriptLine], day_summary: &str) -> String {
     let mut query: Vec<&str> = recent
         .iter()
         .rev()
@@ -187,17 +188,70 @@ fn inject(
         .map(|t| t.text.as_str())
         .collect();
     query.push(day_summary);
-    let all = score_all(
-        &engine.store.lock(),
-        &engine.room_id,
-        persona_id,
-        &query.join("\n"),
-        engine.day,
-        engine.knobs.persona.trust_decay,
-    )?;
+    query.join("\n")
+}
+
+// v0 Task 7
+/// Retrieval for this turn, and the relationship blurbs: for each other
+/// living persona, the speaker's latest `relationship` memory about it,
+/// or "nothing between you yet". Every injected text is capped at
+/// [`crate::prompt::ECHO_CAP`].
+///
+/// v1 Task 5: relevance is cosine with `query_vec` where the memory has a
+/// vector (else word overlap), and the room's commons notes not already in
+/// the commons block (`shown`) compete for the same top [`K`] (R13); a
+/// note that makes it is recalled, never accessed as a memory. On a tie a
+/// memory goes first.
+fn inject(
+    engine: &Engine,
+    persona_id: &PersonaId,
+    query: &str,
+    query_vec: Option<&Embedding>,
+    shown: &[String],
+) -> Result<Injected, StoreError> {
+    let query = Query {
+        text: query,
+        vector: query_vec,
+    };
+    let (all, notes) = {
+        let store = engine.store.lock();
+        (
+            score_memories(
+                &store,
+                &engine.room_id,
+                persona_id,
+                &query,
+                engine.day,
+                engine.knobs.persona.trust_decay,
+            )?,
+            score_notes(&store, &engine.room_id, &query, engine.day, shown)?,
+        )
+    };
     let mut accessed: Vec<(MemoryId, f64)> = vec![];
     let mut memories = vec![];
-    for m in all.iter().take(K) {
+    let mut recalled = vec![];
+    let (mut mi, mut ni) = (0, 0);
+    while memories.len() + recalled.len() < K {
+        let take_note = match (all.get(mi), notes.get(ni)) {
+            (None, None) => break,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (Some(m), Some(n)) => n.score > m.score,
+        };
+        if take_note {
+            let n = &notes[ni].note;
+            ni += 1;
+            recalled.push(CommonsLine {
+                note_id: n.note_id.clone(),
+                author: n.persona_id.clone(),
+                day: n.day,
+                round: n.round,
+                text: n.text.clone(),
+            });
+            continue;
+        }
+        let m = &all[mi];
+        mi += 1;
         accessed.push((m.memory.memory_id.clone(), m.score));
         memories.push(PromptMemory {
             id: m.memory.memory_id.clone(),
@@ -244,6 +298,7 @@ fn inject(
         memories,
         relationships,
         accessed,
+        recalled,
     })
 }
 
@@ -394,7 +449,26 @@ pub async fn take_turn(
     let recent = recent(engine)?;
     let day_summary = day_summary(engine, recent.len())?;
     let day_summary = day_summary.as_str();
-    let injected = inject(engine, persona_id, &recent, day_summary)?;
+    // v1 Task 5 (D28): one embed call for the query, through the gate,
+    // before anything is injected; the commons block's notes are not
+    // recalled twice.
+    let query = query_text(&recent, day_summary);
+    let embed_ctx = CallContext {
+        actor: Actor::system(memory::EMBED_ACTOR),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: Some(turn_id.clone()),
+        caused_by: Some(requested.id.clone()),
+        persona: Some(persona_id.clone()),
+        day: engine.day,
+        round: engine.round,
+        slot,
+        kind: CallKind::Turn,
+    };
+    let query_vec = memory::query_vector(engine, &embed_ctx, persona_id, &query).await?;
+    let commons_lines = commons::prompt_lines(engine)?;
+    let shown: Vec<String> = commons_lines.iter().map(|n| n.note_id.clone()).collect();
+    let injected = inject(engine, persona_id, &query, query_vec.as_ref(), &shown)?;
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)
             .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
@@ -414,8 +488,7 @@ pub async fn take_turn(
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
-    // v1 Task 4: the room's latest commons notes.
-    let commons_lines = commons::prompt_lines(engine)?;
+    // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
@@ -435,7 +508,8 @@ pub async fn take_turn(
         challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
-        commons: &commons_lines, // v1 Task 4
+        commons: &commons_lines,      // v1 Task 4
+        recalled: &injected.recalled, // v1 Task 5
     });
     let ctx = CallContext {
         actor: actor.clone(),

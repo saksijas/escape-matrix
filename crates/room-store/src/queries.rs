@@ -1562,3 +1562,134 @@ impl Store {
             )?)
     }
 }
+
+// v1 Task 5 (design v1 §5.3, D28; §5.2, R13)
+impl Store {
+    /// The `model` vectors of `persona`'s memories in `room`, by memory id.
+    pub fn memory_vectors(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        model: &str,
+    ) -> Result<std::collections::BTreeMap<MemoryId, room_core::json::Embedding>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT e.memory_id, e.vector FROM memory_embeddings e \
+             JOIN memories m ON m.memory_id = e.memory_id \
+             WHERE e.session_id = ?1 AND m.persona_id = ?2 AND e.model = ?3",
+        )?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), model), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, blob) = row?;
+            out.insert(MemoryId::new(id), vector(model, &blob)?);
+        }
+        Ok(out)
+    }
+
+    /// The `model` vectors of `room`'s commons notes, by note id.
+    pub fn note_vectors(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<std::collections::BTreeMap<String, room_core::json::Embedding>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT note_id, vector FROM commons_embeddings WHERE session_id = ?1 AND model = ?2",
+        )?;
+        let rows = stmt.query_map((room.as_str(), model), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, blob) = row?;
+            out.insert(id, vector(model, &blob)?);
+        }
+        Ok(out)
+    }
+
+    /// Memories of `room`'s living personas with no `model` vector, in log
+    /// order.
+    pub fn unembedded_memories(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<Vec<Memory>, StoreError> {
+        let cols: Vec<String> = MEMORY_COLS
+            .split(',')
+            .map(|c| format!("m.{}", c.trim()))
+            .collect();
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {} FROM memories m \
+             JOIN living_personas p ON p.session_id = m.session_id AND p.persona_id = m.persona_id \
+             WHERE m.session_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_embeddings e \
+                 WHERE e.memory_id = m.memory_id AND e.model = ?2) \
+             ORDER BY m.event_seq",
+            cols.join(", ")
+        ))?;
+        let rows = stmt.query_map((room.as_str(), model), memory_row)?;
+        rows.map(|r| memory_from(r?)).collect()
+    }
+
+    /// `room`'s commons notes with no `model` vector, oldest first.
+    pub fn unembedded_notes(
+        &self,
+        room: &RoomId,
+        model: &str,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        self.notes_where(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons c \
+             WHERE session_id = ?1 AND NOT EXISTS (SELECT 1 FROM commons_embeddings e \
+                 WHERE e.note_id = c.note_id AND e.model = ?2) ORDER BY event_seq",
+            (room.as_str(), model),
+        )
+    }
+
+    /// Every commons note of `room`, oldest first.
+    pub fn commons_all(&self, room: &RoomId) -> Result<Vec<CommonsNote>, StoreError> {
+        self.notes_where(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons \
+             WHERE session_id = ?1 ORDER BY event_seq",
+            [room.as_str()],
+        )
+    }
+
+    fn notes_where(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        let mut stmt = self.conn().prepare(sql)?;
+        let rows = stmt.query_map(params, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, u32>(5)?,
+                r.get::<_, u32>(6)?,
+            ))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (note_id, room, persona, text, cites, day, round) = row?;
+            out.push(CommonsNote {
+                note_id,
+                room: RoomId::new(room),
+                persona_id: PersonaId::new(persona),
+                text,
+                cites: serde_json::from_str(&cites)?,
+                day,
+                round,
+            });
+        }
+        Ok(out)
+    }
+}
+
+// v1 Task 5
+fn vector(model: &str, blob: &[u8]) -> Result<room_core::json::Embedding, StoreError> {
+    room_core::json::Embedding::from_le_bytes(model, blob)
+        .map_err(|e| StoreError::Corrupt(format!("stored vector: {e}")))
+}

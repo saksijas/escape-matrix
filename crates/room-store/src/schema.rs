@@ -654,6 +654,51 @@ CREATE INDEX commons_room ON commons(session_id, event_seq);
 CREATE INDEX commons_round ON commons(session_id, persona_id, day, round);
 "#;
 
+// v1 Task 5
+/// Migration 5 (design v1 §5.3, D28; §5.2, R13): embeddings. One
+/// append-only row per `memory.embedded` / `commons.embedded`, the vector
+/// as little-endian f32 bytes. A memory or note has at most one vector per
+/// model, and only in its own room (the triggers refuse another room's).
+/// Pure additions, so it runs in place; the append-only triggers come from
+/// the migrate loop.
+pub const V5: &str = r#"
+CREATE TABLE memory_embeddings (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+    session_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+    vector BLOB NOT NULL CHECK (length(vector) = 4 * dimensions),
+    UNIQUE (memory_id, model)
+);
+CREATE INDEX memory_embeddings_room ON memory_embeddings(session_id, model);
+CREATE TRIGGER memory_embeddings_room BEFORE INSERT ON memory_embeddings
+WHEN NOT EXISTS (SELECT 1 FROM memories
+                 WHERE memory_id = NEW.memory_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'memory.embedded names a memory of another room');
+END;
+
+CREATE TABLE commons_embeddings (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES commons(note_id),
+    session_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+    vector BLOB NOT NULL CHECK (length(vector) = 4 * dimensions),
+    UNIQUE (note_id, model)
+);
+CREATE INDEX commons_embeddings_room ON commons_embeddings(session_id, model);
+CREATE TRIGGER commons_embeddings_room BEFORE INSERT ON commons_embeddings
+WHEN NOT EXISTS (SELECT 1 FROM commons
+                 WHERE note_id = NEW.note_id AND session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'commons.embedded names a note of another room');
+END;
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

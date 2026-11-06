@@ -51,6 +51,11 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 
 # Anthropic has no embeddings endpoint: embeddings use their own
 # OpenAI-compatible provider (plan Decision 7).
+# v1 Task 5 (D28): retrieval ranks memories and commons notes by meaning
+# when OPENAI_API_KEY is set (priced as openai/<model> in prices.json, one
+# batched call per room per day plus one small call per turn, all under the
+# caps). Without the key, or with this section removed, retrieval is v0's
+# word overlap and no embed call is made.
 [embeddings]
 kind = "openai_compatible"
 base_url = "https://api.openai.com/v1"

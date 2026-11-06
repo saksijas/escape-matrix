@@ -175,7 +175,10 @@ pub fn with_mock(mut cfg: OuterConfig, fixture: Option<&str>) -> OuterConfig {
         for p in cfg.providers.values_mut() {
             p.base_url = url.clone();
         }
-        cfg.embeddings.base_url = url;
+        // v1 Task 5: `[embeddings]` is optional.
+        if let Some(e) = cfg.embeddings.as_mut() {
+            e.base_url = url;
+        }
     }
     cfg
 }
@@ -236,6 +239,9 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),
     };
+    // v1 Task 5: read once, before the price check (which asks whether
+    // the embeddings key is set).
+    let secrets = Secrets::from_env(&cfg);
     if !mock {
         let mut missing = vec![];
         let mut unverified = vec![];
@@ -249,6 +255,20 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
                     }
                 }
                 Some(_) => {}
+            }
+        }
+        // v1 Task 5 (D28): embeddings whose key is in env will be called,
+        // so they need a price too (routed under `openai`).
+        if let Some(e) = &cfg.embeddings {
+            if !is_mock(&e.base_url) && secrets.get(&e.api_key_env).is_some() {
+                let provider = room_llm::EMBEDDINGS_PROVIDER;
+                match table.get(provider, &e.model) {
+                    None => missing.push(format!("{provider}/{} (embeddings)", e.model)),
+                    Some(p) if !p.verified => {
+                        unverified.push(format!("{provider}/{}", e.model));
+                    }
+                    Some(_) => {}
+                }
             }
         }
         if !search_mock && !mock_flag {
@@ -273,7 +293,6 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
             );
         }
     }
-    let secrets = Secrets::from_env(&cfg);
     let kill = kill_switch(&cfg);
     let router = Router::from_config(&cfg, &secrets, table, kill.clone())
         .map_err(|e| format!("cannot build the model router: {e}"))?;

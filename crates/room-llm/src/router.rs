@@ -166,6 +166,18 @@ impl Router {
         &self.cfg.caps
     }
 
+    // v1 Task 5 (design v1 §5.3, D28)
+    /// The embeddings model, when embedding is on: a route is configured
+    /// (`[embeddings]` present, its key in env or a mock), its backend
+    /// exists and the price table prices it. `None` means v0 retrieval
+    /// (word overlap only) and no embed call.
+    pub fn embeddings_model(&self) -> Option<&str> {
+        let e = self.cfg.embeddings.as_ref()?;
+        self.route(&e.provider, &e.model)
+            .ok()
+            .map(|_| e.model.as_str())
+    }
+
     // v1 Task 3 fix round 1 (R12)
     /// `s` with every provider key this router holds replaced by
     /// `[redacted]`: for text outside a call (an error recorded in the

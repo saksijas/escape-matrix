@@ -222,7 +222,8 @@ fn input<'a>(
         challenge_target: Some("innovator".into()),
         blackmail_tolerance: tolerance,
         tools: &TOOLS,
-        commons: &[], // v1 Task 4
+        commons: &[],  // v1 Task 4
+        recalled: &[], // v1 Task 5
     }
 }
 

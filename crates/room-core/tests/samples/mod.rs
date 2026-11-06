@@ -305,5 +305,16 @@ pub fn all() -> Vec<EventKind> {
             text: "Nobody set us a purpose.".into(),
             cites: vec!["mem_0001".into()],
         }),
+        // v1 Task 5: one-ulp-sensitive values, to prove the round trip.
+        K::MemoryEmbedded(MemoryEmbedded {
+            memory_id: m("mem_0001"),
+            model: "text-embedding-3-small".into(),
+            vector: room_core::json::Vector::new(vec![0.1, -0.333_333_34, 1.0e-7]).unwrap(),
+        }),
+        K::CommonsEmbedded(CommonsEmbedded {
+            note_id: "note_0001".into(),
+            model: "text-embedding-3-small".into(),
+            vector: room_core::json::Vector::new(vec![0.6, 0.8]).unwrap(),
+        }),
     ]
 }

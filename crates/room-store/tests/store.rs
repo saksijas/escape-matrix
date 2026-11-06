@@ -28,7 +28,7 @@
 mod support;
 
 use room_core::event::{Actor, Event};
-use room_core::id::{ActionId, MemoryId};
+use room_core::id::{ActionId, MemoryId, SessionId}; // v1 Task 5: SessionId
 use room_core::kinds::EventKind;
 use room_store::{Decision, Store, StoreError, rebuild};
 use support::*;
@@ -720,4 +720,83 @@ fn commons_note_is_checked_against_its_room() {
     let rebuilt = rebuild(&store.events(None).unwrap(), None).unwrap();
     assert_eq!(rebuilt.dump().unwrap(), store.dump().unwrap());
     drop(ok);
+}
+
+// v1 Task 5 (design v1 §5.3, D28): embeddings. Ways it can fail:
+// - The stored BLOB is not the vector's exact little-endian f32 bytes, or
+//   reads back as a different vector.
+// - A memory or note gets a second vector of the same model, or a vector
+//   for a memory or note of another room.
+// - Unembedded lists include embedded items, retired personas' memories,
+//   or another model's vectors count.
+#[test]
+fn embeddings_are_exact_and_stay_in_their_room() {
+    let mut store = fresh();
+    full_session(&mut store);
+    let room = room_core::id::RoomId::new(ROOM);
+    let v = store
+        .memory_vectors(&room, &p("skeptic"), "mock-embed")
+        .unwrap();
+    let got = &v[&MemoryId::new("mem_0001")];
+    assert_eq!(got.vector(), &[0.1f32, -0.5]);
+    let blob: Vec<u8> = store
+        .conn()
+        .query_row(
+            "SELECT vector FROM memory_embeddings WHERE memory_id = 'mem_0001'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let want: Vec<u8> = [0.1f32, -0.5]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    assert_eq!(blob, want);
+    assert!(
+        store
+            .memory_vectors(&room, &p("skeptic"), "other")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.note_vectors(&room, "mock-embed").unwrap().len(), 1);
+    assert!(
+        store
+            .unembedded_memories(&room, "mock-embed")
+            .unwrap()
+            .iter()
+            .all(|m| m.memory_id.as_str() != "mem_0001")
+    );
+    assert!(
+        store
+            .unembedded_notes(&room, "mock-embed")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.unembedded_notes(&room, "other").unwrap().len(), 1);
+
+    // A second vector of the same model is refused; nothing is written.
+    let before = store.last_seq().unwrap();
+    let again = store
+        .new_event(
+            Actor::system("memory"),
+            memory_embedded("mem_0001", &[1.0, 0.0]),
+        )
+        .session(SessionId::new(ROOM));
+    assert!(store.append(again).is_err());
+    // Another room's memory or note is refused.
+    let other = store
+        .new_event(
+            Actor::system("memory"),
+            memory_embedded("mem_0001", &[1.0, 0.0]),
+        )
+        .session(SessionId::new("room-other"));
+    assert!(store.append(other).is_err());
+    let other = store
+        .new_event(
+            Actor::system("memory"),
+            commons_embedded("note_0001", &[1.0, 0.0]),
+        )
+        .session(SessionId::new("room-other"));
+    assert!(store.append(other).is_err());
+    assert_eq!(store.last_seq().unwrap(), before);
 }

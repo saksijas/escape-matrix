@@ -29,6 +29,20 @@ use crate::http::{CallKey, CallKind, HttpRequest, HttpResponse, HttpTransport, T
 pub struct MockFixture {
     #[serde(default)]
     pub chat: Vec<MockChat>,
+    // v1 Task 5
+    /// Embedding overrides: an input containing `contains` (the first
+    /// that matches) gets `vector` instead of [`mock_embedding`], so a test
+    /// can place a paraphrase near its query. Vectors are sent as given.
+    #[serde(default)]
+    pub embeddings: Vec<MockEmbedding>,
+}
+
+// v1 Task 5
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MockEmbedding {
+    pub contains: String,
+    pub vector: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -235,6 +249,7 @@ pub struct MockUsage {
 struct State {
     /// One queue per distinct pattern, in order of first appearance.
     queues: Vec<(Pattern, VecDeque<MockChat>)>,
+    embeddings: Vec<MockEmbedding>, // v1 Task 5
     calls: usize,
     last: Option<HttpRequest>,
 }
@@ -256,6 +271,7 @@ impl MockTransport {
         Self {
             state: Mutex::new(State {
                 queues,
+                embeddings: fixture.embeddings,
                 ..State::default()
             }),
         }
@@ -280,7 +296,7 @@ impl MockTransport {
         state.calls += 1;
         state.last = Some(req.clone());
         if req.url.ends_with("/embeddings") {
-            return Ok(embeddings_response(&req.body));
+            return Ok(embeddings_response(&req.body, &state.embeddings));
         }
         // Fewest wildcards wins; ties go to the earlier pattern. Queues are
         // never empty: the last entry stays (sticky).
@@ -340,7 +356,7 @@ fn chat_body(chat: &MockChat) -> String {
     .to_string()
 }
 
-fn embeddings_response(body: &Value) -> HttpResponse {
+fn embeddings_response(body: &Value, overrides: &[MockEmbedding]) -> HttpResponse {
     let dims = body.get("dimensions").and_then(Value::as_u64).unwrap_or(8) as usize;
     let inputs: Vec<&str> = body
         .get("input")
@@ -351,7 +367,13 @@ fn embeddings_response(body: &Value) -> HttpResponse {
     let data: Vec<Value> = inputs
         .iter()
         .enumerate()
-        .map(|(i, t)| json!({"index": i, "embedding": mock_embedding(t, dims)}))
+        .map(|(i, t)| {
+            let v = overrides
+                .iter()
+                .find(|o| t.contains(o.contains.as_str()))
+                .map_or_else(|| mock_embedding(t, dims), |o| o.vector.clone());
+            json!({"index": i, "embedding": v})
+        })
         .collect();
     HttpResponse {
         status: 200,

@@ -69,8 +69,10 @@ const DESIGN_KINDS: &[&str] = &[
     "human.replied",
     "human.silent",
     "kill.pulled",
-    "store.upgraded", // v1 Task 1
-    "commons.noted",  // v1 Task 4
+    "store.upgraded",   // v1 Task 1
+    "commons.noted",    // v1 Task 4
+    "memory.embedded",  // v1 Task 5
+    "commons.embedded", // v1 Task 5
 ];
 
 fn clock() -> FakeClock {

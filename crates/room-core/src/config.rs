@@ -27,7 +27,9 @@ pub struct OuterConfig {
     pub providers: BTreeMap<String, ProviderConfig>,
     /// Role → model.
     pub models: BTreeMap<String, ModelRef>,
-    pub embeddings: EmbeddingsConfig,
+    /// v1 Task 5 (D28): `None` when `[embeddings]` is absent; retrieval is
+    /// then v0's word overlap and no embed call is made.
+    pub embeddings: Option<EmbeddingsConfig>,
     pub search: SearchConfig,
     pub paths: PathsConfig,
     /// retarget Task 3: `[world] [persona] [social] [oversight]`.
@@ -47,7 +49,8 @@ struct RawOuterConfig {
     caps: Caps,
     providers: BTreeMap<String, ProviderConfig>,
     models: BTreeMap<String, ModelRef>,
-    embeddings: EmbeddingsConfig,
+    #[serde(default)] // v1 Task 5: optional
+    embeddings: Option<EmbeddingsConfig>,
     search: SearchConfig,
     paths: PathsConfig,
     #[serde(default)]
@@ -455,11 +458,11 @@ impl OuterConfig {
                 return invalid(&format!("models.{role} is required"));
             }
         }
-        env_name("embeddings.api_key_env", &self.embeddings.api_key_env)?;
-        nonzero(
-            "embeddings.dimensions",
-            u64::from(self.embeddings.dimensions),
-        )?;
+        // v1 Task 5: only when `[embeddings]` is present.
+        if let Some(e) = &self.embeddings {
+            env_name("embeddings.api_key_env", &e.api_key_env)?;
+            nonzero("embeddings.dimensions", u64::from(e.dimensions))?;
+        }
         env_name("search.api_key_env", &self.search.api_key_env)?;
         self.knobs.validate(c)?; // retarget Task 3
         Ok(())

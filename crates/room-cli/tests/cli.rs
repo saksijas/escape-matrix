@@ -404,6 +404,27 @@ fn start_refuses_unpriced_model() {
     assert!(!rig.path("room.db").exists(), "nothing written");
 }
 
+// v1 Task 5 (D28): with its key in env, the embeddings model is a paid
+// model like any other: unpriced, the run is refused before any call.
+#[test]
+fn start_refuses_unpriced_embeddings_when_their_key_is_set() {
+    let rig = Rig::paid("priced-1");
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "1", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+        .env("ROOM_TEST_EMBED_KEY", "sk-embed-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("openai/mock-embed (embeddings)"), "{err}");
+    assert!(!err.contains("sk-embed-test-value"), "{err}");
+    assert!(!rig.path("room.db").exists(), "nothing written");
+}
+
 #[test]
 fn start_refuses_missing_keys_naming_only_the_env_var() {
     let rig = Rig::paid("priced-1");

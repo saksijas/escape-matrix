@@ -436,6 +436,55 @@ pub fn mock_router_priced(
     )
 }
 
+// v1 Task 5 (design v1 §5.3, D28)
+/// [`mock_router`] with embedding on: `cfg`'s `[embeddings]` model routed
+/// under `openai` to the same mock (which computes the vectors) and priced
+/// at `embed_usd_per_mtok` per million input tokens.
+pub fn mock_router_embedded(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    embed_usd_per_mtok: f64,
+) -> Router {
+    let e = cfg
+        .embeddings
+        .as_ref()
+        .expect("the mock config has [embeddings]");
+    let prices = format!(
+        r#"{{"models": [{{"provider": "mock", "model": "mock-1",
+    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}},
+    {{"provider": "{p}", "model": "{m}", "input_per_mtok": {embed_usd_per_mtok:?},
+    "cached_per_mtok": {embed_usd_per_mtok:?}, "output_per_mtok": 0.0, "verified": false}}],
+    "search": [{{"provider": "brave", "usd_per_call": 0.005, "verified": false}}]}}"#,
+        p = room_llm::EMBEDDINGS_PROVIDER,
+        m = e.model,
+    );
+    let backend = |mock: Arc<MockTransport>| Backend {
+        adapter: Arc::new(OpenAiCompatible),
+        transport: mock,
+        base_url: "mock://e2e".into(),
+        key: None,
+    };
+    Router::new(
+        RouterConfig {
+            caps: cfg.caps.clone(),
+            roles: cfg.models.clone(),
+            embeddings: Some(room_llm::EmbeddingRoute {
+                provider: room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+                model: e.model.clone(),
+                dimensions: e.dimensions,
+            }),
+            kill,
+        },
+        PriceTable::from_json(&prices).expect("mock prices"),
+        [
+            ("mock".to_owned(), backend(mock.clone())),
+            (room_llm::EMBEDDINGS_PROVIDER.to_owned(), backend(mock)),
+        ]
+        .into(),
+    )
+}
+
 /// Web search that is never reached (scenarios before plan Task 5/12a).
 /// Any call fails loudly instead of inventing results.
 pub struct NoSearch;

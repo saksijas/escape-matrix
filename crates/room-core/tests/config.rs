@@ -44,8 +44,12 @@ fn example_parses_and_validates() {
     );
     assert!(cfg.models.contains_key("moderator"));
     assert!(cfg.models.contains_key("persona"));
-    assert_eq!(cfg.embeddings.kind, ProviderKind::OpenAiCompatible);
-    assert!(cfg.embeddings.dimensions > 0);
+    let embeddings = cfg
+        .embeddings
+        .as_ref()
+        .expect("v1 Task 5: on in the example");
+    assert_eq!(embeddings.kind, ProviderKind::OpenAiCompatible);
+    assert!(embeddings.dimensions > 0);
     assert_eq!(cfg.search.kind, SearchKind::Brave);
     assert_eq!(cfg.search.api_key_env, "BRAVE_API_KEY");
 }

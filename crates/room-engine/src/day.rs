@@ -200,6 +200,14 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             return stop(e);
         }
     }
+    // v1 Task 5 (design v1 §5.3, D28): 2b. one batched embed call for the
+    // day's memories and notes (plus a bounded backlog, R15). A clamp or a
+    // provider failure never stops the day.
+    if !in_tick {
+        if let Err(e) = crate::memory::embed_day(engine).await {
+            return stop(e);
+        }
+    }
     // v0 Task 10: 3. the evolution tick (design §5.4).
     if let Err(e) = evolution::tick(engine).await {
         return stop(e);
