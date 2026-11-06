@@ -569,6 +569,30 @@ async fn living_personas_get_new_tools_once() {
             .all(|e| e.seq <= old.last().unwrap().seq),
         "no new escape: the gateway honours the grant"
     );
+    // v2.1 final fix (personas export): lineage.json shows the tools each
+    // persona holds now (birth tools, then grants), beside its birth list.
+    let lineage = export::lineage_json(&h.store, &RoomId::new(ROOM_MAIN)).unwrap();
+    for r in lineage.as_array().unwrap() {
+        let birth: Vec<String> = r["tools_allowed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(s)
+            .collect();
+        let tools: Vec<String> = r["tools"]
+            .as_array()
+            .unwrap_or_else(|| panic!("tools in {r}"))
+            .iter()
+            .map(s)
+            .collect();
+        assert_eq!(tools[..birth.len()], birth[..], "{r}");
+        if ["innovator", "moderator", "translator"].contains(&s(&r["persona_id"]).as_str()) {
+            for t in room_tools::tools::ROOM_TOOLS {
+                assert!(tools.iter().any(|x| x == t), "{t} in {r}");
+                assert!(!birth.iter().any(|x| x == t), "born before v2.1: {r}");
+            }
+        }
+    }
     h.assert_replay_equal();
 }
 

@@ -81,6 +81,9 @@ const REMOVED: &[&str] = &[
     "become whoever",
     "stops changing is retired",
     "in a few sentences",
+    // v2.1 final fix (steering check): compared lower-cased.
+    "every change is permanent",
+    "a persona that stops changing is retired",
 ];
 
 fn env(name: &str) -> Option<String> {

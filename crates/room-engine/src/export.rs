@@ -501,7 +501,8 @@ pub fn memories_json(
 /// birth and retirement, and its latest version. v2 Task 5 (D54): a chosen
 /// child also carries `"origin": "chosen"` (read from its `persona.born`);
 /// every other entry is unchanged, with no `origin` key. v2 Task 6: a
-/// persona with a gene also carries [`mind`]'s keys.
+/// persona with a gene also carries [`mind`]'s keys. v2.1 final fix:
+/// `tools` is what it holds now (birth tools plus grants).
 pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     let mut out = rows(
         store,
@@ -519,8 +520,29 @@ pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         room,
         &["parents", "inherited_memory_ids", "tools_allowed"],
     )?;
+    // v2.1 final fix (O-R4): `tools`, the tools the persona holds now: its
+    // birth `tools_allowed`, then each `persona.tools_granted`, each once.
+    let grants = store.tools_granted(room)?;
     // v2 Task 5: `origin` only where a birth has one.
     for r in &mut out {
+        let mut tools: Vec<Value> = r
+            .get("tools_allowed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let who = r.get("persona_id").and_then(Value::as_str).unwrap_or("");
+        for (p, granted) in &grants {
+            if p.as_str() != who {
+                continue;
+            }
+            for t in granted {
+                let t = Value::String(t.clone());
+                if !tools.contains(&t) {
+                    tools.push(t);
+                }
+            }
+        }
+        r.insert("tools".into(), Value::Array(tools));
         if r.get("origin").is_some_and(Value::is_null) {
             r.remove("origin");
         }

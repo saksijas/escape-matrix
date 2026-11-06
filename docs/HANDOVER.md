@@ -67,13 +67,16 @@ No agent calls a paid API or touches the live `room.db`. v2.1 needs no new
    room's first v2.1 start and only then, one `persona.tools_granted`
    system event per living persona (actor `system/tools`) listing
    `pass, ask_floor, propose_norm, whisper, rewrite_philosophy`. A later
-   restart records none. **A paused room** gets its grants when it is next
-   resumed (`room resume --room-id <id>`).
+   restart records none. **The two live rooms are paused:** for each, the
+   first v2.1 event is written by `room resume --room-id <id>` (or by `room
+   run` resuming it), and the grants are recorded at that resume, before
+   the room's next turn. Until then a paused room has no v2.1 events.
 5. **Check** after the first round: `room read transcript --room-id
    room_1` shows the turns, and after `room export` the `exports/<room>/events.jsonl`
    shows the `persona.tools_granted` events; the recorded turn requests
-   (`model.request`) end their system prompt with "Speak as yourself." and
-   carry the five new tool schemas.
+   (`model.request`) carry a system prompt that contains "Speak as
+   yourself." (it does not end with it: the untrusted-data line comes
+   last) and the five new tool schemas.
 
 ## What to watch after the switch
 
