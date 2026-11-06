@@ -41,8 +41,8 @@ use room_store::SharedStore;
 
 use super::start::load_cast;
 use super::{
-    CmdResult, Ctx, Exit, ServiceOutbox, boot, ended_reason, kill_switch, load_config, open_store,
-    run_exit, run_rooms_mailing, try_lock, with_mock,
+    CmdResult, Ctx, Exit, ServiceOutbox, boot, ended_reason, kill_switch, load_config, locked_out,
+    open_store_locked, run_exit, run_rooms_mailing, try_lock, with_mock,
 };
 
 #[derive(Debug, Args)]
@@ -94,13 +94,12 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     }
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
     let cfg = &boot.cfg;
-    let store = open_store(cfg, false)?;
-    let Some(_lock) = try_lock(cfg)? else {
-        return Err(format!(
-            "another room process is running {}; `room stop-all` stops it",
-            cfg.paths.db
-        ));
+    // v2 final fix wave (I4): the lock first, then the open (which may
+    // migrate): never migrate a DB another process is running.
+    let Some(lock) = try_lock(cfg)? else {
+        return Err(locked_out(cfg, "`room stop-all` stops it"));
     };
+    let store = open_store_locked(cfg, false, &lock)?;
     // Pulled while this process booted: still refused.
     if kill.is_pulled() {
         return refuse_killed(&kill);

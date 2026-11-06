@@ -501,6 +501,25 @@ pub(crate) fn cell(v: ValueRef<'_>) -> serde_json::Value {
 // v1 Task 1
 /// `NeedsUpgrade` for a v0 database (user_version 1; 0 is a new, empty
 /// file). v1 Task 2: from version 2 on, migrations run in place.
+// v2 final fix wave (I4)
+/// The schema version a writing [`Store::open`] of `path` would migrate
+/// from: `Some(found)` when the file exists and is older than
+/// [`SCHEMA_VERSION`] (0 for an empty file), `None` when there is nothing
+/// to migrate (no file, already current, or a v0/newer file that `open`
+/// refuses untouched). Read-only: never creates, migrates or writes.
+pub fn pending_migration(path: impl AsRef<Path>) -> Result<Option<u32>, StoreError> {
+    use rusqlite::OpenFlags;
+    let path = path.as_ref();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    let found = user_version(&conn)?;
+    Ok((found < SCHEMA_VERSION && found != V0_SCHEMA_VERSION).then_some(found))
+}
+
 fn refuse_old_schema(conn: &Connection) -> Result<(), StoreError> {
     let found = user_version(conn)?;
     if found == V0_SCHEMA_VERSION {

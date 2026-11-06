@@ -27,7 +27,7 @@ use room_engine::engine::{Engine, EngineError};
 
 use super::{
     CmdResult, Ctx, Exit, boot, db_path, ended_reason, kill_switch, load_config, open_store,
-    resolve_room, run_room, try_lock, with_mock,
+    open_store_locked, resolve_room, run_room, try_lock, with_mock,
 };
 
 #[derive(Debug, Args)]
@@ -56,6 +56,8 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
         match try_lock(&cfg)? {
             Some(l) => lock = Some(l),
             None => {
+                // v2 final fix wave (I4): refused if it would migrate the
+                // DB the running process holds.
                 let mut store = open_store(&cfg, true)?;
                 let room = resolve_room(&store, a.room_id.as_deref())?;
                 return match room_engine::human::end_window(&mut store, &room) {
@@ -79,13 +81,13 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
     // Prices and keys before anything is written.
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
     let cfg = &boot.cfg;
-    let store = open_store(cfg, true)?;
-    let _lock = match lock {
+    // v2 final fix wave (I4): the lock before the open (which may migrate).
+    let lock = match lock {
         Some(l) => l,
         None => try_lock(cfg)?
             .ok_or_else(|| "another room process started meanwhile; try again".to_owned())?,
     };
-    let mut store = store;
+    let mut store = open_store_locked(cfg, true, &lock)?;
     let kill = kill_switch(cfg);
     // Fix round 1 (R11): several rooms, no room named: only a release.
     if a.room_id.is_none() && store.room_ids().map_err(|e| e.to_string())?.len() > 1 {
