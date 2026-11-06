@@ -90,6 +90,8 @@ event_kinds! {
     // v1 Task 5 (design v1 §5.3, D28)
     MemoryEmbedded(MemoryEmbedded) = "memory.embedded",
     CommonsEmbedded(CommonsEmbedded) = "commons.embedded",
+    // v1 Task 5 fix round 1 (R16)
+    EmbedDisabledForDay(EmbedDisabledForDay) = "embed.disabled_for_day",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -592,5 +594,15 @@ payloads! {
         pub note_id: String,
         pub model: String,
         pub vector: Vector,
+    }
+
+    // v1 Task 5 fix round 1 (R16)
+    /// An embed call of the envelope's room failed (provider or transport,
+    /// after the router's retries; never a budget clamp): the room makes no
+    /// more embed calls on sim `day`, and retrieval is word overlap until
+    /// the next day. `reason` is the error, scrubbed of keys, one line.
+    pub struct EmbedDisabledForDay {
+        pub day: u32,
+        pub reason: String,
     }
 }

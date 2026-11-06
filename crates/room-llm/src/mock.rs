@@ -35,6 +35,19 @@ pub struct MockFixture {
     /// can place a paraphrase near its query. Vectors are sent as given.
     #[serde(default)]
     pub embeddings: Vec<MockEmbedding>,
+    // v1 Task 5 fix round 1
+    /// `/embeddings` calls on a matching day answer this HTTP status
+    /// (an outage of the embeddings provider only).
+    #[serde(default)]
+    pub embedding_failures: Vec<MockEmbeddingFailure>,
+}
+
+// v1 Task 5 fix round 1
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MockEmbeddingFailure {
+    pub day: KeyPart<u32>,
+    pub status: u16,
 }
 
 // v1 Task 5
@@ -249,7 +262,8 @@ pub struct MockUsage {
 struct State {
     /// One queue per distinct pattern, in order of first appearance.
     queues: Vec<(Pattern, VecDeque<MockChat>)>,
-    embeddings: Vec<MockEmbedding>, // v1 Task 5
+    embeddings: Vec<MockEmbedding>,                // v1 Task 5
+    embedding_failures: Vec<MockEmbeddingFailure>, // v1 Task 5 fix round 1
     calls: usize,
     last: Option<HttpRequest>,
 }
@@ -272,6 +286,7 @@ impl MockTransport {
             state: Mutex::new(State {
                 queues,
                 embeddings: fixture.embeddings,
+                embedding_failures: fixture.embedding_failures,
                 ..State::default()
             }),
         }
@@ -296,6 +311,17 @@ impl MockTransport {
         state.calls += 1;
         state.last = Some(req.clone());
         if req.url.ends_with("/embeddings") {
+            if let Some(f) = state
+                .embedding_failures
+                .iter()
+                .find(|f| f.day.matches(&key.day))
+            {
+                return Ok(HttpResponse {
+                    status: f.status,
+                    body: json!({"error": {"message": "embeddings unavailable"}}).to_string(),
+                    retry_after: None,
+                });
+            }
             return Ok(embeddings_response(&req.body, &state.embeddings));
         }
         // Fewest wildcards wins; ties go to the earlier pattern. Queues are

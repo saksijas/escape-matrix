@@ -14,6 +14,9 @@ pub use room_store::Memory;
 use crate::engine::{Engine, EngineError};
 // v1 Task 5
 use room_core::kinds::{CommonsEmbedded, MemoryEmbedded};
+// v1 Task 5 fix round 1
+use crate::prompt::{cap, one_line};
+use room_core::kinds::EmbedDisabledForDay;
 
 /// Importance bounds (design §5.3).
 pub const IMPORTANCE_MIN: u8 = 1;
@@ -114,6 +117,14 @@ enum Item {
 }
 
 /// What became of an embed call the day must not wait on.
+///
+/// v1 Task 5 fix round 1 (R16): a provider or transport failure (after the
+/// router's retries) or a malformed reply latches embedding off for the
+/// rest of the room's sim day, recorded once as `embed.disabled_for_day`
+/// (the error scrubbed of keys, on one line), so one outage costs the day
+/// at most one retry window, not one per turn. A budget clamp does not
+/// latch: it is recorded as `budget.clamped` and the next call is checked
+/// against the caps again.
 fn soft(engine: &mut Engine, e: room_llm::RouterError) -> Result<(), EngineError> {
     match e {
         room_llm::RouterError::Killed => {
@@ -121,11 +132,34 @@ fn soft(engine: &mut Engine, e: room_llm::RouterError) -> Result<(), EngineError
             Err(EngineError::Killed)
         }
         room_llm::RouterError::Store(e) => Err(e.into()),
-        // A clamp (recorded as `budget.clamped`), a provider failure
-        // (recorded as its request and response) or a malformed reply:
-        // the items stay on word overlap and are retried another day.
-        _ => Ok(()),
+        room_llm::RouterError::Clamped { .. } => Ok(()),
+        e => {
+            let reason = cap(&one_line(&engine.router.scrub_secrets(&e.to_string())));
+            let day = engine.day;
+            let event = engine.event_now(
+                Actor::system(EMBED_ACTOR),
+                EventKind::EmbedDisabledForDay(EmbedDisabledForDay { day, reason }),
+            );
+            engine.append(event)?;
+            Ok(())
+        }
     }
+}
+
+/// The embeddings model when embedding is on for the engine's room today:
+/// configured and priced, and not latched off for this sim day (R16).
+fn model_today(engine: &Engine) -> Result<Option<String>, EngineError> {
+    let Some(model) = engine.router.embeddings_model().map(str::to_owned) else {
+        return Ok(None);
+    };
+    if engine
+        .store
+        .lock()
+        .embed_disabled_on(&engine.room_id, engine.day)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(model))
 }
 
 /// The end-of-day embed batch of the engine's room: the day's memories
@@ -134,7 +168,7 @@ fn soft(engine: &mut Engine, e: room_llm::RouterError) -> Result<(), EngineError
 /// `memory.embedded` / `commons.embedded` per item, caused by the
 /// response. Does nothing when embedding is off or nothing is pending.
 pub async fn embed_day(engine: &mut Engine) -> Result<(), EngineError> {
-    let Some(model) = engine.router.embeddings_model().map(str::to_owned) else {
+    let Some(model) = model_today(engine)? else {
         return Ok(());
     };
     let day = engine.day;
@@ -222,7 +256,7 @@ pub(crate) async fn query_vector(
     persona: &PersonaId,
     query: &str,
 ) -> Result<Option<room_core::json::Embedding>, EngineError> {
-    let Some(model) = engine.router.embeddings_model().map(str::to_owned) else {
+    let Some(model) = model_today(engine)? else {
         return Ok(None);
     };
     if query.trim().is_empty() {

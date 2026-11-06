@@ -1645,6 +1645,18 @@ impl Store {
         )
     }
 
+    // v1 Task 5 fix round 1 (R16)
+    /// Whether `room` latched embedding off for sim `day`
+    /// (`embed.disabled_for_day`).
+    pub fn embed_disabled_on(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'embed.disabled_for_day' AND json_extract(json, '$.payload.day') = ?2)",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
     /// Every commons note of `room`, oldest first.
     pub fn commons_all(&self, room: &RoomId) -> Result<Vec<CommonsNote>, StoreError> {
         self.notes_where(

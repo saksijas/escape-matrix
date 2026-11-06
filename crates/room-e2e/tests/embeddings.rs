@@ -476,3 +476,103 @@ async fn no_embeddings_configured_makes_no_embed_calls() {
     );
     h.assert_replay_equal();
 }
+
+// v1 Task 5 fix round 1 (R16): a failing embeddings provider. Ways it can
+// fail:
+// - Every turn's query embed retries the whole transient window (a day
+//   lost to an optional enhancement): after one failed call (its retries
+//   counted as one) the room embeds nothing more that sim day.
+// - The latch is not recorded, is recorded more than once, or quotes a key.
+// - The latch outlives the day: the next day must embed again, and pick up
+//   the items the failed day left on word overlap.
+// - The failure pauses the room or stops turns or reflection.
+#[tokio::test]
+async fn a_failing_embeddings_provider_is_off_for_the_rest_of_the_day() {
+    let h = Harness::new("embeddings_outage");
+    let cfg = cfg();
+    let mock = Arc::new(h.mock("embeddings_outage"));
+    let mut engine = start(&h, &cfg, embedded_router(&h, &cfg, mock, EMBED_PRICE));
+    for _ in 1..=3 {
+        assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    }
+    assert!(engine.parked().is_none());
+    let ev = events(&h);
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::RoomPaused(_)))
+    );
+    let calls = embed_requests(&ev);
+    // One logical call = one (turn, cause) context; its retries share it.
+    let logical = |day: u32| {
+        let mut ctxs: Vec<(Option<String>, Option<String>)> = calls
+            .iter()
+            .filter(|(e, _)| e.day == Some(day))
+            .map(|(e, _)| {
+                (
+                    e.turn_id.as_ref().map(|t| t.as_str().to_owned()),
+                    e.caused_by.as_ref().map(|c| c.as_str().to_owned()),
+                )
+            })
+            .collect();
+        ctxs.dedup();
+        ctxs.len()
+    };
+    let failed: Vec<&Event> = ev
+        .iter()
+        .filter(|e| {
+            e.day == Some(2)
+                && matches!(&e.body, EventKind::ModelResponse(r)
+                    if r.status == Some(503))
+        })
+        .collect();
+    assert!(failed.len() > 1, "the one call was retried");
+    assert_eq!(logical(2), 1, "at most one failed embed call on day 2");
+    let latches: Vec<&Event> = ev
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::EmbedDisabledForDay(_)))
+        .collect();
+    assert_eq!(latches.len(), 1, "recorded once");
+    let EventKind::EmbedDisabledForDay(l) = &latches[0].body else {
+        unreachable!()
+    };
+    assert_eq!(l.day, 2);
+    assert_eq!(latches[0].day, Some(2));
+    assert!(l.reason.contains("503"), "{}", l.reason);
+    // The day still had all its turns and reflections.
+    let per_day = |day: u32, f: fn(&EventKind) -> bool| {
+        ev.iter()
+            .filter(|e| e.day == Some(day) && f(&e.body))
+            .count()
+    };
+    let spoken = |k: &EventKind| matches!(k, EventKind::TurnSpoken(_));
+    let written = |k: &EventKind| matches!(k, EventKind::MemoryWritten(_));
+    assert_eq!(per_day(2, spoken), per_day(1, spoken));
+    assert_eq!(per_day(2, written), per_day(1, written));
+    // Day 2 embedded nothing; day 3 embeds again: a query per turn and a
+    // batch that also carries day 2's memories and notes.
+    let vectors_on = |day: u32| {
+        ev.iter()
+            .filter(|e| {
+                e.day == Some(day)
+                    && matches!(
+                        e.body,
+                        EventKind::MemoryEmbedded(_) | EventKind::CommonsEmbedded(_)
+                    )
+            })
+            .count()
+    };
+    assert_eq!(vectors_on(2), 0);
+    assert_eq!(
+        logical(3),
+        per_day(3, |k| matches!(k, EventKind::TurnRequested(_))) + 1
+    );
+    let day3_batch = calls
+        .iter()
+        .find(|(e, _)| e.day == Some(3) && e.turn_id.is_none())
+        .unwrap();
+    let mut want = texts_written_on(&ev, 3);
+    want.extend(texts_written_on(&ev, 2));
+    assert_eq!(day3_batch.1.len(), want.len());
+    assert_eq!(vectors_on(3), want.len());
+    h.assert_replay_equal();
+}

@@ -316,5 +316,10 @@ pub fn all() -> Vec<EventKind> {
             model: "text-embedding-3-small".into(),
             vector: room_core::json::Vector::new(vec![0.6, 0.8]).unwrap(),
         }),
+        // v1 Task 5 fix round 1
+        K::EmbedDisabledForDay(EmbedDisabledForDay {
+            day: 3,
+            reason: "provider returned HTTP 503".into(),
+        }),
     ]
 }

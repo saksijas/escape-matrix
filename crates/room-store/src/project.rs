@@ -405,6 +405,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("vector", Value::Blob(p.vector.to_le_bytes())),
         ],
         K::RoomPaused(_)
+        | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)
         | K::RoomEnded(_)

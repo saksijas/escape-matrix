@@ -21,7 +21,10 @@ pub use http::{
     CallKey, CallKind, HttpGet, HttpRequest, HttpResponse, HttpTransport, ReqwestTransport,
     TransportError, redact,
 };
-pub use mock::{KeyPart, MockChat, MockEmbedding, MockFixture, MockTransport, mock_embedding}; // v1 Task 5: MockEmbedding
+pub use mock::{
+    KeyPart, MockChat, MockEmbedding, MockEmbeddingFailure, MockFixture, MockTransport,
+    mock_embedding,
+}; // v1 Task 5: MockEmbedding, MockEmbeddingFailure
 pub use price::{Price, PriceError, PriceTable, SearchPrice};
 pub use router::CapRoom; // v0 Task 14
 // v1 Task 2
