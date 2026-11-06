@@ -238,7 +238,8 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
 
 // v2 Task 2 (D49)
 /// [`validate_patch`] for `room`: a [`POOL_RULES`] rule the room was never
-/// seeded with (no pool) is refused like a rule off the list.
+/// seeded with (no pool) is refused like a rule off the list, and the
+/// refusal lists the room's own rules (pool rules when seeded).
 pub fn validate_room_patch(
     store: &Store,
     room: &RoomId,
@@ -246,15 +247,22 @@ pub fn validate_room_patch(
     patch: &Value,
     living: &[PersonaId],
 ) -> Result<Value, String> {
-    let absent = POOL_RULES.contains(&name)
-        && store
-            .current_rule(room, name)
+    // Fix round 1: the rules this room has, pool rules included when
+    // seeded, so a pooled room's personas learn `model_mutation_rate`.
+    let mut listed: Vec<&str> = RULES.to_vec();
+    for rule in POOL_RULES {
+        if store
+            .current_rule(room, rule)
             .map_err(|e| e.to_string())?
-            .is_none();
-    if absent {
+            .is_some()
+        {
+            listed.push(rule);
+        }
+    }
+    if !listed.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
-            RULES.join(", ")
+            listed.join(", ")
         ));
     }
     validate_patch(name, patch, living)

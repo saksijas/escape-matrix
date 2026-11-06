@@ -921,6 +921,16 @@ async fn immigrant_mix_falls_back_to_one_seed() {
     h.assert_replay_equal();
 }
 
+/// The reason of the first `rule.rejected` of `rule`.
+fn rejection(ev: &[Event], rule: &str) -> String {
+    ev.iter()
+        .find_map(|e| match &e.body {
+            EventKind::RuleRejected(r) if r.rule == rule => Some(r.reason.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no rule.rejected for {rule}"))
+}
+
 #[tokio::test]
 async fn mutation_rate_is_votable() {
     // Pooled: the rule is seeded at 0.2 (the default), a vote moves it,
@@ -956,6 +966,13 @@ async fn mutation_rate_is_votable() {
         .collect();
     assert_eq!(rejected.len(), 1, "{rejected:?}");
     assert!(rejected[0].contains("from 0 to 1"), "{}", rejected[0]);
+    // Fix round 1: a rule off the list is refused with the room's rules,
+    // the pool rule included.
+    let off = rejection(&ev, "trust_decay");
+    assert!(
+        off.contains("The rules are:") && off.contains("model_mutation_rate"),
+        "{off}"
+    );
     drop(engine);
     h.assert_replay_equal();
 
@@ -989,6 +1006,15 @@ async fn mutation_rate_is_votable() {
         EventKind::RuleRejected(r) if r.rule == "model_mutation_rate")));
     assert!(!ev.iter().any(|e| matches!(&e.body,
         EventKind::RuleProposed(r) if r.rule == "model_mutation_rate")));
+    // Without a pool the list is v1's.
+    for rule in ["trust_decay", "model_mutation_rate"] {
+        let off = rejection(&ev, rule);
+        assert!(off.contains("The rules are:"), "{off}");
+        assert!(
+            !off.contains("model_mutation_rate,") && !off.ends_with("model_mutation_rate."),
+            "{off}"
+        );
+    }
     for e in &ev {
         if let EventKind::RoomStarted(_) = &e.body {
             let v = serde_json::to_value(&e.body).unwrap();
@@ -1179,6 +1205,89 @@ async fn gene_origin_recorded_in_birth() {
             assert!(v["payload"].get("model_origin").is_none(), "{v}");
         }
     }
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn immigrant_mix_clamp_and_halt() {
+    // Fix round 1. (1) A clamp raised by the blend call itself: the birth
+    // still happens from one seed (`blend clamped`), and the room pauses.
+    let h = Harness::new("immigrant_mix_clamped");
+    let cfg = room_e2e::mock_config_capped(
+        &format!(
+            "[world]\npopulation = 3\nrounds_per_day = 1\ncost_pressure_usd_per_day = 0.005\n\
+             [persona]\nmutation_rate = 0.0\n{}",
+            pool_toml(1, 1)
+        ),
+        0.005,
+    );
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("genes")), room_rng_seed(5, 1));
+    only(&mut engine, "immigrant");
+    let err = birth::one(&mut engine, None).await.unwrap_err();
+    assert!(
+        matches!(err, room_engine::engine::EngineError::Paused { .. }),
+        "{err:?}"
+    );
+    assert!(engine.budget_hold().is_some() && !engine.is_halted());
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let b = last_born(&h);
+    assert_eq!(b.birth_kind, BirthKind::Immigrant);
+    assert_eq!(b.seeds, vec![b.persona_id.clone()], "one seed");
+    assert!(
+        b.mix_fallback
+            .as_deref()
+            .is_some_and(|r| r.starts_with(birth::MIX_BLEND_CLAMPED)),
+        "{:?}",
+        b.mix_fallback
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(&e.body, EventKind::BudgetClamped(_))),
+        "the blend call was clamped"
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(&e.body, EventKind::RoomPaused(_))),
+        "the room paused"
+    );
+    drop(engine);
+    h.assert_replay_equal();
+
+    // (2) A halt (another room of the process failed) is not a clamp: no
+    // blend is tried, no birth is committed, and the room stops.
+    let h = Harness::new("immigrant_mix_halted");
+    let cfg = pooled_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+        1,
+        1,
+    );
+    let mock = Arc::new(h.mock("genes"));
+    let mut engine = start(&h, &cfg, mock.clone(), room_rng_seed(5, 1));
+    only(&mut engine, "immigrant");
+    let halt: room_engine::engine::Halt = Arc::new(std::sync::OnceLock::new());
+    engine.set_halt(halt.clone());
+    halt.set(RoomId::new("room-other")).unwrap();
+    let before = borns(&h.store.session_events(&SessionId::new(ROOM)).unwrap()).len();
+    let calls = mock.calls();
+    let err = birth::one(&mut engine, None).await.unwrap_err();
+    assert!(
+        matches!(err, room_engine::engine::EngineError::Paused { .. }),
+        "{err:?}"
+    );
+    assert!(engine.is_halted());
+    assert_eq!(mock.calls(), calls, "no blend call");
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    assert_eq!(borns(&ev).len(), before, "no degraded birth");
+    let paused: Vec<String> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RoomPaused(p) => Some(p.reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert!(paused[0].starts_with("halted:"), "{}", paused[0]);
     drop(engine);
     h.assert_replay_equal();
 }

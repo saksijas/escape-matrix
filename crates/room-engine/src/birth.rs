@@ -687,6 +687,10 @@ async fn immigrant(
         clean(&b.name),
         clean(&b.philosophy).trim_end(),
     );
+    // Fix round 1: a pause, halt or kill that already holds propagates
+    // here, before any mix is tried; only a clamp raised by the blend
+    // call itself falls back below.
+    engine.check_walls()?;
     let why = match blend(engine, cause.clone(), index, system, user).await {
         Ok(Structured::Accepted(acc)) => {
             return mixed(engine, cause, &a, &b, gene, acc).await.map(Some);
@@ -694,9 +698,13 @@ async fn immigrant(
         Ok(Structured::Failed { response }) => {
             format!("{MIX_BLEND_FAILED}: no valid blend call after one retry ({response})")
         }
-        // A budget wall: the birth still happens, then the room pauses as
-        // it would have.
-        Err(EngineError::Paused { reason }) => {
+        // A budget wall hit by this blend call (its clamp latched a budget
+        // hold; the walls were clear just before): the birth still happens,
+        // then the room pauses as it would have. Fix round 1: a halt (or
+        // any other pause) is not a clamp and propagates untouched.
+        Err(EngineError::Paused { reason })
+            if engine.budget_hold().is_some() && !engine.is_halted() =>
+        {
             let why = format!("{MIX_BLEND_CLAMPED}: {reason}");
             single_seed(engine, cause, &a, gene, why)?;
             return Err(EngineError::Paused { reason });

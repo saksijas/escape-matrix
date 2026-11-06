@@ -28,6 +28,16 @@
       },
       "why": "All of it."
      }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "trust_decay",
+      "patch": {
+       "value": 0.5
+      },
+      "why": "Forget faster."
+     }
     }
    ],
    "usage": {
