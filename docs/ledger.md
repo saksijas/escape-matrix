@@ -8,8 +8,8 @@ line under it. Actuals come from git timestamps, not memory.
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
 | v0 — one room evolves (evolution room) | 14 | 13 | built + reviewed on PR #7; Task 13 (paid run) waits on Mustafa |
-| v1 — rooms and contact | 10 | 0 | planned (design awaiting approval) |
-| v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
+| v1 — rooms and contact | 10 | 10 | built + reviewed on `v1-build`; final review fixes done |
+| v2 — varied minds (model gene, supervisor) | 6 | 0 | designed + planned on `v2-docs`; waits for v1 merge and go |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
 
 Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
@@ -101,6 +101,19 @@ round, large tasks (1, 2, 3, 8, 9) ~30–40 min → ~4–5.5 h agent time + fina
 review and fix wave ~1 h ≈ 5–6.5 h; with a 20–30% stall buffer ≈ 6–8.5 h.
 Calendar gated by recorded runs: v1 is worth starting after the first paid v0
 day (Task 13) shows the loop works with a real model.
+
+**Actual (from git, 2026-11-06 13:55 CET):** Tasks 1–10, the final whole-branch
+review and its single fix wave, built in this session with subagent-driven
+development (one implementer + one task review per task, sequential). Base
+`27b7701` (main, PR #9 merge) ~08:25; first build commit `085a85a` 08:37, last
+`a381449` 13:55 → span ≈ 5 h 30 min from dispatch, active ≈ the same (no gap
+over 90 min), 1 session, 22 commits, no stalls. 5 of 10 tasks needed one fix
+round (2, 3, 5, 7 and none past round 1); final review: 1 Critical (provider
+outage loop), 1 Important (SMTP scrub), fixed in one wave. Tests 245 → 327.
+Against the estimate: inside 6–8.5 h, at the fast end (≈ 33 min per task
+including review, final review + fix wave ≈ 70 min). Lesson: subagent sandboxes
+had no crates.io — prefetch new crates from the controller before the task
+that needs them.
 
 ## v1–v3
 
