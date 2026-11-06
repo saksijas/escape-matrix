@@ -180,8 +180,11 @@ pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
 
 pub const MOCK_KEY_ENV: &str = "MOCK_API_KEY";
 /// The mock model's price row (every E2E routes both roles to it).
+/// v0 Task 11: plus a per-call price for `brave` search (the mock
+/// config's `search.kind`).
 pub const MOCK_PRICES: &str = r#"{"models": [{"provider": "mock", "model": "mock-1",
-    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}]}"#;
+    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
 
 const MOCK_TOML: &str = r#"
 [caps]
@@ -248,6 +251,30 @@ pub fn mock_router(
     kill: Arc<KillSwitch>,
     key: Option<ApiKey>,
 ) -> Router {
+    mock_router_priced(cfg, mock, kill, key, MOCK_PRICES)
+}
+
+// v0 Task 11
+/// `tests/e2e/fixtures/<name>` (e.g. a fake search fixture).
+pub fn fixture_path(name: &str) -> PathBuf {
+    e2e_root().join("fixtures").join(name)
+}
+
+// v0 Task 11
+/// `tests/e2e/artifacts/<name>` (e.g. a committed report).
+pub fn artifact_file(name: &str) -> PathBuf {
+    e2e_root().join("artifacts").join(name)
+}
+
+// v0 Task 11
+/// [`mock_router`] with its own price table JSON.
+pub fn mock_router_priced(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    key: Option<ApiKey>,
+    prices: &str,
+) -> Router {
     Router::new(
         RouterConfig {
             caps: cfg.caps.clone(),
@@ -256,7 +283,7 @@ pub fn mock_router(
             day_soft_cap_usd: Some(cfg.knobs.world.cost_pressure_usd_per_day),
             kill,
         },
-        PriceTable::from_json(MOCK_PRICES).expect("mock prices"),
+        PriceTable::from_json(prices).expect("mock prices"),
         [(
             "mock".to_owned(),
             Backend {
@@ -281,5 +308,34 @@ impl WebSearch for NoSearch {
     ) -> BoxFuture<'a, Result<SearchResponse, SearchError>> {
         let msg = format!("NoSearch: unexpected search {:?}", req.query);
         Box::pin(async move { Err(SearchError::Transport(msg)) })
+    }
+}
+
+// v0 Task 11
+/// `actual` against the committed `tests/e2e/artifacts/<name>` (a report,
+/// say). With `ROOM_UPDATE_ARTIFACTS=1` it writes the file instead;
+/// otherwise a missing file or any difference panics with a unified diff.
+pub fn assert_text_artifact(name: &str, actual: &str) {
+    let path = artifact_file(name);
+    if std::env::var(UPDATE_VAR).as_deref() == Ok("1") {
+        std::fs::write(&path, actual).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "artifact {} unreadable ({e}); run with {UPDATE_VAR}=1 to write it",
+            path.display()
+        )
+    });
+    if expected != actual {
+        let diff = similar::TextDiff::from_lines(expected.as_str(), actual)
+            .unified_diff()
+            .context_radius(2)
+            .header(&path.display().to_string(), "this run")
+            .to_string();
+        panic!(
+            "artifact {} differs from this run; if intended, rerun with {UPDATE_VAR}=1\n{diff}",
+            path.display()
+        );
     }
 }

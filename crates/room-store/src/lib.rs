@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params_from_iter};
 use room_core::event::{Actor, ActorKind, Event, NewEvent};
 use room_core::id::{ActionId, IdGen, SessionId, UlidGen};
 use room_core::json::{CanonicalError, to_canonical_string};
-use room_core::kinds::{ActionApproved, ActionDenied, EventKind};
+use room_core::kinds::{ActionApproved, ActionDenied, EventKind, MemoryKind};
 use room_core::time::{Clock, SystemClock};
 
 pub use project::{Row, project};
@@ -31,6 +31,8 @@ pub use queries::{DayTurn, Memory};
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 // v0 Task 10
 pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
+// v0 Task 11
+pub use queries::{ActionRequest, PauseRow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -92,6 +94,14 @@ impl Store {
         )?;
         migrate(&mut conn)?;
         Ok(Self { conn, clock, ids })
+    }
+
+    // v0 Task 11
+    /// The directory holding the database file (the room's data dir);
+    /// `None` for an in-memory store.
+    pub fn data_dir(&self) -> Option<std::path::PathBuf> {
+        let path = self.conn.path().filter(|p| !p.is_empty())?;
+        Path::new(path).parent().map(Path::to_path_buf)
     }
 
     /// Read access for queries. History tables reject writes by trigger.
@@ -345,6 +355,19 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
     {
         return Err(StoreError::Refused(format!(
             "{} may only come from the operator, not {}",
+            event.body.name(),
+            event.actor.id
+        )));
+    }
+    // v0 Task 11: Mustafa's writes (design §5.1) come from the operator
+    // only: a reply or nudge, and any `from_human` memory.
+    let human_write = matches!(
+        &event.body,
+        EventKind::HumanNudged(_) | EventKind::HumanReplied(_) | EventKind::ActionReplied(_)
+    ) || matches!(&event.body, EventKind::MemoryWritten(m) if m.kind == MemoryKind::FromHuman);
+    if human_write && event.actor.kind != ActorKind::Operator {
+        return Err(StoreError::Refused(format!(
+            "{} from a human may only come from the operator, not {}",
             event.body.name(),
             event.actor.id
         )));

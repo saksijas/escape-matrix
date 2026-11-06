@@ -412,6 +412,37 @@ impl Router {
         new
     }
 
+    // v0 Task 11
+    /// The walls in front of a web search (design §5.5): the kill switch,
+    /// then the same USD caps as a model call (week, day, day soft cap,
+    /// session) with the search's per-call price as the estimate. Returns
+    /// that price, which the caller records as the search's cost. Over a
+    /// cap: `budget.clamped` and [`RouterError::Clamped`]; no price for
+    /// `provider`: [`RouterError::NoPrice`] (an uncapped call is refused).
+    pub fn check_search(
+        &self,
+        store: &mut Store,
+        ctx: &CallContext,
+        provider: &str,
+    ) -> Result<Finite, RouterError> {
+        self.check_kill(store, ctx)?;
+        let usd = self
+            .prices
+            .search_cost(provider)
+            .ok_or_else(|| RouterError::NoPrice {
+                provider: provider.to_owned(),
+                model: "search".to_owned(),
+            })?;
+        let usd = Finite::new(usd).map_err(|_| RouterError::Cost)?;
+        let none = Usage {
+            input_tokens: 0,
+            cached_tokens: 0,
+            output_tokens: 0,
+        };
+        self.check_caps(store, ctx, usd, none)?;
+        Ok(usd)
+    }
+
     /// retarget Task 3: a pulled kill switch records `kill.pulled` from the
     /// router and stops the call before anything is sent.
     fn check_kill(&self, store: &mut Store, ctx: &CallContext) -> Result<(), RouterError> {

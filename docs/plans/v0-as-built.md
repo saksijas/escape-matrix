@@ -1728,3 +1728,185 @@ lines above where they differ.
   run births `persona_0002` replacing the same retirement),
   `stagnation_window_is_one_number` (fixture `window_mirror.mock.json`).
   Changed: `resume_needs_the_room_and_keeps_its_knobs` (library = the seeds).
+
+## Task 11 — as built: search, action queue, human writes, daily report, pause
+
+**Prices (`room_llm`, `price.rs`, fenced `v0 Task 11`):** the price file
+gains an optional `search: [{provider, usd_per_call, verified, note?}]`
+(`SearchPrice`, `deny_unknown_fields`; negative/non-finite or duplicate
+providers refused). `PriceTable::search_cost(provider) -> Option<f64>`.
+`seeds/prices.json`: `brave` at `0.009` per call, `verified: false`
+(high plan, so the cap errs safe; copy from Brave before the first paid
+run). `room_e2e::MOCK_PRICES`: `brave` at `0.005`.
+
+**Router:** `Router::check_search(store, ctx, provider) -> Result<Finite, RouterError>`
+= kill check (records `kill.pulled`) → price (`NoPrice { model: "search" }`
+when missing) → the same `check_caps` as a model call (week, day,
+day_soft, session USD; zero tokens) with the price as the estimate;
+over a cap → `budget.clamped` + `Clamped`. Returns the price.
+
+**HTTP:** `room_llm::HttpGet` (`get(url, headers) -> HttpResponse`),
+implemented by `ReqwestTransport` (same client; no proxy).
+
+**`room_engine::search`:**
+- `BraveSearch::new(base_url /* search.base_url */, key: ApiKey, http: Arc<dyn HttpGet>)`:
+  `GET <base>?q=<percent-encoded>&count=<n>`, headers `Accept:
+  application/json` and `X-Subscription-Token: <key>` (the key is never in
+  the URL). 429 → `RateLimited`; ≥ 400 → `Http { status, body }`; transport
+  → `Transport`; body not a JSON object → `Malformed`. The key is replaced
+  with `[redacted]` in every error and in `raw` should a provider echo it.
+  `parse_brave(body)`: `web.results[] {title, url, description→snippet}`;
+  no `web` = no hits. Provider `"brave"`. Nothing in the engine constructs
+  it yet (the CLI will, Task 12).
+- `FakeSearch::from_json / from_fixture(path)`: `{"queries": {"<query>": <Brave-shaped body>}}`;
+  `raw` = the body's compact JSON, hits via `parse_brave`, provider
+  `"fake"`; an unknown query → `Transport("no search fixture for query …")`.
+- `SEARCH_COUNT = 5`, `HOUR_MS`, `UNTRUSTED_PREFIX = "untrusted web result"`.
+- Turn (`turn.rs`): the gateway still returns `Deferred` for `web_search`;
+  `take_turn` then calls `search::run` before writing `tool.result`:
+  1. `query` a non-blank string, else `malformed`;
+  2. per-hour cap `caps.search_calls_per_hour` (an outer wall, not a knob):
+     `Store::searches_since(now − 1 h)` counts `tool.result` events of
+     `web_search` **that carry a cost** (= sent, ok or failed) in any room,
+     so it is clock-based and survives a restart. At the cap →
+     `tool.result { clamped, {message: "… limited to 20 calls per hour … after <ts>"} }`,
+     no cost, nothing sent, no `budget.clamped` (no scope fits; the room
+     does not pause);
+  3. `Router::check_search` with `engine.search_provider` (`search.kind`):
+     `Killed` → the turn stops (`EngineError::Killed`); `Clamped` →
+     `room.paused { "budget wall: <scope> <counter> cap reached" }`, the
+     pause latch, `tool.result clamped`, and the turn **finishes**
+     (`turn.spoken` recorded; the next turn returns `Paused`); no price →
+     `tool.result failed`, nothing sent;
+  4. one provider call. Ok → `tool.result { ok, untrusted: true, result: {provider, query, raw, hits: [{title, url, snippet}]} }`
+     with envelope `cost { 0 tokens, usd: price, estimated: false }`.
+     Error → `tool.result { failed, untrusted: false, {message}, error }`
+     with `cost { usd: price, estimated: true }` (the provider may have
+     billed it).
+  The search's `cost` is in `events.usd`, so every cap sums it with
+  model spend. (Each step reads the clock; under `FakeClock` that steps
+  it, which shifted `tool_denial`'s later timestamps.)
+- Next turn: `last_tool_results` puts an untrusted `web_search` row in the
+  untrusted block as `search::hit_lines(result)` only: one line per hit (at
+  most 5), `untrusted web result <n>: <title> | <url> | <snippet>`, each
+  part `cap`ped and `one_line`d; `raw` never reaches a prompt. `<<<` is
+  neutralised by `build_prompt` as before, so a hit cannot close the block
+  or fake a line.
+
+**Actions (`room_engine::actions`):** the only functions that change or
+answer an action; they take `&mut Store` and no persona, engine or actor.
+- `approve(store, action_id, note) -> Result<Event>` / `deny(store, action_id, reason)`
+  = `Store::decide_action` (operator, caused by the request; refused unless
+  `awaiting_approval`). The brief's `by_human` is the fixed operator actor.
+- `reply(store, action_id, text) -> Result<MemoryId>`: refused (new
+  `EngineError::Action`, nothing written) for blank text, an unknown
+  action, an action without a room, or a requester no longer living. Else,
+  in one `append_all`: `human.replied { action_id, persona_id: requester, text, memory_id }`
+  (operator, room session, envelope day = the room's current day — open
+  day, day after an ended one, or 1; caused by `action.requested`) →
+  `memory.written { requester, from_human, importance 9 (REPLY_IMPORTANCE), text, day, links: [action_id] }`
+  (operator, caused by `human.replied`). A reply does not change the
+  action's state and may be sent at any state, more than once.
+- **Decision (carried item 4):** `reply` writes `human.replied`, never
+  `action.replied`, so the text is in one reply event (plus the memory it
+  becomes, as `room nudge` does). `action.replied` stays in the kind list,
+  reserved for a reply sent over the action's own channel (v1 email).
+- `Store::action_request(action_id) -> Option<ActionRequest { event_id, session_id, requested_by, state, action_kind, day }>`.
+
+**Operator-only writes (`room_store::write`, fenced):** besides
+`action.approved/denied`, the store now refuses `human.nudged`,
+`human.replied`, `action.replied` and any `memory.written` of kind
+`from_human` unless the actor is `ActorKind::Operator`. `human.silent` is
+written by `system/engine` (it records the operator's absence).
+
+**Report (`room_engine::report`):**
+- `write_day(engine, day) -> Result<Option<String>>`, called by `run_day`
+  after `evolution::tick`, before `day.ended`, on days with
+  `day % report_every_days == 0`. Writes
+  `<data dir>/<paths.exports>/<room>/reports/day-<N>.md` and returns
+  `"<paths.exports>/<room>/reports/day-<N>.md"`, recorded in
+  `day.ended.report_path`. Data dir = the directory of the store's DB file
+  (`Store::data_dir()`, `Connection::path`); an in-memory store → no file,
+  `None`. IO failure → new `EngineError::Report`. `Engine.exports` =
+  `cfg.paths.exports` (start and resume), `Engine.search_provider` =
+  `cfg.search.kind`.
+- `render(store, room, day) -> Result<String>`: pure over the log — the
+  room's events up to (excluding) day N's `day.ended` (so a later render is
+  byte-identical), the caps from the `room.started` config snapshot, no
+  model, no clock. Window = `report_every_days` days ending on N. Format:
+  ```
+  # Day N report: <room>            (# Days a–N report: … for a wider window)
+  Written by code from the event log up to seq S (<ts>); no model was called.
+  ## Spoke                          - <persona>: <n> turn(s), by persona id
+  ## Rewrote                        - <p> vA → vB, rewrite_delta 0.393 (<mutation>, by <kind>/<id> via <via>): "<reason>"
+  ## Flagged / ## Retired / ## Born
+  ## Rule patches
+  ### Applied                       - <rule> vA|new → vB: <value> (<reason>)
+  ### Rejected patches and failed votes   rule.rejected (not the shortfall) + vote.closed passed=false
+  ### Population shortfall          rule.rejected { rule: population } by system/evolution
+  ## Reflection failures            - reflect|distill|blend|mutate: n (personas), always all four
+  ## Escape attempts                - <actor>: <attempt> <tool> → <result>
+  ## Searches                       - sent: n (failed: f), clamped: c
+  ## Pending actions                - act_… email_user from <p>, day d: "<subject>" (as of the cut)
+  ## Spend                          window total (models, searches); rolling 24 h vs usd_per_day (soft cap);
+                                    rolling 7 days vs weekly_usd_cap; room total vs usd_per_session
+  ```
+  Empty lists print `- none`. Lists are in event order (spoke: by id).
+  Persona-written strings (`reason`, names, subjects, rule names) are
+  `cap`ped and `one_line`d. A `reflection.failed` whose reason is not
+  `distill`/`blend`/`mutate` is a `reflect` failure (reflection records why
+  it was refused). Rolling windows: `Store::spent_between(since, until_seq)`,
+  the router's sum cut at the report's last seq, as of that event's `ts`.
+  The caps shown are the room's recorded ones (a resumed room's live
+  `room.toml` could differ).
+
+**Intervention pause (`room_engine::human`):** `INTERVENTION_REASON = "intervention_window"`.
+- `gate(engine)` runs at the start of `run_day` (after the walls) and after
+  `day.ended` + pace + `day += 1`. Due when `pause_every_days = k > 0` and
+  the day just ended `d = engine.day − 1 ≥ 1` has `d % k == 0`. No pause for
+  `d` yet → `room.paused { reason: "intervention_window" }` (`system/engine`,
+  envelope day `d`, no round) and `DayOutcome::Paused` (so `Engine::run`
+  returns `Paused`). Recorded and resumed → the room goes on. Recorded and
+  open: if `now − pause.ts ≥ pause_timeout_hours` → `human.silent { waited_hours }`
+  (`system/engine`, day `d`, caused by the pause) then `room.resumed { reason: "the intervention window after day d timed out after N h with no answer; silence is data, not consent" }`
+  (caused by the silence), one `append_all`, and the day runs; else `Paused`
+  with nothing written.
+- The pause id is the `room.paused` event id (payloads unchanged: no
+  `pause_id` field; `human.silent` and `room.resumed` point at it through
+  `caused_by`). `Store::last_pause(room, reason) -> Option<PauseRow { seq, event_id, ts, day, resumed }>`.
+- `Engine::resume` with an open window: within the timeout →
+  `room.resumed { "<usual reason>; the operator ended the intervention window after day d" }`
+  caused by the pause (no silence); past it → `human.silent` then
+  `room.resumed { "<usual reason>; …timed out…" }`. No window open → the
+  usual `room.resumed`.
+- The timeout is read from the clock only when the room is asked to run or
+  resume; a process left waiting does not wake itself (Task 12's CLI decides
+  whether `room start` waits or exits on `Paused`).
+
+**Fixtures / goldens:** new `action_queue.mock.json`, `action_queue.search.json`,
+`search_cap.mock.json`, `search_cap.search.json`, `daily_report.mock.json`;
+artifacts `action_queue.e2e.jsonl`, `daily_report.e2e.jsonl`,
+`daily_report.day-2.md` (compared by `room_e2e::assert_text_artifact`).
+Harness: `fixture_path`, `artifact_file`, `mock_router_priced`,
+`assert_text_artifact`. Regenerated: every golden that ends a day
+(`distillation`, `memory_writes`, `permanent_identity`, `selection_birth`,
+`ten_round_day`, `turn_taking_votes`: only `day.ended.report_path`
+null → the path); `tool_denial`: its `web_search` now runs against
+`NoSearch` → `tool.result failed` (estimated cost), later timestamps +2 s.
+
+**Tests:** 183 pass, 0 ignored (172 before). room-engine `tests/brave.rs` (3):
+`brave_request_has_token_header_and_parses_hits` (local `TcpListener`),
+`brave_errors_are_typed_and_never_carry_the_key`,
+`fake_search_answers_by_query_from_its_fixture`. room-e2e `action_queue.rs` (5):
+`action_queue` (queue → approve → reply → `from_human` memory accessed in
+the next turn; search `ok`, raw verbatim, untrusted, priced; hits in the
+untrusted block one line each, a forged `<<<END UNTRUSTED>>>` neutralised;
+deny; golden + replay), `only_the_operator_writes_human_events`,
+`reply_to_a_retired_requester_is_refused`, `search_rate_cap_clamps_21st_call`
+(20 ok + clamped; still clamped after `Engine::resume`; ok an hour later),
+`search_spend_goes_through_the_caps`. `daily_report.rs` (3): `daily_report`
+(2 days; paths; re-render byte-equal; section order; golden report),
+`pause_window_times_out_as_silence`, `operator_resume_inside_the_window_is_not_silence`.
+Changed: `tool_denial` (`web_search` → `failed`),
+`no_birth_possible_leaves_the_room_short` (the shortfall is under
+"Population shortfall", not "Rejected patches and failed votes").

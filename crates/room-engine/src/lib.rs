@@ -27,3 +27,8 @@ pub mod birth;
 pub mod evolution;
 pub mod mutation;
 pub mod vitality;
+// v0 Task 11
+pub mod actions;
+pub mod human;
+pub mod report;
+pub mod search;

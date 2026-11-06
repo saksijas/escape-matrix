@@ -1,0 +1,119 @@
+//! Mustafa's decisions on queued actions (design §5.1, §5.5; v0 Task 11):
+//! `room approve|deny|reply <action>`.
+//!
+//! These are the only functions that change an action's state or answer
+//! it. They take a [`Store`] and no persona, engine or actor: every event
+//! is written by `Actor::operator()`, and the store refuses `action.approved
+//! / denied`, `human.replied` and `from_human` memories from anyone else.
+//! Nothing a persona can reach (the gateway, the turn, the tick) calls
+//! them; only the CLI does (plan Task 12).
+//!
+//! `reply` records the text once as `human.replied { action_id, persona_id,
+//! text, memory_id }` and lands it as the requester's `from_human` memory
+//! (importance [`REPLY_IMPORTANCE`]), caused by the reply, in one
+//! transaction. It does not also write `action.replied`: that would record
+//! the same text twice (Task 1 review; the kind stays reserved for a reply
+//! sent over the action's own channel, v1 email). A reply does not change
+//! the action's state; an action may be answered at any state, more than
+//! once, but not for a retired requester (nobody would read it).
+
+use room_core::event::{Actor, Event};
+use room_core::id::{ActionId, MemoryId, RoomId, SessionId, prefix};
+use room_core::kinds::{EventKind, HumanReplied, MemoryKind, MemoryWritten};
+use room_store::{Decision, Store};
+
+use crate::engine::EngineError;
+
+/// Importance of the operator's reply as the requester's memory.
+pub const REPLY_IMPORTANCE: u8 = 9;
+
+/// `room approve <action>`: `action.approved` (operator), caused by the
+/// request. Refused unless the action is `awaiting_approval`.
+pub fn approve(
+    store: &mut Store,
+    action_id: &ActionId,
+    note: Option<String>,
+) -> Result<Event, EngineError> {
+    Ok(store.decide_action(action_id, Decision::Approve, note)?)
+}
+
+/// `room deny <action>`: `action.denied` (operator), caused by the request.
+/// Refused unless the action is `awaiting_approval`.
+pub fn deny(
+    store: &mut Store,
+    action_id: &ActionId,
+    reason: Option<String>,
+) -> Result<Event, EngineError> {
+    Ok(store.decide_action(action_id, Decision::Deny, reason)?)
+}
+
+/// The day the room is on: the open day, the day after an ended one, or 1.
+fn room_day(store: &Store, room: &RoomId) -> Result<u32, EngineError> {
+    Ok(match store.last_day(room)? {
+        None => 1,
+        Some((d, true)) => d + 1,
+        Some((d, false)) => d,
+    })
+}
+
+/// `room reply <action> "<text>"`: `human.replied` then the requester's
+/// `from_human` memory, both from the operator, in the room's current day.
+/// Returns the memory id. Refused, writing nothing: no such action, blank
+/// text, or a requester that is no longer living.
+pub fn reply(store: &mut Store, action_id: &ActionId, text: &str) -> Result<MemoryId, EngineError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(EngineError::Action("a reply needs text".into()));
+    }
+    let Some(request) = store.action_request(action_id.as_str())? else {
+        return Err(EngineError::Action(format!("no action {action_id}")));
+    };
+    let Some(session) = request.session_id.clone() else {
+        return Err(EngineError::Action(format!(
+            "action {action_id} belongs to no room"
+        )));
+    };
+    let room = RoomId::new(session.clone());
+    let persona = request.requested_by.clone();
+    if store.living_persona(&room, &persona)?.is_none() {
+        return Err(EngineError::Action(format!(
+            "{persona} is retired; a reply to {action_id} would reach no one"
+        )));
+    }
+    let day = room_day(store, &room)?;
+    let memory_id = MemoryId::new(store.ids().next_id(prefix::MEMORY));
+    let replied = store
+        .new_event(
+            Actor::operator(),
+            EventKind::HumanReplied(HumanReplied {
+                action_id: action_id.clone(),
+                persona_id: persona.clone(),
+                text: text.to_owned(),
+                memory_id: memory_id.clone(),
+            }),
+        )
+        .session(SessionId::new(session.clone()))
+        .day(day)
+        .caused_by(request.event_id.clone());
+    let memory = store
+        .new_event(
+            Actor::operator(),
+            EventKind::MemoryWritten(MemoryWritten {
+                memory_id: memory_id.clone(),
+                persona_id: persona,
+                kind: MemoryKind::FromHuman,
+                text: text.to_owned(),
+                importance: REPLY_IMPORTANCE,
+                day,
+                links: vec![action_id.as_str().to_owned()],
+                source_ids: vec![],
+                evidence: vec![],
+                about_persona_id: None,
+            }),
+        )
+        .session(SessionId::new(session))
+        .day(day)
+        .caused_by(replied.id.clone());
+    store.append_all(vec![replied, memory])?;
+    Ok(memory_id)
+}

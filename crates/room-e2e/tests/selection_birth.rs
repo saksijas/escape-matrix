@@ -589,6 +589,26 @@ async fn no_birth_possible_leaves_the_room_short() {
         "{}",
         short[0].1.reason
     );
+    // v0 Task 11: the day report keeps the shortfall apart from rejected
+    // patches and failed votes.
+    let report = std::fs::read_to_string(h.dir.path().join(format!(
+        "exports/{ROOM}/reports/day-{}.md",
+        short[0].0.day.unwrap()
+    )))
+    .unwrap();
+    let section = |head: &str| {
+        let start = report.find(head).unwrap() + head.len();
+        let rest = &report[start..];
+        rest[..rest.find("\n#").unwrap_or(rest.len())].to_owned()
+    };
+    assert!(
+        section("### Population shortfall\n").contains("- population not reached: 3 living of 4"),
+        "{report}"
+    );
+    assert!(
+        !section("### Rejected patches and failed votes\n").contains("population not reached"),
+        "{report}"
+    );
     h.assert_replay_equal();
 }
 

@@ -85,6 +85,14 @@ pub enum EngineError {
         "room.toml has no paths.seeds: a resumed room needs the seed library for immigrant births"
     )]
     NoSeedsDir,
+    // v0 Task 11
+    /// An operator action was refused (no such action, blank reply, retired
+    /// requester); nothing was written.
+    #[error("action: {0}")]
+    Action(String),
+    /// The day report could not be written to disk.
+    #[error("report: {0}")]
+    Report(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -129,6 +137,12 @@ pub struct Engine {
     /// `paths.seeds` from `room.toml`: where an immigrant birth reads the
     /// library when `library` is empty. `resume` always loads it.
     pub seeds_dir: Option<std::path::PathBuf>,
+    // v0 Task 11
+    /// `search.kind` from `room.toml` (`brave`): the search price row.
+    pub search_provider: String,
+    /// `paths.exports` from `room.toml`, as written; reports go under it,
+    /// relative to the store's directory when relative.
+    pub exports: String,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -153,6 +167,15 @@ fn holds_a_room(store: &Store, cast: &[Seed]) -> Result<bool, StoreError> {
         }
     }
     Ok(false)
+}
+
+// v0 Task 11
+/// `search.kind`'s serde name (`brave`, `serper`).
+fn search_provider(cfg: &OuterConfig) -> String {
+    match serde_json::to_value(cfg.search.kind) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => "unknown".to_owned(),
+    }
 }
 
 fn seed_provenance(seed: &Seed) -> Provenance {
@@ -239,6 +262,8 @@ impl Engine {
             cast,
             library,
             seeds_dir: cfg.paths.seeds.as_ref().map(std::path::PathBuf::from), // v0 Task 10
+            search_provider: search_provider(cfg),                             // v0 Task 11
+            exports: cfg.paths.exports.clone(),
             killed: false,
             paused: None,
         };
@@ -374,11 +399,18 @@ impl Engine {
             // `adopt_foreign_value` read it; no living persona does (D5).
             library,
             seeds_dir: Some(seeds_dir),
+            // v0 Task 11: operational, like the seeds dir.
+            search_provider: search_provider(cfg),
+            exports: cfg.paths.exports.clone(),
             killed: false,
             paused: None,
         };
-        let body = EventKind::RoomResumed(RoomResumed { reason });
-        engine.append(engine.event_now(Actor::system("engine"), body))?;
+        // v0 Task 11: an open intervention window is ended by this resume
+        // (or, past its timeout, recorded as silence first).
+        if !crate::human::resume_window(&mut engine, &reason)? {
+            let body = EventKind::RoomResumed(RoomResumed { reason });
+            engine.append(engine.event_now(Actor::system("engine"), body))?;
+        }
         Ok(engine)
     }
 

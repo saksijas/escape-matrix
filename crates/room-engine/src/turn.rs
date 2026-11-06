@@ -46,6 +46,9 @@ use room_tools::tools::REFLECT;
 use room_tools::tools::DISTILL;
 // v0 Task 10
 use room_tools::tools::{BLEND, MUTATE};
+// v0 Task 11
+use crate::search;
+use room_tools::tools::WEB_SEARCH;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -97,6 +100,13 @@ fn last_tool_results(
             None => row.result.to_string(),
         };
         if row.untrusted {
+            // v0 Task 11: only the parsed hits, one capped line each;
+            // the raw body stays in the log.
+            let text = if row.tool == WEB_SEARCH {
+                search::hit_lines(&row.result)
+            } else {
+                text
+            };
             untrusted.push(Untrusted {
                 source: cap(&row.tool),
                 id,
@@ -459,8 +469,19 @@ pub async fn take_turn(
                     .caused_by(called.id.clone()),
             )?;
         }
+        // v0 Task 11: web search runs here (untrusted, priced, capped).
+        let mut untrusted = false;
+        let mut error = None;
+        let mut cost = None;
         // v0 Task 6: rules and votes run here, so the result says what came of them.
         let (outcome_kind, result) = match (&dispatch.outcome, &call.arguments) {
+            (GatewayOutcome::Deferred, Some(args)) if call.name == WEB_SEARCH => {
+                let s = search::run(engine, persona_id, &actor, &turn_id, slot, args).await?;
+                untrusted = s.untrusted;
+                error = s.error;
+                cost = s.cost;
+                (s.outcome, s.result)
+            }
             (GatewayOutcome::Deferred, Some(args)) => {
                 let site = CallSite {
                     persona: persona_id,
@@ -473,22 +494,22 @@ pub async fn take_turn(
             }
             _ => (dispatch.outcome.kind(), dispatch.outcome.result()),
         };
-        engine.append(
-            engine
-                .event_now(
-                    Actor::system(GATEWAY_ACTOR),
-                    EventKind::ToolResult(ToolResult {
-                        call_id: call_id.clone(),
-                        tool: call.name.clone(),
-                        outcome: outcome_kind,
-                        result,
-                        untrusted: false,
-                        error: None,
-                    }),
-                )
-                .turn(turn_id.clone())
-                .caused_by(called.id),
-        )?;
+        let mut result_event = engine
+            .event_now(
+                Actor::system(GATEWAY_ACTOR),
+                EventKind::ToolResult(ToolResult {
+                    call_id: call_id.clone(),
+                    tool: call.name.clone(),
+                    outcome: outcome_kind,
+                    result,
+                    untrusted,
+                    error,
+                }),
+            )
+            .turn(turn_id.clone())
+            .caused_by(called.id);
+        result_event.cost = cost; // v0 Task 11: a search's price
+        engine.append(result_event)?;
         tool_call_ids.push(call_id);
     }
 
@@ -556,7 +577,7 @@ pub(crate) async fn call_model(
 }
 
 /// The serde name of a budget enum, e.g. `week`, `day_soft`, `usd`.
-fn enum_name<T: serde::Serialize>(v: &T) -> String {
+pub(crate) fn enum_name<T: serde::Serialize>(v: &T) -> String {
     match serde_json::to_value(v) {
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),

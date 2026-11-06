@@ -31,9 +31,23 @@ pub enum PriceError {
     NonFinite(#[from] NonFinite),
 }
 
+// v0 Task 11
+/// USD per web search call (design §5.5: the cap counts search spend).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchPrice {
+    /// `search.kind` in `room.toml`, e.g. `brave`.
+    pub provider: String,
+    pub usd_per_call: f64,
+    pub verified: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PriceTable {
     entries: Vec<Price>,
+    search: Vec<SearchPrice>, // v0 Task 11
 }
 
 #[derive(Deserialize)]
@@ -41,6 +55,9 @@ struct PriceFile {
     #[serde(rename = "_comment", default)]
     _comment: Option<String>,
     models: Vec<Price>,
+    // v0 Task 11
+    #[serde(default)]
+    search: Vec<SearchPrice>,
 }
 
 impl PriceTable {
@@ -64,9 +81,35 @@ impl PriceTable {
                 });
             }
         }
+        // v0 Task 11
+        let mut seen_search = std::collections::BTreeSet::new();
+        for p in &file.search {
+            if !(p.usd_per_call.is_finite() && p.usd_per_call >= 0.0) {
+                return Err(PriceError::Invalid {
+                    provider: p.provider.clone(),
+                    model: "search".into(),
+                });
+            }
+            if !seen_search.insert(p.provider.clone()) {
+                return Err(PriceError::Duplicate {
+                    provider: p.provider.clone(),
+                    model: "search".into(),
+                });
+            }
+        }
         Ok(Self {
             entries: file.models,
+            search: file.search,
         })
+    }
+
+    // v0 Task 11
+    /// The per-call price of `provider`'s web search, if listed.
+    pub fn search_cost(&self, provider: &str) -> Option<f64> {
+        self.search
+            .iter()
+            .find(|p| p.provider == provider)
+            .map(|p| p.usd_per_call)
     }
 
     pub fn entries(&self) -> &[Price] {

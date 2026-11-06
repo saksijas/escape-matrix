@@ -1,0 +1,175 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Twenty-one searches.",
+   "tool_calls": [
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": "*",
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "One more search.",
+   "tool_calls": [
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "q"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  {
+   "key": "*",
+   "text": "I am listening.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

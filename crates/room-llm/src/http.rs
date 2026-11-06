@@ -106,6 +106,17 @@ pub trait HttpTransport: Send + Sync {
     ) -> BoxFuture<'a, Result<HttpResponse, TransportError>>;
 }
 
+// v0 Task 11
+/// GETs a URL (web search). Separate from [`HttpTransport`], which POSTs
+/// JSON for model calls.
+pub trait HttpGet: Send + Sync {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<HttpResponse, TransportError>>;
+}
+
 const SECRET_HEADERS: [&str; 6] = [
     "authorization",
     "x-api-key",
@@ -167,6 +178,32 @@ impl HttpTransport for ReqwestTransport {
                 .map_err(|e| TransportError(format!("encode body: {e}")))?;
             let mut builder = self.client.post(&req.url).body(body);
             for (k, v) in &req.headers {
+                builder = builder.header(k, v);
+            }
+            let resp = builder
+                .send()
+                .await
+                .map_err(|e| TransportError(e.to_string()))?;
+            let status = resp.status().as_u16();
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| TransportError(e.to_string()))?;
+            Ok(HttpResponse { status, body })
+        })
+    }
+}
+
+// v0 Task 11
+impl HttpGet for ReqwestTransport {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<HttpResponse, TransportError>> {
+        Box::pin(async move {
+            let mut builder = self.client.get(url);
+            for (k, v) in headers {
                 builder = builder.header(k, v);
             }
             let resp = builder

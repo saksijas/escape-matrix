@@ -1155,4 +1155,114 @@ impl Store {
             |r| r.get(0),
         )?)
     }
+
+    // v0 Task 11
+    /// Web searches sent since `since` (RFC 3339, exclusive), in any room:
+    /// `tool.result` events of `web_search` that carry a cost (a search is
+    /// priced once it is sent, ok or failed; a clamp has none). Also the
+    /// oldest one's `ts`. The per-hour cap reads this, so it survives a
+    /// restart.
+    pub fn searches_since(&self, since: &str) -> Result<(u32, Option<String>), StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*), MIN(ts) FROM events WHERE kind = 'tool.result' \
+             AND usd IS NOT NULL AND json_extract(json, '$.payload.tool') = 'web_search' \
+             AND ts > ?1",
+            [since],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    // v0 Task 11
+    /// USD recorded (any room) after `since` (RFC 3339, exclusive) and up
+    /// to `until_seq`: the sum the router's caps check, cut at a seq.
+    pub fn spent_between(&self, since: &str, until_seq: u64) -> Result<f64, StoreError> {
+        let until = i64::try_from(until_seq).unwrap_or(i64::MAX);
+        Ok(self.conn().query_row(
+            "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1 AND seq <= ?2",
+            (since, until),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v0 Task 11
+    /// The `action.requested` row of `action_id` and its current state.
+    pub fn action_request(&self, action_id: &str) -> Result<Option<ActionRequest>, StoreError> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT e.id, a.session_id, a.requested_by, a.state, a.action_kind, \
+                 json_extract(e.json, '$.day') FROM current_actions a \
+                 JOIN actions r ON r.action_id = a.action_id AND r.state = 'awaiting_approval' \
+                 JOIN events e ON e.seq = r.event_seq WHERE a.action_id = ?1",
+                [action_id],
+                |r| {
+                    Ok(ActionRequest {
+                        event_id: EventId::new(r.get::<_, String>(0)?),
+                        session_id: r.get(1)?,
+                        requested_by: PersonaId::new(r.get::<_, String>(2)?),
+                        state: r.get(3)?,
+                        action_kind: r.get(4)?,
+                        day: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    // v0 Task 11
+    /// The room's latest `room.paused` with `reason`, and whether a
+    /// `room.resumed` follows it.
+    pub fn last_pause(&self, room: &RoomId, reason: &str) -> Result<Option<PauseRow>, StoreError> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT p.seq, p.id, p.ts, json_extract(p.json, '$.day'), \
+                 EXISTS (SELECT 1 FROM events x WHERE x.session_id = ?1 \
+                         AND x.kind = 'room.resumed' AND x.seq > p.seq) \
+                 FROM events p WHERE p.session_id = ?1 AND p.kind = 'room.paused' \
+                 AND json_extract(p.json, '$.payload.reason') = ?2 \
+                 ORDER BY p.seq DESC LIMIT 1",
+                (room.as_str(), reason),
+                |r| {
+                    Ok(PauseRow {
+                        seq: r.get(0)?,
+                        event_id: EventId::new(r.get::<_, String>(1)?),
+                        ts: r.get(2)?,
+                        day: r.get(3)?,
+                        resumed: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+}
+
+// v0 Task 11
+/// An action's request and where it stands now (`current_actions`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionRequest {
+    /// The `action.requested` event.
+    pub event_id: EventId,
+    pub session_id: Option<String>,
+    pub requested_by: PersonaId,
+    /// `awaiting_approval`, `approved` or `denied`.
+    pub state: String,
+    pub action_kind: Option<String>,
+    /// The request's envelope day.
+    pub day: Option<u32>,
+}
+
+// v0 Task 11
+/// A `room.paused` event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseRow {
+    pub seq: i64,
+    pub event_id: EventId,
+    pub ts: String,
+    /// The envelope day (for an intervention pause: the day that ended).
+    pub day: Option<u32>,
+    /// A `room.resumed` of the room follows it.
+    pub resumed: bool,
 }

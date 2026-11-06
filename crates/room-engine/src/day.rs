@@ -37,12 +37,15 @@ use crate::reflect;
 use crate::distill;
 // v0 Task 10
 use crate::evolution;
+// v0 Task 11
+use crate::{human, report};
 
 /// How a day (or a run of days) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayOutcome {
     Completed,
-    /// A budget wall clamped a call; `room.paused` was recorded.
+    /// A budget wall clamped a call, or (v0 Task 11) the intervention
+    /// window is open; `room.paused` was recorded.
     Paused,
     /// The kill switch was pulled; `kill.pulled` was recorded.
     Killed,
@@ -81,6 +84,11 @@ fn collapsed(engine: &mut Engine) -> Result<bool, EngineError> {
 pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if let Err(e) = engine.check_walls() {
         return stop(e);
+    }
+    // v0 Task 11: an intervention window still open (or due and not yet
+    // recorded, after a crash) holds the room.
+    if human::gate(engine)? {
+        return Ok(DayOutcome::Paused);
     }
     if collapsed(engine)? {
         return Ok(DayOutcome::Collapsed);
@@ -182,15 +190,14 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if let Err(e) = evolution::tick(engine).await {
         return stop(e);
     }
+    // v0 Task 11: 4. the report (design §5.2, §5.6), code only.
+    let report_path = report::write_day(engine, day)?;
     // v0 Task 7: `day.ended` carries the last round in its envelope.
     engine.append(
         engine
             .event(
                 Actor::system("engine"),
-                EventKind::DayEnded(DayEnded {
-                    day,
-                    report_path: None,
-                }),
+                EventKind::DayEnded(DayEnded { day, report_path }),
             )
             .day(day)
             .round(engine.round),
@@ -200,6 +207,11 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     }
     engine.day = day + 1;
     engine.round = 1;
+    // v0 Task 11: the intervention window opens after every
+    // `pause_every_days`-th day.
+    if human::gate(engine)? {
+        return Ok(DayOutcome::Paused);
+    }
     Ok(DayOutcome::Completed)
 }
 

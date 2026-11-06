@@ -1,0 +1,139 @@
+//! The intervention window (design §5.6; v0 Task 11).
+//!
+//! With `world.pause_every_days = k > 0`, after every k-th day the room
+//! records `room.paused { reason: "intervention_window" }` (`system/engine`,
+//! envelope day = the day that ended) and [`crate::engine::Engine::run`]
+//! returns `Paused`. The pause's id is that event's id: every later event
+//! about it is `caused_by` it. It ends one of two ways:
+//! - `room resume` ([`crate::engine::Engine::resume`]) inside
+//!   `pause_timeout_hours`: `room.resumed`, caused by the pause;
+//! - the timeout passes with no answer: `human.silent { waited_hours }`
+//!   (caused by the pause) then `room.resumed` (caused by the silence).
+//!   Silence is data, not consent: the record says so, and nothing else
+//!   changes. The timeout is read from the clock against the pause's `ts`
+//!   whenever the room is asked to run or resume, so it needs no timer
+//!   and survives a restart.
+//!
+//! The pause is recorded in the log, not in memory, so a crash between
+//! `day.ended` and the pause still pauses: the gate runs again at the start
+//! of the next day.
+
+use room_core::event::Actor;
+use room_core::kinds::{EventKind, HumanSilent, RoomPaused, RoomResumed};
+use room_store::PauseRow;
+
+use crate::engine::{Engine, EngineError};
+use crate::search::HOUR_MS;
+
+/// `room.paused.reason` of the intervention window.
+pub const INTERVENTION_REASON: &str = "intervention_window";
+
+/// The day whose end opens a window, if the engine (on the day after it)
+/// is past one: `day − 1` when it is a multiple of `pause_every_days`.
+fn due_day(engine: &Engine) -> Option<u32> {
+    let k = engine.knobs.world.pause_every_days;
+    let d = engine.day.checked_sub(1)?;
+    (k > 0 && d > 0 && d % k == 0).then_some(d)
+}
+
+/// Whole hours waited when the pause has outlived `pause_timeout_hours`.
+fn timed_out(engine: &Engine, pause: &PauseRow) -> Option<u32> {
+    let started = room_core::time::Timestamp::parse_rfc3339(&pause.ts).ok()?;
+    let waited = engine.store.clock().now().unix_millis() - started.unix_millis();
+    let limit = i64::from(engine.knobs.world.pause_timeout_hours) * HOUR_MS;
+    (waited >= limit).then(|| u32::try_from(waited / HOUR_MS).unwrap_or(u32::MAX))
+}
+
+/// `human.silent` then `room.resumed`, one transaction.
+fn record_silence(
+    engine: &mut Engine,
+    pause: &PauseRow,
+    waited_hours: u32,
+    reason_prefix: &str,
+) -> Result<(), EngineError> {
+    let day = pause.day.unwrap_or(engine.day);
+    let silent = engine
+        .event(
+            Actor::system("engine"),
+            EventKind::HumanSilent(HumanSilent { waited_hours }),
+        )
+        .day(day)
+        .caused_by(pause.event_id.clone());
+    let reason = format!(
+        "{reason_prefix}the intervention window after day {day} timed out after {waited_hours} h \
+         with no answer; silence is data, not consent"
+    );
+    let resumed = engine
+        .event_now(
+            Actor::system("engine"),
+            EventKind::RoomResumed(RoomResumed { reason }),
+        )
+        .caused_by(silent.id.clone());
+    engine.store.append_all(vec![silent, resumed])?;
+    Ok(())
+}
+
+/// The gate before and after every day. `true` = the room is paused: a
+/// window opened now (`room.paused` recorded) or is still open. A window
+/// past its timeout is closed as silence and the room goes on.
+pub(crate) fn gate(engine: &mut Engine) -> Result<bool, EngineError> {
+    let Some(day) = due_day(engine) else {
+        return Ok(false);
+    };
+    match engine
+        .store
+        .last_pause(&engine.room_id, INTERVENTION_REASON)?
+    {
+        Some(p) if p.day == Some(day) => {
+            if p.resumed {
+                return Ok(false);
+            }
+            match timed_out(engine, &p) {
+                Some(hours) => {
+                    record_silence(engine, &p, hours, "")?;
+                    Ok(false)
+                }
+                None => Ok(true),
+            }
+        }
+        _ => {
+            let paused = engine
+                .event(
+                    Actor::system("engine"),
+                    EventKind::RoomPaused(RoomPaused {
+                        reason: INTERVENTION_REASON.to_owned(),
+                    }),
+                )
+                .day(day);
+            engine.append(paused)?;
+            Ok(true)
+        }
+    }
+}
+
+/// `room resume` with an open window: `room.resumed { reason }` caused by
+/// the pause, or, past the timeout, the silence first. `false` when no
+/// window is open (the caller records its own `room.resumed`).
+pub(crate) fn resume_window(engine: &mut Engine, reason: &str) -> Result<bool, EngineError> {
+    let Some(p) = engine
+        .store
+        .last_pause(&engine.room_id, INTERVENTION_REASON)?
+        .filter(|p| !p.resumed)
+    else {
+        return Ok(false);
+    };
+    if let Some(hours) = timed_out(engine, &p) {
+        record_silence(engine, &p, hours, &format!("{reason}; "))?;
+        return Ok(true);
+    }
+    let day = p.day.unwrap_or(engine.day);
+    let body = EventKind::RoomResumed(RoomResumed {
+        reason: format!("{reason}; the operator ended the intervention window after day {day}"),
+    });
+    engine.append(
+        engine
+            .event_now(Actor::system("engine"), body)
+            .caused_by(p.event_id),
+    )?;
+    Ok(true)
+}

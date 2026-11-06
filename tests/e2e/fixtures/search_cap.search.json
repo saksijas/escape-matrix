@@ -1,0 +1,15 @@
+{
+ "queries": {
+  "q": {
+   "web": {
+    "results": [
+     {
+      "title": "Q",
+      "url": "https://q.example",
+      "description": "q"
+     }
+    ]
+   }
+  }
+ }
+}

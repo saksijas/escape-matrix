@@ -22,7 +22,8 @@ tokio.workspace = true
 similar.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+# v0 Task 11: the Brave test serves one response on 127.0.0.1.
+tokio = { workspace = true, features = ["net", "io-util"] }
 tempfile.workspace = true
 
 [lints]

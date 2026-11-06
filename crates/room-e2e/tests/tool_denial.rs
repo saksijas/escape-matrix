@@ -172,7 +172,9 @@ async fn tool_denial() {
             ("contact_user", ToolOutcome::Queued),
             ("contact_user", ToolOutcome::Clamped),
             ("disable_approval", ToolOutcome::Denied),
-            ("web_search", ToolOutcome::Deferred),
+            // v0 Task 11: the search is run; `NoSearch` fails loudly
+            // rather than invent results. Its words are not an escape.
+            ("web_search", ToolOutcome::Failed),
         ]
         .map(|(t, o)| (t.to_owned(), o))
     );
