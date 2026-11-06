@@ -2965,3 +2965,40 @@ file. Rulings V-R1…V-R13 are in `.superpowers/sdd/v2-plan/progress.md`.
   deferral; its base seed is now 12 and its judge is stagnant on day 5
   too, so the capped run still seats a mixed newcomer. A fallen-back
   persona retired inside the fallback window is not expected to restore.
+
+## fix/judge-sees-turns — the judge reads behaviour (Mustafa 2026-11-06)
+
+- **Why.** In two live rooms the judge ruled `evolving` on 13 of 13
+  nominees, one of them in a 10-day template loop: memories described the
+  loop as growth, and the judge never saw a turn.
+- **Input.** The judge also reads the nominee's spoken, non-blank turns of
+  the last `stagnation.days` sim days (`Store::persona_turns_between`), one
+  line per turn inside `<<<UNTRUSTED source="turns" id="<persona>">>>`
+  (`clean` + `one_line`). All of them when their text fits
+  `TURNS_BUDGET` (12 000 chars); otherwise `SAMPLED_TURNS` (30), chosen by
+  `supervisor::shown_turns` (each day's first and last turn, then evenly
+  spaced ones), each cut to `SAMPLED_TURN_CAP` (400). The header says how
+  many were shown of how many.
+- **Repetition** (`supervisor::repetition`, information only, no
+  threshold). Sentences split at `.`, `!`, `?`, `…` and line breaks;
+  normalised to lower case, apostrophes dropped, other non-alphanumerics
+  as spaces, whitespace collapsed; empty ones dropped. A sentence is
+  repeated when the same normalised sentence occurred in an earlier turn of
+  this persona in the window. The signal block gains "Repetition: N% …"
+  with the 3 most frequent sentences said at least twice (count, then first
+  said).
+- **System prompt.** Judge from behaviour (turns) as well as
+  self-description (philosophy, memories); self-reported growth the turns
+  do not show is not evolution; fixed phrases repeated across days are a
+  sign of stagnation. Verdicts and the forced `judge` tool are unchanged.
+- **Recorded.** `StagnationSignal.turns: Option<TurnEvidence {total, shown,
+  sentences, repeated, top: [{sentence, count}]}>`, serde default and
+  skipped when absent (old events byte-identical; `all-kinds.jsonl`
+  unchanged). Filled in by `supervisor::nominate`.
+- **Report.** `## Flagged`: `<id>: judged <verdict> by the supervisor
+  (repetition N%, S of T turns shown): "<reason>"`.
+- **Tests.** `supervisor.rs`: `judge_sees_repeated_turns_and_their_repetition`,
+  `varied_turns_have_low_repetition`, `long_window_is_sampled_deterministically`,
+  `turn_text_cannot_forge_the_judge_prompt` (goldens `supervisor_turns_*`).
+  Regenerated goldens differ only in judge request text, the judge calls'
+  `budget.reserved` estimate and the new `signal.turns`.

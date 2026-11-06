@@ -522,6 +522,33 @@ payloads! {
         pub rewrite_delta_lt: Finite,
         pub memory_novelty_lt: Finite,
         pub window: Vec<SignalDay>,
+        // fix/judge-sees-turns (Mustafa 2026-11-06)
+        /// What the persona said in the window (its spoken turns of the
+        /// last `days` sim days) as the judge is shown it: how many turns
+        /// were shown of how many, and how much of it repeats. Absent in
+        /// older logs, and never serialised when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turns: Option<TurnEvidence>,
+    }
+
+    // fix/judge-sees-turns
+    /// The nominee's spoken turns in the nomination window, counted.
+    /// `repeated` of `sentences` is the repetition the judge is told
+    /// (`room_engine::supervisor::repetition` defines it); `top` holds the
+    /// (at most 3) most frequent normalised sentences said more than once.
+    pub struct TurnEvidence {
+        pub total: u32,
+        pub shown: u32,
+        pub sentences: u32,
+        pub repeated: u32,
+        pub top: Vec<RepeatedSentence>,
+    }
+
+    // fix/judge-sees-turns
+    /// A normalised sentence and how many times it was said in the window.
+    pub struct RepeatedSentence {
+        pub sentence: String,
+        pub count: u32,
     }
 
     // v2 Task 4
