@@ -323,3 +323,10 @@ Rulings:
 - Ruling D23: remove ExecStop; reboots/restarts resume via room run; stop-all stays manual — logged, pushed; into fix round.
 - Rulings D38 (session caps optional, absent by default), D39 (router retry w/ backoff ≤10 min + unit limits), D40 (code-built day summary) — logged, pushed. Fix wave dispatched (FIX_BASE 374980b).
 - Final fix wave: implementer DONE (4a44964, 871a62a, 563923f; 242 green). Ruling D41 (seeds path recorded as configured, relative allowed) — logged, pushed; sent to the same fixer before the scoped re-review (same wave).
+
+### D42 — Residual from the final re-review: `Retry-After` has no floor (parked, fix before the first paid run)
+The router waits exactly the provider's `Retry-After`; with `0` or `1` it can make hundreds of attempts in its 10-minute window, each counted at its estimated cost — the cap check still clamps (no safety breach), but a short 429 burst could pause a $5 first run for up to a day on money never billed.
+- Option 1: **Park it as the first item to fix before Task 13 (one line in `backoff_ms`: wait `max(Retry-After, exponential backoff)`, plus a test with `Retry-After: 0`); listed at the top of `docs/HANDOVER.md`** — selected (recommended; the process allows one final fix wave and it was used).
+- Option 2: A second overnight fix wave.
+- Option 3: Ship as a known limitation.
+- Why: it only matters with a real provider, which only runs after you're back; the fix is tiny and reviewable in minutes. Also for you: whether 429/5xx attempts should be counted at $0 instead of their estimate (providers usually don't bill rejected requests) — a change to an earlier ruling, so yours to decide.

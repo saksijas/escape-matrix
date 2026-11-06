@@ -7,7 +7,7 @@ line under it. Actuals come from git timestamps, not memory.
 
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
-| v0 — one room evolves (evolution room) | 14 | 0 | in progress (PR #7 base landed; retarget next) |
+| v0 — one room evolves (evolution room) | 14 | 13 | built + reviewed on PR #7; Task 13 (paid run) waits on Mustafa |
 | v1 — rooms and contact | 10 | 0 | planned (design awaiting approval) |
 | v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
@@ -71,8 +71,24 @@ Actual so far (PR #7, from git, old-plan Tasks 1–5): first commit
 (one gap of 2 h 14 min counted idle). Agent time before the first commit is
 not visible in git and is not counted.
 
-Actual: —
-Gap / cause: —
+Actual (from git, 2026-11-06 04:47 CET): Tasks 1–12 and 14 plus the final
+whole-branch review and its fix wave, built in this session with
+subagent-driven development (implementer + reviewer per task). First build
+commit `ad9db41` 23:07 CET, last fix `1e2f2b5` ~04:40 CET; span ≈ 6 h 17 min
+from the retarget base, active ≈ the same (no gap over 90 min), 1 session,
+no stalls. Per task ≈ 11–35 min including review; 10 of 13 tasks needed one
+fix round, none needed two. Task 13 not run (decision D2).
+Gap / cause: under the 8–12.2 h estimate (with review and buffer) — measured
+pace was ~20 min/task vs the default rates' ~25–40; the final review and fix
+wave took ~1 h 20 min, within its 1.5–2 h budget.
+
+## Rates (measured, v0 overnight)
+
+| work | rate |
+| --- | --- |
+| task incl. its review + one fix round | 11–35 min, median ~20 |
+| final whole-branch review | ~12 min (most capable model) |
+| final fix wave + scoped re-review | ~65 min |
 
 ## v1
 
