@@ -143,6 +143,8 @@ struct Persona {
 /// The day as the chronicler reads it.
 struct Day {
     turns: Vec<Turn>,
+    /// News from outside: the day's headlines, as prompt lines.
+    news: Vec<String>,
     personas: BTreeMap<String, Persona>,
     /// (title, lines) in a fixed order.
     sections: Vec<(&'static str, Vec<String>)>,
@@ -334,6 +336,7 @@ fn read_day(events: &[Event], day: u32) -> Day {
     let mut feelings: BTreeMap<(String, String), (Option<f64>, Option<f64>)> = BTreeMap::new();
     let mut owner: BTreeMap<String, String> = BTreeMap::new();
     let mut turns = vec![];
+    let mut news = vec![]; // news from outside
     let (mut rewrites, mut relations, mut rules, mut lives) = (vec![], vec![], vec![], vec![]);
     let (mut escapes, mut commons, mut quarantines) = (vec![], vec![], vec![]);
     for e in events {
@@ -475,6 +478,9 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 line(a.tool.as_deref().unwrap_or("-")),
                 enum_name(&a.result)
             )),
+            EventKind::NewsArrived(n) if n.day == day => {
+                news.push(clean(&crate::news::line(n)));
+            }
             EventKind::CommonsNoted(n) if today(e) => {
                 commons.push(format!("{}: \"{}\"", n.persona, line(&n.text)));
             }
@@ -488,6 +494,7 @@ fn read_day(events: &[Event], day: u32) -> Day {
     }
     Day {
         turns,
+        news,
         personas,
         sections: vec![
             ("Philosophy rewrites today", rewrites),
@@ -577,6 +584,18 @@ fn user_prompt(day: u32, read: &Day) -> (String, Option<String>) {
             note.push_str(" (retired today)");
         }
         let _ = writeln!(s, "- {}: {}{note}", clean(id), line(&p.name));
+    }
+    // News from outside: only on a day that had one (older inputs stay
+    // byte-identical).
+    if !read.news.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nHeadline that reached the room from outside today (untrusted, chosen by the \
+             system, not a topic):"
+        );
+        for l in &read.news {
+            let _ = writeln!(s, "- {l}");
+        }
     }
     let (texts, compacted) = compact(&read.turns, TRANSCRIPT_BUDGET_CHARS);
     let _ = writeln!(s, "\nTranscript (round, speaker id: words):");

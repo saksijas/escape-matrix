@@ -167,3 +167,44 @@ async fn fake_search_answers_by_query_from_its_fixture() {
     assert!(err.to_string().contains("not in the fixture"), "{err}");
     assert!(FakeSearch::from_json("[]").is_err());
 }
+
+// News from outside: Brave's news endpoint beside the web one, past day,
+// the key only in its header, results parsed with their source host.
+#[tokio::test]
+async fn brave_news_asks_the_news_endpoint_with_the_token_header() {
+    let body = r#"{"type":"news","results":[{"title":"Comet seen","url":"https://www.sky.example/c","meta_url":{"hostname":"www.sky.example"},"page_age":"2026-11-05T08:00:00","age":"2 hours ago"},{"title":"No meta","url":"https://plain.example/a"}]}"#;
+    let (base, server) = one_shot(http("200 OK", body)).await;
+    let req = SearchRequest {
+        query: "science".into(),
+        count: 5,
+    };
+    let b = brave(base);
+    assert_eq!(
+        b.news_support(),
+        room_core::search::NewsSupport::Live,
+        "a keyed Brave backend turns news on by default"
+    );
+    let res = b.news(&req).await.unwrap();
+    let seen = server.await.unwrap();
+    assert!(
+        seen.starts_with("GET /res/v1/news/search?q=science&count=5&freshness=pd HTTP/1.1\r\n"),
+        "{seen}"
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains(&format!("\r\nx-subscription-token: {KEY}\r\n"))
+    );
+    assert!(!seen.lines().next().unwrap().contains(KEY));
+    assert_eq!(res.raw, body);
+    assert_eq!(res.hits[0].title, "Comet seen");
+    assert_eq!(res.hits[0].source, "sky.example");
+    assert_eq!(res.hits[0].date.as_deref(), Some("2026-11-05T08:00:00"));
+    assert_eq!(res.hits[1].source, "plain.example");
+    assert_eq!(res.hits[1].date, None);
+
+    // A base URL that is not Brave's web path names no news endpoint and
+    // sends nothing.
+    let odd = brave("http://127.0.0.1:9/elsewhere".into());
+    let err = odd.news(&req).await.unwrap_err();
+    assert!(matches!(err, SearchError::Transport(_)), "{err}");
+}

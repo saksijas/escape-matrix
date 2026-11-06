@@ -3002,3 +3002,69 @@ file. Rulings V-R1…V-R13 are in `.superpowers/sdd/v2-plan/progress.md`.
   `turn_text_cannot_forge_the_judge_prompt` (goldens `supervisor_turns_*`).
   Regenerated goldens differ only in judge request text, the judge calls'
   `budget.reserved` estimate and the new `signal.turns`.
+
+## News from outside (Mustafa 2026-11-06)
+
+- **Why.** The live rooms turned inward: nothing new ever came in. Each
+  room now receives one real headline per sim day, chosen by the system,
+  never by Mustafa, and never framed as a topic.
+- **Config.** `[news] enabled = true|false, per_day = 1` (1–3,
+  `NEWS_PER_DAY_MAX`). `OuterConfig::news_per_day(search_keyed)`: the
+  section when set; absent, 1 exactly when the search backend is live with
+  a key (`WebSearch::news_support() == NewsSupport::Live`: `BraveSearch`
+  with a key), else 0. A `FakeSearch` fixture is not a key, so every mock
+  config is off and every older golden is byte-identical. Read from the live
+  `room.toml` (`Engine::news_per_day`); in the snapshot only when set.
+- **Backend.** Brave's news endpoint (decision: not web search plus "news
+  today"): `search.base_url` with `/web/search` → `/news/search`,
+  `q=<category>&count=5&freshness=pd`, key only in `X-Subscription-Token`;
+  `parse_brave_news` reads `results[] {title, url, meta_url.hostname,
+  page_age|age}` (source = host without `www.`, from the URL when
+  `meta_url` is missing). `WebSearch::news` defaults to "not available";
+  `FakeSearch` answers from an optional `"news": {"<query>": body}`
+  fixture object (`queries` may then be absent).
+- **Fetch** (`room_engine::news::arrive`, right after `day.started` and
+  the gene reconcile; a resumed day with no turn yet asks again when the
+  day has no news event). Category: `news::category(rng_seed, day, n)`,
+  `Rng::for_draw(seed, ["news", day])` (plus `n` from the second headline)
+  over world, science, technology, culture, business, health,
+  environment, sport. Walls in order: no news mode → `news.failed`; the
+  per-hour cap (`searches_since` now counts `news_search` too) →
+  `news.failed "clamped: …"`; `Router::reserve_search` (kill → `news.failed`
+  then `Killed`; USD clamp → the gate's `budget.clamped`, then
+  `news.failed "clamped by the <scope> budget cap…"`, never a pause or a
+  park). Then `tool.called {tool: "news_search", args: {mode, category,
+  query, count, freshness}}` and `tool.result` (provider, query, raw,
+  hits; untrusted; the price as cost, estimated on an error; settled with
+  the reservation), both by `system/news`, no turn. The first usable hit
+  (non-blank title, URL and source) → `news.arrived {day, category,
+  headline, source, url, date?}` caused by the result; none or a provider
+  error → `news.failed {day, reason}` caused by it. Events only (no table).
+- **Prompt.** Every turn prompt of the day: one untrusted block
+  `source="news" id="day-N"`, one line per headline `News from outside
+  (day N): <headline> — <source>` (`cap` + `one_line`, `<<<` neutralised by
+  `push_untrusted`), after open votes and before search results, no words
+  around it. "How the room works" gains `Each day one headline from outside
+  may reach the room, as untrusted information.` while news is on.
+  Decision: the reflection prompt does not show it.
+- **Operator.** `transcript.md` and `room read transcript [--follow]`
+  show `📰 News from outside: <headline> — <source> (<url>)` after the day
+  header (`export::transcript_items`, `news_row`; `transcript.json` stays
+  turns only; the SSE tail carries news rows too). The web transcript
+  shows it escaped and leaves it out of the day's turn count. The daily
+  report has `- News: day N (<category>): "<headline>" — <source> (<url>)`
+  or `- News: day N: none (<reason>)` after the intro, only when the window
+  has news events. The chronicler input lists the day's headline after the
+  personas, only when there is one.
+- **Also.** Clippy's `disallowed_types` (HashMap/HashSet) in
+  `supervisor.rs` and `report.rs` from fix/judge-sees-turns → BTree types
+  (lookups only; goldens unchanged).
+- **Tests.** `room-e2e/tests/news.rs`: `news_arrives_once_per_day_per_room`
+  (two rooms × two days, golden `news.e2e.jsonl`, replay, transcript,
+  report, web page), `news_reaches_every_turn_prompt_that_day`,
+  `news_text_cannot_forge_prompt`, `news_failure_never_blocks_the_day` (no
+  result, clamp, provider error, no key), `news_off_is_unchanged`,
+  `news_replays_equal_after_two_headlines_a_day`,
+  `no_model_id_in_any_prompt`. `room-engine/tests/brave.rs`:
+  `brave_news_asks_the_news_endpoint_with_the_token_header`. Fixtures
+  `news.search.json`, `news_empty.search.json`, `news_forge.search.json`.

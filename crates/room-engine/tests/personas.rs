@@ -224,6 +224,8 @@ fn input<'a>(
         tools: &TOOLS,
         commons: &[],  // v1 Task 4
         recalled: &[], // v1 Task 5
+        news_on: false,
+        news: None,
     }
 }
 

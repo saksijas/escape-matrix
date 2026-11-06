@@ -157,15 +157,54 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
     )?))
 }
 
-/// `transcript.md`: the same turns as Markdown, by day and round.
+/// `transcript.md`: the same turns as Markdown, by day and round (news
+/// from outside: with each day's headline at its start).
 pub fn transcript_md(store: &Store, room: &RoomId) -> Result<String, EngineError> {
-    let turns = transcript_json(store, room)?;
     let mut out = transcript_md_head(room);
     let mut at = MdCursor::default();
-    for t in turns.as_array().into_iter().flatten() {
+    for t in &transcript_items(store, room)? {
         turn_md(&mut out, t, &mut at);
     }
     Ok(out)
+}
+
+// News from outside
+/// A `news.arrived` as a transcript row: `seq`, `ts`, `day` and a `news`
+/// object (`category`, `headline`, `source`, `url`); no persona.
+pub fn news_row(e: &room_core::event::Event) -> Option<Value> {
+    match &e.body {
+        room_core::kinds::EventKind::NewsArrived(n) => Some(json!({
+            "seq": e.seq,
+            "ts": e.ts.to_rfc3339(),
+            "day": n.day,
+            "news": {
+                "category": n.category,
+                "headline": n.headline,
+                "source": n.source,
+                "url": n.url,
+            },
+        })),
+        _ => None,
+    }
+}
+
+// News from outside
+/// [`transcript_json`]'s turns with the room's headlines ([`news_row`])
+/// among them, in `seq` order: what the Markdown transcript and the web
+/// transcript show. `transcript.json` itself stays turns only.
+pub fn transcript_items(store: &Store, room: &RoomId) -> Result<Vec<Value>, EngineError> {
+    let turns = transcript_json(store, room)?;
+    let mut items: Vec<Value> = turns.as_array().cloned().unwrap_or_default();
+    let news: Vec<Value> = store
+        .news_events(room, None)?
+        .iter()
+        .filter_map(news_row)
+        .collect();
+    if !news.is_empty() {
+        items.extend(news);
+        items.sort_by_key(|t| t["seq"].as_u64().unwrap_or_default());
+    }
+    Ok(items)
 }
 
 // v1 Task 9: the Markdown transcript, one turn at a time, so a follower
@@ -194,6 +233,18 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         at.day = d;
         at.round = None;
     }
+    // News from outside: a headline row ([`news_row`]) is one line.
+    if let Some(n) = t.get("news").filter(|n| n.is_object()) {
+        let part = |k: &str| crate::prompt::one_line(n[k].as_str().unwrap_or(""));
+        let _ = write!(
+            out,
+            "\n📰 News from outside: {} — {} ({})\n",
+            part("headline"),
+            part("source"),
+            part("url")
+        );
+        return;
+    }
     if r != at.round {
         let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
         at.round = r;
@@ -216,6 +267,7 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
 /// the web view's SSE stream and `room read transcript --follow` share.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tail {
+    /// News from outside: headline rows ([`news_row`]) included.
     pub turns: Vec<Value>,
     pub last_seq: u64,
 }
@@ -247,7 +299,7 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
         })
         .collect()
     };
-    let turns = spoken
+    let mut turns: Vec<Value> = spoken
         .into_iter()
         .map(|(e, t)| {
             json!({
@@ -266,6 +318,13 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
             })
         })
         .collect();
+    // News from outside: the day's headline rows ([`news_row`]) among the
+    // turns, in seq order.
+    let news: Vec<Value> = events.iter().filter_map(news_row).collect();
+    if !news.is_empty() {
+        turns.extend(news);
+        turns.sort_by_key(|t| t["seq"].as_u64().unwrap_or_default());
+    }
     Ok(Tail { turns, last_seq })
 }
 

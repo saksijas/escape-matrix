@@ -46,3 +46,5 @@ pub mod audit;
 pub mod outbox;
 // Chronicler
 pub mod chronicle;
+// News from outside
+pub mod news;
