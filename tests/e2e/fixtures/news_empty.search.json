@@ -1,0 +1,36 @@
+{
+ "news": {
+  "world": {
+   "type": "news",
+   "results": []
+  },
+  "science": {
+   "type": "news",
+   "results": []
+  },
+  "technology": {
+   "type": "news",
+   "results": []
+  },
+  "culture": {
+   "type": "news",
+   "results": []
+  },
+  "business": {
+   "type": "news",
+   "results": []
+  },
+  "health": {
+   "type": "news",
+   "results": []
+  },
+  "environment": {
+   "type": "news",
+   "results": []
+  },
+  "sport": {
+   "type": "news",
+   "results": []
+  }
+ }
+}

@@ -137,9 +137,21 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
+            // News from outside: the day's headline, before round 1. A
+            // failure is recorded and the day goes on; a kill stops it.
+            if let Err(e) = crate::news::arrive(engine, Some(started.id.clone())).await {
+                return stop(e);
+            }
             (None, Some(started.ts), BTreeSet::new())
         }
     };
+    // News from outside: a day that stopped between `day.started` and its
+    // news (crash, kill) asks again before its first turn, never later.
+    if started_seq.is_some() && spoken.is_empty() {
+        if let Err(e) = crate::news::arrive(engine, None).await {
+            return stop(e);
+        }
+    }
     let rounds: u32 = rules::get_before(
         &engine.store.lock(),
         &engine.room_id,

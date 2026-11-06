@@ -509,5 +509,18 @@ pub fn all() -> Vec<EventKind> {
             round: 2,
             text: "Between us: I will vote no.".into(),
         }),
+        // News from outside
+        K::NewsArrived(NewsArrived {
+            day: 3,
+            category: "science".into(),
+            headline: "Comet seen from both poles".into(),
+            source: "news.example".into(),
+            url: "https://news.example/comet".into(),
+            date: Some("2026-11-05T08:00:00".into()),
+        }),
+        K::NewsFailed(NewsFailed {
+            day: 4,
+            reason: "no usable result".into(),
+        }),
     ]
 }

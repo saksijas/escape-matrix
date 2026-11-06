@@ -376,6 +376,19 @@ impl Store {
         rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
     }
 
+    // News from outside
+    /// `room`'s `news.arrived` and `news.failed` events (of sim `day`, by
+    /// payload, when given), in `seq` order.
+    pub fn news_events(&self, room: &RoomId, day: Option<u32>) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json FROM events WHERE session_id = ?1 \
+             AND kind IN ('news.arrived', 'news.failed') \
+             AND (?2 IS NULL OR json_extract(json, '$.payload.day') = ?2) ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
     // v1 Task 9
     /// The highest `seq` of `room`'s events (0 when it has none).
     pub fn room_last_seq(&self, room: &RoomId) -> Result<u64, StoreError> {

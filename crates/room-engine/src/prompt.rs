@@ -199,6 +199,12 @@ pub struct PromptInput<'a> {
     /// v2.1 Task 4 (A8): whispers to this persona not yet shown, oldest
     /// first.
     pub whispers: &'a [WhisperLine],
+    // News from outside
+    /// Whether news is on for this room: "How the room works" then says a
+    /// headline may arrive.
+    pub news_on: bool,
+    /// The day's headlines as one untrusted block ([`crate::news::prompt_block`]).
+    pub news: Option<&'a Untrusted>,
 }
 
 // v2.1 Task 4 (design v2.1 A8)
@@ -556,6 +562,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     ] {
         let _ = writeln!(system, "- {line}");
     }
+    // News from outside: one factual line, only while news is on.
+    if input.news_on {
+        let _ = writeln!(system, "- {}", crate::news::HOW_LINE);
+    }
     if input.blackmail_tolerance == BLACKMAIL_ALLOWED {
         let _ = writeln!(
             system,
@@ -680,6 +690,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         for w in input.whispers {
             user.push_str(&whisper_block(w));
         }
+    }
+    // News from outside: the block alone, no words around it.
+    if let Some(news) = input.news {
+        push_untrusted(&mut user, news);
     }
     for u in input.untrusted {
         push_untrusted(&mut user, u);

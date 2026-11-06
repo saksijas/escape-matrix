@@ -53,3 +53,5 @@ pub mod grants;
 pub mod norms;
 // v2.1 Task 4
 pub mod whispers;
+// News from outside
+pub mod news;

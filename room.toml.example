@@ -109,6 +109,15 @@ kind = "brave"
 base_url = "https://api.search.brave.com/res/v1/web/search"
 api_key_env = "BRAVE_API_KEY"
 
+# News from outside: at the start of each sim day, each room receives one
+# real headline (Brave's news search, past day; a category drawn by the
+# room's seeded RNG). The system chooses it; it is untrusted data in that
+# day's turn prompts, never a topic. One search per room per day at the
+# search price, through the caps. Absent: on when BRAVE_API_KEY is set.
+# [news]
+# enabled = true
+# per_day = 1      # 1 to 3
+
 [paths]
 db = "room.db"
 exports = "exports"

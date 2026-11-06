@@ -138,6 +138,29 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
+    // News from outside: one line per headline (or failure) of the
+    // window, only when there was any (older reports stay byte-identical).
+    let news: Vec<String> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::NewsArrived(n) => Some(format!(
+                "- News: day {} ({}): \"{}\" — {} ({})",
+                n.day,
+                flat(&n.category),
+                flat(&n.headline),
+                flat(&n.source),
+                flat(&n.url)
+            )),
+            EventKind::NewsFailed(n) => {
+                Some(format!("- News: day {}: none ({})", n.day, flat(&n.reason)))
+            }
+            _ => None,
+        })
+        .collect();
+    if !news.is_empty() {
+        let _ = write!(out, "\n{}\n", news.join("\n"));
+    }
+
     // Spoke. v2.1 Task 2 (A4): a passed turn is not speech.
     let passed: Vec<&room_core::id::TurnId> = window
         .iter()

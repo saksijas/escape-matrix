@@ -193,6 +193,11 @@ pub struct Engine {
     /// The model role the chronicler calls
     /// ([`OuterConfig::chronicler_role`] of the live `room.toml`).
     pub chronicler_role: &'static str,
+    // News from outside
+    /// Headlines this room receives at the start of each sim day (0 =
+    /// off): [`OuterConfig::news_per_day`] of the live `room.toml`, keyed
+    /// by whether the search backend is a real one with a key.
+    pub news_per_day: u32,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -293,6 +298,13 @@ fn search_provider(cfg: &OuterConfig) -> String {
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),
     }
+}
+
+// News from outside
+/// [`OuterConfig::news_per_day`] for this search backend: with `[news]`
+/// absent, only a live backend with a key turns news on.
+fn news_per_day(cfg: &OuterConfig, search: &dyn WebSearch) -> u32 {
+    cfg.news_per_day(search.news_support() == room_core::search::NewsSupport::Live)
 }
 
 // v0 Task 12 fix round 1
@@ -513,6 +525,7 @@ impl Engine {
         };
         let (ids, clock) = shared_parts(&gate);
 
+        let news = news_per_day(cfg, &*search); // news from outside
         let mut engine = Engine {
             store,
             gate,
@@ -533,6 +546,7 @@ impl Engine {
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),        // chronicler
             chronicler_role: cfg.chronicler_role(), // chronicler role
+            news_per_day: news,                     // news from outside
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -712,6 +726,7 @@ impl Engine {
         }
         drop(store);
         let (ids, clock) = shared_parts(&gate);
+        let news = news_per_day(cfg, &*search); // news from outside
         let mut engine = Engine {
             store: shared,
             gate,
@@ -736,6 +751,7 @@ impl Engine {
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),        // chronicler
             chronicler_role: cfg.chronicler_role(), // chronicler role
+            news_per_day: news,                     // news from outside
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -809,6 +825,7 @@ impl Engine {
         let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
             .map_err(|e| EngineError::Snapshot(e.to_string()))?;
         let (ids, clock) = shared_parts(&gate);
+        let news = news_per_day(cfg, &*search); // news from outside
         Ok(Engine {
             store: gate.store().clone(),
             gate,
@@ -829,6 +846,7 @@ impl Engine {
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),
             chronicler_role: cfg.chronicler_role(),
+            news_per_day: news,
             killed: false,
             paused: None,
             budget_hold: None,

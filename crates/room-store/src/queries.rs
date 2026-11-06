@@ -1622,14 +1622,16 @@ impl Store {
 
     // v0 Task 11
     /// Web searches sent since `since` (RFC 3339, exclusive), in any room:
-    /// `tool.result` events of `web_search` that carry a cost (a search is
+    /// `tool.result` events of `web_search` (and, news from outside, the
+    /// daily `news_search`) that carry a cost (a search is
     /// priced once it is sent, ok or failed; a clamp has none). Also the
     /// oldest one's `ts`. The per-hour cap reads this, so it survives a
     /// restart.
     pub fn searches_since(&self, since: &str) -> Result<(u32, Option<String>), StoreError> {
         Ok(self.conn().query_row(
             "SELECT COUNT(*), MIN(ts) FROM events WHERE kind = 'tool.result' \
-             AND usd IS NOT NULL AND json_extract(json, '$.payload.tool') = 'web_search' \
+             AND usd IS NOT NULL \
+             AND json_extract(json, '$.payload.tool') IN ('web_search', 'news_search') \
              AND ts > ?1",
             [since],
             |r| Ok((r.get(0)?, r.get(1)?)),
