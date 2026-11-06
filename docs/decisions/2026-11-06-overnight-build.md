@@ -284,3 +284,10 @@ The design promised each turn "the last turns plus a rolling day summary"; the s
 - Option 2: A model-written summary after each round.
 - Option 3: Raise the number of recent turns instead.
 - Why: free, deterministic and replayable; a model summary costs a call per round and adds a second voice to the room's memory.
+
+### D41 — Absolute seeds path inside recorded config
+Found in the final fix wave: `room.started.config` records the seeds directory as this machine's absolute path, so the golden test artifacts fail in any other checkout (your harness, CI).
+- Option 1: **Record the seeds path exactly as written in `room.toml` (relative paths allowed, resolved against the config file's directory at runtime); tests use a relative path** — selected (recommended).
+- Option 2: Normalise the path only in the test harness when comparing goldens.
+- Option 3: Don't record the seeds path at all.
+- Why: the log should say what you configured, not where the checkout happens to live; option 2 hides the problem in tests only, option 3 loses what a resumed room needs to find immigrants (D14).
