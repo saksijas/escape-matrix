@@ -143,3 +143,15 @@ with v0 actuals.
 - **Lessons:**
   - Shared migration numbering across parallel branches clashes (v2 gene migration renumbered 9 → 10).
   - Merging `main` is cheaper than rebasing when many goldens changed on both sides.
+
+## v2.1
+
+**Estimate (2026-11-06, `docs/plans/v2.1-plan.md`):** 6 tasks, about 3–4 h. Task 7 (free talk in beats) was added mid-build at 21:47 at Mustafa's request, with no separate estimate.
+
+**Actual (from git, 2026-11-06 22:44 CET).** The first commit `5263dfa` landed at 19:15 and the last, `86015f3`, at 22:44, a span of about 3 h 30 min with one session. That covers Tasks 1–7, the final review, the fix wave, and Task 7's review and fix round.
+- **Fix rounds:** Task 3 needed one, the final wave needed one, and Task 7 needed one. No task needed a second.
+- **Final review:** 0 Critical and 4 Important (blank tool args, room tools at night, whisper memories shielding stagnation, passed turns counted as repetition), all fixed. Task 7's review found 1 Important (commons recall leaking within a beat), fixed.
+- **Branch upkeep:** merged `main` twice (#26 and #28) instead of rebasing.
+- **Tests:** 420 → 473.
+- **Against the estimate:** the six planned tasks fit the estimate; Task 7 added about 1 h.
+- **Lesson:** a mid-build scope addition (Task 7) was cheap because it got its own design section and review instead of being folded into the final wave.
