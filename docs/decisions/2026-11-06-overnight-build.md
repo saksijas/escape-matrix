@@ -173,3 +173,59 @@ As built from the plan, the unit's `ExecStop` ran `room stop-all`, so every rebo
 - Option 2: Keep `ExecStop = room stop-all` (every stop is an emergency stop).
 - Option 3: A separate `room-stop.service` you run when you mean "stop for good".
 - Why: the room is meant to run unattended for weeks; VPS maintenance reboots shouldn't end the experiment. A process killed mid-call is already handled (resume continues the open day, nothing is written twice, D15). Your brake is unchanged: `room stop-all` writes the kill file, and `room run` refuses while it exists (exit 4, not restarted).
+
+## v1 design forks (docs only — `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`)
+
+### D24 — How parallel rooms share storage
+- Option 1: **One `room.db`, composite keys `(room, persona)` and `(room, rule)`, one process running each room as its own task** — selected (recommended).
+- Option 2: One database file per room.
+- Option 3: Room-prefixed persona ids (`roomA/skeptic`) with global keys.
+- Why: the $75 week is summed from one log, so one database keeps the wall exact; prefixed ids would leak into every prompt and export. Default `room_cap = 3`.
+
+### D25 — How rooms share the budget
+- Option 1: **A single budget gate in the process: reserve the estimated cost before a call, settle with the real cost after; an unsettled reservation counts as spent; daily soft cap becomes per room ($3.50/room/day default at 3 rooms)** — selected (recommended).
+- Option 2: Keep v0's "check recorded spend" and rely on one writer.
+- Option 3: Split the $75 into fixed per-room budgets.
+- Why: two rooms checking "spent so far" at the same moment can each see room for a call and together overshoot (PR #8's $74.98 + $74.98 case); the reservation closes that gap without wasting budget the way fixed splits do.
+
+### D26 — The commons
+- Option 1: **A persona tool `note_commons` writing append-only notes to the room's commons; the latest 10 shown to everyone as untrusted text; starts empty** — selected (recommended).
+- Option 2: A commons any persona can also edit or delete.
+- Option 3: No commons until v2.
+- Why: "one persona's find becomes common knowledge" (PR #4) without breaking append-only; starting empty keeps 0.4a (no seeds).
+
+### D27 — Environment traces (PR #4's "discoverable traces")
+- Option 1: **Leave them out of v1** — selected (recommended).
+- Option 2: Add `seeds/environment/*.md` written by Mustafa, readable by personas.
+- Option 3: Add them as an opt-in knob, default off.
+- Why: traces are hints written by you; your 0.4/0.4a decisions say personas start from their philosophy only. Option 3 is easy to add if you want it — say so.
+
+### D28 — Meaning-based retrieval
+- Option 1: **Embed each memory via the router's existing `embed` (priced and capped), cosine as relevance, v0's word overlap as fallback** — selected (recommended).
+- Option 2: Local embedding model on the VPS.
+- Option 3: Keep word overlap only.
+- Why: the router already supports embeddings with caps and recording; a local model is heavy for a 2 vCPU / 4 GB box; word overlap misses paraphrase, which is how personas talk.
+
+### D29 — Drift auditor
+- Option 1: **Weekly per room, one forced-tool judge call per ≤ 10 distilled notes on the moderator model; `corrupted` notes quarantined (excluded from retrieval and inheritance, never edited); `drifted` recorded only** — selected (recommended).
+- Option 2: Audit every note on the day it is written.
+- Option 3: Rule-based check only (e.g. numbers and names must appear in a source).
+- Why: weekly batches cost a few calls a week; quarantine keeps append-only; topic wandering is wanted, factual corruption isn't (README §8.2).
+
+### D30 — Real email
+- Option 1: **SMTP (`lettre`), credentials by env var name in `room.toml`, one fixed recipient (you), sent by non-agent code only after `room approve`; daily-report mail optional, default off** — selected (recommended).
+- Option 2: A mail API provider (Postmark/Resend) over HTTPS.
+- Option 3: Gmail API on your account.
+- Why: SMTP works with any mailbox you choose and needs no new account type; one hard-coded recipient means no persona can ever email anyone else; Gmail access would put your whole inbox one bug away.
+
+### D31 — Watching the room
+- Option 1: **`room serve`: a read-only web page (server-rendered, live transcript via SSE) bound to 127.0.0.1, opened over an SSH tunnel; approvals stay in the CLI** — selected (recommended).
+- Option 2: A public page with a password.
+- Option 3: CLI only (`room read --follow`).
+- Why: you get the "watch them talk" view without opening a port; no write route means the page can't become a way around the approval queue.
+
+### D32 — Relationship shape (PR #8 open item)
+- Option 1: **Relationship memories keep their text and add `respect` and `warmth` (−1..1), each persona writing its own view; children never inherit a parent's relationship memories** — selected (recommended).
+- Option 2: One trust number per pair.
+- Option 3: A shared, symmetric relationship table.
+- Why: "I trust your judgement but dislike you" needs two axes; asymmetry is natural when each side writes its own; no inherited grudges as fact.
