@@ -22,9 +22,9 @@
 # world.room_cap x soft <= usd_per_day. Every call reserves its estimate
 # against all of them before it is sent (`budget.reserved`), and settles
 # at its real cost (`budget.settled`). Also set provider-side prepaid
-# credit limits to match (docs/deploy.md). First paid run: $5 week, $5
-# day, $5 per room and day, and a $1.50 per-room soft cap (3 rooms x
-# $1.50 <= $5).
+# credit limits to match (docs/deploy.md). First paid run (ruling R9):
+# one room (world.room_cap = 1), $5 week, $5 day, $5 per room and day,
+# and a $2 per-room soft cap; several rooms need soft <= day / room_cap.
 # Failed calls (HTTP error, transport error, malformed reply) count at
 # their pre-call estimate. A call whose estimate alone is over a cap parks
 # its room (`room.paused` "parked: <scope>") until the cap is raised.

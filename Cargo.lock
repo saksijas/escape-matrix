@@ -1078,16 +1078,19 @@ dependencies = [
 name = "room-e2e"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "room-core",
  "room-engine",
  "room-llm",
  "room-mail",
  "room-store",
  "room-tools",
+ "room-web",
  "serde_json",
  "similar",
  "tempfile",
  "tokio",
+ "tower",
 ]
 
 [[package]]

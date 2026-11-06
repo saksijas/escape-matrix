@@ -63,7 +63,9 @@ sudo install -o room -g room -m 0600 seeds/personas/* /var/lib/room/seeds/person
 `kill_file = "room.kill"`, `seeds = "seeds/personas"`. `room` reads its
 prices from `seeds/prices.json` there (the default `--prices`).
 
-The keys (only on the server, never in git, a ticket or a chat):
+The keys (only on the server, never in git, a ticket or a chat; on a
+laptop the same `NAME=value` lines live in `room.env` at the repo root,
+which git ignores, and on the VPS in `/etc/room/room.env`):
 
 ```sh
 sudo install -o room -g room -m 0600 deploy/room.env.template /etc/room/room.env
@@ -138,18 +140,23 @@ sim days that fall in one real day share it.
    `room.toml`). Every `(provider, model)` there, and the search provider,
    needs a row in `seeds/prices.json`, or `room` refuses to start a paid
    run.
-3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0`, `usd_per_room_day = 5.0` and `[world]
-   cost_pressure_usd_per_day = 1.5` (v1 Task 3: `room_cap` defaults to 3,
-   and 3 × $1.50 ≤ $5; or set `room_cap = 1` and keep a $2 soft cap). v1 (D34): the week and the day are
-   shared by every room; `usd_per_room_day` (hard) and
-   `cost_pressure_usd_per_day` (soft) are each room's own. They must nest:
-   soft ≤ per-room day ≤ day ≤ week, and `room_cap` × soft ≤ day. The v0
-   lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
-   (room.toml refuses them). A call whose estimate alone is over a cap
-   parks its room (the others go on; exit 3 once no room can run) until you raise the
-   cap. Raise the caps only after reading the first day's report and
-   `room read costs`.
+3. **First-run cap (ruling R9): one cheap room.**
+
+   ```toml
+   [caps]
+   weekly_usd_cap = 5.0
+   usd_per_day = 5.0
+   usd_per_room_day = 5.0
+
+   [world]
+   room_cap = 1
+   cost_pressure_usd_per_day = 2.0
+   ```
+
+   A first run with several rooms needs soft ≤ day ÷ `room_cap` (3 rooms
+   under a $5 day: at most $1.66 each), or `room.toml` is refused. See
+   *Caps and rooms* below for how the caps nest. Raise them only after
+   reading the first day's report and `room read costs`.
 4. **Verify `seeds/prices.json`** against the providers' own pricing pages
    (not aggregators) for every model you use, and set `verified: true`
    only after checking. `room` prints one warning line naming every
@@ -167,6 +174,30 @@ sim days that fall in one real day share it.
 
    Every URL must be `https://` and the provider you chose; no key appears
    in the recorded headers (they are redacted by name).
+
+### Caps and rooms (v1, D24 D34)
+
+One `room.db` holds up to `[world] room_cap` rooms (default 3), and
+`room run` runs them all in one process. The v1 caps, all rolling windows
+in real time, checked before every call (each call reserves its estimate,
+`budget.reserved`, and settles at its real cost, `budget.settled`; two
+rooms can never both pass on the last few cents):
+
+| Cap | Key | v1 default | Counts |
+|---|---|---|---|
+| week | `caps.weekly_usd_cap` | $75 | every room, 7 days |
+| day | `caps.usd_per_day` | $12 | every room, 24 h |
+| room day (hard) | `caps.usd_per_room_day` | $5 | one room, 24 h |
+| room day (soft) | `world.cost_pressure_usd_per_day` | $3.50 | one room, 24 h |
+
+`room.toml` is refused unless soft ≤ room day ≤ day ≤ week and
+`room_cap` × soft ≤ day (3 × $3.50 = $10.50 ≤ $12). A room at a full
+window waits it out (`room.paused` "budget wall: …", then `room.resumed`);
+the other rooms go on. A call whose estimate alone is over a cap can never
+fit: its room is **parked** (`room.paused` "parked: <scope>"), the others
+go on, and the process exits 3 once no room is left running. The v0
+lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
+(room.toml refuses them).
 
 ## 5. Start and stop
 
@@ -237,7 +268,10 @@ search or turn and exits 4, and systemd does not restart it
 path clears it.
 
 Release it only yourself, with `room resume` (D20; recorded in the log as
-the operator's act), then hand the rooms back to systemd:
+the operator's act), then hand the rooms back to systemd. With several
+rooms a bare `room resume` (no `--room-id`) is enough: it releases
+stop-all for **every** room, records the release in each, and runs
+nothing:
 
 ```sh
 cd /var/lib/room
@@ -258,6 +292,21 @@ kill file the same way, after its own checks pass.
 (`room resume` without `--days 0` runs the room in your terminal instead.)
 `room resume` while the service runs and waits in an intervention window
 answers that window instead.
+
+**A foreground `room resume` never sends mail.** Only `room run` (the
+service) runs the outbox; an approval waits, approved, until the service
+runs again.
+
+**Unparking one room while the others run.** The service holds the room
+lock, so a parked room cannot be resumed beside it, and a restart parks it
+again while the cap is unchanged. Stop, resume, start:
+
+```sh
+sudo systemctl stop room                       # the other rooms stop too, cleanly
+sudoedit /var/lib/room/room.toml               # raise the cap that parked it
+cd /var/lib/room && sudo -u room room resume --room-id <id> --days 0
+sudo systemctl start room                      # every room continues
+```
 
 Reading the room never needs the service stopped: `room read report`,
 `room read costs`, `room read transcript`, `room export` (all from

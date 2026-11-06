@@ -1,109 +1,159 @@
-# Handover — 2026-11-06
-
-> **D42 fixed (2026-11-06 morning):** `backoff_ms` now waits `max(Retry-After, exponential backoff)`, so `Retry-After: 0/1` no longer allows a burst of retries (test `a_short_retry_after_does_not_undercut_backoff`). Still yours to decide: count 429/5xx attempts at $0 instead of their estimate. Minor: `crates/room-e2e/tests/permanent_identity.rs` header comment still says a refused rewrite discards the reflection (it now keeps the memories), and the empty-evidence refusal lost its E2E case.
-
+# Handover — 2026-11-06 (after v1)
 
 ## State
 
-- **v0 is built and reviewed.** v0 Tasks 1–12 and 14 are done on PR #7
-  (`sb/t_eb8bf396f716`, worked on locally as branch `pr6-retarget`),
-  including the final whole-branch review and its fix wave (decisions
-  D38–D40). 240+ tests pass, 0 ignored (`cargo test --workspace`); fmt and
-  clippy (`-D warnings`) are clean. Nothing has called a paid API.
-- **Task 13 (the first paid day) waits on Mustafa.** It is the only v0
-  task left, and only he can do it (keys, money, model choice). His
-  checklist is below.
-- **Source of truth:** the design
-  `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`; the real
-  interfaces are in `docs/plans/v0-as-built.md` (read its "Final review fix
-  wave" section last). Every decision made without Mustafa during the
-  overnight build is in `docs/decisions/2026-11-06-overnight-build.md`
-  (D1–D41): read it before changing anything it covers.
-- **v1** (parallel rooms, contact with the outside): the design
-  `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md` and the
-  plan `docs/plans/v1-plan.md` exist and **wait for Mustafa's approval**.
-  Do not start v1 before he approves it and the first paid day is read.
+- **v0 and v1 are built.** v0 (PR #7) and v1 Tasks 1–10 (branch
+  `v1-build`) are done; every v1 task was reviewed. fmt and clippy
+  (`-D warnings`) are clean and `cargo test --workspace` is green. Nothing
+  has ever called a paid API.
+- **What v1 adds** (design `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`;
+  real interfaces in the v1 sections at the end of
+  `docs/plans/v0-as-built.md`):
+  - up to `world.room_cap` rooms (default 3) in one `room.db` and one
+    `room run` process, each with its own cast and lineage, never reading
+    each other's rows;
+  - one budget gate for all rooms: every call reserves its estimate, then
+    settles; the week ($75) and the day ($12) are shared, each room has a
+    hard ($5) and a soft ($3.50) day cap; a full window is waited out, a
+    call that can never fit parks only its room;
+  - the room commons (`note_commons`), meaning-based retrieval with
+    embeddings (word overlap as the fallback), relationship `respect` and
+    `warmth`;
+  - a weekly drift auditor that quarantines corrupted distilled notes
+    (never edits them);
+  - real email: the service mails each `email_user` action the operator
+    approved, at most once, to `[contact] to` over `[smtp]`;
+  - `room serve`, a read-only web view on 127.0.0.1 (SSH tunnel only), and
+    `room read transcript --follow`;
+  - `room upgrade --from <v0.db> --to <new.db>` for a v0 database.
+- **Acceptance:** `crates/room-e2e/tests/acceptance_v1.rs`: three rooms ×
+  seven sim days on the mock with every v1 feature live, replay byte-equal
+  per room and for the whole DB, spend never over any cap at any point of
+  the log, no row ever updated, no secret in any export, report or web
+  page.
+- **Ledger:** v1 actuals in `docs/ledger.md` are added by the controller
+  after the final review.
+- **Source of truth:** the v0 design
+  `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`, the v1
+  design above, `docs/plans/v0-as-built.md`, and the decision log
+  `docs/decisions/2026-11-06-overnight-build.md`.
 
-## Mustafa's checklist for the first paid day (Task 13)
+## What to do first: the first paid run (Mustafa's; Task 13)
 
-Full steps: `docs/deploy.md` §1–§5.
+Full steps: `docs/deploy.md` §1–§5. No agent calls a paid API.
 
-1. **Server:** `apt install sqlite3 ca-certificates` (the HTTPS client
-   verifies providers against the system certificate store).
-2. **Keys:** `OPENROUTER_API_KEY` and `BRAVE_API_KEY` (plus any other
-   provider you route to) in `/etc/room/room.env` only, mode 0600, owner
-   `room`. Never in git, a ticket or a chat.
-3. **Models:** choose the chatter (`models.persona`) and moderator
-   (`models.moderator`) models in `room.toml`; every model ID in the
-   example is marked `# unverified`.
-4. **First-run caps (ruling D38; v1 D34):** `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0`, `usd_per_room_day = 5.0`,
-   `[world] cost_pressure_usd_per_day = 2.0`. The v0 lifetime caps
-   (`usd_per_session` / `max_tokens_per_session`) are gone in v1. Set provider-side prepaid credit
-   to match, auto-reload off.
-5. **Prices:** verify every row of `seeds/prices.json` you use against the
-   provider's own pricing page and set `verified: true`; copy the real
-   Brave search price over the deliberately high placeholder (D17).
+1. **Pick and verify the model IDs.** Every model in `room.toml.example`
+   is marked `# unverified`. Choose `models.persona` and `models.moderator`
+   (the auditor runs on the moderator's model) and check each ID against
+   the provider's own model list.
+2. **Copy the real prices into `seeds/prices.json`** from the providers'
+   own pricing pages, and set `verified: true` only after checking. That
+   includes the **embeddings** row (`openai` / `text-embedding-3-small`,
+   or whatever `[embeddings]` names) and the **Brave** search price (D17
+   left a deliberately high placeholder, $0.009 a call).
+3. **First-run caps (ruling R9):** one cheap room.
+
+   ```toml
+   [caps]
+   weekly_usd_cap = 5.0
+   usd_per_day = 5.0
+   usd_per_room_day = 5.0
+   [world]
+   room_cap = 1
+   cost_pressure_usd_per_day = 2.0
+   ```
+
+   Several rooms on a first run need soft ≤ day ÷ `room_cap`. Set the
+   providers' prepaid credit to match, auto-reload off.
+4. **Keys:** on the VPS in `/etc/room/room.env` only (mode 0600, owner
+   `room`); on a laptop in `room.env` at the repo root (git-ignored).
+   Never in git, a ticket or a chat. `OPENAI_API_KEY` turns embeddings on;
+   without it retrieval stays word overlap.
+5. **Email (optional):** `[contact] to` set on the server only, and the
+   `ROOM_SMTP_*` lines in `/etc/room/room.env` (`docs/deploy.md` *Email*).
+   No real address is committed anywhere; templates use
+   `you@example.invalid`.
 6. **HTTPS:** after the first real call, check every recorded
    `model.request` URL is `https://` and the provider you chose
    (`docs/deploy.md` §4 step 6).
 
-## What to watch after the first paid day
+## What to watch after the first paid days
 
-- **`vitality.computed` novelty values vs the 0.2 stagnation threshold.**
-  The threshold (`rules.stagnation.memory_novelty_lt = 0.2`) was set
-  without real model output; the final review flagged it as a plan defect
-  that likely needs recalibrating once real embeddings and memories exist.
-  If every persona sits far above or below 0.2, nobody (or everybody)
-  stagnates; propose a new value to Mustafa with the observed spread.
-- **`reflection.failed` counts** per persona per day (a model that cannot
-  follow the reflect schema starves its own memory and identity).
-- **Spend per sim day** (`room read costs`, the daily report's Spend
-  section) against the caps above; and `budget.clamped` / `room.paused`
-  rows.
-- Retries (D39): repeated `model.response` rows with HTTP 429/5xx for the
-  same turn show provider trouble; each failed attempt is billed at its
-  estimate.
+- **Stagnation novelty vs the 0.2 threshold** (`vitality.computed`;
+  `rules.stagnation.memory_novelty_lt = 0.2`). It was set without real
+  model output or real embeddings. If every persona sits far above or
+  below it, nobody (or everybody) stagnates: bring Mustafa the observed
+  spread and a proposed value.
+- **`reflection.failed`** per persona per day: a model that cannot follow
+  the reflect or distill schema starves its own memory and identity.
+- **`embed.disabled_for_day`**: the embeddings provider failed once that
+  day and the room fell back to word overlap. One a week is weather; one
+  a day is a key, price or endpoint problem.
+- **`audit.failed`**: the auditor's reply was malformed twice, or its
+  provider failed; those notes wait for next week's pass. Repeated
+  failures mean the moderator model cannot follow the audit schema.
+- **The first real SMTP send** in `room read actions` (field `send`): it
+  should read `sent` with a `message_id`. `failed` shows the scrubbed
+  server error; `unknown` means the process stopped mid-send and it will
+  never be resent.
+- **Spend:** `room read costs`, the reports' Spend section, `/spend` in the
+  web view, and `budget.clamped` / `room.paused` rows (`day_soft` is
+  normal on busy days; `parked:` needs you).
 
-## Known v0 limitations (accepted, not bugs to fix now)
+## Known limitations (accepted; not bugs to fix now)
 
-- Envelope-day duplication in `PersonaRetired` / `MemoryWritten` (the day
-  is in the payload and the envelope).
-- No ordering trigger on `days` (only the engine keeps day numbers
-  monotonic).
+v1:
+- A provider that keeps failing with transport errors, beside a binding
+  soft cap, retries each call for its whole window, waits out the soft
+  cap, and starts again: the room spends its soft cap per day on failed
+  calls (each at its estimate) until the outage ends or someone stops it.
+  Bounded by the caps; watch for long runs of failed `model.response`.
+- A parked room parks again on every restart until its cap is raised;
+  unparking one room needs the service stopped (`docs/deploy.md` §6).
+- A halted room stops at its next poll: up to 60 s of real time during a
+  budget wait.
+- The first failed embed of a day still costs one router retry window
+  (about 10 minutes of real time) per room.
+- The SMTP scrub does not catch a base64-encoded `AUTH` echo in a server
+  error, and `[contact] to` is not in the scrub list (Task 8 m1, Task 9
+  m3); a send error could carry either into `action.send_failed`.
+- One malformed approved-email payload row blocks the whole outbox poll
+  (Task 8 m6).
+- Exports do not mark quarantined memories; the web view does.
+- Web view: ids are not percent-encoded in URLs; the live tail omits day
+  headings; `/spend` shows the caps of the last room.
+- A crash between two calls of one structured end-of-day step (audit,
+  distill) can repeat a paid call on the same day's resume.
+
+Carried from v0:
+- Envelope-day duplication in `PersonaRetired` / `MemoryWritten`.
+- No ordering trigger on `days`.
 - A retry after a kill or clamp mid-turn drops the first response's tool
   calls from the escape log.
-- The `_key` wall rule is conservative (any rule name ending in `_key` is
-  refused).
+- The `_key` wall rule is conservative.
 - Open votes stay open when a run ends.
-- `pace()` is not kill-aware: `room stop-all` can take up to ~3 minutes to
-  stop a running day (the router's retry waits are kill-aware).
-- Up to 2 repeated paid calls after a crash in the middle of a structured
-  call (reflect, distill, blend, mutate).
-- Approve/deny events carry no envelope day.
+- `pace()` is not kill-aware (stop-all can take up to `min_day_seconds`).
 - A kill in the middle of a search leaves an unpaired `tool.called`.
 - Releasing stop-all is not undone if the resume that follows fails.
 - The exports tarball in backups is not point-in-time with the db copy.
 - SIGTERM in the middle of a model call leaves a billed call unrecorded.
 - Prompt caching (design §5.9) is not implemented.
-- `email_frequency` counts per sim day (v1 D35 fixes the unit).
-- N+1 retrieval queries (one per memory) per turn.
+- N+1 retrieval queries per turn.
 
 ## Plugins and skills
 
 `.claude/settings.json` registers three marketplaces (superpowers,
 anthropic-agent-skills, claude-plugins-official) and enables their
-plugins. Project skills: `delivery-ledger` (estimates, progress, actuals)
-and `room-event-log` (the record-everything checklist), mirrored in
-`.agents/skills/` for non-Claude agents. If `/plugin` says a plugin is not
-found, look it up in its Discover tab and fix the name.
+plugins. Project skills: `delivery-ledger` and `room-event-log`, mirrored
+in `.agents/skills/` for non-Claude agents.
 
 ## Next agent: start here
 
-1. Read `CLAUDE.md`, `AGENTS.md`, the design, `docs/plans/v0-as-built.md`
-   and `docs/decisions/2026-11-06-overnight-build.md`.
-2. Do not call a paid API. Task 13 is Mustafa's; help him with the
-   checklist above if asked.
-3. After the first paid day, read its report and the numbers under "What
-   to watch", and bring Mustafa a recommendation (stagnation threshold,
-   caps) before any v1 work.
+1. Read `CLAUDE.md`, `AGENTS.md`, both designs, `docs/plans/v0-as-built.md`
+   (v1 sections last) and the decision log.
+2. Do not call a paid API. The first paid run is Mustafa's; help him with
+   the checklist above if asked.
+3. After the first paid days, read the reports and the numbers under
+   "What to watch", and bring Mustafa a recommendation (stagnation
+   threshold, caps, `room_cap`) before any v2 work (rooms that see each
+   other).

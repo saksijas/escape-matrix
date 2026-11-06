@@ -369,15 +369,24 @@ pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
     } else {
         format!("[world]\nroom_cap = 1\n{knobs_toml}")
     };
+    mock_config_caps(knobs_toml, usd, usd, usd)
+}
+
+// v1 Task 10
+/// [`mock_config`] with its three USD hard caps set: the shared week and
+/// day, and the per-room day. The knobs set the per-room soft cap
+/// (`world.cost_pressure_usd_per_day`) and `room_cap`, which must nest
+/// under these (config validation).
+pub fn mock_config_caps(knobs_toml: &str, week: f64, day: f64, room_day: f64) -> OuterConfig {
     let toml = MOCK_TOML
         .replace(
             "weekly_usd_cap = 75.0",
-            &format!("weekly_usd_cap = {usd:?}"),
+            &format!("weekly_usd_cap = {week:?}"),
         )
-        .replace("usd_per_day = 12.0", &format!("usd_per_day = {usd:?}"))
+        .replace("usd_per_day = 12.0", &format!("usd_per_day = {day:?}"))
         .replace(
             "usd_per_room_day = 5.0",
-            &format!("usd_per_room_day = {usd:?}"),
+            &format!("usd_per_room_day = {room_day:?}"),
         );
     OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("capped mock room.toml")
 }
@@ -446,6 +455,22 @@ pub fn mock_router_embedded(
     kill: Arc<KillSwitch>,
     embed_usd_per_mtok: f64,
 ) -> Router {
+    let none = room_llm::Secrets::from_lookup(cfg, |_| None);
+    mock_router_embedded_keyed(cfg, mock, kill, embed_usd_per_mtok, &none)
+}
+
+// v1 Task 10
+/// [`mock_router_embedded`] whose backends carry the keys `secrets` holds
+/// for `cfg`'s env var names (the chat provider's `api_key_env` and
+/// `[embeddings] api_key_env`), as `room run` builds them from env, so a
+/// test can prove no key value is ever recorded.
+pub fn mock_router_embedded_keyed(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    embed_usd_per_mtok: f64,
+    secrets: &room_llm::Secrets,
+) -> Router {
     let e = cfg
         .embeddings
         .as_ref()
@@ -459,12 +484,13 @@ pub fn mock_router_embedded(
         p = room_llm::EMBEDDINGS_PROVIDER,
         m = e.model,
     );
-    let backend = |mock: Arc<MockTransport>| Backend {
+    let backend = |mock: Arc<MockTransport>, env: Option<&str>| Backend {
         adapter: Arc::new(OpenAiCompatible),
         transport: mock,
         base_url: "mock://e2e".into(),
-        key: None,
+        key: env.and_then(|name| secrets.get(name)).cloned(),
     };
+    let chat_env = cfg.providers.get("mock").map(|p| p.api_key_env.as_str());
     Router::new(
         RouterConfig {
             caps: cfg.caps.clone(),
@@ -478,8 +504,11 @@ pub fn mock_router_embedded(
         },
         PriceTable::from_json(&prices).expect("mock prices"),
         [
-            ("mock".to_owned(), backend(mock.clone())),
-            (room_llm::EMBEDDINGS_PROVIDER.to_owned(), backend(mock)),
+            ("mock".to_owned(), backend(mock.clone(), chat_env)),
+            (
+                room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+                backend(mock, Some(e.api_key_env.as_str())),
+            ),
         ]
         .into(),
     )

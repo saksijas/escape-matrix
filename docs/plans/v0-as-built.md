@@ -2308,3 +2308,177 @@ Engine start/resume and `load_cast` use `seeds_dir()`.
 workspace root (`room_e2e::workspace_root()`), so no golden holds a machine
 path; `room-e2e/tests/golden_paths.rs` fails if any artifact contains the
 checkout's absolute path, `/Users/` or `/home/`.
+
+---
+
+# v1 as built (plan `docs/plans/v1-plan.md`, design `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`)
+
+Real interfaces per v1 task, condensed from each task's report. Where
+these differ from the v0 sections above, these win. Schema is
+`SCHEMA_VERSION = 8` after Task 8 (migrations 2–8 are v1's, one per task
+that adds tables; every table still gets the append-only triggers).
+
+## v1 Task 1 — room keys and `room upgrade` (D24, D33; rulings R1, R2, R8)
+
+The room id stays in `session_id` (R1): `personas`, `persona_versions`,
+`persona_status`, `rules`, `rule_versions`, `vitality`, `memories` and
+`persona_changes` are keyed by it, so one seed id can live in several
+rooms. Identity queries take the room:
+`Store::{memories_for, relationships_about, last_spoke_day,
+current_version, undistilled_episodes_older_than, versions_by_day}(&RoomId,
+…)`; `retrieval::{score_all, retrieve}` and `vitality::compute` take
+`room: &RoomId`. `Store::open` on a v0 file (user_version 1) fails with
+`StoreError::NeedsUpgrade { found }`.
+`room_store::upgrade(from, to, clock, ids) -> Upgraded { store,
+from_user_version, events_replayed, rooms: Vec<RoomCount>, marker }`
+replays the old log into a new file, verifies every table, and appends the
+operator's `store.upgraded { from_user_version, events_replayed }` (events
+only; the marker Task 8 uses, R3). CLI: `room upgrade --from <v0.db> --to
+<new.db>`. `config.world.room_cap: u32` (≥ 1). `EngineError::RoomCap {
+cap, held }`, `RoomExists(RoomId)`. `SeqIdGen::with_counters`;
+`Harness::upgraded(scenario, from, events)`; committed v0 fixture
+`tests/e2e/fixtures/v0_mid_day/` (R2).
+
+## v1 Task 2 — shared store and `BudgetGate` (D25, D34; R4, R9, R10)
+
+`room_store::SharedStore` (`Clone`, `Arc<Mutex<Store>>`; `lock() ->
+StoreGuard`, panics on re-entry; `same()`); `Store::append_computed(f)`
+runs a read-and-append in one `BEGIN IMMEDIATE`;
+`spent_since(conn, since, Option<&RoomId>)` sums envelope costs plus open
+reservations. Tables `budget_reservations`, `budget_settlements`, view
+`open_reservations`. `room_llm::GateCaps { weekly_usd_cap, usd_per_day,
+usd_per_room_day, room_soft_usd_per_day }` (`GateCaps::of(cfg)`);
+`BudgetGate::new(store, caps)`: `reserve(ctx, est) -> Result<Reservation,
+GateError::{Clamped, NoRoom, Cost, Store}>`, `settle`, `settle_with(r,
+carrier)` (the carrier's envelope cost is the spend, one transaction),
+`settle_open(room)` (crash recovery at resume), `cap_room(room, est) ->
+CapRoom::{Fits, Wait, Never}`. One rule decides the binding cap and its
+permanence for both (`gate::binding`: a cap the estimate alone exceeds
+wins; else week, day, room_day, day_soft). Kinds `budget.reserved
+{reservation_id, room, usd}`, `budget.settled {reservation_id, usd,
+estimated}`; `BudgetScope::RoomDay`. `Caps.usd_per_room_day` (default 5);
+the v0 session caps are gone (R10). Validation: soft ≤ room day ≤ day ≤
+week, `room_cap × soft ≤ day`. `Router::chat/embed/reserve_search` take
+`&BudgetGate`; the provider is called with no lock held. A permanent clamp
+parks the room: `room.paused "parked: <scope>"`, `Engine::parked()`.
+`Store::spent_between` (the report) counts open reservations too.
+
+## v1 Task 3 — several rooms in one process (D24; R7, R11, R12)
+
+`Engine::{start_with_gate, resume_with_gate}(gate, cfg, router: impl
+Into<Arc<Router>>, …)`; `engine.router: Arc<Router>`;
+`personas::room_rng_seed(base, index)`. `rooms::plan_rooms(store, cap,
+named) -> Vec<Plan::{Start{room,index}, Continue(room), Ended{room}}>`
+(`room_<n>` ids); `rooms::run_rooms(engines, max_days, wait) ->
+Vec<RoomEnd { room_id, engine: Option<Engine>, outcome }>` (one
+`LocalSet`, deterministic on the fake clock); `RoomEnd::stop() -> Stop::
+{Completed, Collapsed, Killed, Parked, Failed, Halted}`; `verdict(stops)`.
+`room_cap` default 3 (R7). Fail fast (R12): a failed room records
+`room.paused "failed: …"` (scrubbed by `Router::scrub_secrets`) and halts
+the others (`halted: …`) at their next boundary; `room run` exits 1.
+Stop-all release (R11): `actions::{rooms_held_by_stop_all,
+release_stop_all_rooms}`; a bare `room resume` releases every held room.
+`Engine::start_check`. CLI `room run [--room-id <id>]… [--days N]`; exits
+4 > 1 > 5 > 3 > 0. Per-room exports `<exports>/<room>/`, reports
+`<exports>/<room>/reports/day-<N>.md`. Harness:
+`assert_rooms_replay_apart`, `mock_config_capped` adds `room_cap = 1`.
+
+## v1 Task 4 — commons (D26; R13, R14)
+
+Tool `note_commons {text ≤ 500, cites}` (one per persona per round;
+`ToolRequest.notes_this_round`), in `personas::STANDARD_TOOLS`. Kind
+`commons.noted {room, persona, note_id, text, cites}` (prefix `note`),
+table `commons` (migration 4). `Store::{commons_latest(room, n),
+commons_notes_by, is_commons_cite}`. Every turn prompt shows the latest
+`COMMONS_SHOWN = 10` notes of its own room in an untrusted block
+(`prompt::commons_block`); `export::commons_json`, `commons.json` in the
+bundle. Notes are never memory and never audited.
+
+## v1 Task 5 — embeddings (D28, D33; R15, R16, R17)
+
+`OuterConfig.embeddings: Option<EmbeddingsConfig>`; kinds `memory.embedded
+{memory_id, model, vector}`, `commons.embedded {note_id, model, vector}`
+(`json::Vector`, f32 LE BLOB), tables `memory_embeddings`,
+`commons_embeddings` (migration 5), and `embed.disabled_for_day {day,
+reason}` (events only). `Router::embeddings_model()`.
+`retrieval::{relevance, cosine, Query{text, vector}, score_memories,
+score_notes(…, exclude)}`: cosine when both vectors exist, else Jaccard;
+notes compete for the same top-K slots (R13, R17) and never count for
+vitality. One query embed per turn; `memory::embed_day` batches the day's
+items plus up to `BACKFILL_PER_DAY = 64` old ones (R15, lazy backfill).
+A failed (non-clamp) embed latches embeddings off for the rest of that
+room's sim day (`Store::embed_disabled_on`, R16). Mock: `MockFixture.
+{embeddings, embedding_failures}`; harness `mock_router_embedded`.
+
+## v1 Task 6 — respect and warmth (D32)
+
+Relationship memories carry optional `respect` and `warmth` in −1..1
+(`MemoryWritten`, `memories.respect/warmth` with CHECKs, migration 6;
+`memory::{FEELING_MIN, FEELING_MAX}`; refused on other kinds or out of
+range). Prompts show them (`prompt::feelings` → `" (respect 0.80,
+warmth -0.50)"`); `relational_shift` counts a change in text or either
+number. Children inherit stubs only.
+
+## v1 Task 7 — drift auditor and quarantine (D29, D35, D37)
+
+`audit::run(&mut Engine)` at end of day after distillation (order:
+reflection → distillation → audit → embed batch → evolution tick →
+report), at most once per real Europe/Sarajevo week per room
+(`time::sarajevo_week`) on the first day with unaudited original notes;
+`AUDIT_BATCH = 10` per forced `audit` call as `system/auditor` on the
+moderator role. Kinds `audit.started {week, notes}`, `memory.audited
+{memory_id, verdict: faithful|drifted|corrupted, reason}`,
+`memory.quarantined {memory_id, reason, via}` (copies via `links`),
+`audit.failed {memory_ids, reason}`; tables `memory_audits`,
+`memory_quarantine` (migration 7). `Store::{quarantined, unaudited_notes,
+memory_in, copies_of, last_audit, quarantine_notices}`. Quarantined notes
+leave retrieval, inheritance and the embed batch; no memory row changes;
+the author is told in its next reflection. A malformed reply (after one
+retry) or a provider failure records `audit.failed` and the day goes on.
+
+## v1 Task 8 — real email (D30, D35, D36; R3, R6)
+
+`OuterConfig.{contact: Option<ContactConfig{to}>, smtp:
+Option<SmtpConfig{host_env, port_env, user_env, pass_env, from_env, tls}>}`
+(never in the snapshot); `oversight.email_daily_report` (false).
+`time::{sarajevo_day, sarajevo_day_bounds, sarajevo_day_before}`;
+`email_frequency` is per persona per real Sarajevo day (R6). Kinds (actor
+`system/outbox`) `action.send_started → action.sent {message_id} |
+action.send_failed {error}`, `digest.send_started/sent/send_failed`; table
+`mail_sends` (migration 8) with triggers: one outcome per send, only an
+`email_user` action approved after the last `store.upgraded`; view
+`action_send_status` (`sent | failed | unknown`). `room_mail::{Mailer,
+OutgoingMail, SmtpSettings::from_lookup(..).secrets(), SmtpMailer,
+FakeMailer}`. `outbox::Outbox::new(to, mailer, kill).with_daily_digest(b)
+.scrubbing(secrets)`, `poll(&SharedStore)`, `beside(rooms, &outbox,
+&store, tick, log)`, `POLL_SECONDS = 30`. Only `room run` mails
+(`cmd::run_rooms_mailing`); at most once, never retried.
+
+## v1 Task 9 — read-only web view and `--follow` (D31)
+
+`room_web::{Web::open(db, poll), router(Web), serve, routes(),
+bind_warning, DEFAULT_BIND = "127.0.0.1:8737"}`: one GET-only route table
+(rooms, transcript + SSE tail `GET /rooms/{room}/events[?after=seq]`,
+lineage, persona, rules, escapes, actions, commons, reports, report/{day},
+costs, spend, two static assets), CSP with no inline script, every
+persona-written string through `html::escape`. `Store::{open_read_only,
+refuses_writes, events_after, room_last_seq}`;
+`export::{transcript_after, turn_md, MdCursor}`. CLI `room serve [--bind]`,
+`room read transcript --follow [--poll-ms N]`.
+
+## v1 Task 10 — acceptance, deploy and docs
+
+`crates/room-e2e/tests/acceptance_v1.rs` (golden
+`acceptance_v1.e2e.jsonl`, fixture `acceptance_v1.mock.json`): three rooms
+× seven sim days in two `room run`s (Thursday days 1–3; the clock moves to
+Monday 00:00 Sarajevo; days 4–7 with the outbox beside them), the v1 caps
+÷ 100 so the soft cap binds. It checks per-room and whole-DB replay, a
+seq-order walk of every reservation, settlement and cost against every
+cap, the append-only triggers on every table, a dump subset, and sentinel
+keys / SMTP login / recipient absent from the DB, the log, every export,
+every report and every web page. Harness additions:
+`room_e2e::mock_config_caps(knobs, week, day, room_day)` and
+`mock_router_embedded_keyed(cfg, mock, kill, embed_usd, &Secrets)`
+(backends carry the keys `Secrets` holds). Docs: README *How to run v1*,
+`docs/deploy.md` *Caps and rooms*, R9 first-run caps, unparking one room,
+`docs/HANDOVER.md`.
