@@ -2594,15 +2594,24 @@ commons notes and quarantines. Malformed → one retry with the reason →
 room is not paused and the call is outside the failure streak
 (`router::SOFT_ACTORS`; `Store::failure_streak` now takes a list).
 
-**Check.** Shape and caps whole (headline 200, topic 80, summary/stance/
-what/direction 300, role 80, from/to/inventions/watch_next 200, quote 200;
-topics 2–6, turning points 1–3, watch_next 1–3, inventions ≤ 6, per-persona
-lists ≤ 12). Item by item: an unknown `persona_id` drops the item; a quote
-(wrapping quotes and ellipses trimmed, whitespace squashed) must occur in
-that persona's turns of the day, else the turning point is dropped. Drops
-go to `chronicle.written.dropped`.
+**Check.** Chronicle lenient: no string length caps and no item maximums
+(the schema has neither; the 2048-token output budget bounds the story);
+every item the model returns is kept whole. Malformed, whole: a missing
+field, a blank required string, a wrong type, or a list under its minimum
+(topics ≥ 2, turning points ≥ 1, watch_next ≥ 1). Before the check, a
+reply with no tool call whose text holds a JSON object (`[tool call
+chronicle: {...}]`, a fenced block) is salvaged: the first top-level
+object that parses (unwrapped from `{"arguments": {...}}`) is read as the
+`chronicle` call, recorded as `tool.called` like a real one, and
+`chronicle.written.salvaged` is `true`. Item by item: an unknown
+`persona_id` drops the item; a quote (wrapping quotes and ellipses
+trimmed) must occur in that persona's turns of the day, both sides
+normalised (curly quotation marks as straight, dashes as `-`, `…` as
+`...`, whitespace squashed), else the turning point is dropped; the quote
+is kept as the model wrote it. Drops go to `chronicle.written.dropped`.
 
-**Record.** `chronicle.written {day, chronicle, dropped, compacted}`
+**Record.** `chronicle.written {day, chronicle, dropped, compacted,
+salvaged}` (`salvaged` serde-default, never serialised when false)
 (caused by the accepted `tool.called`) → migration 9 table `chronicles`
 (append-only, `UNIQUE (session_id, day)`); `chronicle.failed {day,
 reason}` is an event only. `SCHEMA_VERSION` = 9.
@@ -2616,7 +2625,7 @@ daily digest all render through `report::render`.
 
 Tests: `room-e2e/tests/chronicler.rs` (goldens `chronicle.e2e.jsonl`,
 `chronicle_outage.e2e.jsonl`, `chronicle_clamp.e2e.jsonl`,
-`chronicle.day-1.md`), `room-web/tests/web.rs`
+`chronicle_lenient.e2e.jsonl`, `chronicle.day-1.md`), `room-web/tests/web.rs`
 (`report_page_opens_with_the_escaped_story`).
 
 ### Chronicle backfill (`room chronicle`)

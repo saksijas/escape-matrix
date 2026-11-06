@@ -21,6 +21,11 @@
 //! - The call is not forced, not on the moderator role, not through the
 //!   budget gate (no `budget.reserved`), or not recorded in full.
 //! - Live projections differ from their replay.
+//! - Chronicle lenient: a long field or a long list rejects a good story
+//!   (there are no length caps or item maximums); a reply that writes the
+//!   call as text (`[tool call chronicle: {...}]`) is not read; a faithful
+//!   quote in smart punctuation is dropped; a list under its minimum is
+//!   accepted instead of retried, then failed.
 
 use std::sync::Arc;
 
@@ -513,5 +518,97 @@ async fn a_huge_day_is_compacted_and_says_how() {
     assert_eq!(w.len(), 1);
     let how = w[0].compacted.as_deref().unwrap();
     assert!(how.starts_with("2 of 7 turns cut to their first "), "{how}");
+    h.assert_replay_equal();
+}
+
+/// Chronicle lenient: day 1 has a long `role_played`, 8 topics, 4 turning
+/// points (one in smart punctuation), 8 inventions and 5 tensions, all
+/// kept whole; day 2 writes the call as text and is salvaged; day 3 has
+/// one topic twice: retried, then failed.
+#[tokio::test]
+async fn long_fields_are_kept_text_calls_salvaged_and_smart_quotes_matched() {
+    let h = Harness::new("chronicle_lenient");
+    let cfg = cfg("chronicler = \"on\"");
+    let mut engine = start(&h, &cfg, "chronicle_lenient");
+    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let reqs = chronicler_requests(&ev);
+    assert_eq!(
+        reqs.iter().map(|(d, _)| *d).collect::<Vec<_>>(),
+        [1, 2, 3, 3]
+    );
+    // No length caps or item maximums are offered to the model.
+    let schema = reqs[0].1["tools"].to_string();
+    assert!(!schema.contains("maxLength") && !schema.contains("maxItems"));
+
+    let w = written(&ev);
+    assert_eq!(w.iter().map(|c| c.day).collect::<Vec<_>>(), [1, 2]);
+    let c = &w[0].chronicle;
+    assert!(!w[0].salvaged);
+    let role = c["behaviours"][0]["role_played"].as_str().unwrap();
+    assert!(role.chars().count() > 300, "kept whole: {role}");
+    assert!(role.ends_with("when the door stayed shut."));
+    assert!(c["headline"].as_str().unwrap().chars().count() > 300);
+    assert_eq!(c["topics"].as_array().unwrap().len(), 8, "every topic kept");
+    assert_eq!(c["inventions"].as_array().unwrap().len(), 8);
+    assert_eq!(c["watch_next"].as_array().unwrap().len(), 5);
+    let quotes: Vec<&str> = c["turning_points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["quote"].as_str().unwrap())
+        .collect();
+    // The smart-punctuation quote matches the turn's plain one and is
+    // kept as the model wrote it; the misattributed one still goes.
+    assert_eq!(
+        quotes,
+        [
+            "try a locked door",
+            "Two rounds isn’t enough — three rounds a day",
+            "Trust should fade faster."
+        ]
+    );
+    assert_eq!(w[0].dropped.len(), 3, "{:?}", w[0].dropped);
+    assert!(
+        w[0].dropped
+            .join("\n")
+            .contains("We should burn the rules down.")
+    );
+
+    // Day 2: no tool call, the call written as text: salvaged.
+    assert!(w[1].salvaged);
+    assert!(
+        w[1].chronicle["headline"]
+            .as_str()
+            .unwrap()
+            .contains(SENTINEL)
+    );
+    assert_eq!(
+        w[1].chronicle["turning_points"][0]["quote"],
+        "Again the door."
+    );
+    let salvaged_call = ev.iter().any(|e| {
+        is_chronicler(e)
+            && e.day == Some(2)
+            && matches!(&e.body, EventKind::ToolCalled(t) if t.tool == "chronicle")
+    });
+    assert!(
+        salvaged_call,
+        "the salvaged call is recorded as tool.called"
+    );
+
+    // Day 3: one topic is under the minimum: retried, then failed.
+    let f = failed(&ev);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].0, 3);
+    assert!(
+        f[0].1
+            .contains("`topics` must have at least 2 items, not 1"),
+        "{}",
+        f[0].1
+    );
+
+    h.assert_artifact(&RoomId::new(ROOM));
     h.assert_replay_equal();
 }
