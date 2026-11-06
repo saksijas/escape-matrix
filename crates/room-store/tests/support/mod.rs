@@ -93,6 +93,8 @@ pub fn born(id: &str) -> EventKind {
         generation: 0,
         inherited_memory_ids: vec![],
         tools_allowed: vec!["web_search".into()],
+        model: None, // v2 Task 1
+        model_origin: None,
     })
 }
 
@@ -498,6 +500,8 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             generation: 1,
             inherited_memory_ids: vec![MemoryId::new("mem_0001")],
             tools_allowed: vec!["web_search".into(), "vote".into()],
+            model: None, // v2 Task 1
+            model_origin: None,
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

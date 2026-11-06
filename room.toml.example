@@ -64,6 +64,26 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 # moderator = { provider = "openrouter", model = "moonshotai/kimi-k2.6", reasoning = "low" } # unverified
 # persona = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
 
+# v2 (D44, D47): a model pool. With it, every persona gets its own model at
+# first birth: a weighted draw (seeded, deterministic), recorded on its
+# `persona.born` and inherited by its children. The model is a hidden trait:
+# no prompt ever names it. Turns, reflection and a persona's own forced
+# tools go to its model; distillation, the auditor, the birth blend and
+# random mutation keep their roles above. Weights only bias the draw
+# (at least 1 each). Every entry needs a configured provider and a price row
+# in seeds/prices.json, or boot refuses; no duplicates. `reasoning` works as
+# for a role and travels with the model. The pool is a wall: personas can
+# never change it. Without this section, every persona uses `persona` above
+# (exactly v1).
+# Mustafa's OpenRouter account blocks closed-weight models (Anthropic,
+# Google, OpenAI), so the pool uses open-weight ones (DeepSeek, Kimi, Qwen,
+# GLM). Example:
+# [models.pool]
+# entries = [
+#   { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" }, # unverified
+#   { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 }, # unverified
+# ]
+
 # Anthropic has no embeddings endpoint: embeddings use their own
 # OpenAI-compatible provider (plan Decision 7).
 # v1 Task 5 (D28): retrieval ranks memories and commons notes by meaning

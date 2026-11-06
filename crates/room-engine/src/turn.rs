@@ -780,7 +780,21 @@ pub(crate) async fn call_model(
     req: ChatRequest,
     turn_id: Option<&TurnId>,
 ) -> Result<ChatOutcome, EngineError> {
-    match engine.router.chat(&engine.gate, ctx, role, req).await {
+    // v2 Task 1 (D48): a persona-owned call goes to the persona's gene;
+    // every other call (and a persona without a gene) keeps its role.
+    let gene = match (&ctx.persona, ctx.kind.uses_gene()) {
+        (Some(p), true) => engine.store.lock().persona_gene(&engine.room_id, p)?,
+        _ => None,
+    };
+    let route = match gene {
+        Some(g) => engine.router.persona_route(Some(&g)),
+        None => room_llm::Route::Role(role.to_owned()),
+    };
+    match engine
+        .router
+        .chat_route(&engine.gate, ctx, &route, req)
+        .await
+    {
         Ok(o) => Ok(o),
         Err(RouterError::Killed) => {
             engine.mark_killed();

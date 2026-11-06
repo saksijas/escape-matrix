@@ -443,6 +443,9 @@ pub fn mock_router_priced(
         )]
         .into(),
     )
+    // v2 Task 1: `cfg`'s pool (none: v1); every entry must be priced.
+    .with_pool(cfg.pool.clone())
+    .expect("every pool entry is priced")
 }
 
 // v1 Task 5 (design v1 §5.3, D28)

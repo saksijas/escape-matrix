@@ -657,6 +657,8 @@ async fn birth_batch_failure_writes_nothing() {
         generation: 0,
         inherited_memory_ids: vec![],
         tools_allowed: vec![],
+        model: None, // v2 Task 1
+        model_origin: None,
     });
     let squatter = engine
         .store

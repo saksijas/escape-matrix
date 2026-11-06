@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::config::ModelRef; // v2 Task 1
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::{Finite, Vector}; // v1 Task 5: Vector
@@ -415,6 +416,16 @@ payloads! {
         /// fixed at birth, so a persona is rebuilt from the event log alone
         /// and an edited seed file never changes a living persona.
         pub tools_allowed: Vec<String>,
+        /// v2 Task 1 (design v2 §5.1, §6; D44): the persona's model, its
+        /// hidden heritable gene, set only here, at birth. Absent without
+        /// a pool (and on every pre-v2 event), and never serialised then,
+        /// so old logs stay byte-identical.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<ModelRef>,
+        /// v2 Task 1: how the gene came about. Present exactly when `model`
+        /// is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model_origin: Option<ModelOrigin>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.
@@ -772,4 +783,19 @@ payloads! {
     pub struct ChronicleRequested {
         pub day: u32,
     }
+}
+
+// v2 Task 1 (design v2 §5.1, §5.2, §6; D44)
+/// How a persona got its gene: `drawn` from the pool at first birth,
+/// `inherited` from one parent, `mutated` (redrawn at a child's birth),
+/// `cloned` from the original, or drawn fresh by an `immigrant`.
+/// Serialised as `{"kind": "drawn"}` / `{"kind": "inherited", "parent": …}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ModelOrigin {
+    Drawn,
+    Inherited { parent: PersonaId },
+    Mutated,
+    Cloned,
+    Immigrant,
 }

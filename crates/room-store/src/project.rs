@@ -231,6 +231,23 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
                 .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
+                // v2 Task 1: the gene, NULL without one.
+                .set("model_provider", opt(p.model.as_ref().map(|m| m.provider.as_str())))
+                .set("model_name", opt(p.model.as_ref().map(|m| m.model.as_str())))
+                .set(
+                    "model_reasoning",
+                    match p.model.as_ref().and_then(|m| m.reasoning) {
+                        Some(r) => text(enum_str(&r)?),
+                        None => Value::Null,
+                    },
+                )
+                .set(
+                    "model_origin",
+                    match &p.model_origin {
+                        Some(o) => json(o)?,
+                        None => Value::Null,
+                    },
+                )
                 .room(e)?,
         ],
         K::PersonaVersioned(p) => {

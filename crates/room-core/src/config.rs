@@ -34,6 +34,11 @@ pub struct OuterConfig {
     pub providers: BTreeMap<String, ProviderConfig>,
     /// Role → model.
     pub models: BTreeMap<String, ModelRef>,
+    // v2 Task 1 (D47)
+    /// `[models.pool]`: the models a persona's gene is drawn from. `None`
+    /// (no pool) is exactly v1: every persona call uses its role. A wall:
+    /// config only, never a rule, so personas can never patch it (D49).
+    pub pool: Option<Pool>,
     /// v1 Task 5 (D28): `None` when `[embeddings]` is absent; retrieval is
     /// then v0's word overlap and no embed call is made.
     pub embeddings: Option<EmbeddingsConfig>,
@@ -65,7 +70,7 @@ pub struct OuterConfig {
 struct RawOuterConfig {
     caps: Caps,
     providers: BTreeMap<String, ProviderConfig>,
-    models: BTreeMap<String, ModelRef>,
+    models: RawModels, // v2 Task 1: roles plus the optional pool
     #[serde(default)] // v1 Task 5: optional
     embeddings: Option<EmbeddingsConfig>,
     search: SearchConfig,
@@ -89,7 +94,8 @@ impl From<RawOuterConfig> for OuterConfig {
         Self {
             caps: r.caps,
             providers: r.providers,
-            models: r.models,
+            models: r.models.roles,
+            pool: r.models.pool, // v2 Task 1
             embeddings: r.embeddings,
             search: r.search,
             paths: r.paths,
@@ -103,6 +109,127 @@ impl From<RawOuterConfig> for OuterConfig {
             smtp: r.smtp,
             config_dir: None, // ruling D41: set by the loader
         }
+    }
+}
+
+// v2 Task 1 (D47)
+/// `[models]`: role → model, and the optional `pool` table. A role can
+/// therefore never be named `pool`.
+#[derive(Deserialize)]
+struct RawModels {
+    #[serde(default)]
+    pool: Option<Pool>,
+    #[serde(flatten)]
+    roles: BTreeMap<String, ModelRef>,
+}
+
+// v2 Task 1 (design v2 §5.1, D44, D47)
+/// `[models.pool] entries = [{provider, model, weight, reasoning?}]`.
+/// Weights only bias the draw. Boot refuses an entry whose provider is not
+/// configured (here) or that has no price row (the router).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pool {
+    pub entries: Vec<PoolEntry>,
+}
+
+// v2 Task 1
+/// One pool model. `model` is the same [`ModelRef`] a role takes (its
+/// optional `reasoning` included), so the reasoning setting travels with
+/// the gene drawn from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawPoolEntry")]
+pub struct PoolEntry {
+    #[serde(flatten)]
+    pub model: ModelRef,
+    /// At least 1.
+    pub weight: u32,
+}
+
+/// `PoolEntry` as written. serde ignores `deny_unknown_fields` under
+/// `flatten`, so whatever [`ModelRef`] and `weight` leave over lands in
+/// `rest`, and any key there (a typo) is refused.
+#[derive(Deserialize)]
+struct RawPoolEntry {
+    #[serde(flatten)]
+    model: ModelRef,
+    weight: u32,
+    #[serde(flatten)]
+    rest: BTreeMap<String, Value>,
+}
+
+impl TryFrom<RawPoolEntry> for PoolEntry {
+    type Error = String;
+
+    fn try_from(r: RawPoolEntry) -> Result<Self, String> {
+        if let Some(k) = r.rest.keys().next() {
+            return Err(format!("unknown field `{k}` in a models.pool entry"));
+        }
+        Ok(Self {
+            model: r.model,
+            weight: r.weight,
+        })
+    }
+}
+
+impl Pool {
+    /// A weighted pick, fully determined by `seed`: entry `i` is chosen
+    /// with probability `weight_i / Σ weight`. The caller derives `seed`
+    /// from `hash(rng_seed, room_index, persona_id)`.
+    pub fn draw(&self, seed: u64) -> ModelRef {
+        let total: u64 = self.entries.iter().map(|e| u64::from(e.weight)).sum();
+        assert!(total > 0, "a validated pool has a positive total weight");
+        // SplitMix64 finaliser, then a multiply-shift into 0..total (no
+        // modulo bias worth the name for u32 weights).
+        let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let mut x = ((u128::from(z) * u128::from(total)) >> 64) as u64;
+        for e in &self.entries {
+            let w = u64::from(e.weight);
+            if x < w {
+                return e.model.clone();
+            }
+            x -= w;
+        }
+        unreachable!("x < total")
+    }
+
+    /// Whether `m` (provider and model; reasoning aside) is in the pool.
+    pub fn contains(&self, m: &ModelRef) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.model.provider == m.provider && e.model.model == m.model)
+    }
+
+    fn validate(&self, providers: &BTreeMap<String, ProviderConfig>) -> Result<(), ConfigError> {
+        if self.entries.is_empty() {
+            return invalid("models.pool.entries must list at least one model");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for e in &self.entries {
+            let m = &e.model;
+            if !providers.contains_key(&m.provider) {
+                return invalid(&format!(
+                    "models.pool entry {}/{} uses provider {:?}, which is not configured",
+                    m.provider, m.model, m.provider
+                ));
+            }
+            if e.weight < 1 {
+                return invalid(&format!(
+                    "models.pool entry {}/{}: weight must be at least 1",
+                    m.provider, m.model
+                ));
+            }
+            if !seen.insert((m.provider.as_str(), m.model.as_str())) {
+                return invalid(&format!(
+                    "models.pool has a duplicate entry {}/{}",
+                    m.provider, m.model
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -453,7 +580,14 @@ pub struct ProviderConfig {
     pub api_key_env: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq, // v2 Task 1: Eq
+    Serialize,
+    Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRef {
     pub provider: String,
@@ -525,10 +659,16 @@ impl OuterConfig {
     /// can reach the snapshot; never from env or the raw TOML.
     pub fn snapshot(&self) -> Value {
         let k = &self.knobs;
+        // v2 Task 1: the pool sits in `models`, as in room.toml, and only
+        // when configured, so a v1 snapshot stays byte-identical.
+        let mut models = json!(self.models);
+        if let (Some(pool), Some(m)) = (&self.pool, models.as_object_mut()) {
+            m.insert("pool".to_owned(), json!(pool));
+        }
         json!({
             "caps": self.caps,
             "providers": self.providers,
-            "models": self.models,
+            "models": models,
             "embeddings": self.embeddings,
             "search": self.search,
             "paths": self.paths,
@@ -619,6 +759,9 @@ impl OuterConfig {
             if !self.models.contains_key(role) {
                 return invalid(&format!("models.{role} is required"));
             }
+        }
+        if let Some(pool) = &self.pool {
+            pool.validate(&self.providers)?; // v2 Task 1 (D47)
         }
         // v1 Task 5: only when `[embeddings]` is present.
         if let Some(e) = &self.embeddings {

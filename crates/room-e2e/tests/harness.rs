@@ -104,6 +104,8 @@ fn smoke(h: &mut Harness) -> RoomId {
             generation: 0,
             inherited_memory_ids: vec![],
             tools_allowed: vec!["web_search".into()],
+            model: None, // v2 Task 1
+            model_origin: None,
         }),
     );
     put(

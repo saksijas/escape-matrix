@@ -87,6 +87,26 @@ impl CallKind {
     }
 }
 
+impl CallKind {
+    // v2 Task 1 (design v2 §5.3, D48)
+    /// Whether a persona's call of this kind goes to its gene. Persona-owned
+    /// calls do: its turns (and challenge turns), its end-of-day reflection
+    /// (which carries the philosophy rewrite) and its own forced tools
+    /// (`reflect`; `vote` if it ever gets its own call). System calls keep
+    /// their roles: distillation, the auditor, the birth blend and the
+    /// random mutation (a `system/mutation` act on the persona, not its own
+    /// call). Embeddings never go through a chat route.
+    pub fn uses_gene(self) -> bool {
+        match self {
+            CallKind::Turn | CallKind::Challenge | CallKind::Reflect | CallKind::Vote => true,
+            CallKind::Distill | CallKind::Blend | CallKind::Mutate | CallKind::Audit => false,
+            // Rebase onto main (V-R8): the chronicler is a system call on
+            // the moderator role, never a gene.
+            CallKind::Chronicle => false,
+        }
+    }
+}
+
 impl fmt::Display for CallKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -104,6 +124,10 @@ pub struct CallKey {
     pub round: u32,
     pub slot: u32,
     pub kind: CallKind,
+    /// v2 Task 1 (design v2 §5.3): the model the call goes to, so a mock
+    /// can answer two models differently. Left out of [`fmt::Display`], so
+    /// a recorded "no fixture" error reads as before.
+    pub model: Option<String>,
 }
 
 impl fmt::Display for CallKey {

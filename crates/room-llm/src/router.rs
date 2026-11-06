@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use room_core::config::{Caps, ModelRef, Reasoning};
+use room_core::config::{Caps, ModelRef, Pool, Reasoning}; // v2 Task 1: Pool
 use room_core::event::{Actor, Cost};
 use room_core::id::{EventId, GroupId, PersonaId, RoomId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
@@ -175,9 +175,29 @@ pub struct Router {
     backends: BTreeMap<String, Backend>,
     /// Final whole-branch review M4: the halt of the run using this router.
     halt: Mutex<Option<HaltSignal>>,
+    /// v2 Task 1 (D47): `[models.pool]`, every entry backed and priced
+    /// ([`Router::with_pool`]). `None`: v1, no genes.
+    pool: Option<Pool>,
 }
 
-struct Route<'a> {
+// v2 Task 1 (design v2 §5.3, D48, D51)
+/// Where a chat call goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A configured role (`moderator`, `persona`, …): every system call,
+    /// and a persona call without a gene.
+    Role(String),
+    /// A persona's gene, still in the pool, backed and priced.
+    Gene(ModelRef),
+    /// A persona whose gene left the pool (or its provider or price): it
+    /// runs on the `persona` role and keeps its gene (D51).
+    Fallback { gene: ModelRef },
+}
+
+/// The role a [`Route::Fallback`] runs on (D51).
+pub const FALLBACK_ROLE: &str = "persona";
+
+struct Backed<'a> {
     provider: &'a str,
     model: &'a str,
     price: &'a Price,
@@ -191,6 +211,43 @@ impl Router {
             prices,
             backends,
             halt: Mutex::new(None),
+            pool: None, // v2 Task 1
+        }
+    }
+
+    // v2 Task 1 (D47)
+    /// This router with `pool` (`None`: no pool, v1). Refuses an entry the
+    /// router cannot call: no backend for its provider, or no price row
+    /// (boot refuses, so no gene is ever drawn that cannot be paid for).
+    pub fn with_pool(mut self, pool: Option<Pool>) -> Result<Self, RouterError> {
+        if let Some(p) = &pool {
+            for e in &p.entries {
+                self.route(&e.model.provider, &e.model.model)?;
+            }
+        }
+        self.pool = pool;
+        Ok(self)
+    }
+
+    /// The pool genes are drawn from, if one is configured.
+    pub fn pool(&self) -> Option<&Pool> {
+        self.pool.as_ref()
+    }
+
+    // v2 Task 1 (D48, D51)
+    /// Where a persona-owned call goes: its gene while that is in the pool
+    /// and callable; [`Route::Fallback`] when the gene left the pool, its
+    /// provider or its price; the `persona` role when it has no gene.
+    pub fn persona_route(&self, gene: Option<&ModelRef>) -> Route {
+        let Some(g) = gene else {
+            return Route::Role(FALLBACK_ROLE.to_owned());
+        };
+        let callable = self.pool.as_ref().is_some_and(|p| p.contains(g))
+            && self.route(&g.provider, &g.model).is_ok();
+        if callable {
+            Route::Gene(g.clone())
+        } else {
+            Route::Fallback { gene: g.clone() }
         }
     }
 
@@ -243,7 +300,7 @@ impl Router {
         scrub(s, &keys)
     }
 
-    fn route<'a>(&'a self, provider: &'a str, model: &'a str) -> Result<Route<'a>, RouterError> {
+    fn route<'a>(&'a self, provider: &'a str, model: &'a str) -> Result<Backed<'a>, RouterError> {
         let price = self
             .prices
             .get(provider, model)
@@ -255,7 +312,7 @@ impl Router {
             .backends
             .get(provider)
             .ok_or_else(|| RouterError::UnknownProvider(provider.to_owned()))?;
-        Ok(Route {
+        Ok(Backed {
             provider,
             model,
             price,
@@ -270,13 +327,33 @@ impl Router {
         gate: &BudgetGate,
         ctx: &CallContext,
         role: &str,
+        req: ChatRequest,
+    ) -> Result<ChatOutcome, RouterError> {
+        self.chat_route(gate, ctx, &Route::Role(role.to_owned()), req)
+            .await
+    }
+
+    // v2 Task 1 (D48)
+    /// [`Router::chat`] to `route`: a role, a gene (priced at the gene's
+    /// own price, through the same gate) or a fallback.
+    pub async fn chat_route(
+        &self,
+        gate: &BudgetGate,
+        ctx: &CallContext,
+        route: &Route,
         mut req: ChatRequest,
     ) -> Result<ChatOutcome, RouterError> {
-        let m = self
-            .cfg
-            .roles
-            .get(role)
-            .ok_or_else(|| RouterError::UnknownRole(role.to_owned()))?;
+        let role = |r: &str| {
+            self.cfg
+                .roles
+                .get(r)
+                .ok_or_else(|| RouterError::UnknownRole(r.to_owned()))
+        };
+        let m = match route {
+            Route::Role(r) => role(r)?,
+            Route::Gene(g) => g,
+            Route::Fallback { .. } => role(FALLBACK_ROLE)?,
+        };
         let route = self.route(&m.provider, &m.model)?;
         let cap = self.cfg.caps.max_tokens_per_call;
         req.max_tokens = req.max_tokens.min(cap);
@@ -329,7 +406,7 @@ impl Router {
         &self,
         gate: &BudgetGate,
         ctx: &CallContext,
-        route: &Route<'_>,
+        route: &Backed<'_>,
         reasoning: Option<Reasoning>,
         req: &ChatRequest,
         retry_reason: Option<&str>,
@@ -467,7 +544,7 @@ impl Router {
         gate: &BudgetGate,
         ctx: &CallContext,
         purpose: ModelPurpose,
-        route: &Route<'_>,
+        route: &Backed<'_>,
         http: HttpRequest,
         estimate: Usage,
         retry_reason: Option<&str>,
@@ -481,6 +558,7 @@ impl Router {
             round: ctx.round,
             slot: ctx.slot,
             kind: ctx.kind,
+            model: Some(route.model.to_owned()), // v2 Task 1
         };
         let scrub = |s: &str| scrub(s, &secrets);
         let est_tokens = estimate.input_tokens + estimate.output_tokens;

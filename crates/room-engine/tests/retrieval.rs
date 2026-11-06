@@ -48,6 +48,8 @@ fn store() -> Store {
             generation: 0,
             inherited_memory_ids: vec![],
             tools_allowed: vec![],
+            model: None, // v2 Task 1
+            model_origin: None,
         });
         let e = store
             .new_event(Actor::system("seed"), born)

@@ -1035,6 +1035,11 @@ impl Engine {
 
     fn seat_seed(&mut self, seed: &Seed) -> Result<(), EngineError> {
         let actor = || Actor::system("seed");
+        // v2 Task 1 (D44): first birth draws the gene, when a pool is set.
+        let gene = self
+            .router
+            .pool()
+            .map(|p| crate::personas::draw_gene(p, self.rng_seed, &seed.id));
         let born = self.append(self.event(
             actor(),
             EventKind::PersonaBorn(PersonaBorn {
@@ -1045,6 +1050,8 @@ impl Engine {
                 generation: 0,
                 inherited_memory_ids: vec![],
                 tools_allowed: seed.tools_allowed.clone(),
+                model_origin: gene.as_ref().map(|_| room_core::kinds::ModelOrigin::Drawn),
+                model: gene, // v2 Task 1
             }),
         ))?;
         let versioned = self.append(

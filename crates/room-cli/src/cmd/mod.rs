@@ -206,9 +206,14 @@ fn is_mock(url: &str) -> bool {
     url.starts_with(MOCK_SCHEME)
 }
 
-/// Every provider a model role uses is a `mock://` fixture.
+/// Every provider a model role (v2 Task 1: or a pool entry) uses is a
+/// `mock://` fixture.
 pub fn models_are_mock(cfg: &OuterConfig) -> bool {
-    cfg.models.values().all(|m| {
+    let pool = cfg
+        .pool
+        .iter()
+        .flat_map(|p| p.entries.iter().map(|e| &e.model));
+    cfg.models.values().chain(pool).all(|m| {
         cfg.providers
             .get(&m.provider)
             .is_some_and(|p| is_mock(&p.base_url))
@@ -264,7 +269,13 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
     if !mock {
         let mut missing = vec![];
         let mut unverified = vec![];
-        for (role, m) in &cfg.models {
+        // v2 Task 1 (D47): every pool entry needs a price row too.
+        let pool = cfg
+            .pool
+            .iter()
+            .flat_map(|p| p.entries.iter().map(|e| ("pool".to_owned(), &e.model)));
+        let roles = cfg.models.iter().map(|(r, m)| (r.clone(), m));
+        for (role, m) in roles.chain(pool) {
             match table.get(&m.provider, &m.model) {
                 None => missing.push(format!("{}/{} (models.{role})", m.provider, m.model)),
                 Some(p) if !p.verified => {

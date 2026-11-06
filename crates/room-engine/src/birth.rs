@@ -396,6 +396,8 @@ async fn child(
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             tools_allowed: STANDARD_TOOLS.iter().map(|t| (*t).to_owned()).collect(),
+            model: None, // v2 Task 1
+            model_origin: None,
         },
         text,
         birth_provenance(
@@ -478,6 +480,8 @@ fn clone(
             // v1 Task 4 (D5): a clone is a new birth, so it gets the
             // commons tool even when its original was born without it.
             tools_allowed: with_commons(&row.tools_allowed),
+            model: None, // v2 Task 1
+            model_origin: None,
         },
         version.philosophy,
         birth_provenance(
@@ -535,6 +539,8 @@ fn immigrant(
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
             tools_allowed: seed.tools_allowed.clone(),
+            model: None, // v2 Task 1
+            model_origin: None,
         },
         seed.philosophy.clone(),
         birth_provenance(

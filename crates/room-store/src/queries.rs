@@ -928,6 +928,18 @@ pub struct PersonaRow {
     /// Envelope day of `persona.born`; `None` for the day-1 cast.
     pub birth_day: Option<u32>,
     pub tools_allowed: Vec<String>,
+    // v2 Task 1 (D44)
+    /// The gene recorded at birth (`None`: no pool, or born before v2).
+    pub model: Option<room_core::config::ModelRef>,
+    pub model_origin: Option<room_core::kinds::ModelOrigin>,
+}
+
+// v2 Task 1
+impl PersonaRow {
+    /// The persona's model gene, as recorded on its `persona.born`.
+    pub fn gene(&self) -> Option<room_core::config::ModelRef> {
+        self.model.clone()
+    }
 }
 
 // v0 Task 10
@@ -1022,36 +1034,69 @@ impl Store {
         room: &RoomId,
         persona: &PersonaId,
     ) -> Result<Option<PersonaRow>, StoreError> {
-        let row: Option<(String, String, String, u32, Option<u32>, String)> = self
+        type Raw = (String, String, String, u32, Option<u32>, String);
+        let row: Option<(Raw, GeneCols)> = self
             .conn()
             .query_row(
-                "SELECT name, birth_kind, parents, generation, birth_day, tools_allowed \
+                "SELECT name, birth_kind, parents, generation, birth_day, tools_allowed, \
+                 model_provider, model_name, model_reasoning, model_origin \
                  FROM personas WHERE session_id = ?1 AND persona_id = ?2",
                 [room.as_str(), persona.as_str()],
                 |r| {
                     Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
+                        (
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ),
+                        (r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
                     ))
                 },
             )
             .optional()?;
-        row.map(|(name, kind, parents, generation, birth_day, tools)| {
-            Ok(PersonaRow {
-                persona_id: persona.clone(),
-                name,
-                birth_kind: serde_json::from_value(Value::String(kind))?,
-                parents: serde_json::from_str(&parents)?,
-                generation,
-                birth_day,
-                tools_allowed: serde_json::from_str(&tools)?,
-            })
-        })
+        row.map(
+            |((name, kind, parents, generation, birth_day, tools), gene)| {
+                let (model, model_origin) = gene_from(gene)?;
+                Ok(PersonaRow {
+                    persona_id: persona.clone(),
+                    name,
+                    birth_kind: serde_json::from_value(Value::String(kind))?,
+                    parents: serde_json::from_str(&parents)?,
+                    generation,
+                    birth_day,
+                    tools_allowed: serde_json::from_str(&tools)?,
+                    model,
+                    model_origin,
+                })
+            },
+        )
         .transpose()
+    }
+
+    // v2 Task 1 (D48)
+    /// `persona`'s gene in `room`, if it has one: what its persona-owned
+    /// calls are routed to.
+    pub fn persona_gene(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<room_core::config::ModelRef>, StoreError> {
+        let gene: Option<GeneCols> = self
+            .conn()
+            .query_row(
+                "SELECT model_provider, model_name, model_reasoning, model_origin \
+                 FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        Ok(match gene {
+            Some(g) => gene_from(g)?.0,
+            None => None,
+        })
     }
 
     /// The room's retired personas, in retirement order.
@@ -1895,4 +1940,38 @@ impl Store {
             })
             .optional()?)
     }
+}
+
+// v2 Task 1
+/// `personas` gene columns: provider, model, reasoning, origin (JSON).
+type GeneCols = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+// v2 Task 1
+#[allow(clippy::type_complexity)]
+fn gene_from(
+    (provider, model, reasoning, origin): GeneCols,
+) -> Result<
+    (
+        Option<room_core::config::ModelRef>,
+        Option<room_core::kinds::ModelOrigin>,
+    ),
+    StoreError,
+> {
+    let model = match (provider, model) {
+        (Some(provider), Some(model)) => Some(room_core::config::ModelRef {
+            provider,
+            model,
+            reasoning: reasoning
+                .map(|r| serde_json::from_value(Value::String(r)))
+                .transpose()?,
+        }),
+        _ => None,
+    };
+    let origin = origin.map(|o| serde_json::from_str(&o)).transpose()?;
+    Ok((model, origin))
 }

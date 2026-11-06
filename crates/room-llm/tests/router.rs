@@ -821,6 +821,7 @@ fn key(persona: &str, day: u32, round: u32, slot: u32, kind: CallKind) -> CallKe
         round,
         slot,
         kind,
+        model: None, // v2 Task 1
     }
 }
 

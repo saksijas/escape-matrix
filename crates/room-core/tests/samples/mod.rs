@@ -173,6 +173,8 @@ pub fn all() -> Vec<EventKind> {
             generation: 1,
             inherited_memory_ids: vec![m("mem_0003")],
             tools_allowed: vec!["web_search".into(), "vote".into()],
+            model: None, // v2 Task 1
+            model_origin: None,
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
