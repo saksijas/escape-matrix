@@ -52,9 +52,11 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 # models spend output tokens on hidden thinking before they answer, so a
 # 1024-token turn or a 2048-token reflect can run out before the answer (or
 # the forced tool call) arrives. Use "off" or "low" for persona and moderator
-# roles. Absent: nothing is sent (the provider's default). OpenRouter
-# (openai_compatible) gets `"reasoning": {"enabled": false}` for "off" and
-# `{"effort": "<level>"}` otherwise; the anthropic kind ignores it. A reply
+# roles. Absent: nothing is sent (the provider's default). OpenRouter only:
+# a provider whose base_url host is openrouter.ai gets
+# `"reasoning": {"enabled": false}` for "off" and `{"effort": "<level>"}`
+# otherwise; every other provider (plain OpenAI, DeepSeek direct, the
+# anthropic kind) is sent nothing and keeps its default. A reply
 # still cut off at its budget is re-sent once at double the budget, up to
 # caps.max_tokens_per_call (`retry_reason = "truncated"` on the request).
 # Example (OpenRouter):

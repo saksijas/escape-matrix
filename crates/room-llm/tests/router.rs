@@ -731,7 +731,7 @@ fn secrets_come_from_named_env_vars_only() {
 }
 
 #[test]
-fn seed_price_table_covers_example_models_and_is_unverified() {
+fn seed_price_table_covers_example_models_and_dates_verified_rows() {
     let table = PriceTable::from_json(include_str!("../../../seeds/prices.json")).unwrap();
     assert!(table.get("anthropic", "claude-haiku-4-5").is_some());
     assert!(table.get("openai", "text-embedding-3-small").is_some());

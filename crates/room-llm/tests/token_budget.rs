@@ -13,14 +13,21 @@
 //! - A call escalates more than once, or escalates at the cap.
 //! - A forced tool call that arrived whole is escalated anyway.
 //! - `reasoning` is not sent, is sent in the wrong shape, is sent when
-//!   absent, or leaks into a provider that does not take it.
+//!   absent, or leaks into a provider that does not take it (review of PR
+//!   #12: only OpenRouter gets it, not every OpenAI-compatible host).
+//! - (review of PR #12) A failed escalation (clamped, malformed twice)
+//!   throws away the paid cut-off reply and pauses the room, which then
+//!   pays for the base call again on resume.
+//! - (review of PR #12) An Anthropic `tool_use` cut off at `max_tokens`
+//!   arrives with partial `input` (already parsed, so it looks whole) and
+//!   is accepted instead of escalated.
 
 use std::sync::Arc;
 
 use room_core::config::{Caps, ModelRef, Reasoning};
 use room_core::event::{Actor, Event};
 use room_core::id::{PersonaId, SeqIdGen, SessionId};
-use room_core::kinds::{BudgetScope, EventKind, ModelRequest};
+use room_core::kinds::{EventKind, ModelRequest};
 use room_core::time::{FakeClock, Timestamp};
 use room_llm::*;
 use room_store::{SharedStore, Store};
@@ -73,6 +80,28 @@ struct Rig {
 }
 
 fn rig(max_tokens_per_call: u32, room_day_usd: f64, reasoning: Option<Reasoning>) -> Rig {
+    rig_at(
+        max_tokens_per_call,
+        room_day_usd,
+        reasoning,
+        OPENROUTER,
+        Arc::new(OpenAiCompatible),
+        &fixture(),
+    )
+}
+
+/// The mock answers whatever the URL; the base URL decides only what the
+/// adapter puts in the body (OpenRouter gets `reasoning`).
+const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+
+fn rig_at(
+    max_tokens_per_call: u32,
+    room_day_usd: f64,
+    reasoning: Option<Reasoning>,
+    base_url: &str,
+    adapter: Arc<dyn Adapter>,
+    fixture: &str,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let kill = Arc::new(KillSwitch::new(dir.path().join("KILL")));
     let clock = Arc::new(FakeClock::new(
@@ -89,7 +118,7 @@ fn rig(max_tokens_per_call: u32, room_day_usd: f64, reasoning: Option<Reasoning>
             room_soft_usd_per_day: room_day_usd,
         },
     );
-    let mock = Arc::new(MockTransport::from_fixture_json(&fixture()).unwrap());
+    let mock = Arc::new(MockTransport::from_fixture_json(fixture).unwrap());
     let router = Router::new(
         RouterConfig {
             caps: Caps {
@@ -115,9 +144,9 @@ fn rig(max_tokens_per_call: u32, room_day_usd: f64, reasoning: Option<Reasoning>
         [(
             "mock".to_owned(),
             Backend {
-                adapter: Arc::new(OpenAiCompatible),
+                adapter,
                 transport: mock.clone(),
-                base_url: "mock://llm".into(),
+                base_url: base_url.into(),
                 key: None,
             },
         )]
@@ -351,11 +380,13 @@ async fn a_whole_forced_call_is_not_escalated() {
 }
 
 #[tokio::test]
-async fn the_larger_estimate_must_fit_the_caps() {
+async fn a_clamped_escalation_returns_the_paid_cut_off_reply() {
     // 1024 output tokens at $5/M ≈ $0.0051 fits a $0.008 room day; the
-    // 2048-token retry (≈ $0.0102) does not, so it is clamped unsent.
+    // 2048-token retry (≈ $0.0102) does not, so it is clamped unsent and
+    // the first (recorded, billed) reply comes back, still cut off: the
+    // caller fails the call cleanly instead of pausing the room.
     let r = rig(4096, 0.008, None);
-    let err = r
+    let out = r
         .router
         .chat(
             &r.gate,
@@ -364,25 +395,119 @@ async fn the_larger_estimate_must_fit_the_caps() {
             forced(1024),
         )
         .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            RouterError::Clamped {
-                scope: BudgetScope::RoomDay | BudgetScope::DaySoft,
-                ..
-            }
-        ),
-        "{err:?}"
-    );
+        .unwrap();
+    assert!(out.response.truncated);
+    assert!(out.response.tool_calls.is_empty());
     assert_eq!(r.mock.calls(), 1, "the escalation was sent past the cap");
     let ev = events(&r.store);
     assert!(
         ev.iter()
             .any(|e| matches!(e.body, EventKind::BudgetClamped(_))),
-        "no budget.clamped"
+        "the clamp is still recorded"
     );
-    assert_eq!(requests(&r.store).len(), 1);
+    let reqs = requests(&r.store);
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(out.request_event, reqs[0].0.id);
+}
+
+#[tokio::test]
+async fn a_malformed_escalation_returns_the_paid_cut_off_reply() {
+    let fixture = r#"{"chat": [
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 0, "kind": "reflect",
+   "text": "", "finish_reason": "length", "usage": {"input": 900, "output": 1024}},
+  {"persona": "moderator", "day": 1, "round": 1, "slot": 0, "kind": "reflect",
+   "raw": "<html>overloaded</html>"}
+]}"#;
+    let r = rig_at(
+        4096,
+        2.0,
+        None,
+        OPENROUTER,
+        Arc::new(OpenAiCompatible),
+        fixture,
+    );
+    let out = r
+        .router
+        .chat(
+            &r.gate,
+            &ctx(1, CallKind::Reflect),
+            "moderator",
+            forced(1024),
+        )
+        .await
+        .unwrap();
+    assert!(out.response.truncated);
+    // Base call, escalation, its one malformed-body retry.
+    assert_eq!(r.mock.calls(), 3);
+    assert_eq!(out.request_event, requests(&r.store)[0].0.id);
+}
+
+#[tokio::test]
+async fn a_cut_off_anthropic_tool_use_is_escalated_not_accepted() {
+    let cut = json!({
+        "content": [{"type": "tool_use", "id": "tu_1", "name": "reflect",
+                     "input": {"memories": [{"kind": "episodic"}]}}],
+        "stop_reason": "max_tokens",
+        "usage": {"input_tokens": 900, "output_tokens": 1024}
+    })
+    .to_string();
+    let whole = json!({
+        "content": [{"type": "tool_use", "id": "tu_2", "name": "reflect",
+                     "input": serde_json::from_str::<Value>(REFLECT_ARGS).unwrap()}],
+        "stop_reason": "tool_use",
+        "usage": {"input_tokens": 900, "output_tokens": 1500}
+    })
+    .to_string();
+    let fixture = json!({"chat": [
+        {"persona": "moderator", "day": 1, "round": 1, "slot": 0, "kind": "reflect", "raw": cut},
+        {"persona": "moderator", "day": 1, "round": 1, "slot": 0, "kind": "reflect", "raw": whole}
+    ]})
+    .to_string();
+    let r = rig_at(
+        4096,
+        2.0,
+        None,
+        "https://api.anthropic.com",
+        Arc::new(Anthropic),
+        &fixture,
+    );
+    let out = r
+        .router
+        .chat(
+            &r.gate,
+            &ctx(1, CallKind::Reflect),
+            "moderator",
+            forced(1024),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.mock.calls(), 2, "the partial tool_use was accepted");
+    assert_eq!(out.response.tool_calls[0].id, "tu_2");
+    let reqs = requests(&r.store);
+    assert_eq!(reqs[1].1.body["max_tokens"], 2048);
+    assert_eq!(reqs[1].1.retry_reason.as_deref(), Some("truncated"));
+}
+
+#[test]
+fn anthropic_marks_a_cut_off_last_tool_use_unusable() {
+    let body = json!({
+        "content": [
+            {"type": "tool_use", "id": "a", "name": "vote", "input": {"choice": "yes"}},
+            {"type": "tool_use", "id": "b", "name": "reflect", "input": {"memories": []}}
+        ],
+        "stop_reason": "max_tokens"
+    });
+    let resp = Anthropic.parse_chat(&body.to_string()).unwrap();
+    // Only the last block can have been cut off; its raw input is kept.
+    assert!(resp.tool_calls[0].arguments.is_some());
+    assert_eq!(resp.tool_calls[1].arguments, None);
+    assert_eq!(resp.tool_calls[1].raw_arguments, r#"{"memories":[]}"#);
+    let done = json!({
+        "content": [{"type": "tool_use", "id": "b", "name": "reflect", "input": {"memories": []}}],
+        "stop_reason": "tool_use"
+    });
+    let resp = Anthropic.parse_chat(&done.to_string()).unwrap();
+    assert!(resp.tool_calls[0].arguments.is_some());
 }
 
 #[test]
@@ -442,12 +567,41 @@ async fn reasoning_is_sent_and_recorded_in_openrouter_form() {
     assert!(absent.get("reasoning").is_none(), "{absent}");
 }
 
+#[tokio::test]
+async fn reasoning_is_only_sent_to_openrouter() {
+    for host in [
+        "https://api.openai.com/v1",
+        "https://api.deepseek.com",
+        "https://evil.example/openrouter.ai",
+        "https://openrouter.ai.evil.example/v1",
+    ] {
+        let r = rig_at(
+            4096,
+            2.0,
+            Some(Reasoning::Off),
+            host,
+            Arc::new(OpenAiCompatible),
+            &fixture(),
+        );
+        r.router
+            .chat(&r.gate, &ctx(2, CallKind::Turn), "moderator", plain(1024))
+            .await
+            .unwrap();
+        let body = requests(&r.store)[0].1.body.clone();
+        assert!(body.get("reasoning").is_none(), "{host}: {body}");
+    }
+}
+
 #[test]
 fn anthropic_ignores_reasoning() {
     let mut req = Anthropic
         .chat_request("https://api.anthropic.com", None, "claude-x", &plain(512))
         .unwrap();
     let before = req.body.clone();
-    Anthropic.apply_reasoning(&mut req.body, Reasoning::Off);
+    Anthropic.apply_reasoning(
+        "https://openrouter.ai/api/v1",
+        &mut req.body,
+        Reasoning::Off,
+    );
     assert_eq!(req.body, before);
 }

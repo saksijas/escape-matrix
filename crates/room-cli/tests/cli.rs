@@ -777,6 +777,30 @@ fn a_paid_start_names_its_unverified_prices() {
     assert!(!kinds.iter().any(|k| k.starts_with("model.")), "{kinds:?}");
 }
 
+// Review of PR #12 (aaf285e): search is optional. Without its key a paid
+// start boots (search off, said once on stderr) instead of refusing.
+#[test]
+fn a_paid_start_without_the_search_key_boots_with_search_off() {
+    let rig = Rig::paid("priced-1");
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "0", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(
+        err.contains("search (brave) is off") && err.contains("ROOM_TEST_SEARCH_KEY"),
+        "{err}"
+    );
+    assert!(!err.contains("sk-paid-test-value"), "{err}");
+    assert!(rig.path("room.db").exists());
+    let kinds = rig.kinds();
+    assert!(!kinds.iter().any(|k| k.starts_with("model.")), "{kinds:?}");
+}
+
 #[test]
 fn days_is_a_run_limit_and_resume_continues() {
     // Ruling D19.
