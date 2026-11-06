@@ -60,7 +60,7 @@ pub const TAIL_JS: &str = r#"(function () {
     if (!d) { tail.insertAdjacentHTML("beforeend", e.data); return; }
     d.insertAdjacentHTML("beforeend", e.data);
     var c = d.querySelector(".day-count");
-    if (!c) { return; }
+    if (!c || e.data.indexOf("<div class=\"news\"") === 0) { return; }
     var n = (parseInt(c.getAttribute("data-n"), 10) || 0) + 1;
     c.setAttribute("data-n", String(n));
     c.textContent = "\u00b7 " + n + (n === 1 ? " turn" : " turns");
@@ -211,6 +211,12 @@ pub fn rooms(s: &Store, _: &Params) -> Result<Html, WebError> {
 /// One spoken turn as the transcript page and the SSE tail show it.
 pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
     let mut h = Html::new();
+    // News from outside: a headline row is one escaped line.
+    if let Some(n) = t.get("news").filter(|n| n.is_object()) {
+        w!(h; "<div class=\"news\" id=\"seq-", val(&t["seq"]), "\">📰 News from outside: ",
+           val(&n["headline"]), " — ", val(&n["source"]), " (", val(&n["url"]), ")</div>");
+        return h;
+    }
     w!(h; "<div class=\"turn\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
        val(&t["day"]), " · round ", val(&t["round"]), " · slot ", val(&t["slot"]),
        " · seq ", val(&t["seq"]), "</div><strong>", val(&t["name"]),
@@ -250,7 +256,8 @@ pub(crate) fn day_section(day: &str) -> Html {
 /// the latest open), then the live tail, which keeps adding to it.
 pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     let room = room_of(s, p)?;
-    let turns = export::transcript_json(s, &room)?;
+    // News from outside: with each day's headline among its turns.
+    let turns = Value::Array(export::transcript_items(s, &room)?);
     let mut days: Vec<(String, Vec<&Value>)> = vec![];
     let mut last = 0;
     for t in arr(&turns) {
@@ -274,7 +281,8 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     }
     let latest = days.len().saturating_sub(1);
     for (i, (day, ts)) in days.iter().enumerate() {
-        day_open(&mut h, day, ts.len(), i == latest);
+        let spoken = ts.iter().filter(|t| t.get("news").is_none()).count();
+        day_open(&mut h, day, spoken, i == latest);
         for t in ts {
             h.html(turn_html(&room, t));
         }

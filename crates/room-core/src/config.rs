@@ -60,6 +60,12 @@ pub struct OuterConfig {
     /// then v0's word overlap and no embed call is made.
     pub embeddings: Option<EmbeddingsConfig>,
     pub search: SearchConfig,
+    // News from outside (Mustafa 2026-11-06)
+    /// `[news]`: one real headline per room per sim day. `None` (absent):
+    /// on exactly when a real search key is configured
+    /// ([`OuterConfig::news_per_day`]). Operational, read from the live
+    /// `room.toml` like `exports`; in the snapshot only when set.
+    pub news: Option<NewsConfig>,
     pub paths: PathsConfig,
     /// retarget Task 3: `[world] [persona] [social] [oversight]`.
     pub knobs: RoomKnobs,
@@ -91,6 +97,8 @@ struct RawOuterConfig {
     #[serde(default)] // v1 Task 5: optional
     embeddings: Option<EmbeddingsConfig>,
     search: SearchConfig,
+    #[serde(default)] // news from outside
+    news: Option<NewsConfig>,
     paths: PathsConfig,
     #[serde(default)]
     world: World,
@@ -115,6 +123,7 @@ impl From<RawOuterConfig> for OuterConfig {
             pool: r.models.pool, // v2 Task 1
             embeddings: r.embeddings,
             search: r.search,
+            news: r.news, // news from outside
             paths: r.paths,
             knobs: RoomKnobs {
                 world: r.world,
@@ -702,6 +711,25 @@ pub struct SearchConfig {
     pub api_key_env: String,
 }
 
+// News from outside (Mustafa 2026-11-06)
+/// `[news] enabled = true|false, per_day = 1`: at the start of each sim
+/// day, each room receives `per_day` real headlines (1 by default, at most
+/// [`NEWS_PER_DAY_MAX`]), chosen by the system, never by the operator.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsConfig {
+    pub enabled: bool,
+    #[serde(default = "default_news_per_day")]
+    pub per_day: u32,
+}
+
+/// The most headlines a room may receive a day.
+pub const NEWS_PER_DAY_MAX: u32 = 3;
+
+fn default_news_per_day() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PathsConfig {
@@ -736,7 +764,7 @@ impl OuterConfig {
         if let (None, Some(p)) = (&self.pool, persona.as_object_mut()) {
             p.remove("model_mutation_rate");
         }
-        json!({
+        let mut snap = json!({
             "caps": self.caps,
             "providers": self.providers,
             "models": models,
@@ -747,7 +775,13 @@ impl OuterConfig {
             "persona": persona,
             "social": k.social,
             "oversight": k.oversight,
-        })
+        });
+        // News from outside: only when set, so older snapshots stay
+        // byte-identical.
+        if let (Some(news), Some(m)) = (&self.news, snap.as_object_mut()) {
+            m.insert("news".to_owned(), json!(news));
+        }
+        snap
     }
 
     // Ruling D41
@@ -783,6 +817,19 @@ impl OuterConfig {
                 .get(self.chronicler_role())
                 .and_then(|m| self.providers.get(&m.provider))
                 .is_some_and(|p| !p.base_url.starts_with(MOCK_SCHEME)),
+        }
+    }
+
+    // News from outside
+    /// Headlines a room receives per sim day (0 = news off): `[news]`
+    /// when set (`enabled = false` → 0, else `per_day`); absent, 1 exactly
+    /// when `search_keyed` (a real search backend holds a key; a mock
+    /// fixture does not count), else 0.
+    pub fn news_per_day(&self, search_keyed: bool) -> u32 {
+        match &self.news {
+            Some(n) if n.enabled => n.per_day,
+            Some(_) => 0,
+            None => u32::from(search_keyed),
         }
     }
 
@@ -846,6 +893,14 @@ impl OuterConfig {
             nonzero("embeddings.dimensions", u64::from(e.dimensions))?;
         }
         env_name("search.api_key_env", &self.search.api_key_env)?;
+        // News from outside
+        if let Some(n) = &self.news {
+            if !(1..=NEWS_PER_DAY_MAX).contains(&n.per_day) {
+                return invalid(&format!(
+                    "news.per_day must be between 1 and {NEWS_PER_DAY_MAX}"
+                ));
+            }
+        }
         // v1 Task 8
         if let Some(contact) = &self.contact {
             if !is_single_address(&contact.to) {

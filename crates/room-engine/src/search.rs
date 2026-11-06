@@ -22,7 +22,8 @@ use room_core::id::{PersonaId, TurnId};
 use room_core::json::Finite;
 use room_core::kinds::ToolOutcome;
 use room_core::search::{
-    BoxFuture, SearchError, SearchHit, SearchRequest, SearchResponse, WebSearch,
+    BoxFuture, NewsHit, NewsResponse, NewsSupport, SearchError, SearchHit, SearchRequest,
+    SearchResponse, WebSearch,
 };
 use room_llm::{ApiKey, CallContext, CallKind, HttpGet, RouterError};
 use serde_json::{Value, json};
@@ -78,6 +79,64 @@ pub fn parse_brave(body: &str) -> Result<Vec<SearchHit>, SearchError> {
         .collect())
 }
 
+// News from outside (Mustafa 2026-11-06)
+/// Brave's news search path, beside its web search path.
+pub const BRAVE_WEB_PATH: &str = "/web/search";
+pub const BRAVE_NEWS_PATH: &str = "/news/search";
+/// Brave news `freshness`: published in the past day.
+pub const NEWS_FRESHNESS: &str = "pd";
+
+/// The host of `url` (`https://www.x.org/a` → `x.org`), or `""`.
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or("");
+    host.strip_prefix("www.")
+        .unwrap_or(host)
+        .to_ascii_lowercase()
+}
+
+/// Brave's news response body → hits (`results[]`: `title`, `url`,
+/// `meta_url.hostname`, `page_age` or `age`). No `results` key means no
+/// results.
+pub fn parse_brave_news(body: &str) -> Result<Vec<NewsHit>, SearchError> {
+    let v: Value = serde_json::from_str(body).map_err(|e| SearchError::Malformed(e.to_string()))?;
+    if !v.is_object() {
+        return Err(SearchError::Malformed("body is not a JSON object".into()));
+    }
+    let Some(results) = v.get("results") else {
+        return Ok(vec![]);
+    };
+    let results = results
+        .as_array()
+        .ok_or_else(|| SearchError::Malformed("results is not a list".into()))?;
+    let field = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    Ok(results
+        .iter()
+        .map(|r| {
+            let url = field(r, "url");
+            let meta = r.get("meta_url");
+            let named = ["hostname", "netloc"]
+                .iter()
+                .find_map(|k| meta.and_then(|m| m.get(*k)).and_then(Value::as_str))
+                .map(host_of)
+                .filter(|h| !h.is_empty());
+            let date = ["page_age", "age"]
+                .iter()
+                .find_map(|k| r.get(*k).and_then(Value::as_str))
+                .filter(|d| !d.trim().is_empty())
+                .map(str::to_owned);
+            NewsHit {
+                title: field(r, "title"),
+                source: named.unwrap_or_else(|| host_of(&url)),
+                url,
+                date,
+            }
+        })
+        .collect())
+}
+
 /// Brave web search. The key goes only in the `X-Subscription-Token`
 /// header; any echo of it in an error body or transport message is
 /// replaced with `[redacted]`.
@@ -96,6 +155,28 @@ impl BraveSearch {
             key,
             http,
         }
+    }
+
+    fn headers(&self) -> BTreeMap<String, String> {
+        [
+            ("Accept".to_owned(), "application/json".to_owned()),
+            (BRAVE_TOKEN_HEADER.to_owned(), self.key.expose().to_owned()),
+        ]
+        .into()
+    }
+
+    // News from outside
+    /// The news endpoint: `search.base_url` with its `/web/search` path
+    /// replaced by `/news/search`.
+    fn news_url(&self) -> Result<String, SearchError> {
+        let base = self.base_url.trim_end_matches('/');
+        base.strip_suffix(BRAVE_WEB_PATH)
+            .map(|b| format!("{b}{BRAVE_NEWS_PATH}"))
+            .ok_or_else(|| {
+                SearchError::Transport(format!(
+                    "search.base_url does not end in {BRAVE_WEB_PATH}, so the news endpoint is unknown"
+                ))
+            })
     }
 
     fn scrub(&self, s: &str) -> String {
@@ -120,14 +201,9 @@ impl WebSearch for BraveSearch {
                 encode(&req.query),
                 req.count
             );
-            let headers: BTreeMap<String, String> = [
-                ("Accept".to_owned(), "application/json".to_owned()),
-                (BRAVE_TOKEN_HEADER.to_owned(), self.key.expose().to_owned()),
-            ]
-            .into();
             let resp = self
                 .http
-                .get(&url, &headers)
+                .get(&url, &self.headers())
                 .await
                 .map_err(|e| SearchError::Transport(self.scrub(&e.0)))?;
             if resp.status == 429 {
@@ -148,28 +224,85 @@ impl WebSearch for BraveSearch {
             })
         })
     }
+
+    // News from outside: Brave's news endpoint, beside the web one
+    // (`…/web/search` → `…/news/search`), past day only.
+    fn news<'a>(
+        &'a self,
+        req: &'a SearchRequest,
+    ) -> BoxFuture<'a, Result<NewsResponse, SearchError>> {
+        Box::pin(async move {
+            let base = self.news_url()?;
+            let url = format!(
+                "{base}?q={}&count={}&freshness={NEWS_FRESHNESS}",
+                encode(&req.query),
+                req.count
+            );
+            let resp = self
+                .http
+                .get(&url, &self.headers())
+                .await
+                .map_err(|e| SearchError::Transport(self.scrub(&e.0)))?;
+            if resp.status == 429 {
+                return Err(SearchError::RateLimited);
+            }
+            if resp.status >= 400 {
+                return Err(SearchError::Http {
+                    status: resp.status,
+                    body: self.scrub(&resp.body),
+                });
+            }
+            let raw = self.scrub(&resp.body);
+            let hits = parse_brave_news(&raw)?;
+            Ok(NewsResponse {
+                provider: BRAVE_PROVIDER.to_owned(),
+                raw,
+                hits,
+            })
+        })
+    }
+
+    fn news_support(&self) -> NewsSupport {
+        if self.key.expose().is_empty() {
+            NewsSupport::None
+        } else {
+            NewsSupport::Live
+        }
+    }
 }
 
 /// Test search: `{"queries": {"<query>": <a Brave-shaped body>}}`. A query
 /// that is not in the fixture is an error naming it, never an invented
 /// result. Bodies are parsed with the Brave parser; `raw` is the body's
-/// compact JSON.
+/// compact JSON. News from outside: an optional `"news": {"<query>": <a
+/// Brave news-shaped body>}` answers [`WebSearch::news`] the same way
+/// (`queries` may then be left out).
 pub struct FakeSearch {
     queries: BTreeMap<String, String>,
+    news: BTreeMap<String, String>,
 }
 
 impl FakeSearch {
     pub fn from_json(json: &str) -> Result<Self, SearchError> {
         let v: Value = serde_json::from_str(json)
             .map_err(|e| SearchError::Malformed(format!("search fixture: {e}")))?;
-        let queries = v.get("queries").and_then(Value::as_object).ok_or_else(|| {
-            SearchError::Malformed("search fixture needs a queries object".into())
-        })?;
-        Ok(Self {
-            queries: queries
-                .iter()
+        let bodies = |key: &str| -> BTreeMap<String, String> {
+            v.get(key)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
                 .map(|(k, body)| (k.clone(), body.to_string()))
-                .collect(),
+                .collect()
+        };
+        let has = |key: &str| v.get(key).is_some_and(Value::is_object);
+        if !has("queries") && !has("news") {
+            return Err(SearchError::Malformed(
+                "search fixture needs a queries object".into(),
+            ));
+        }
+        Ok(Self {
+            queries: bodies("queries"),
+            news: bodies("news"),
         })
     }
 
@@ -196,6 +329,26 @@ impl WebSearch for FakeSearch {
                 hits: parse_brave(raw)?,
             })
         })
+    }
+
+    fn news<'a>(
+        &'a self,
+        req: &'a SearchRequest,
+    ) -> BoxFuture<'a, Result<NewsResponse, SearchError>> {
+        Box::pin(async move {
+            let raw = self.news.get(&req.query).ok_or_else(|| {
+                SearchError::Transport(format!("no news fixture for query {:?}", req.query))
+            })?;
+            Ok(NewsResponse {
+                provider: FAKE_PROVIDER.to_owned(),
+                raw: raw.clone(),
+                hits: parse_brave_news(raw)?,
+            })
+        })
+    }
+
+    fn news_support(&self) -> NewsSupport {
+        NewsSupport::Fixture
     }
 }
 

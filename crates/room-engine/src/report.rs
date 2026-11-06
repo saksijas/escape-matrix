@@ -138,6 +138,29 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
+    // News from outside: one line per headline (or failure) of the
+    // window, only when there was any (older reports stay byte-identical).
+    let news: Vec<String> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::NewsArrived(n) => Some(format!(
+                "- News: day {} ({}): \"{}\" — {} ({})",
+                n.day,
+                flat(&n.category),
+                flat(&n.headline),
+                flat(&n.source),
+                flat(&n.url)
+            )),
+            EventKind::NewsFailed(n) => {
+                Some(format!("- News: day {}: none ({})", n.day, flat(&n.reason)))
+            }
+            _ => None,
+        })
+        .collect();
+    if !news.is_empty() {
+        let _ = write!(out, "\n{}\n", news.join("\n"));
+    }
+
     // Spoke.
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
     for e in &window {
@@ -192,7 +215,7 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     out.push_str("\n## Flagged\n\n");
     // fix/judge-sees-turns: each nominee's repetition, shown beside its
     // verdict (nominations without counted turns, older logs, show none).
-    let repetition: std::collections::HashMap<String, String> = window
+    let repetition: BTreeMap<String, String> = window
         .iter()
         .filter_map(|e| match &e.body {
             EventKind::StagnationNominated(n) => n.signal.turns.as_ref().map(|t| {

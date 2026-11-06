@@ -500,6 +500,8 @@ pub async fn take_turn(
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
+    // News from outside: the day's headline, if one arrived.
+    let news = crate::news::prompt_block(engine)?;
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
@@ -520,8 +522,10 @@ pub async fn take_turn(
         challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
-        commons: &commons_lines,      // v1 Task 4
-        recalled: &injected.recalled, // v1 Task 5
+        commons: &commons_lines,          // v1 Task 4
+        recalled: &injected.recalled,     // v1 Task 5
+        news_on: engine.news_per_day > 0, // news from outside
+        news: news.as_ref(),
     });
     let ctx = CallContext {
         actor: actor.clone(),

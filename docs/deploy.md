@@ -165,6 +165,15 @@ sim days that fall in one real day share it.
 5. **The Brave search price (decision D17)** is set high on purpose
    ($0.009 per call, unverified) so the caps err safe; copy the real price
    from Brave's page before the first paid run.
+   **News from outside** uses the same key and price: with `BRAVE_API_KEY`
+   set and no `[news]` section, each room makes one Brave *news* search at
+   the start of every sim day (`…/res/v1/news/search`, past day; one call
+   per room per day at the search price, counted in
+   `search_calls_per_hour`). The headline reaches that day's turn prompts
+   as untrusted data. Turn it off with `[news] enabled = false` in
+   `room.toml` and restart. Check it with
+   `sudo -u room sqlite3 /var/lib/room/room.db "SELECT json FROM events WHERE kind LIKE 'news.%' ORDER BY seq DESC LIMIT 5;"`;
+   a `news.failed` row says why a day had none, and the day went on.
 6. **HTTPS on the first real call**: every `base_url` in `room.toml` must
    start with `https://`. After the first call, check what was sent:
 

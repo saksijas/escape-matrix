@@ -123,6 +123,9 @@ event_kinds! {
     ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
     // v2 final fix wave (C1, ruling V-R14): one stagnation retirement a day.
     StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
+    // News from outside (Mustafa 2026-11-06)
+    NewsArrived(NewsArrived) = "news.arrived",
+    NewsFailed(NewsFailed) = "news.failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -587,6 +590,34 @@ payloads! {
     /// the next day.
     pub struct StagnationDeferred {
         pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    // News from outside (Mustafa 2026-11-06)
+    /// One real headline reached the room at the start of sim `day`
+    /// (actor `system/news`; `caused_by` = the `news_search` `tool.result`
+    /// that carries the provider's raw body and the search's cost). The
+    /// system chose it: `category` was drawn with the room's seeded RNG and
+    /// the first usable result kept. Every turn prompt of that day shows it
+    /// as untrusted data; nobody is told to discuss it. `date` is the
+    /// provider's, when it gave one. An event, no table.
+    pub struct NewsArrived {
+        pub day: u32,
+        pub category: String,
+        pub headline: String,
+        pub source: String,
+        pub url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub date: Option<String>,
+    }
+
+    // News from outside
+    /// No headline for `day`: no search key, no usable result, a clamp,
+    /// the per-hour search cap, a provider error or the kill switch.
+    /// `reason` is one scrubbed line. The day goes on; at most one
+    /// `news.arrived` or `news.failed` per room and day.
+    pub struct NewsFailed {
+        pub day: u32,
         pub reason: String,
     }
 
