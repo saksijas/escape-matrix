@@ -245,7 +245,9 @@ async fn page_of(w: Web, f: PageFn, p: RawPathParams) -> Response {
 /// after `after` (or `Last-Event-ID`, or, by default, the room's last
 /// event when the stream opens), as `event: turn` frames whose `id` is the
 /// turn's seq and whose data is the escaped HTML fragment the transcript
-/// page shows. Polls [`Store::events_after`] every `poll`.
+/// page shows. Before the stream's first turn and before each turn on a
+/// new day comes an `event: day` frame (no `id`) holding that day's empty
+/// `<details>` section. Polls [`Store::events_after`] every `poll`.
 async fn tail(
     State(w): State<Web>,
     p: RawPathParams,
@@ -275,6 +277,9 @@ async fn tail(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<SseEvent, Infallible>>(64);
     tokio::spawn(async move {
         let mut after = start;
+        // The day of the last turn this stream sent; a turn on another day
+        // (including the stream's first turn) is preceded by a `day` frame.
+        let mut day: Option<String> = None;
         let mut tick = tokio::time::interval(w.poll);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -283,32 +288,39 @@ async fn tail(
                 return;
             }
             let r = room.clone();
+            let mut d = day.clone();
             let frames = w
                 .read(move |s| {
                     let t = room_engine::export::transcript_after(s, &r, after)?;
-                    let frames: Vec<(u64, String)> = t
-                        .turns
-                        .iter()
-                        .map(|turn| {
-                            let seq = turn["seq"].as_u64().unwrap_or_default();
-                            (seq, pages::turn_html(&r, turn).into_string())
-                        })
-                        .collect();
-                    Ok((frames, t.last_seq))
+                    let mut frames = vec![];
+                    for turn in &t.turns {
+                        let this = pages::day_of(turn);
+                        if d.as_deref() != Some(this.as_str()) {
+                            frames.push(Frame::Day(pages::day_section(&this).into_string()));
+                            d = Some(this);
+                        }
+                        let seq = turn["seq"].as_u64().unwrap_or_default();
+                        frames.push(Frame::Turn(seq, pages::turn_html(&r, turn).into_string()));
+                    }
+                    Ok((frames, t.last_seq, d))
                 })
                 .await;
             match frames {
-                Ok((frames, last)) => {
-                    for (seq, data) in frames {
-                        let ev = SseEvent::default()
-                            .event("turn")
-                            .id(seq.to_string())
-                            .data(data);
+                Ok((frames, last, d)) => {
+                    for frame in frames {
+                        let ev = match frame {
+                            Frame::Day(data) => SseEvent::default().event("day").data(data),
+                            Frame::Turn(seq, data) => SseEvent::default()
+                                .event("turn")
+                                .id(seq.to_string())
+                                .data(data),
+                        };
                         if tx.send(Ok(ev)).await.is_err() {
                             return;
                         }
                     }
                     after = last;
+                    day = d;
                 }
                 Err(e) => {
                     let ev = SseEvent::default()
@@ -325,6 +337,14 @@ async fn tail(
             .keep_alive(KeepAlive::default())
             .into_response(),
     )
+}
+
+/// One SSE frame of the tail: a day's (empty, open) section, sent before
+/// the first turn of the stream and of each new day, or a turn (its `id`
+/// is the seq, so a reconnect resumes after it).
+enum Frame {
+    Day(String),
+    Turn(u64, String),
 }
 
 #[derive(Debug)]
