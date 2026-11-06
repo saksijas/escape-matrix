@@ -137,7 +137,8 @@ sim days that fall in one real day share it.
 
 1. **Keys**: in `/etc/room/room.env` only, mode 0600, owner `room`.
 2. **Model choice**: pick the chatter and moderator models (`[models]` in
-   `room.toml`). Every `(provider, model)` there, and the search provider,
+   `room.toml`). Every `(provider, model)` there (v2: every pool entry and
+   the `supervisor` and `chronicler` roles too), and the search provider,
    needs a row in `seeds/prices.json`, or `room` refuses to start a paid
    run.
 3. **First-run cap (ruling R9): one cheap room.**
@@ -198,6 +199,78 @@ fit: its room is **parked** (`room.paused` "parked: <scope>"), the others
 go on, and the process exits 3 once no room is left running. The v0
 lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
 (room.toml refuses them).
+
+### Models per persona (v2, D44–D54)
+
+v2 gives each persona its own model from a pool. The full how-to is in
+the README (*How to run v2*). What matters on the server:
+
+1. **Pool.** Add `[models.pool]` to `/var/lib/room/room.toml`:
+
+   ```toml
+   [models.pool]
+   entries = [
+     { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" }, # unverified
+     { provider = "openrouter", model = "qwen/qwen3.8-flash", weight = 2, reasoning = "off" },         # unverified
+     { provider = "openrouter", model = "z-ai/glm-5.3-flash", weight = 2, reasoning = "off" },         # unverified
+     { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 },                       # unverified
+   ]
+   ```
+
+   Weights only bias the draw at a persona's first birth, and each must be
+   at least 1. Duplicates and entries whose provider is not configured are
+   refused. Personas can never change the pool. Removing an entry is safe:
+   its personas run on their role's model (`persona.model_fallback`) until
+   it comes back (`persona.model_restored`). Their gene never changes.
+2. **Prices for every model.** Every `[models]` role (including
+   `supervisor` and `chronicler`), every pool entry and the embeddings
+   model needs a row in `seeds/prices.json`. Otherwise a paid `room run`
+   refuses to start and names each missing `provider/model`. Check each
+   price on OpenRouter's model page, not an aggregator, and set
+   `verified: true` only after checking. The startup warning lists every
+   unverified price in use. A stronger model in the pool spends its room's
+   budget faster under the same caps; that is part of the selection.
+3. **Supervisor and chronicler roles.** Both are optional and default to
+   `moderator`:
+
+   ```toml
+   supervisor = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+   chronicler = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+   ```
+
+   The supervisor makes one forced `judge` call per nominated persona. The
+   chronicler makes one forced call per room per sim day. Neither is ever
+   routed by a persona's gene. Both need a model that reliably makes forced
+   tool calls; prefer a non-reasoning model or `reasoning = "off"`.
+4. **Probe forced tool calls before adding a model.** In the first paid run,
+   Kimi K2.6 never made a forced call. Before a model joins the pool or a
+   role, send it one forced call by hand, from a shell where the key is in
+   the environment (never pasted into a file or a chat). This costs well
+   under a cent:
+
+   ```sh
+   curl -s https://openrouter.ai/api/v1/chat/completions \
+     -H "Authorization: Bearer $OPENROUTER_API_KEY" -H 'Content-Type: application/json' \
+     -d '{"model": "qwen/qwen3.8-flash", "max_tokens": 200, "reasoning": {"enabled": false},
+          "messages": [{"role": "user", "content": "Say hello through the tool."}],
+          "tools": [{"type": "function", "function": {"name": "hello",
+            "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}],
+          "tool_choice": {"type": "function", "function": {"name": "hello"}}}' \
+     | jq '.choices[0].message.tool_calls'
+   ```
+
+   A `hello` call with a `text` argument passes. `null` or plain text
+   fails: swap in the fallback model and probe again.
+5. **Stagnation default.** v2 nominates a persona whose philosophy has not
+   been rewritten for 3 days. Memory novelty no longer gates, but it is
+   shown to the judge. A persona retires only when the judge also says
+   `stagnant`. A room still on the exact v0 default (`0.05 / 0.2 / 3`) is
+   switched once at its first v2 start. A room that voted other values
+   keeps them.
+6. **Upgrade.** v2 migrates a v1 `room.db` in place when it first opens
+   it (schema 11). Stop the service and take a backup first (§7). With a
+   pool configured, each living persona's current route is recorded once
+   as its gene: `moderator` for the Moderator, `persona` for the rest.
 
 ## 5. Start and stop
 

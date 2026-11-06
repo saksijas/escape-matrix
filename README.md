@@ -827,6 +827,7 @@ From design §5 (the how):
 | Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
 | Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 ✅ Linux VPS deploy kit (`deploy/`: systemd unit running `room run`, env-file keys, daily backups; [`docs/deploy.md`](docs/deploy.md)), `room run` (starts or continues; never releases `stop-all`), the process waits out a daily/weekly budget pause |
 | v1 (plan [`docs/plans/v1-plan.md`](docs/plans/v1-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md)) | **Built** on branch `v1-build` (Tasks 1–10 ✅): room-keyed schema and `room upgrade` from v0 · one shared budget gate (reserve before a call, settle after; week and day shared, per-room hard and soft day caps) · up to `world.room_cap` rooms (default 3) in one `room run` process · room commons (`note_commons`) · meaning-based retrieval with embeddings, word overlap as the fallback · relationship `respect` and `warmth` · weekly drift auditor with quarantine · real email of approved `email_user` actions, at most once, sent by the service · read-only web view `room serve` and `room read transcript --follow` · v1 acceptance (3 rooms × 7 sim days on the mock). Real interfaces: the v1 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
+| v2 (plan [`docs/plans/v2-plan.md`](docs/plans/v2-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md)) | **Built** on branch `v2-build` (Tasks 1–7 ✅): a model per persona from `[models.pool]`, drawn at first birth and inherited as a gene (a child takes one parent's, `model_mutation_rate` redraws it; a clone keeps it; a newcomer draws a fresh one) · mixed newcomers (a blend of two unseated library seeds) · fallback to the role's model while a gene's model is out of the pool, restored when it is back · a model-backed supervisor (`[models] supervisor`) that must agree with the numeric rule before anyone retires · chosen parenthood (two personas who name each other in the same day's reflection get a child) · new stagnation default "no rewrite for 3 days" · a `## Minds` section in the daily report, the gene in `room read`, exports and the web view, and never in a prompt · v2 acceptance (3 rooms × 10 sim days on the mock). Real interfaces: the v2 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices ([`docs/HANDOVER.md`](docs/HANDOVER.md) has the checklist) |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 
@@ -916,3 +917,68 @@ The v0 room keeps its id and history; approvals made under v0 are never
 mailed. Keys for a local paid run live in `room.env` at the repo root
 (git-ignored; `set -a; . ./room.env; set +a` before `room run`); on the
 server they are in `/etc/room/room.env`.
+
+### How to run v2
+
+**A model per persona.** Add a pool to `room.toml`. Each persona draws one
+entry at its first birth, weighted by `weight`, and keeps it for life as a
+hidden gene: no prompt ever names a model. Children inherit one parent's
+gene, or redraw with probability `[persona] model_mutation_rate` (default
+0.2, a rule the room can vote on). The pool itself is a wall that personas
+can never change. Every entry needs a configured provider and a price row in
+`seeds/prices.json`, or boot refuses. Mustafa's OpenRouter account takes
+open-weight models only. Every model id below is unverified until it is
+checked against OpenRouter's list:
+
+```toml
+[models]
+moderator  = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
+persona    = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
+supervisor = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+chronicler = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+
+[models.pool]
+entries = [
+  { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" }, # unverified
+  { provider = "openrouter", model = "qwen/qwen3.8-flash", weight = 2, reasoning = "off" },         # unverified
+  { provider = "openrouter", model = "z-ai/glm-5.3-flash", weight = 2, reasoning = "off" },         # unverified
+  { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 },                       # unverified
+]
+```
+
+- **Roles.**
+  - `moderator` and `persona` stay the fallback routes. While a gene's model
+    is out of the pool or unpriced, the Moderator runs on `moderator` and
+    everyone else on `persona`. This is recorded once as
+    `persona.model_fallback`, and as `persona.model_restored` when the model
+    is back.
+  - `supervisor` (optional; absent, it uses `moderator`) judges each persona
+    the stagnation rule nominates. A persona retires only when the rule and
+    the judge's `stagnant` agree. A failed or clamped judge call keeps the
+    persona.
+  - `chronicler` (optional; absent, it uses `moderator`) writes each day's
+    story.
+  - Both must make forced tool calls reliably. Prefer a non-reasoning model
+    or `reasoning = "off"`.
+- **Reasoning.** `reasoning = "off" | "low" | "medium" | "high"` per role or
+  pool entry, and it travels with the gene. Reasoning models spend output
+  tokens thinking before they answer, so a turn can run out before its tool
+  call. Use `"off"` or `"low"` for persona-facing models. It is sent only to
+  OpenRouter.
+- **Stagnation.** The default rule nominates a persona whose philosophy has
+  not been rewritten for 3 days. Memory novelty is shown to the judge and no
+  longer gates the nomination. At its first v2 start, a room still on the
+  exact v0 default is switched once, recorded as a system `rule.applied`. A
+  room that voted its own values keeps them.
+- **Chosen children.** Two related personas who name each other in the same
+  day's reflection get a child that night, below `[world] population_max`
+  (default `population + 2`). Kin cannot choose each other.
+- **Watching.** The daily report gains `## Minds`: living personas, births,
+  retirements, spend and supervisor verdicts per model.
+  `room read persona <id>`, the exports and the web view show each gene.
+- **Upgrading.** Opening a v1 `room.db` with v2 migrates it in place
+  (schema 11). Back up the file first. Once a pool is configured, each
+  living persona without a gene gets the route it ran on recorded as its
+  gene (`persona.gene_recorded`: the Moderator's `moderator` route, everyone
+  else's `persona` route). A recorded gene that is not in the pool runs on
+  the fallback, as above.
