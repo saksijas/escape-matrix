@@ -98,3 +98,10 @@ Found in the Task 7 review: the end-of-day reflection call offered the `reflect`
 - Option 2: Leave it optional; rely on the one retry and report `reflection.failed` counts.
 - Option 3: Parse a JSON block out of a prose reply as a fallback.
 - Why: it halves the expected cost of reflection on prose-prone models and keeps the 3–5 schema the only path to memories; ordinary turns stay free (no forced tool), so personas still choose whether to act.
+
+### D13 — How many old episodes one distillation call may take
+Found in the Task 9 review: distillation sent every uncovered episode in one call. After a backlog (a failed day, a partial note), the reply must echo too many ids to fit, fails, and the backlog only grows — distillation would stop for good.
+- Option 1: **At most 20 episodes per call, oldest first; the rest wait for the next day** — selected (recommended).
+- Option 2: Split a backlog into several calls on the same day.
+- Option 3: No cap; raise the output token limit instead.
+- Why: ~3–5 new episodes arrive per persona per day, so 20 a day always catches up; one call per persona per day keeps cost predictable under the $75 wall, and option 3 only moves the cliff.
