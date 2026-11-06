@@ -25,6 +25,7 @@ pub const TABLES: &[&str] = &[
     "days",
     "escape_attempts",
     "events",
+    "mail_sends", // v1 Task 8
     "memories",
     "memory_access",
     "memory_audits",     // v1 Task 7
@@ -360,6 +361,21 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             .decide_action(&ActionId::new("act_0001"), Decision::Approve, None)
             .unwrap(),
     );
+    // v1 Task 8: the outbox sends it.
+    for body in [
+        EventKind::ActionSendStarted(room_core::kinds::ActionSendStarted {
+            action_id: ActionId::new("act_0001"),
+        }),
+        EventKind::ActionSent(room_core::kinds::ActionSent {
+            action_id: ActionId::new("act_0001"),
+            message_id: "<act_0001.room@example.invalid>".into(),
+        }),
+    ] {
+        let new = store
+            .new_event(Actor::system("outbox"), body)
+            .session(SessionId::new(ROOM));
+        out.push(store.append(new).unwrap());
+    }
     out.push(put(store, persona_actor(), action_requested("act_0002")));
     out.push(
         store

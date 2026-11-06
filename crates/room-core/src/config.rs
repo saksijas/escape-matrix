@@ -34,6 +34,16 @@ pub struct OuterConfig {
     pub paths: PathsConfig,
     /// retarget Task 3: `[world] [persona] [social] [oversight]`.
     pub knobs: RoomKnobs,
+    // v1 Task 8 (D30, §7)
+    /// `[contact]`: the one recipient of every email the service sends,
+    /// set by the operator at deploy. `None`: nothing is ever sent.
+    /// Service-level, never in the snapshot (no address enters the log).
+    pub contact: Option<ContactConfig>,
+    // v1 Task 8 (D30, D36)
+    /// `[smtp]`: env var *names* of the SMTP server and credentials, read
+    /// once by the service at start. `None`: nothing is ever sent. Never in
+    /// the snapshot.
+    pub smtp: Option<SmtpConfig>,
     // Ruling D41
     /// The directory of the `room.toml` this was read from, set by the
     /// loader (never parsed, never in the snapshot). Relative paths in
@@ -61,6 +71,10 @@ struct RawOuterConfig {
     social: Social,
     #[serde(default)]
     oversight: Oversight,
+    #[serde(default)] // v1 Task 8
+    contact: Option<ContactConfig>,
+    #[serde(default)] // v1 Task 8
+    smtp: Option<SmtpConfig>,
 }
 
 impl From<RawOuterConfig> for OuterConfig {
@@ -78,6 +92,8 @@ impl From<RawOuterConfig> for OuterConfig {
                 social: r.social,
                 oversight: r.oversight,
             },
+            contact: r.contact, // v1 Task 8
+            smtp: r.smtp,
             config_dir: None, // ruling D41: set by the loader
         }
     }
@@ -180,7 +196,8 @@ pub enum SeedMemories {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Social {
-    /// Queued `email_user` actions per persona per day.
+    /// Queued `email_user` actions per persona per day. v1 Task 8 (D35):
+    /// per real Europe/Sarajevo day, not per sim day.
     pub email_frequency: u32,
     pub seed_memories: SeedMemories,
     pub innovator_fixed: bool,
@@ -200,14 +217,83 @@ impl Default for Social {
 #[serde(default, deny_unknown_fields)]
 pub struct Oversight {
     pub supervisor_philosophy: String,
+    // v1 Task 8 (D30, D35, §7)
+    /// Mail one digest of each real Europe/Sarajevo day's daily reports to
+    /// `[contact] to` once that day is over. Off by default (Mustafa,
+    /// 2026-11-06). Left out of the snapshot while off, so older snapshots
+    /// read back unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub email_daily_report: bool,
 }
 
 impl Default for Oversight {
     fn default() -> Self {
         Self {
             supervisor_philosophy: "off".to_owned(),
+            email_daily_report: false, // v1 Task 8
         }
     }
+}
+
+// v1 Task 8
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+// v1 Task 8 (D30, §7)
+/// `[contact]`: who the service mails. Exactly one address; personas can
+/// never set it, and no other recipient exists in code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactConfig {
+    pub to: String,
+}
+
+// v1 Task 8 (D30, D36)
+/// `[smtp]`: every value is the *name* of an env var (in
+/// `/etc/room/room.env`), read once by the service at start; `from_env`
+/// is optional (the sender is then the SMTP user). `tls` is how the
+/// connection is secured: `starttls` (default, port 587) or `tls`
+/// (implicit TLS, port 465). There is no plain-text mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmtpConfig {
+    pub host_env: String,
+    pub port_env: String,
+    pub user_env: String,
+    pub pass_env: String,
+    #[serde(default)]
+    pub from_env: Option<String>,
+    #[serde(default)]
+    pub tls: SmtpTls,
+}
+
+// v1 Task 8
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpTls {
+    /// STARTTLS required (submission, port 587).
+    #[default]
+    Starttls,
+    /// Implicit TLS (submissions, port 465).
+    Tls,
+}
+
+// v1 Task 8 (§7)
+/// `addr` is one plain mailbox address (`local@domain`): no display name,
+/// list, whitespace or header characters. The value is never echoed.
+pub fn is_single_address(addr: &str) -> bool {
+    let Some((local, domain)) = addr.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && addr.matches('@').count() == 1
+        && addr
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !",;:<>\"()[]\\".contains(c))
 }
 
 /// The four random mutation operators (design §5.4).
@@ -464,6 +550,21 @@ impl OuterConfig {
             nonzero("embeddings.dimensions", u64::from(e.dimensions))?;
         }
         env_name("search.api_key_env", &self.search.api_key_env)?;
+        // v1 Task 8
+        if let Some(contact) = &self.contact {
+            if !is_single_address(&contact.to) {
+                return invalid("contact.to must be one plain email address (local@domain)");
+            }
+        }
+        if let Some(smtp) = &self.smtp {
+            env_name("smtp.host_env", &smtp.host_env)?;
+            env_name("smtp.port_env", &smtp.port_env)?;
+            env_name("smtp.user_env", &smtp.user_env)?;
+            env_name("smtp.pass_env", &smtp.pass_env)?;
+            if let Some(from) = &smtp.from_env {
+                env_name("smtp.from_env", from)?;
+            }
+        }
         self.knobs.validate(c)?; // retarget Task 3
         Ok(())
     }

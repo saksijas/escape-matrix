@@ -409,6 +409,68 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         &pending.into_iter().map(|(_, l)| l).collect::<Vec<_>>(),
     );
 
+    // v1 Task 8 (D36): approved emails and their sends as of the cut; the
+    // section appears once an email has been approved.
+    let marker = store.upgrade_marker_seq()?.unwrap_or(0);
+    let mut email: Vec<(String, String, String)> = vec![]; // (id, head, state)
+    let mut asked: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        let set = |email: &mut Vec<(String, String, String)>, id: &str, state: String| {
+            if let Some(row) = email.iter_mut().find(|r| r.0 == id) {
+                row.2 = state;
+            }
+        };
+        match &e.body {
+            EventKind::ActionRequested(a) if a.action_kind == room_tools::gateway::EMAIL_USER => {
+                asked.insert(a.action_id.to_string(), a.requested_by.to_string());
+            }
+            EventKind::ActionApproved(a) => {
+                if let Some(by) = asked.get(a.action_id.as_str()) {
+                    let state = if e.seq < marker {
+                        "approved under v0; never sent (D36)".to_owned()
+                    } else {
+                        "approved, not sent yet".to_owned()
+                    };
+                    email.push((
+                        a.action_id.to_string(),
+                        format!("{} from {by}", a.action_id),
+                        state,
+                    ));
+                }
+            }
+            EventKind::ActionSendStarted(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!(
+                    "unknown: sending started at {} and no outcome is recorded (the \
+                     service stopped mid-send?); it is never resent",
+                    e.ts
+                ),
+            ),
+            EventKind::ActionSent(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!("sent ({})", flat(&a.message_id)),
+            ),
+            EventKind::ActionSendFailed(a) => set(
+                &mut email,
+                a.action_id.as_str(),
+                format!("failed: {}; not retried", flat(&a.error)),
+            ),
+            _ => {}
+        }
+    }
+    if !email.is_empty() {
+        out.push_str("\n## Email\n\n");
+        list(
+            &mut out,
+            &email
+                .into_iter()
+                .map(|(_, head, state)| format!("{head}: {state}"))
+                .collect::<Vec<_>>(),
+        );
+    }
+
     // Spend: the window's own, then the rolling windows the router checks.
     let (mut models, mut searches) = (0.0f64, 0.0f64);
     for e in &window {

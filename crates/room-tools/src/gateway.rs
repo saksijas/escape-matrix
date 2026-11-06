@@ -167,13 +167,16 @@ pub struct ToolRequest<'a> {
     pub tool: &'a str,
     /// `None` when the model's arguments were not valid JSON.
     pub arguments: Option<&'a Value>,
-    /// `email_user` actions this persona already queued today.
+    /// `email_user` actions this persona already queued today. v1 Task 8
+    /// (D35): "today" is the real Europe/Sarajevo day of the call, not the
+    /// sim day; the engine counts it from the log.
     pub emails_today: u32,
     /// v1 Task 4: commons notes this persona already wrote this round.
     pub notes_this_round: u32,
 }
 
-/// One persona's gateway: its birth allowlist and the daily email limit.
+/// One persona's gateway: its birth allowlist and the daily email limit
+/// (`social.email_frequency`, per real day since v1 Task 8).
 #[derive(Debug, Clone)]
 pub struct Gateway {
     allowlist: BTreeSet<String>,

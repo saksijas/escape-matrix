@@ -40,3 +40,5 @@ pub mod rooms;
 pub mod commons;
 // v1 Task 7
 pub mod audit;
+// v1 Task 8
+pub mod outbox;

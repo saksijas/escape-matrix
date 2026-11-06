@@ -36,7 +36,10 @@ use room_engine::turn::take_turn;
 use room_llm::{MockTransport, Router};
 
 const ROOM: &str = "room-action-queue";
-const KNOBS: &str = "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n";
+// v1 Task 8 (D35): two letters per real day, so day 2's (same real day)
+// is queued too.
+const KNOBS: &str = "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n\
+                     [social]\nemail_frequency = 2\n";
 
 fn start(h: &Harness, cfg: &OuterConfig, router: Router, search: Arc<dyn WebSearch>) -> Engine {
     Engine::start(

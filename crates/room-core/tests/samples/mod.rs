@@ -342,5 +342,29 @@ pub fn all() -> Vec<EventKind> {
             memory_ids: vec![m("mem_0009")],
             reason: "no audit call".into(),
         }),
+        // v1 Task 8
+        K::ActionSendStarted(ActionSendStarted {
+            action_id: ActionId::new("act_0001"),
+        }),
+        K::ActionSent(ActionSent {
+            action_id: ActionId::new("act_0001"),
+            message_id: "<room_1.act_0001@example.invalid>".into(),
+        }),
+        K::ActionSendFailed(ActionSendFailed {
+            action_id: ActionId::new("act_0002"),
+            error: "421 try again later".into(),
+        }),
+        K::DigestSendStarted(DigestSendStarted {
+            date: "2026-11-05".into(),
+            reports: vec!["room_1/day-1".into()],
+        }),
+        K::DigestSent(DigestSent {
+            date: "2026-11-05".into(),
+            message_id: "<digest.2026-11-05@example.invalid>".into(),
+        }),
+        K::DigestSendFailed(DigestSendFailed {
+            date: "2026-11-06".into(),
+            error: "421 try again later".into(),
+        }),
     ]
 }

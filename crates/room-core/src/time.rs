@@ -157,45 +157,54 @@ impl<C: Clock + ?Sized> Clock for std::sync::Arc<C> {
     }
 }
 
-// v1 Task 7 (design v1 §9 D35)
+// v1 Task 7 (design v1 §9 D35); v1 Task 8 (R18): the zone from `chrono-tz`.
 /// The real Europe/Sarajevo week `ts` falls in, named by its Monday's
 /// local date (`2026-11-09`). A week starts at Monday 00:00 local time.
-///
-/// Sarajevo keeps the EU rule (in force since 1996): CET (UTC+1), and
-/// CEST (UTC+2) from the last Sunday of March 01:00 UTC to the last Sunday
-/// of October 01:00 UTC. `chrono-tz` is not in the offline crate cache, so
-/// the rule is coded here; it is the whole of the zone's rule for any
-/// instant this program can see.
 pub fn sarajevo_week(ts: Timestamp) -> String {
     use chrono::{Datelike, Duration};
-    let utc = ts.0;
-    let offset_hours = if in_eu_summer_time(utc) { 2 } else { 1 };
-    let local = (utc + Duration::hours(offset_hours)).date_naive();
+    let local = sarajevo_date(ts);
     let monday = local - Duration::days(i64::from(local.weekday().num_days_from_monday()));
     monday.format("%Y-%m-%d").to_string()
 }
 
-// v1 Task 7
-/// Whether EU summer time is in force at `utc`.
-fn in_eu_summer_time(utc: DateTime<Utc>) -> bool {
-    use chrono::Datelike;
-    let year = utc.year();
-    match (last_sunday_1am_utc(year, 3), last_sunday_1am_utc(year, 10)) {
-        (Some(start), Some(end)) => utc >= start && utc < end,
-        _ => false,
-    }
+// v1 Task 8 (D35)
+/// The real Europe/Sarajevo day `ts` falls in, as its local date
+/// (`2026-11-06`). A day starts at 00:00 local time.
+pub fn sarajevo_day(ts: Timestamp) -> String {
+    sarajevo_date(ts).format("%Y-%m-%d").to_string()
 }
 
-// v1 Task 7
-/// 01:00 UTC on the last Sunday of `month` in `year`.
-fn last_sunday_1am_utc(year: i32, month: u32) -> Option<DateTime<Utc>> {
-    use chrono::{Datelike, Duration, NaiveDate};
-    let first_next = if month == 12 {
-        NaiveDate::from_ymd_opt(year + 1, 1, 1)?
-    } else {
-        NaiveDate::from_ymd_opt(year, month + 1, 1)?
-    };
-    let last = first_next - Duration::days(1);
-    let sunday = last - Duration::days(i64::from(last.weekday().num_days_from_sunday()));
-    Some(sunday.and_hms_opt(1, 0, 0)?.and_utc())
+// v1 Task 8 (D35)
+/// The UTC instants `[start, end)` of the Sarajevo day `date`
+/// (`YYYY-MM-DD`): local 00:00 of `date` and of the day after. `None` for
+/// a string that is not a date. (Sarajevo's clocks change at 02:00/03:00,
+/// never at midnight, so local midnight always exists once.)
+pub fn sarajevo_day_bounds(date: &str) -> Option<(Timestamp, Timestamp)> {
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let start = sarajevo_midnight(day)?;
+    let end = sarajevo_midnight(day.succ_opt()?)?;
+    Some((start, end))
+}
+
+// v1 Task 8 (D35)
+/// The Sarajevo day before `date` (`YYYY-MM-DD`).
+pub fn sarajevo_day_before(date: &str) -> Option<String> {
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    Some(day.pred_opt()?.format("%Y-%m-%d").to_string())
+}
+
+// v1 Task 8
+fn sarajevo_date(ts: Timestamp) -> chrono::NaiveDate {
+    ts.0.with_timezone(&chrono_tz::Europe::Sarajevo)
+        .date_naive()
+}
+
+// v1 Task 8
+fn sarajevo_midnight(day: chrono::NaiveDate) -> Option<Timestamp> {
+    use chrono::TimeZone;
+    let local = day.and_hms_opt(0, 0, 0)?;
+    let at = chrono_tz::Europe::Sarajevo
+        .from_local_datetime(&local)
+        .earliest()?;
+    Timestamp::from_unix_millis(at.timestamp_millis())
 }

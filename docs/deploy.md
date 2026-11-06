@@ -84,6 +84,53 @@ auto-reload **off**, and load no more than `weekly_usd_cap` in total
 (e.g. $75 across them, or $5 for the first run). Turn on the providers'
 spend alerts too.
 
+### Email (v1, D30 D36)
+
+`room run` (the service) mails every `email_user` action you approved with
+`room approve`, **at most once**, to the one address in `room.toml`
+`[contact] to`, and to nobody else (a persona's payload can never name a
+recipient). Approving still sends nothing by itself: the service's outbox
+polls every 30 s, records `action.send_started`, hands the mail to SMTP,
+then records `action.sent {message_id}` or `action.send_failed {error}`.
+There is no automatic retry: a failed send stays failed, and a send cut
+off by a crash or restart reads `unknown` (`room read actions`, field
+`send`, and the daily report's `## Email`) and is never sent again. If it
+matters, ask the persona to write again, or answer with `room reply`.
+Approvals recorded before a `room upgrade` (v0-era) are never sent.
+
+1. In `/var/lib/room/room.toml`, uncomment `[contact]` and set `to` to your
+   own address (on the server only; no real address is in git).
+2. Fill the SMTP lines of `/etc/room/room.env` (names from `[smtp]`):
+
+   ```sh
+   ROOM_SMTP_HOST=   # your provider's submission host
+   ROOM_SMTP_PORT=   # 587 with tls = "starttls" (default), 465 with tls = "tls"
+   ROOM_SMTP_USER=   # the login; also the From address unless [smtp] from_env is set
+   ROOM_SMTP_PASS=   # an app password, not your account password
+   ```
+
+   They are read once at service start by non-agent code; the password
+   never enters `room.db`, an export or a log, and send errors are scrubbed
+   of the user and password before they are recorded. TLS is rustls with
+   the system's root certificates; there is no plain-text mode.
+3. `sudo systemctl restart room`. The journal says either
+   `outbox on: approved emails go to [contact] to over SMTP (STARTTLS) ...`
+   or, once, why it is off (`outbox off (room.toml has no [contact] to)`,
+   `... env var ROOM_SMTP_PASS is not set`, `a --mock run never mails`);
+   the rooms run either way and approved actions wait, approved, until the
+   outbox is on.
+4. Stop-all also stops mail: nothing is sent while the kill file exists.
+
+The daily digest (`[oversight] email_daily_report = true`, off by
+default) mails one message per real Europe/Sarajevo day, after that day is
+over, holding every room's daily reports of that day (recorded as
+`digest.send_started` → `digest.sent` | `digest.send_failed`, once per
+date). A day without reports sends nothing; a day missed while the service
+was down is not sent later.
+
+`social.email_frequency` is per persona per **real** Sarajevo day (D35):
+sim days that fall in one real day share it.
+
 ## 4. Before the first paid run (the Task 13 checklist)
 
 1. **Keys**: in `/etc/room/room.env` only, mode 0600, owner `room`.

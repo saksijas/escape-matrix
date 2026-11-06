@@ -8,6 +8,7 @@ members = [
     "crates/room-engine",
     "crates/room-cli",
     "crates/room-e2e", # retarget Task 2
+    "crates/room-mail", # v1 Task 8
 ]
 
 [workspace.package]
@@ -41,6 +42,12 @@ similar = "2"
 # the build needs no cmake/aws-lc (only `cc`); see v0-as-built.md.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# v1 Task 8 (D30, D36): SMTP over rustls (ring provider, the OS's root
+# certificates), no OpenSSL; async on tokio. Europe/Sarajevo from the tz
+# database for the real-day schedules (D35).
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls", "ring", "rustls-native-certs"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+room-mail = { path = "crates/room-mail" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

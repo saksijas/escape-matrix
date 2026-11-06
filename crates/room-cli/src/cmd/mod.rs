@@ -362,6 +362,25 @@ pub fn ended_reason(store: &Store, room: &RoomId) -> Result<Option<(String, u32)
 /// it does. Reaching `--days` is a run limit (ruling D19): the room stays
 /// alive for `room resume`; so do a kill and a park.
 pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>, String> {
+    run_rooms_mailing(engines, days, None)
+}
+
+// v1 Task 8 (D36)
+/// The service's outbox and the store it reads (`room run` only).
+pub struct ServiceOutbox {
+    pub outbox: room_engine::outbox::Outbox,
+    pub store: room_store::SharedStore,
+}
+
+// v1 Task 8 (D36)
+/// [`run_rooms`] with the outbox polled beside the rooms every
+/// `outbox::POLL_SECONDS`, and once more when they end. Prints one line
+/// per send and per poll error; never the recipient or a credential.
+pub fn run_rooms_mailing(
+    engines: Vec<Engine>,
+    days: Option<u32>,
+    outbox: Option<ServiceOutbox>,
+) -> Result<Vec<RoomEnd>, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -376,11 +395,43 @@ pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>
             Wait::Budget => budget_poll,
         })
     };
-    let ends = rt.block_on(room_engine::rooms::run_rooms(engines, days, wait));
+    let rooms = room_engine::rooms::run_rooms(engines, days, wait);
+    // v1 Task 8
+    let ends = match &outbox {
+        None => rt.block_on(rooms),
+        Some(o) => {
+            let tick =
+                || tokio::time::sleep(Duration::from_secs(room_engine::outbox::POLL_SECONDS));
+            rt.block_on(room_engine::outbox::beside(
+                rooms, &o.outbox, &o.store, tick, print_poll,
+            ))
+        }
+    };
     for end in &ends {
         print_end(end)?;
     }
     Ok(ends)
+}
+
+// v1 Task 8
+fn print_poll(polled: Result<&room_engine::outbox::Polled, &room_engine::engine::EngineError>) {
+    match polled {
+        Ok(p) => {
+            for id in &p.sent {
+                println!("room: outbox sent {id} (action.sent)");
+            }
+            for id in &p.failed {
+                eprintln!(
+                    "room: outbox could not send {id}; recorded as action.send_failed and \
+                     never retried (`room read actions` shows the error)"
+                );
+            }
+            if let Some(date) = &p.digest {
+                println!("room: outbox handed over the daily digest of {date}");
+            }
+        }
+        Err(e) => eprintln!("room: outbox: {e}"),
+    }
 }
 
 /// The line `room run` / `start` / `resume` prints for a room's ending.

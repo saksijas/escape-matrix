@@ -97,6 +97,13 @@ event_kinds! {
     MemoryAudited(MemoryAudited) = "memory.audited",
     MemoryQuarantined(MemoryQuarantined) = "memory.quarantined",
     AuditFailed(AuditFailed) = "audit.failed",
+    // v1 Task 8 (design v1 §5.5 D30, §9 D35 D36)
+    ActionSendStarted(ActionSendStarted) = "action.send_started",
+    ActionSent(ActionSent) = "action.sent",
+    ActionSendFailed(ActionSendFailed) = "action.send_failed",
+    DigestSendStarted(DigestSendStarted) = "digest.send_started",
+    DigestSent(DigestSent) = "digest.sent",
+    DigestSendFailed(DigestSendFailed) = "digest.send_failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -665,5 +672,55 @@ payloads! {
     pub struct AuditFailed {
         pub memory_ids: Vec<MemoryId>,
         pub reason: String,
+    }
+
+    // v1 Task 8 (D36)
+    /// The service's outbox is about to hand an approved `email_user`
+    /// action to the SMTP server (actor `system/outbox`; the envelope's
+    /// room is the action's; `caused_by` = its `action.approved`).
+    /// Recorded before the send and at most once per action: an action
+    /// with one is never sent again, even after a crash.
+    pub struct ActionSendStarted {
+        pub action_id: ActionId,
+    }
+
+    // v1 Task 8
+    /// The SMTP server accepted the mail; `message_id` is its
+    /// `Message-ID` header (`caused_by` = the `action.send_started`).
+    pub struct ActionSent {
+        pub action_id: ActionId,
+        pub message_id: String,
+    }
+
+    // v1 Task 8
+    /// The send failed; there is no automatic retry. `error` is one line,
+    /// scrubbed of the SMTP credentials (`caused_by` = the
+    /// `action.send_started`).
+    pub struct ActionSendFailed {
+        pub action_id: ActionId,
+        pub error: String,
+    }
+
+    // v1 Task 8 (D30, D35)
+    /// The outbox is about to mail the digest of the real Europe/Sarajevo
+    /// day `date` (`YYYY-MM-DD`): `reports` are its daily reports as
+    /// `<room>/day-<n>`, in log order. No room; actor `system/outbox`; at
+    /// most once per date.
+    pub struct DigestSendStarted {
+        pub date: String,
+        pub reports: Vec<String>,
+    }
+
+    // v1 Task 8
+    pub struct DigestSent {
+        pub date: String,
+        pub message_id: String,
+    }
+
+    // v1 Task 8
+    /// As [`ActionSendFailed`]: one scrubbed line, never retried.
+    pub struct DigestSendFailed {
+        pub date: String,
+        pub error: String,
     }
 }

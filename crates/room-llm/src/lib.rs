@@ -30,6 +30,7 @@ pub use router::CapRoom; // v0 Task 14
 // v1 Task 2
 pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation};
 // Final review I1
+pub use router::scrub; // v1 Task 8
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,

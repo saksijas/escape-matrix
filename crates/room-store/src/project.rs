@@ -424,6 +424,22 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("reason", text(&p.reason))
                 .set("via", opt(p.via.as_ref().map(|m| m.as_str()))),
         ],
+        // v1 Task 8 (D36): the outbox, in the action's room.
+        K::ActionSendStarted(p) => vec![mail_row(e, "action", p.action_id.as_str(), "started")?],
+        K::ActionSent(p) => vec![
+            mail_row(e, "action", p.action_id.as_str(), "sent")?
+                .set("message_id", text(&p.message_id)),
+        ],
+        K::ActionSendFailed(p) => vec![
+            mail_row(e, "action", p.action_id.as_str(), "failed")?.set("error", text(&p.error)),
+        ],
+        K::DigestSendStarted(p) => vec![mail_row(e, "digest", &p.date, "started")?],
+        K::DigestSent(p) => vec![
+            mail_row(e, "digest", &p.date, "sent")?.set("message_id", text(&p.message_id)),
+        ],
+        K::DigestSendFailed(p) => {
+            vec![mail_row(e, "digest", &p.date, "failed")?.set("error", text(&p.error))]
+        }
         K::RoomPaused(_)
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only
@@ -488,6 +504,15 @@ fn session_required(e: &Event) -> Result<Value, StoreError> {
         .as_ref()
         .map(|s| text(s.as_str()))
         .ok_or_else(|| StoreError::Refused(format!("{} needs a session_id", e.body.name())))
+}
+
+// v1 Task 8
+fn mail_row(e: &Event, mail: &str, mail_id: &str, phase: &str) -> Result<Row, StoreError> {
+    Ok(Row::new("mail_sends", e)?
+        .set("mail", text(mail))
+        .set("mail_id", text(mail_id))
+        .set("phase", text(phase))
+        .session(e))
 }
 
 fn decision_row(

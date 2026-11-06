@@ -124,8 +124,13 @@ fn session_caps_are_gone() {
 // `usd_per_room_day` reads with its default.
 #[test]
 fn an_older_snapshot_without_the_room_day_cap_resumes() {
-    let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    let mut cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
     let mut snap = cfg.snapshot();
+    // v1 Task 8: `[contact]` and `[smtp]` are the service's, never in a
+    // room's snapshot (no address or SMTP name enters the log).
+    assert!(snap.get("contact").is_none() && snap.get("smtp").is_none());
+    assert!(cfg.smtp.is_some(), "the example names the SMTP env vars");
+    cfg.smtp = None;
     let back: OuterConfig = serde_json::from_value(snap.clone()).unwrap();
     assert_eq!(back, cfg);
     snap["caps"]

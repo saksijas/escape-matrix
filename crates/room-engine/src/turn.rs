@@ -635,13 +635,19 @@ pub async fn take_turn(
             tool_call_ids.push(call_id);
             continue;
         }
+        // v1 Task 8 (D35): per persona per real Europe/Sarajevo day (the
+        // day this call is made in), not per sim day.
         let emails = if call.name == CONTACT_USER {
-            engine.store.lock().actions_requested_on(
-                &engine.room_id,
-                persona_id,
-                EMAIL_USER,
-                engine.day,
-            )?
+            match room_core::time::sarajevo_day_bounds(&room_core::time::sarajevo_day(called.ts)) {
+                Some((from, to)) => engine.store.lock().actions_requested_between(
+                    &engine.room_id,
+                    persona_id,
+                    EMAIL_USER,
+                    from,
+                    to,
+                )?,
+                None => u32::MAX, // unreachable for a valid timestamp: refuse, never queue
+            }
         } else {
             0
         };

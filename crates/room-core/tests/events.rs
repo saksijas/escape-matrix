@@ -78,6 +78,12 @@ const DESIGN_KINDS: &[&str] = &[
     "memory.audited",         // v1 Task 7
     "memory.quarantined",     // v1 Task 7
     "audit.failed",           // v1 Task 7
+    "action.send_started",    // v1 Task 8
+    "action.sent",            // v1 Task 8
+    "action.send_failed",     // v1 Task 8
+    "digest.send_started",    // v1 Task 8
+    "digest.sent",            // v1 Task 8
+    "digest.send_failed",     // v1 Task 8
 ];
 
 fn clock() -> FakeClock {

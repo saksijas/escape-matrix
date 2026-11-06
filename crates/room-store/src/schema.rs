@@ -756,6 +756,64 @@ BEGIN
 END;
 "#;
 
+// v1 Task 8
+/// Migration 8 (design v1 §5.5 D30, §9 D36): the outbox. One append-only
+/// row per `action.send_started` / `action.sent` / `action.send_failed`
+/// (`mail = 'action'`, `mail_id` = the action id, in the action's room) and
+/// per `digest.*` (`mail = 'digest'`, `mail_id` = the real Sarajevo date,
+/// no room). A mail starts at most once and ends at most once, only after
+/// it started (`UNIQUE` and `mail_sends_end_once`). An action may start
+/// only when it is an `email_user` action whose current state is
+/// `approved`, in the envelope's room, by an approval after the last
+/// `store.upgraded` marker (R3: approvals made under v0 are never sent);
+/// `mail_sends_approved_email` enforces it, so no code path can record a
+/// send of anything else. `action_send_status` reads a started action as
+/// `sent`, `failed` or, with no outcome (in flight, or the process died
+/// mid-send), `unknown`. Pure additions; append-only triggers come from
+/// the migrate loop.
+pub const V8: &str = r#"
+CREATE TABLE mail_sends (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    mail TEXT NOT NULL CHECK (mail IN ('action', 'digest')),
+    mail_id TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('started', 'sent', 'failed')),
+    message_id TEXT,
+    error TEXT,
+    session_id TEXT,
+    UNIQUE (mail, mail_id, phase)
+);
+CREATE TRIGGER mail_sends_end_once BEFORE INSERT ON mail_sends
+WHEN NEW.phase IN ('sent', 'failed')
+ AND (NOT EXISTS (SELECT 1 FROM mail_sends WHERE mail = NEW.mail AND mail_id = NEW.mail_id
+                  AND phase = 'started')
+      OR EXISTS (SELECT 1 FROM mail_sends WHERE mail = NEW.mail AND mail_id = NEW.mail_id
+                 AND phase IN ('sent', 'failed')))
+BEGIN
+    SELECT RAISE(ABORT, 'a mail ends once, after it started');
+END;
+CREATE TRIGGER mail_sends_approved_email BEFORE INSERT ON mail_sends
+WHEN NEW.mail = 'action' AND NEW.phase = 'started'
+ AND NOT EXISTS (
+    SELECT 1 FROM current_actions c
+    WHERE c.action_id = NEW.mail_id AND c.state = 'approved'
+      AND c.action_kind = 'email_user' AND c.session_id IS NEW.session_id
+      AND NOT EXISTS (SELECT 1 FROM events u
+                      WHERE u.kind = 'store.upgraded' AND u.seq > c.event_seq))
+BEGIN
+    SELECT RAISE(ABORT, 'only an email_user action approved under v1 may be sent');
+END;
+CREATE VIEW action_send_status AS
+SELECT s.mail_id AS action_id, s.session_id, s.event_seq, s.ts AS started_at,
+       CASE o.phase WHEN 'sent' THEN 'sent' WHEN 'failed' THEN 'failed' ELSE 'unknown' END
+           AS send_state,
+       o.message_id, o.error, o.ts AS ended_at
+FROM mail_sends s
+LEFT JOIN mail_sends o ON o.mail = s.mail AND o.mail_id = s.mail_id
+                      AND o.phase IN ('sent', 'failed')
+WHERE s.mail = 'action' AND s.phase = 'started';
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

@@ -410,24 +410,8 @@ impl Store {
         .transpose()
     }
 
-    /// `action.requested` events of `action_kind` by `persona` in this
-    /// room with envelope `day`.
-    pub fn actions_requested_on(
-        &self,
-        room: &RoomId,
-        persona: &PersonaId,
-        action_kind: &str,
-        day: u32,
-    ) -> Result<u32, StoreError> {
-        Ok(self.conn().query_row(
-            "SELECT COUNT(*) FROM events WHERE kind = 'action.requested' AND session_id = ?1 \
-             AND json_extract(json, '$.day') = ?2 \
-             AND json_extract(json, '$.payload.requested_by') = ?3 \
-             AND json_extract(json, '$.payload.action_kind') = ?4",
-            (room.as_str(), day, persona.as_str(), action_kind),
-            |r| r.get(0),
-        )?)
-    }
+    // v1 Task 8: `actions_requested_on` (per sim day) became
+    // `actions_requested_between` (per real day, D35) in `outbox.rs`.
 
     // v0 Task 7
     /// Every memory of `persona` in `room`, oldest first (v1 Task 1:

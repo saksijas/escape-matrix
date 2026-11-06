@@ -1,0 +1,17 @@
+[package]
+name = "room-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "v1 Task 8: the service's outbound mail (non-agent code)."
+
+[dependencies]
+room-core.workspace = true
+lettre.workspace = true
+thiserror.workspace = true
+
+
+[lints]
+workspace = true

@@ -681,8 +681,9 @@ pub fn backoff_ms(retry: u32, retry_after_secs: Option<u64>) -> i64 {
     ms.clamp(0, MAX_WAIT_MS)
 }
 
-/// Replaces every non-empty secret in `s` with `[redacted]`.
-fn scrub(s: &str, secrets: &[&str]) -> String {
+/// Replaces every non-empty secret in `s` with `[redacted]`. v1 Task 8:
+/// public, so the outbox scrubs SMTP errors with the same code.
+pub fn scrub(s: &str, secrets: &[&str]) -> String {
     secrets
         .iter()
         .filter(|k| !k.is_empty())

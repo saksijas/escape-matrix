@@ -366,6 +366,21 @@ pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         room,
         &[],
     )?;
+    // v1 Task 8
+    let sends: BTreeMap<String, Value> = rows(
+        store,
+        "SELECT action_id, send_state AS state, started_at, message_id, error, ended_at \
+         FROM action_send_status WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?
+    .into_iter()
+    .map(|mut r| {
+        let id = r.remove("action_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or("").to_owned();
+        (id, Value::Object(r))
+    })
+    .collect();
     let of = |rows: &Rows, id: &Value| -> Value {
         Value::Array(
             rows.iter()
@@ -385,6 +400,9 @@ pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
                 let id = r.get("action_id").cloned().unwrap_or(Value::Null);
                 r.insert("history".into(), of(&history, &id));
                 r.insert("replies".into(), of(&replies, &id));
+                // v1 Task 8 (D36): the outbox's send, `null` until it starts.
+                let send = id.as_str().and_then(|i| sends.get(i)).cloned();
+                r.insert("send".into(), send.unwrap_or(Value::Null));
                 Value::Object(r)
             })
             .collect(),

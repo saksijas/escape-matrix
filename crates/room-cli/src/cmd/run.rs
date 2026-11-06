@@ -41,8 +41,8 @@ use room_store::SharedStore;
 
 use super::start::load_cast;
 use super::{
-    CmdResult, Ctx, Exit, boot, ended_reason, kill_switch, load_config, open_store, run_exit,
-    run_rooms, try_lock, with_mock,
+    CmdResult, Ctx, Exit, ServiceOutbox, boot, ended_reason, kill_switch, load_config, open_store,
+    run_exit, run_rooms_mailing, try_lock, with_mock,
 };
 
 #[derive(Debug, Args)]
@@ -130,7 +130,8 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
         .unwrap_or_else(|| u64::try_from(SystemClock.now().unix_millis()).unwrap_or_default());
     // v1 Task 3 (m7): one gate, from this room.toml's shared caps, and one
     // router, for every room.
-    let gate = BudgetGate::new(SharedStore::new(store), GateCaps::of(cfg));
+    let shared = SharedStore::new(store); // v1 Task 8: the outbox reads it too
+    let gate = BudgetGate::new(shared.clone(), GateCaps::of(cfg));
     let router = Arc::new(boot.router);
     let mut engines = vec![];
     for p in plan {
@@ -177,7 +178,65 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     if a.days == Some(0) {
         return Ok(Exit::Ok);
     }
-    let ends = run_rooms(engines, a.days)?;
+    // v1 Task 8 (D36): the service mails approved emails; off (one line
+    // why) without `[contact]`/`[smtp]`, its env, or in a --mock run.
+    let outbox = service_outbox(cfg, &boot.kill, a.mock.is_some()).map(|outbox| ServiceOutbox {
+        outbox,
+        store: shared,
+    });
+    let ends = run_rooms_mailing(engines, a.days, outbox)?;
     stops.extend(ends.iter().map(|e| e.stop()));
     run_exit(stops)
+}
+
+// v1 Task 8 (D30, D36, §7)
+/// The outbox `room run` polls, or `None` with one line saying why it is
+/// off (printed once, at start; the rooms run either way). The SMTP env
+/// vars are read here, once; the password stays in the mailer and the
+/// outbox's scrub list.
+fn service_outbox(
+    cfg: &room_core::config::OuterConfig,
+    kill: &Arc<room_tools::KillSwitch>,
+    mock: bool,
+) -> Option<room_engine::outbox::Outbox> {
+    let off = |why: &str| {
+        eprintln!("room: outbox off ({why}); approved emails are not sent and stay approved");
+        None
+    };
+    if mock {
+        return off("a --mock run never mails");
+    }
+    let Some(contact) = &cfg.contact else {
+        return off("room.toml has no [contact] to");
+    };
+    let Some(smtp) = &cfg.smtp else {
+        return off("room.toml has no [smtp] section");
+    };
+    let settings = match room_mail::SmtpSettings::from_lookup(smtp, |n| std::env::var(n).ok()) {
+        Ok(s) => s,
+        Err(e) => return off(&format!("SMTP settings: {e}")),
+    };
+    let secrets = settings.secrets();
+    let tls = match settings.tls {
+        room_core::config::SmtpTls::Starttls => "STARTTLS",
+        room_core::config::SmtpTls::Tls => "TLS",
+    };
+    let mailer = match room_mail::SmtpMailer::new(settings) {
+        Ok(m) => m,
+        Err(e) => {
+            let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+            return off(&room_llm::scrub(&e.to_string(), &secrets));
+        }
+    };
+    let digest = cfg.knobs.oversight.email_daily_report;
+    println!(
+        "room: outbox on: approved emails go to [contact] to over SMTP ({tls}), at most once; \
+         daily digest {}",
+        if digest { "on" } else { "off" }
+    );
+    Some(
+        room_engine::outbox::Outbox::new(contact.to.clone(), Arc::new(mailer), kill.clone())
+            .with_daily_digest(digest)
+            .scrubbing(secrets),
+    )
 }

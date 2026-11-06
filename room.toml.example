@@ -101,10 +101,35 @@ trust_decay = 0.1                # relationship importance / idle day
 stagnation_days = 3              # sandbox
 
 [social]
-email_frequency = 1              # queued email_user / persona / day
+email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)
 # blank = personas start from their philosophy only; rich loads each seed's 3 seed_memories
 seed_memories = "blank"
 innovator_fixed = true
 
 [oversight]
 supervisor_philosophy = "off"
+# v1 (D30, D35): mail one digest of each real Europe/Sarajevo day's daily
+# reports to [contact] to once the day is over. Off (Mustafa, 2026-11-06).
+email_daily_report = false
+
+# v1 (D30, D36): real email. `room run` (the service) mails each email_user
+# action the operator approved (`room approve`), at most once, never
+# retried, to this one address and no other. Approving still sends
+# nothing by itself; v0-era approvals are never sent. Without [contact]
+# (or without [smtp] and its env vars) nothing is ever mailed and the
+# service says so once at start. Set the operator's own address here on
+# the server only; never commit a real one.
+# [contact]
+# to = "you@example.invalid"
+
+# SMTP server and login: every value is the NAME of an env var in
+# /etc/room/room.env, read once by the service at start; the password
+# never enters room.db, an export or a log. tls = "starttls" (port 587,
+# the default) or "tls" (implicit TLS, port 465); there is no plain mode.
+# The From address is ROOM_SMTP_USER unless from_env names another var.
+[smtp]
+host_env = "ROOM_SMTP_HOST"
+port_env = "ROOM_SMTP_PORT"
+user_env = "ROOM_SMTP_USER"
+pass_env = "ROOM_SMTP_PASS"
+tls = "starttls"

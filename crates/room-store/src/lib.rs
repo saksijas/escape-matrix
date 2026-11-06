@@ -11,6 +11,8 @@ mod queries;
 mod schema;
 // v1 Task 1
 mod upgrade;
+// v1 Task 8
+mod outbox;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -46,6 +48,8 @@ pub use queries::OpenReservation;
 pub use queries::CommonsNote;
 // v1 Task 7
 pub use queries::QuarantineNotice;
+// v1 Task 8
+pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
 /// builder (the budget gate reads spend through it).
 pub use rusqlite::Connection;
@@ -78,7 +82,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 7; // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7
+pub const SCHEMA_VERSION: u32 = 8; // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -104,6 +108,7 @@ const MIGRATIONS: &[&str] = &[
     schema::V5, // v1 Task 5
     schema::V6, // v1 Task 6
     schema::V7, // v1 Task 7
+    schema::V8, // v1 Task 8
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
@@ -459,6 +464,23 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+// v1 Task 8
+/// The actor id of every send event (`system/outbox`).
+pub const OUTBOX_ACTOR: &str = "outbox";
+
+// v1 Task 8
+fn is_send(body: &EventKind) -> bool {
+    matches!(
+        body,
+        EventKind::ActionSendStarted(_)
+            | EventKind::ActionSent(_)
+            | EventKind::ActionSendFailed(_)
+            | EventKind::DigestSendStarted(_)
+            | EventKind::DigestSent(_)
+            | EventKind::DigestSendFailed(_)
+    )
+}
+
 fn next_seq(tx: &Transaction<'_>) -> Result<u64, StoreError> {
     let last: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?;
     u64::try_from(last)
@@ -475,6 +497,14 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
     {
         return Err(StoreError::Refused(format!(
             "{} may only come from the operator, not {}",
+            event.body.name(),
+            event.actor.id
+        )));
+    }
+    // v1 Task 8 (D36): only the service's outbox records a send.
+    if is_send(&event.body) && event.actor != Actor::system(OUTBOX_ACTOR) {
+        return Err(StoreError::Refused(format!(
+            "{} may only come from system/{OUTBOX_ACTOR}, not {}",
             event.body.name(),
             event.actor.id
         )));
