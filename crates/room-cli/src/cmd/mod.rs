@@ -72,7 +72,14 @@ pub type CmdResult = Result<Exit, String>;
 pub fn load_config(path: &Path) -> Result<OuterConfig, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read config {}: {e}", path.display()))?;
-    OuterConfig::from_toml_str(&text).map_err(|e| format!("config {}: {e}", path.display()))
+    let mut cfg =
+        OuterConfig::from_toml_str(&text).map_err(|e| format!("config {}: {e}", path.display()))?;
+    // Ruling D41: relative `paths.seeds` resolve against the config's dir.
+    cfg.config_dir = Some(match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    });
+    Ok(cfg)
 }
 
 pub fn db_path(cfg: &OuterConfig) -> PathBuf {

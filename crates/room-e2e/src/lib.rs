@@ -172,10 +172,19 @@ pub fn seeds_dir() -> PathBuf {
 /// The env var the mock provider's key is named by in [`mock_config`].
 // v0 Task 10 fix round 1
 /// `cfg` with `paths.seeds` = the repo's seed library: what
-/// `Engine::resume` needs (it refuses without one).
+/// `Engine::resume` needs (it refuses without one). Ruling D41: written
+/// relative (`seeds/personas`, as in room.toml.example) with the config
+/// dir at the workspace root, so no golden records a machine path.
 pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
-    cfg.paths.seeds = Some(seeds_dir().display().to_string());
+    cfg.paths.seeds = Some("seeds/personas".to_owned());
+    cfg.config_dir = Some(workspace_root());
     cfg
+}
+
+// Ruling D41
+/// The workspace root (where `room.toml.example` and `seeds/` live).
+pub fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 pub const MOCK_KEY_ENV: &str = "MOCK_API_KEY";

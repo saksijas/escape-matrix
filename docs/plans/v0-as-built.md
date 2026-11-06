@@ -2297,3 +2297,14 @@ and `day_summary.rs` (3), room-e2e `lifetime_caps.rs` (2, golden
 `reflect_rewrite_refused.e2e.jsonl`; the reflect-in-turn test now expects
 a plain failure), `deploy_kit.rs` asserts the new unit limits and
 `ca-certificates`.
+
+**Seeds path (D41).** `OuterConfig.config_dir: Option<PathBuf>` (not
+parsed, not in the snapshot; `room_cli::cmd::load_config` sets it to the
+config file's directory) and `OuterConfig::seeds_dir() -> Option<PathBuf>`
+(absolute as written; relative joined to `config_dir` when known, else as
+written). `room.started.config` records `paths.seeds` exactly as written.
+Engine start/resume and `load_cast` use `seeds_dir()`.
+`room_e2e::with_seeds` writes `seeds/personas` with `config_dir` = the
+workspace root (`room_e2e::workspace_root()`), so no golden holds a machine
+path; `room-e2e/tests/golden_paths.rs` fails if any artifact contains the
+checkout's absolute path, `/Users/` or `/home/`.

@@ -15,7 +15,7 @@
   interfaces are in `docs/plans/v0-as-built.md` (read its "Final review fix
   wave" section last). Every decision made without Mustafa during the
   overnight build is in `docs/decisions/2026-11-06-overnight-build.md`
-  (D1–D40): read it before changing anything it covers.
+  (D1–D41): read it before changing anything it covers.
 - **v1** (parallel rooms, contact with the outside): the design
   `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md` and the
   plan `docs/plans/v1-plan.md` exist and **wait for Mustafa's approval**.
@@ -85,9 +85,6 @@ Full steps: `docs/deploy.md` §1–§5.
 - Prompt caching (design §5.9) is not implemented.
 - `email_frequency` counts per sim day (v1 D35 fixes the unit).
 - N+1 retrieval queries (one per memory) per turn.
-- Golden artifacts contain the absolute seeds path of the machine that
-  wrote them (`paths.seeds` in `room.started.config`), so goldens written
-  in one checkout fail in another; normalise it in the harness before CI.
 
 ## Plugins and skills
 

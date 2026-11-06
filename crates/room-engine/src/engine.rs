@@ -364,8 +364,8 @@ impl Engine {
             round: 1,
             cast,
             library,
-            seeds_dir: cfg.paths.seeds.as_ref().map(std::path::PathBuf::from), // v0 Task 10
-            search_provider: search_provider(cfg),                             // v0 Task 11
+            seeds_dir: cfg.seeds_dir(), // v0 Task 10; ruling D41: resolved
+            search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
             killed: false,
             paused: None,
@@ -462,7 +462,8 @@ impl Engine {
         // v0 Task 10 fix round 1 (ruling D14): the library is read now, so a
         // missing or unreadable seeds dir is refused before anything is
         // written, not discovered at the first immigrant birth.
-        let Some(seeds_dir) = cfg.paths.seeds.as_ref().map(std::path::PathBuf::from) else {
+        let Some(seeds_dir) = cfg.seeds_dir() else {
+            // ruling D41: resolved
             return Err(EngineError::NoSeedsDir);
         };
         let library = crate::personas::load_seeds(&seeds_dir)?;

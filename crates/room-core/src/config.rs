@@ -32,6 +32,11 @@ pub struct OuterConfig {
     pub paths: PathsConfig,
     /// retarget Task 3: `[world] [persona] [social] [oversight]`.
     pub knobs: RoomKnobs,
+    // Ruling D41
+    /// The directory of the `room.toml` this was read from, set by the
+    /// loader (never parsed, never in the snapshot). Relative paths in
+    /// `paths.seeds` resolve against it ([`OuterConfig::seeds_dir`]).
+    pub config_dir: Option<std::path::PathBuf>,
 }
 
 /// The TOML shape: knob sections sit at the top level, and serde cannot
@@ -70,6 +75,7 @@ impl From<RawOuterConfig> for OuterConfig {
                 social: r.social,
                 oversight: r.oversight,
             },
+            config_dir: None, // ruling D41: set by the loader
         }
     }
 }
@@ -351,7 +357,9 @@ pub struct PathsConfig {
     pub kill_file: String,
     // v0 Task 10
     /// The seed library dir (`seeds/personas`). A resumed engine reads it
-    /// to find immigrants; left out of the snapshot when unset.
+    /// to find immigrants; left out of the snapshot when unset. Ruling
+    /// D41: recorded as written; a relative path resolves against the
+    /// config file's directory ([`OuterConfig::seeds_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seeds: Option<String>,
 }
@@ -374,6 +382,19 @@ impl OuterConfig {
             "persona": k.persona,
             "social": k.social,
             "oversight": k.oversight,
+        })
+    }
+
+    // Ruling D41
+    /// `paths.seeds` resolved: an absolute path as written; a relative one
+    /// against [`OuterConfig::config_dir`] when known, else as written
+    /// (relative to the working directory). The snapshot records
+    /// `paths.seeds` exactly as written, never this.
+    pub fn seeds_dir(&self) -> Option<std::path::PathBuf> {
+        let seeds = std::path::Path::new(self.paths.seeds.as_deref()?);
+        Some(match &self.config_dir {
+            Some(dir) if seeds.is_relative() => dir.join(seeds),
+            _ => seeds.to_path_buf(),
         })
     }
 

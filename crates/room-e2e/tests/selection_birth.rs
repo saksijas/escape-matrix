@@ -325,7 +325,7 @@ async fn birth_falls_back_when_one_parent() {
     drop(engine);
 
     // A resumed engine has no library in memory: it reads the seeds dir.
-    cfg.paths.seeds = Some(room_e2e::seeds_dir().display().to_string());
+    cfg = room_e2e::with_seeds(cfg); // ruling D41: relative, resolved
     let mut engine = resume(&h, ROOM, &cfg, mock);
     // Day 2: the room votes population to 4, then both non-moderators
     // retire. Three births: no parents → clone, clone, then (every retired

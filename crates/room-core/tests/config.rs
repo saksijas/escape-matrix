@@ -390,3 +390,33 @@ fn sandbox_rule_seeds_follow_knobs_and_design() {
         ])
     );
 }
+
+// Ruling D41: `paths.seeds` is recorded as written and resolved against
+// the config file's directory; an absolute path stays as it is.
+#[test]
+fn seeds_path_is_recorded_as_written_and_resolved_against_the_config_dir() {
+    let mut cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    assert_eq!(cfg.paths.seeds.as_deref(), Some("seeds/personas"));
+    // No config dir known: relative to the working directory, as written.
+    assert_eq!(
+        cfg.seeds_dir(),
+        Some(std::path::PathBuf::from("seeds/personas"))
+    );
+    cfg.config_dir = Some("/var/lib/room".into());
+    assert_eq!(
+        cfg.seeds_dir(),
+        Some(std::path::PathBuf::from("/var/lib/room/seeds/personas"))
+    );
+    assert_eq!(cfg.snapshot()["paths"]["seeds"], json!("seeds/personas"));
+    assert!(
+        !cfg.snapshot().to_string().contains("/var/lib/room"),
+        "the config dir is not recorded"
+    );
+    cfg.paths.seeds = Some("/srv/seeds".into());
+    assert_eq!(
+        cfg.seeds_dir(),
+        Some(std::path::PathBuf::from("/srv/seeds"))
+    );
+    cfg.paths.seeds = None;
+    assert_eq!(cfg.seeds_dir(), None);
+}

@@ -119,8 +119,9 @@ pub(super) fn new_room_id(given: Option<String>) -> Result<RoomId, String> {
 pub(super) fn load_cast(
     cfg: &room_core::config::OuterConfig,
 ) -> Result<Vec<room_core::seed::Seed>, String> {
-    let Some(seeds_dir) = cfg.paths.seeds.clone() else {
+    // Ruling D41: resolved against the config file's directory.
+    let Some(seeds_dir) = cfg.seeds_dir() else {
         return Err("room.toml has no paths.seeds: a new room draws the cast from it".into());
     };
-    load_seeds(std::path::Path::new(&seeds_dir)).map_err(|e| format!("seeds {seeds_dir}: {e}"))
+    load_seeds(&seeds_dir).map_err(|e| format!("seeds {}: {e}", seeds_dir.display()))
 }
