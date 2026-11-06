@@ -397,10 +397,21 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
         }
         DayOutcome::Paused => {
             // v0 Task 14 (D22): only a pause no wait can free gets here.
+            // Final review C1: naming the cap and its numbers.
+            let wall = engine
+                .budget_room()
+                .map(|r| r.describe())
+                .unwrap_or_default();
+            let wall = if wall.is_empty() {
+                "a configured lifetime session cap, or a call estimate over a cap by itself"
+                    .to_owned()
+            } else {
+                wall
+            };
             eprintln!(
-                "room {room} paused at a budget wall that waiting cannot free (a session cap, \
-                 or a call estimate over a cap by itself); `room read costs` shows the spend; \
-                 raise the cap in room.toml, then `room resume`"
+                "room {room} paused at a budget wall that waiting cannot free ({wall}); \
+                 `room read costs` shows the spend; raise or remove the cap in room.toml, \
+                 then `room resume`"
             );
             Ok(Exit::Paused)
         }

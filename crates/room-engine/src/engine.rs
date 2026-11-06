@@ -264,11 +264,17 @@ pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String>
         Some(m)
     };
     let (a, b) = (flat(recorded)?, flat(live)?);
-    let (a, b) = (&a, &b);
-    let changes: Vec<String> = a
-        .iter()
-        .filter_map(|(k, v)| {
-            let w = b.get(k)?;
+    // Final review C1: an optional cap (the lifetime session caps) may be
+    // set on one side only; a key on either side counts, missing = unset.
+    let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+    let show = |v: Option<&serde_json::Value>| match v {
+        Some(v) if !v.is_null() => v.to_string(),
+        _ => "unset".to_owned(),
+    };
+    let changes: Vec<String> = keys
+        .into_iter()
+        .filter_map(|k| {
+            let (v, w) = (show(a.get(k)), show(b.get(k)));
             (v != w).then(|| format!("{k} {v} → {w}"))
         })
         .collect();

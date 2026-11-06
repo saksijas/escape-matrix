@@ -369,10 +369,11 @@ async fn search_rate_cap_clamps_21st_call() {
 async fn search_spend_goes_through_the_caps() {
     let h = Harness::new("search_spend_cap");
     let cfg = room_e2e::mock_config(KNOBS);
-    // One search costs more than the $2 session cap.
+    // One search costs more than the $10 daily cap (final review C1: the
+    // mock room has no session cap any more).
     let prices = r#"{"models": [{"provider": "mock", "model": "mock-1",
         "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
-        "search": [{"provider": "brave", "usd_per_call": 5.0, "verified": false}]}"#;
+        "search": [{"provider": "brave", "usd_per_call": 15.0, "verified": false}]}"#;
     let mock: Arc<MockTransport> = Arc::new(h.mock("action_queue"));
     let r = room_e2e::mock_router_priced(&cfg, mock, h.kill_switch(), None, prices);
     // NoSearch fails loudly if reached: a clamp must stop it first.
@@ -421,9 +422,10 @@ async fn search_spend_goes_through_the_caps() {
 async fn searches_after_a_clamp_in_the_same_turn_are_clamped_at_once() {
     let h = Harness::new("search_after_clamp");
     let cfg = room_e2e::mock_config(KNOBS);
+    // Final review C1: over the $10 daily cap (no session cap any more).
     let prices = r#"{"models": [{"provider": "mock", "model": "mock-1",
         "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
-        "search": [{"provider": "brave", "usd_per_call": 5.0, "verified": false}]}"#;
+        "search": [{"provider": "brave", "usd_per_call": 15.0, "verified": false}]}"#;
     // 21 searches in one turn.
     let mock: Arc<MockTransport> = Arc::new(h.mock("search_cap"));
     let r = room_e2e::mock_router_priced(&cfg, mock, h.kill_switch(), None, prices);

@@ -469,8 +469,8 @@ impl Router {
         Err(RouterError::Killed)
     }
 
-    /// Week (rolling 7 days), day (rolling 24 h) and session spend, plus
-    /// session tokens, against the hard caps. Over a cap: `budget.clamped`
+    /// Week (rolling 7 days), day (rolling 24 h), the daily soft cap and,
+    /// when configured, the lifetime session USD and token caps. Over a cap: `budget.clamped`
     /// with `paused: true`, and nothing is sent.
     fn check_caps(
         &self,
@@ -514,8 +514,8 @@ impl Router {
 
     // v0 Task 14 (ruling D22)
     /// Every hard cap with what a call of this estimate would bring it to,
-    /// in the order they are checked (week, day, day soft, session usd,
-    /// session tokens). Reads only.
+    /// in the order they are checked (week, day, day soft, then the
+    /// configured lifetime session usd and tokens). Reads only.
     fn cap_checks(
         &self,
         store: &Store,
@@ -573,30 +573,36 @@ impl Router {
                 day_spent,
             ));
         }
+        // Final review C1 (ruling D38): the session caps are lifetime caps
+        // on the room; each is checked only when configured.
         if let Some(session) = session {
-            let usd: f64 = store.conn().query_row(
-                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?1",
-                [session.as_str()],
-                |r| r.get(0),
-            )?;
-            let tokens: i64 = store.conn().query_row(
-                "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) \
-                 FROM model_calls WHERE session_id = ?1",
-                [session.as_str()],
-                |r| r.get(0),
-            )?;
-            checks.push(check(
-                BudgetScope::Session,
-                BudgetCounter::Usd,
-                caps.usd_per_session,
-                usd + est,
-            ));
-            checks.push(check(
-                BudgetScope::Session,
-                BudgetCounter::Tokens,
-                caps.max_tokens_per_session as f64,
-                tokens as f64 + est_tokens as f64,
-            ));
+            if let Some(limit) = caps.usd_per_session {
+                let usd: f64 = store.conn().query_row(
+                    "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?1",
+                    [session.as_str()],
+                    |r| r.get(0),
+                )?;
+                checks.push(check(
+                    BudgetScope::Session,
+                    BudgetCounter::Usd,
+                    limit,
+                    usd + est,
+                ));
+            }
+            if let Some(limit) = caps.max_tokens_per_session {
+                let tokens: i64 = store.conn().query_row(
+                    "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) \
+                     FROM model_calls WHERE session_id = ?1",
+                    [session.as_str()],
+                    |r| r.get(0),
+                )?;
+                checks.push(check(
+                    BudgetScope::Session,
+                    BudgetCounter::Tokens,
+                    limit as f64,
+                    tokens as f64 + est_tokens as f64,
+                ));
+            }
         }
         Ok(checks)
     }
@@ -624,6 +630,8 @@ impl Router {
                 return Ok(CapRoom::Never {
                     scope: c.scope,
                     counter: c.counter,
+                    limit: c.limit,
+                    attempted: c.attempted,
                 });
             }
             wait.get_or_insert(CapRoom::Wait {
@@ -647,7 +655,7 @@ struct CapCheck {
 
 // v0 Task 14 (ruling D22)
 /// [`Router::cap_room`]'s answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CapRoom {
     /// Every cap has room for the estimate.
     Fits,
@@ -656,11 +664,64 @@ pub enum CapRoom {
         scope: BudgetScope,
         counter: BudgetCounter,
     },
-    /// No wait frees it (session cap, or the estimate alone is over a cap).
+    /// No wait frees it (a configured lifetime session cap, or the
+    /// estimate alone is over a cap). Final review C1: with the cap's
+    /// `limit` and what the call would have brought it to.
     Never {
         scope: BudgetScope,
         counter: BudgetCounter,
+        limit: f64,
+        attempted: f64,
     },
+}
+
+impl CapRoom {
+    // Final review C1
+    /// One line for the operator naming the cap and its numbers; empty
+    /// for [`CapRoom::Fits`].
+    pub fn describe(&self) -> String {
+        match self {
+            CapRoom::Fits => String::new(),
+            CapRoom::Wait { scope, counter } => {
+                format!(
+                    "the {} {} cap is full for now",
+                    serde_name(scope),
+                    serde_name(counter)
+                )
+            }
+            CapRoom::Never {
+                scope,
+                counter,
+                limit,
+                attempted,
+            } => {
+                let num = |x: f64| match counter {
+                    BudgetCounter::Tokens => format!("{x:.0} tokens"),
+                    _ => format!("${x:.4}"),
+                };
+                let lifetime = if *scope == BudgetScope::Session {
+                    " (a lifetime cap on the room)"
+                } else {
+                    ""
+                };
+                format!(
+                    "the {} {} cap{lifetime} is {}; the next call would bring it to {}",
+                    serde_name(scope),
+                    serde_name(counter),
+                    num(*limit),
+                    num(*attempted)
+                )
+            }
+        }
+    }
+}
+
+/// The serde name of a budget enum (`session`, `tokens`).
+fn serde_name<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => "unknown".to_owned(),
+    }
 }
 
 /// Replaces every non-empty secret in `s` with `[redacted]`.

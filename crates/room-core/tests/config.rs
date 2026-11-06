@@ -30,7 +30,9 @@ fn example_parses_and_validates() {
     assert_eq!(cfg.caps.weekly_usd_cap, 75.0);
     assert!(cfg.caps.usd_per_day <= cfg.caps.weekly_usd_cap);
     assert!(cfg.caps.usd_per_day > 0.0);
-    assert!(cfg.caps.usd_per_session <= cfg.caps.usd_per_day);
+    // Final review C1 (ruling D38): no lifetime caps by default.
+    assert_eq!(cfg.caps.usd_per_session, None);
+    assert_eq!(cfg.caps.max_tokens_per_session, None);
     assert_eq!(cfg.providers["anthropic"].kind, ProviderKind::Anthropic);
     assert_eq!(cfg.providers["anthropic"].api_key_env, "ANTHROPIC_API_KEY");
     assert_eq!(
@@ -93,14 +95,48 @@ fn non_positive_cap_is_rejected() {
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("caps.usd_per_day")));
 }
 
+// Final review C1 (ruling D38): the per-session caps are lifetime caps on
+// the room, so they are optional, absent by default, and no longer have to
+// sit under the daily cap.
 #[test]
-fn session_cap_above_day_cap_is_rejected() {
-    let usd_line = EXAMPLE
+fn session_caps_are_optional_and_not_nested_under_the_day_cap() {
+    let line = EXAMPLE
         .lines()
-        .find(|l| l.starts_with("usd_per_session"))
+        .find(|l| l.starts_with("max_tokens_per_call"))
         .unwrap();
-    let err = OuterConfig::from_toml_str(&with(usd_line, "usd_per_session = 1000.0")).unwrap_err();
+    let set = format!("{line}\nusd_per_session = 1000.0\nmax_tokens_per_session = 50000000");
+    let cfg = OuterConfig::from_toml_str(&with(line, &set)).unwrap();
+    assert_eq!(cfg.caps.usd_per_session, Some(1000.0));
+    assert_eq!(cfg.caps.max_tokens_per_session, Some(50_000_000));
+    let zero = format!("{line}\nmax_tokens_per_session = 0");
+    let err = OuterConfig::from_toml_str(&with(line, &zero)).unwrap_err();
+    assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("max_tokens_per_session")));
+    let neg = format!("{line}\nusd_per_session = -1.0");
+    let err = OuterConfig::from_toml_str(&with(line, &neg)).unwrap_err();
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("usd_per_session")));
+}
+
+// Final review minor: a `room.started.config` recorded before a field was
+// added must still deserialise on resume. Every field added to the config
+// after the first paid run needs `#[serde(default)]` (or an `Option` with
+// a default); this guards the C1 caps and the snapshot shape.
+#[test]
+fn an_older_snapshot_without_the_optional_session_caps_resumes() {
+    let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    let mut snap = cfg.snapshot();
+    let caps = snap["caps"].as_object_mut().unwrap();
+    assert!(
+        !caps.contains_key("usd_per_session") && !caps.contains_key("max_tokens_per_session"),
+        "absent caps are left out of the snapshot: {caps:?}"
+    );
+    let back: OuterConfig = serde_json::from_value(snap.clone()).unwrap();
+    assert_eq!(back, cfg);
+    // A snapshot from before C1 carried both caps as numbers: still reads.
+    snap["caps"]["usd_per_session"] = json!(2.0);
+    snap["caps"]["max_tokens_per_session"] = json!(400000);
+    let old: OuterConfig = serde_json::from_value(snap).unwrap();
+    assert_eq!(old.caps.usd_per_session, Some(2.0));
+    assert_eq!(old.caps.max_tokens_per_session, Some(400_000));
 }
 
 #[test]

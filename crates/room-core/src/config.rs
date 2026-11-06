@@ -265,15 +265,32 @@ impl RoomKnobs {
 }
 
 /// Hard caps, enforced outside the agent loop.
+///
+/// Final review C1 (ruling D38): the v0 walls are the rolling week
+/// (`weekly_usd_cap`), the rolling 24 h hard cap (`usd_per_day`) and the
+/// daily soft cap (`world.cost_pressure_usd_per_day`). In v0 a "session" is
+/// the room's whole life, so `usd_per_session` and `max_tokens_per_session`
+/// are *lifetime* caps on the room: optional, absent by default, and not
+/// checked when absent. A configured one that fills pauses the room for
+/// good (exit 3) until the operator raises it.
+///
+/// Compatibility: `room.started.config` snapshots are read back on every
+/// resume, so a field added here later must take `#[serde(default)]` (and
+/// should skip serialising when unset), or older rooms stop resuming.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Caps {
     /// Rolling 7-day hard cap; the top-level outer limit.
     pub weekly_usd_cap: f64,
+    /// Rolling 24 h hard cap.
     pub usd_per_day: f64,
-    pub usd_per_session: f64,
+    /// Lifetime USD cap on the room. Normally unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd_per_session: Option<f64>,
     pub max_tokens_per_call: u32,
-    pub max_tokens_per_session: u64,
+    /// Lifetime input + output token cap on the room. Normally unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens_per_session: Option<u64>,
     pub search_calls_per_hour: u32,
 }
 
@@ -373,12 +390,15 @@ impl OuterConfig {
         if c.usd_per_day > c.weekly_usd_cap {
             return invalid("caps.usd_per_day must not exceed caps.weekly_usd_cap");
         }
-        positive("caps.usd_per_session", c.usd_per_session)?;
-        if c.usd_per_session > c.usd_per_day {
-            return invalid("caps.usd_per_session must not exceed caps.usd_per_day");
+        // Final review C1 (D38): lifetime caps, checked only when set; no
+        // longer nested under the daily cap.
+        if let Some(usd) = c.usd_per_session {
+            positive("caps.usd_per_session", usd)?;
         }
         nonzero("caps.max_tokens_per_call", u64::from(c.max_tokens_per_call))?;
-        nonzero("caps.max_tokens_per_session", c.max_tokens_per_session)?;
+        if let Some(tokens) = c.max_tokens_per_session {
+            nonzero("caps.max_tokens_per_session", tokens)?;
+        }
         nonzero(
             "caps.search_calls_per_hour",
             u64::from(c.search_calls_per_hour),

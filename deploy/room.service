@@ -9,8 +9,9 @@
 # Exit codes (crates/room-cli/src/main.rs):
 #   0  stopped as asked (a --days limit) or the room collapsed (final)
 #   1  refused or failed (config, keys, prices, DB): restarted, rate-limited
-#   3  a budget wall no wait can free (session cap, or one call's estimate
-#      over a cap by itself): raise the cap, then `room resume`
+#   3  a budget wall no wait can free (a configured lifetime session cap, or
+#      one call's estimate over a cap by itself): raise the cap, then
+#      `room resume`
 #   4  stop-all is pulled: never restarted around
 #   5  the room has ended (collapsed): nothing to run
 # A daily/weekly cap does not exit: the process waits for the rolling

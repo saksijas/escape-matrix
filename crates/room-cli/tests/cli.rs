@@ -138,8 +138,8 @@ impl Rig {
 
     fn write_config(&self, providers: &str, search_url: &str, search_env: &str, knobs: &str) {
         let toml = format!(
-            "[caps]\nweekly_usd_cap = 75.0\nusd_per_day = 10.0\nusd_per_session = 2.0\n\
-             max_tokens_per_call = 1024\nmax_tokens_per_session = 400000\n\
+            "[caps]\nweekly_usd_cap = 75.0\nusd_per_day = 10.0\n\
+             max_tokens_per_call = 1024\n\
              search_calls_per_hour = 20\n\n{providers}\n\
              [embeddings]\nkind = \"openai_compatible\"\nbase_url = \"https://127.0.0.1:9/v1\"\n\
              api_key_env = \"ROOM_TEST_EMBED_KEY\"\nmodel = \"mock-embed\"\ndimensions = 8\n\n\

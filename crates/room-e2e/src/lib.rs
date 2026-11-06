@@ -190,9 +190,7 @@ const MOCK_TOML: &str = r#"
 [caps]
 weekly_usd_cap = 75.0
 usd_per_day = 10.0
-usd_per_session = 2.0
 max_tokens_per_call = 1024
-max_tokens_per_session = 400000
 search_calls_per_hour = 20
 
 [providers.mock]
@@ -228,19 +226,30 @@ pub fn mock_config(knobs_toml: &str) -> OuterConfig {
     OuterConfig::from_toml_str(&format!("{MOCK_TOML}\n{knobs_toml}")).expect("mock room.toml")
 }
 
-/// [`mock_config`] with every USD cap (week, day, session) set to `usd`.
+/// [`mock_config`] with both USD caps (week, day) set to `usd`. Final
+/// review C1: the mock room, like the example, has no lifetime session
+/// caps; [`mock_config_session_caps`] sets them.
 pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
     let toml = MOCK_TOML
         .replace(
             "weekly_usd_cap = 75.0",
             &format!("weekly_usd_cap = {usd:?}"),
         )
-        .replace("usd_per_day = 10.0", &format!("usd_per_day = {usd:?}"))
-        .replace(
-            "usd_per_session = 2.0",
-            &format!("usd_per_session = {usd:?}"),
-        );
+        .replace("usd_per_day = 10.0", &format!("usd_per_day = {usd:?}"));
     OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("capped mock room.toml")
+}
+
+// Final review C1 (ruling D38)
+/// [`mock_config`] with the optional lifetime caps set.
+pub fn mock_config_session_caps(
+    knobs_toml: &str,
+    usd_per_session: Option<f64>,
+    max_tokens_per_session: Option<u64>,
+) -> OuterConfig {
+    let mut cfg = mock_config(knobs_toml);
+    cfg.caps.usd_per_session = usd_per_session;
+    cfg.caps.max_tokens_per_session = max_tokens_per_session;
+    cfg
 }
 
 /// A router over `mock` with `cfg`'s caps, roles and daily soft cap.

@@ -89,11 +89,14 @@ spend alerts too.
    `room.toml`). Every `(provider, model)` there, and the search provider,
    needs a row in `seeds/prices.json`, or `room` refuses to start a paid
    run.
-3. **First-run cap**: start small, e.g. `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0`, `usd_per_session = 5.0` and
-   `[world] cost_pressure_usd_per_day = 2.0` (session ≤ day ≤ week; the
-   soft cap ≤ the day cap). Raise them only after reading the first day's
-   report and `room read costs`.
+3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
+   `usd_per_day = 5.0` and `[world] cost_pressure_usd_per_day = 2.0`
+   (day ≤ week; the soft cap ≤ the day cap). Leave `usd_per_session` and
+   `max_tokens_per_session` unset (ruling D38): in v0 a session is the
+   room's whole life, so they are lifetime caps that never free, and a
+   room that fills one stops for good (exit 3) until you raise it. Raise
+   the caps only after reading the first day's report and
+   `room read costs`.
 4. **Verify `seeds/prices.json`** against the providers' own pricing pages
    (not aggregators) for every model you use, and set `verified: true`
    only after checking. `room` prints one warning line naming every
@@ -133,7 +136,7 @@ How the unit treats each exit (`RestartPreventExitStatus=3 4 5`,
 |---|---|---|
 | 0 | a `--days` limit was reached, or the room collapsed (final) | no |
 | 1 | refused or failed (config, key, price, DB) | yes, 30 s apart, rate-limited |
-| 3 | a budget wall no wait can free (session cap, or one call's estimate is over a cap by itself) | no: raise the cap, then `room resume` |
+| 3 | a budget wall no wait can free (a configured lifetime session cap, or one call's estimate is over a cap by itself); the message names the cap and its numbers | no: raise or remove the cap, then `room resume` |
 | 4 | `room stop-all` is pulled | **never** |
 | 5 | the room has ended (collapsed) | no |
 

@@ -62,4 +62,4 @@ Written by code from the event log up to seq 162 (2026-11-05T00:03:51.000Z); no 
 - Day 2: $0.015770 (models $0.010770, searches $0.005000)
 - Rolling 24 h: $0.031950 of the $10.00 daily hard cap (soft cap $10.00)
 - Rolling 7 days: $0.031950 of the $75.00 weekly cap
-- This room so far: $0.031950 of the $2.00 session cap
+- This room so far: $0.031950 (no lifetime cap)

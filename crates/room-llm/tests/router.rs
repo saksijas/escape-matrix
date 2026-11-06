@@ -54,9 +54,9 @@ fn caps() -> Caps {
     Caps {
         weekly_usd_cap: 75.0,
         usd_per_day: 5.0,
-        usd_per_session: 2.0,
+        usd_per_session: Some(2.0),
         max_tokens_per_call: 1024,
-        max_tokens_per_session: 100_000,
+        max_tokens_per_session: Some(100_000),
         search_calls_per_hour: 20,
     }
 }
@@ -416,7 +416,7 @@ async fn assert_clamped(r: &mut Rig, scope: BudgetScope) {
 async fn weekly_cap_is_a_rolling_seven_days() {
     let mut r = rig_with(Caps {
         usd_per_day: 75.0,
-        usd_per_session: 75.0,
+        usd_per_session: Some(75.0),
         ..caps()
     });
     spend(&mut r, 74.9999, None);
@@ -432,7 +432,7 @@ async fn weekly_cap_is_a_rolling_seven_days() {
 #[tokio::test]
 async fn daily_cap_clamps_within_a_week() {
     let mut r = rig_with(Caps {
-        usd_per_session: 5.0,
+        usd_per_session: Some(5.0),
         ..caps()
     });
     spend(&mut r, 4.9999, None);
@@ -454,6 +454,101 @@ async fn session_cap_counts_only_this_session() {
         .unwrap();
     spend(&mut r, 1.9999, Some("room-2026-11-05-a"));
     assert_clamped(&mut r, BudgetScope::Session).await;
+}
+
+// Final review C1 (ruling D38): without session caps, a room's lifetime
+// spend never clamps; only the rolling windows do.
+#[tokio::test]
+async fn absent_session_caps_are_not_checked() {
+    let mut r = rig_with(Caps {
+        usd_per_day: 75.0,
+        usd_per_session: None,
+        max_tokens_per_session: None,
+        ..caps()
+    });
+    // A week-old lifetime spend far above any old session cap.
+    spend(&mut r, 60.0, Some("room-2026-11-05-a"));
+    r.clock.advance_millis(8 * 24 * 3600 * 1000);
+    r.router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    let room = r
+        .router
+        .cap_room(
+            &r.store,
+            Some(&SessionId::new("room-2026-11-05-a")),
+            1.0,
+            1_000_000,
+        )
+        .unwrap();
+    assert_eq!(room, CapRoom::Fits);
+}
+
+// Final review C1: a configured lifetime token cap still clamps, and the
+// answer no wait can free names its numbers.
+#[tokio::test]
+async fn configured_session_token_cap_still_clamps_and_names_its_numbers() {
+    let mut r = rig_with(Caps {
+        usd_per_session: None,
+        max_tokens_per_session: Some(100),
+        ..caps()
+    });
+    let calls = r.mock.calls();
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RouterError::Clamped {
+                scope: BudgetScope::Session,
+                counter: BudgetCounter::Tokens,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(r.mock.calls(), calls, "provider was called despite the cap");
+    let RouterError::Clamped {
+        est_usd,
+        est_tokens,
+        ..
+    } = err
+    else {
+        unreachable!()
+    };
+    let room = r
+        .router
+        .cap_room(
+            &r.store,
+            Some(&SessionId::new("room-2026-11-05-a")),
+            est_usd,
+            est_tokens,
+        )
+        .unwrap();
+    let CapRoom::Never {
+        scope,
+        counter,
+        limit,
+        attempted,
+    } = room
+    else {
+        panic!("{room:?}")
+    };
+    assert_eq!(
+        (scope, counter, limit),
+        (BudgetScope::Session, BudgetCounter::Tokens, 100.0)
+    );
+    assert_eq!(attempted, est_tokens as f64);
+    let msg = room.describe();
+    assert!(
+        msg.contains("session tokens") && msg.contains("is 100 tokens"),
+        "{msg}"
+    );
+    assert!(msg.contains(&est_tokens.to_string()), "{msg}");
 }
 
 #[tokio::test]
@@ -901,7 +996,7 @@ async fn failed_call_counts_estimated_cost() {
     let mut w = rig_with(Caps {
         weekly_usd_cap: 0.004,
         usd_per_day: 75.0,
-        usd_per_session: 75.0,
+        usd_per_session: Some(75.0),
         ..caps()
     });
     w.router
@@ -948,7 +1043,7 @@ async fn hard_daily_ceiling_is_day_not_day_soft() {
     // Soft cap set, but the spend crosses the hard ceiling too: Day.
     let mut r = rig_full(
         Caps {
-            usd_per_session: 5.0,
+            usd_per_session: Some(5.0),
             ..caps()
         },
         Some(1.0),

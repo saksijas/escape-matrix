@@ -435,12 +435,21 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
                 usd(week_spent),
                 cap_usd(c.caps.weekly_usd_cap)
             );
-            let _ = writeln!(
-                out,
-                "- This room so far: {} of the {} session cap",
-                usd(room_spent),
-                cap_usd(c.caps.usd_per_session)
-            );
+            // Final review C1 (D38): the session cap is an optional
+            // lifetime cap, normally unset.
+            let _ = match c.caps.usd_per_session {
+                Some(cap) => writeln!(
+                    out,
+                    "- This room so far: {} of the {} lifetime (session) cap",
+                    usd(room_spent),
+                    cap_usd(cap)
+                ),
+                None => writeln!(
+                    out,
+                    "- This room so far: {} (no lifetime cap)",
+                    usd(room_spent)
+                ),
+            };
         }
         _ => {
             let _ = writeln!(out, "- caps: not recorded");

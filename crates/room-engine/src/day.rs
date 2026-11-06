@@ -305,8 +305,9 @@ impl Engine {
     /// read). Once it fits, `room.resumed` (`system/engine`, caused by the
     /// pause, naming the cap and its window) and the run goes on; the
     /// retried call is checked against the caps again as always, so no call
-    /// goes out while over a cap. A pause no wait can free (a session cap,
-    /// or an estimate over the cap by itself) returns `Paused` at once.
+    /// goes out while over a cap. A pause no wait can free (a configured
+    /// lifetime session cap, or an estimate over the cap by itself) returns
+    /// `Paused` at once.
     ///
     /// `max_days = Some(n)` stops after the engine's day passes its
     /// `n`-th day from now (a window opened by the last day is left open,
@@ -379,7 +380,9 @@ impl Engine {
     }
 
     /// [`room_llm::Router::cap_room`] for the held call's estimate. Reads only.
-    fn budget_room(&self) -> Result<room_llm::CapRoom, EngineError> {
+    /// Final review C1: public so the CLI can name the cap and its numbers
+    /// when no wait frees it ([`room_llm::CapRoom::describe`]).
+    pub fn budget_room(&self) -> Result<room_llm::CapRoom, EngineError> {
         let Some(h) = self.budget_hold() else {
             return Ok(room_llm::CapRoom::Fits);
         };

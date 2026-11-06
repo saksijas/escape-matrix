@@ -30,9 +30,9 @@ fn router(h: &Harness, mock: Arc<MockTransport>) -> Router {
             caps: Caps {
                 weekly_usd_cap: 1.0,
                 usd_per_day: 1.0,
-                usd_per_session: 1.0,
+                usd_per_session: None,
                 max_tokens_per_call: 256,
-                max_tokens_per_session: 10_000_000,
+                max_tokens_per_session: None,
                 search_calls_per_hour: 20,
             },
             roles: [(

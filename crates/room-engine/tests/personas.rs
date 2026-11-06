@@ -400,9 +400,9 @@ async fn prompt_text_is_what_model_request_records() {
             caps: Caps {
                 weekly_usd_cap: 75.0,
                 usd_per_day: 5.0,
-                usd_per_session: 2.0,
+                usd_per_session: None,
                 max_tokens_per_call: 512,
-                max_tokens_per_session: 100_000,
+                max_tokens_per_session: None,
                 search_calls_per_hour: 20,
             },
             roles: [(

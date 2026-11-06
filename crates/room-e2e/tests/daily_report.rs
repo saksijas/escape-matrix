@@ -321,7 +321,7 @@ async fn report_shows_the_caps_in_force_after_a_resume() {
         "{day2}"
     );
     assert!(day2.contains("of the $5.00 weekly cap"), "{day2}");
-    assert!(day2.contains("of the $5.00 session cap"), "{day2}");
+    assert!(day2.contains("(no lifetime cap)"), "{day2}"); // final review C1
     assert!(
         day2.contains(&format!(
             "- Caps in force since the resume at seq {}",
