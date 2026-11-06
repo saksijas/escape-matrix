@@ -157,7 +157,7 @@ fn top_distilled(
 ) -> Result<Vec<Memory>, EngineError> {
     let mut notes: Vec<(usize, Memory)> = engine
         .store
-        .memories_for(persona)?
+        .memories_for(&engine.room_id, persona)?
         .into_iter()
         .filter(|m| m.kind == MemoryKind::Distilled)
         .enumerate()
@@ -445,7 +445,7 @@ fn clone(
     let orig = &pool[usize::try_from(rng.below(pool.len() as u64)).expect("index fits usize")];
     let (Some(row), Some(version)) = (
         engine.store.persona_row(&room, &orig.persona_id)?,
-        engine.store.current_version(&orig.persona_id)?,
+        engine.store.current_version(&room, &orig.persona_id)?,
     ) else {
         return Err(EngineError::UnknownPersona(orig.persona_id.clone()));
     };

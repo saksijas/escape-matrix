@@ -71,6 +71,10 @@ enum Command {
     /// What the service runs: start the room if the DB holds none, else
     /// continue it. Never releases `stop-all` (exit 4; `room resume` does).
     Run(cmd::run::RunArgs),
+    // v1 Task 1
+    /// Replay a v0 room.db into a new database with the current schema
+    /// (the old file is kept, read-only, as the rollback).
+    Upgrade(cmd::upgrade::UpgradeArgs),
 }
 
 fn main() -> ExitCode {
@@ -93,6 +97,7 @@ fn main() -> ExitCode {
         Command::Export(a) => cmd::export::run(&ctx, a),
         Command::Replay(a) => cmd::replay::run(&ctx, a),
         Command::Run(a) => cmd::run::run(&ctx, a), // v0 Task 14
+        Command::Upgrade(a) => cmd::upgrade::run(a), // v1 Task 1
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

@@ -14,9 +14,9 @@ room-llm.workspace = true
 room-tools.workspace = true
 tempfile.workspace = true
 similar.workspace = true
+serde_json.workspace = true # v1 Task 1
 
 [dev-dependencies]
-serde_json.workspace = true
 tokio.workspace = true
 room-engine.workspace = true # retarget Task 4
 

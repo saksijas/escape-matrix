@@ -17,6 +17,7 @@ pub mod resume;
 pub mod run; // v0 Task 14
 pub mod start;
 pub mod stop_all;
+pub mod upgrade; // v1 Task 1
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -113,7 +114,7 @@ pub fn open_store(cfg: &OuterConfig, must_exist: bool) -> Result<Store, String> 
     Store::open(&path, clock, ids).map_err(|e| format!("open {}: {e}", path.display()))
 }
 
-/// `--room-id`, or the DB's only room (v0 holds one room per DB).
+/// `--room-id`, or the DB's only room.
 pub fn resolve_room(store: &Store, room: Option<&str>) -> Result<RoomId, String> {
     let rooms = store.room_ids().map_err(|e| e.to_string())?;
     match room {

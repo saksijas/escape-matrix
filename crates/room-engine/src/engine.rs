@@ -43,11 +43,15 @@ pub enum EngineError {
     /// (v0 Task 6): every later turn returns it without calling the router.
     #[error("room paused: {reason}")]
     Paused { reason: String },
-    /// The store already holds a room (ruling D4). `personas.persona_id`
-    /// and `rules.rule_id` are global keys in v0, so a second room in one
-    /// DB would fail mid-start; nothing is written.
-    #[error("room.db already holds a room; use `room resume`")]
+    /// The store already holds this room: its `room.started`, or one of
+    /// its cast born in it (ruling D4; v1 Task 1: identities are keyed by
+    /// room). Nothing is written.
+    #[error("room.db already holds this room; use `room resume`")]
     RoomExists,
+    // v1 Task 1 (D4 → "refuse more than `room_cap` rooms")
+    /// The store already holds `world.room_cap` rooms. Nothing is written.
+    #[error("room.db already holds {held} room(s), the world.room_cap of {cap}; use `room resume`")]
+    RoomCap { cap: u32, held: usize },
     /// The cast cannot be drawn from these seeds and knobs.
     #[error("cannot seat the room: {0}")]
     Cast(String),
@@ -184,24 +188,32 @@ pub enum Resumer {
     Restart,
 }
 
-/// A `rooms` row exists, or a cast member is already born in this DB.
-fn holds_a_room(store: &Store, cast: &[Seed]) -> Result<bool, StoreError> {
-    let conn = store.conn();
-    let rooms: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM rooms)", [], |r| r.get(0))?;
-    if rooms {
-        return Ok(true);
+// v1 Task 1: room-aware (D4 → "refuse more than `room_cap` rooms").
+/// Why `room` cannot start in this store, if it cannot: the room exists
+/// (its `rooms` row, or a cast member born in it), or the store already
+/// holds `cap` rooms.
+fn start_refusal(
+    store: &Store,
+    room: &RoomId,
+    cast: &[Seed],
+    cap: u32,
+) -> Result<Option<EngineError>, StoreError> {
+    let rooms = store.room_ids()?;
+    if rooms.contains(room) {
+        return Ok(Some(EngineError::RoomExists));
     }
     for seed in cast {
-        let born: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM personas WHERE persona_id = ?1)",
-            [seed.id.as_str()],
-            |r| r.get(0),
-        )?;
-        if born {
-            return Ok(true);
+        if store.persona_in_room(room, seed.id.as_str())? {
+            return Ok(Some(EngineError::RoomExists));
         }
     }
-    Ok(false)
+    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
+        return Ok(Some(EngineError::RoomCap {
+            cap,
+            held: rooms.len(),
+        }));
+    }
+    Ok(None)
 }
 
 // v0 Task 11
@@ -305,8 +317,10 @@ impl Engine {
     /// Moderator is always fixed; Innovator is fixed unless
     /// `social.innovator_fixed = false`. Refuses a population below the
     /// fixed seats or above the library, and a library without a Moderator.
-    /// Refuses ([`EngineError::RoomExists`]) a store that already holds a
-    /// room or any cast persona, before writing anything (ruling D4).
+    /// Refuses, before writing anything (ruling D4; v1 Task 1): a store
+    /// that already holds this room or one of its cast in it
+    /// ([`EngineError::RoomExists`]), or `world.room_cap` rooms
+    /// ([`EngineError::RoomCap`]).
     pub fn start(
         store: Store,
         cfg: &OuterConfig,
@@ -347,9 +361,10 @@ impl Engine {
             )));
         }
         let cast = draw_cast(&library, population, rng_seed);
-        // Ruling D4: refuse before appending anything.
-        if holds_a_room(&store, &cast)? {
-            return Err(EngineError::RoomExists);
+        // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
+        // appending anything.
+        if let Some(refusal) = start_refusal(&store, &room_id, &cast, knobs.world.room_cap)? {
+            return Err(refusal);
         }
 
         let mut engine = Engine {

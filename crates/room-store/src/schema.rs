@@ -397,6 +397,211 @@ LEFT JOIN model_calls r ON r.call_id = q.call_id AND r.phase = 'response'
 WHERE q.phase = 'request';
 "#;
 
+/// Migration 2 (v1 Task 1; design v1 §5.1, D33, R1): identities are keyed
+/// by room. The room id stays in `session_id` (R1), now `NOT NULL` and part
+/// of every identity key: `(session_id, persona_id)` on `personas`,
+/// `persona_versions`, `persona_status`, `vitality` (and the tables that
+/// reference a persona: `persona_changes`, `memories`); `(session_id,
+/// rule_id)` on `rules`, `rule_versions`. The same seed id can live in two
+/// rooms, each on its own lineage. Views and indexes take the room.
+///
+/// It only ever runs on an empty database (straight after migration 1): a
+/// v0 database (user_version 1) is refused by `Store::open` and upgraded by
+/// replay (`room upgrade`), never in place, so dropping and recreating the
+/// tables loses nothing.
+pub const V2: &str = r#"
+DROP VIEW current_persona_versions;
+DROP VIEW living_personas;
+DROP VIEW memory_recency;
+DROP VIEW current_rules;
+DROP TABLE persona_changes;
+DROP TABLE persona_status;
+DROP TABLE vitality;
+DROP TABLE memory_access;
+DROP TABLE memories;
+DROP TABLE persona_versions;
+DROP TABLE personas;
+DROP TABLE rule_versions;
+DROP TABLE rules;
+
+CREATE TABLE personas (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    birth_kind TEXT NOT NULL CHECK (birth_kind IN ('seed', 'child', 'clone', 'immigrant')),
+    parents TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    birth_day INTEGER,
+    inherited_memory_ids TEXT NOT NULL,
+    tools_allowed TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, persona_id)
+);
+
+CREATE TABLE persona_versions (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    prev_version INTEGER,
+    philosophy TEXT NOT NULL,
+    mutation TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    UNIQUE (session_id, persona_id, version),
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE TRIGGER persona_versions_sequence BEFORE INSERT ON persona_versions
+WHEN NEW.version IS NOT COALESCE(
+        (SELECT MAX(version) FROM persona_versions
+         WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id), 0) + 1
+  OR NEW.prev_version IS NOT
+        (SELECT MAX(version) FROM persona_versions
+         WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id)
+BEGIN
+    SELECT RAISE(ABORT, 'persona version must be previous + 1');
+END;
+
+CREATE TABLE persona_changes (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    from_version INTEGER NOT NULL,
+    to_version INTEGER NOT NULL CHECK (to_version = from_version + 1),
+    diff TEXT NOT NULL,
+    mutation TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id, to_version)
+        REFERENCES persona_versions(session_id, persona_id, version)
+);
+
+CREATE TABLE persona_status (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status = 'retired'),
+    reason TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE TRIGGER persona_status_retire_once BEFORE INSERT ON persona_status
+WHEN EXISTS (SELECT 1 FROM persona_status
+             WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id)
+BEGIN
+    SELECT RAISE(ABORT, 'persona already retired; retirement is permanent');
+END;
+
+CREATE TABLE memories (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT PRIMARY KEY,
+    persona_id TEXT NOT NULL,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('episodic', 'relationship', 'distilled', 'reflection', 'from_human')),
+    text TEXT NOT NULL,
+    importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 10),
+    day INTEGER NOT NULL,
+    links TEXT NOT NULL,
+    source_ids TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    about_persona_id TEXT,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE INDEX memories_persona ON memories(session_id, persona_id, ts);
+
+CREATE TABLE memory_access (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+    persona_id TEXT NOT NULL,
+    score REAL NOT NULL,
+    session_id TEXT,
+    turn_id TEXT
+);
+CREATE INDEX memory_access_memory ON memory_access(memory_id, ts);
+
+CREATE TABLE rules (
+    event_seq INTEGER NOT NULL UNIQUE REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, rule_id)
+);
+
+CREATE TABLE rule_versions (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    prev_version INTEGER,
+    value TEXT NOT NULL,
+    by_kind TEXT NOT NULL,
+    by_id TEXT NOT NULL,
+    by_via TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    UNIQUE (session_id, rule_id, version),
+    FOREIGN KEY (session_id, rule_id) REFERENCES rules(session_id, rule_id)
+);
+CREATE TRIGGER rule_versions_sequence BEFORE INSERT ON rule_versions
+WHEN NEW.version IS NOT COALESCE(
+        (SELECT MAX(version) FROM rule_versions
+         WHERE session_id = NEW.session_id AND rule_id = NEW.rule_id), 0) + 1
+  OR NEW.prev_version IS NOT
+        (SELECT MAX(version) FROM rule_versions
+         WHERE session_id = NEW.session_id AND rule_id = NEW.rule_id)
+BEGIN
+    SELECT RAISE(ABORT, 'rule version must be previous + 1');
+END;
+
+CREATE TABLE vitality (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    rewrite_delta REAL NOT NULL,
+    memory_novelty REAL NOT NULL,
+    relational_shift REAL NOT NULL,
+    session_id TEXT NOT NULL,
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+CREATE UNIQUE INDEX vitality_once ON vitality(session_id, persona_id, day);
+
+CREATE VIEW current_persona_versions AS
+SELECT pv.* FROM persona_versions pv
+WHERE pv.version = (SELECT MAX(version) FROM persona_versions
+                    WHERE session_id = pv.session_id AND persona_id = pv.persona_id);
+
+CREATE VIEW living_personas AS
+SELECT p.* FROM personas p
+WHERE NOT EXISTS (SELECT 1 FROM persona_status s
+                  WHERE s.session_id = p.session_id AND s.persona_id = p.persona_id);
+
+CREATE VIEW memory_recency AS
+SELECT m.memory_id, m.persona_id,
+       COALESCE(MAX(a.ts), m.ts) AS last_accessed_at
+FROM memories m LEFT JOIN memory_access a ON a.memory_id = m.memory_id
+GROUP BY m.memory_id;
+
+CREATE VIEW current_rules AS
+SELECT rv.* FROM rule_versions rv
+WHERE rv.version = (SELECT MAX(version) FROM rule_versions
+                    WHERE session_id = rv.session_id AND rule_id = rv.rule_id);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

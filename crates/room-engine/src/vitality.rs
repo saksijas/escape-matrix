@@ -16,7 +16,7 @@
 //!   differs from their previous one (a first view counts as a change).
 
 use room_core::event::{Actor, Event};
-use room_core::id::PersonaId;
+use room_core::id::{PersonaId, RoomId};
 use room_core::json::Finite;
 use room_core::kinds::{EventKind, MemoryKind, VitalityComputed};
 use room_store::Store;
@@ -40,14 +40,15 @@ pub struct Vitality {
 /// at the tick (the persona itself included).
 pub fn compute(
     store: &Store,
+    room: &RoomId,
     persona: &PersonaId,
     day: u32,
     living: &[PersonaId],
 ) -> Result<Vitality, EngineError> {
     Ok(Vitality {
-        rewrite_delta: rewrite_delta(store, persona, day)?,
-        memory_novelty: memory_novelty(store, persona, day)?,
-        relational_shift: relational_shift(store, persona, day, living)?,
+        rewrite_delta: rewrite_delta(store, room, persona, day)?,
+        memory_novelty: memory_novelty(store, room, persona, day)?,
+        relational_shift: relational_shift(store, room, persona, day, living)?,
     })
 }
 
@@ -56,8 +57,13 @@ pub fn text_delta(old: &str, new: &str) -> f64 {
     1.0 - f64::from(similar::TextDiff::from_chars(old, new).ratio())
 }
 
-fn rewrite_delta(store: &Store, persona: &PersonaId, day: u32) -> Result<f64, EngineError> {
-    let versions = store.versions_by_day(persona)?;
+fn rewrite_delta(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+    day: u32,
+) -> Result<f64, EngineError> {
+    let versions = store.versions_by_day(room, persona)?;
     let Some(first_today) = versions.iter().position(|v| v.day == Some(day)) else {
         return Ok(0.0);
     };
@@ -72,8 +78,13 @@ fn rewrite_delta(store: &Store, persona: &PersonaId, day: u32) -> Result<f64, En
     Ok(text_delta(&start.philosophy, &end.philosophy))
 }
 
-fn memory_novelty(store: &Store, persona: &PersonaId, day: u32) -> Result<f64, EngineError> {
-    let memories = store.memories_for(persona)?;
+fn memory_novelty(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+    day: u32,
+) -> Result<f64, EngineError> {
+    let memories = store.memories_for(room, persona)?;
     let earlier: Vec<_> = memories
         .iter()
         .filter(|m| m.day < day)
@@ -102,6 +113,7 @@ fn memory_novelty(store: &Store, persona: &PersonaId, day: u32) -> Result<f64, E
 
 fn relational_shift(
     store: &Store,
+    room: &RoomId,
     persona: &PersonaId,
     day: u32,
     living: &[PersonaId],
@@ -113,7 +125,7 @@ fn relational_shift(
     let mut changed = 0usize;
     for other in &others {
         // Newest first.
-        let views = store.relationships_about(other, persona)?;
+        let views = store.relationships_about(room, other, persona)?;
         let Some(today) = views.iter().find(|m| m.day == day) else {
             continue;
         };

@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use room_core::event::Actor;
-use room_core::id::{MemoryId, PersonaId, SeqIdGen, SessionId, TurnId};
+use room_core::id::{MemoryId, PersonaId, RoomId, SeqIdGen, SessionId, TurnId};
 use room_core::json::Finite;
 use room_core::kinds::{
     BirthKind, EventKind, MemoryAccessed, MemoryKind, MemoryWritten, PersonaBorn, TurnSpoken,
@@ -183,7 +183,16 @@ fn score_formula_matches_design() {
     let before = s.last_seq().unwrap();
 
     // Query tokens: {speed, the, garden} ("in" is too short).
-    let got = retrieve(&s, &PersonaId::new("a"), "Speed in the garden", 4, 0.1, K).unwrap();
+    let got = retrieve(
+        &s,
+        &RoomId::new(ROOM),
+        &PersonaId::new("a"),
+        "Speed in the garden",
+        4,
+        0.1,
+        K,
+    )
+    .unwrap();
     assert_eq!(s.last_seq().unwrap(), before, "retrieval writes nothing");
 
     let ids: Vec<&str> = got.iter().map(|m| m.memory.memory_id.as_str()).collect();
@@ -222,31 +231,31 @@ fn relationship_importance_decays() {
     );
     let a = PersonaId::new("a");
     // Same day: no decay. Empty query: jaccard 0.
-    let day1 = retrieve(&s, &a, "", 1, 0.1, K).unwrap();
+    let day1 = retrieve(&s, &RoomId::new(ROOM), &a, "", 1, 0.1, K).unwrap();
     assert!((day1[0].score - (0.3 * 1.0 + 0.2 * 1.0)).abs() < 1e-9);
 
     // Four days with no turn by b: importance 10·0.9^4.
-    let day5 = retrieve(&s, &a, "", 5, 0.1, K).unwrap();
+    let day5 = retrieve(&s, &RoomId::new(ROOM), &a, "", 5, 0.1, K).unwrap();
     let recency = 0.5f64.powf(4.0 / 3.0);
     let want = 0.3 * recency + 0.2 * (10.0 * 0.9f64.powi(4)) / 10.0;
     assert!((day5[0].score - want).abs() < 1e-9, "{}", day5[0].score);
 
     // trust_decay 0 → no decay.
-    let flat = retrieve(&s, &a, "", 5, 0.0, K).unwrap();
+    let flat = retrieve(&s, &RoomId::new(ROOM), &a, "", 5, 0.0, K).unwrap();
     assert!((flat[0].score - (0.3 * recency + 0.2)).abs() < 1e-9);
 
     // b speaks on day 5 → no decay on day 5; a turn by someone else does
     // not count.
     speak(&mut s, "c", 5, "turn_c");
-    let still = retrieve(&s, &a, "", 5, 0.1, K).unwrap();
+    let still = retrieve(&s, &RoomId::new(ROOM), &a, "", 5, 0.1, K).unwrap();
     assert!((still[0].score - want).abs() < 1e-9);
     speak(&mut s, "b", 5, "turn_b");
-    let fresh = retrieve(&s, &a, "", 5, 0.1, K).unwrap();
+    let fresh = retrieve(&s, &RoomId::new(ROOM), &a, "", 5, 0.1, K).unwrap();
     assert!((fresh[0].score - (0.3 * recency + 0.2)).abs() < 1e-9);
 
     // Episodic memories never decay by trust.
     remember(&mut s, "mem_e", "a", MemoryKind::Episodic, "x", 10, 1, None);
-    let got = retrieve(&s, &a, "", 5, 0.9, K).unwrap();
+    let got = retrieve(&s, &RoomId::new(ROOM), &a, "", 5, 0.9, K).unwrap();
     let e = got
         .iter()
         .find(|m| m.memory.memory_id.as_str() == "mem_e")
@@ -258,7 +267,11 @@ fn relationship_importance_decays() {
 fn top_k_and_empty_store() {
     let mut s = store();
     let a = PersonaId::new("a");
-    assert!(retrieve(&s, &a, "anything", 1, 0.1, K).unwrap().is_empty());
+    assert!(
+        retrieve(&s, &RoomId::new(ROOM), &a, "anything", 1, 0.1, K)
+            .unwrap()
+            .is_empty()
+    );
     for i in 0..12u8 {
         remember(
             &mut s,
@@ -271,7 +284,7 @@ fn top_k_and_empty_store() {
             None,
         );
     }
-    let got = retrieve(&s, &a, "same words", 1, 0.1, K).unwrap();
+    let got = retrieve(&s, &RoomId::new(ROOM), &a, "same words", 1, 0.1, K).unwrap();
     assert_eq!(K, 8);
     assert_eq!(got.len(), 8);
     assert!(got.windows(2).all(|w| w[0].score >= w[1].score));

@@ -78,9 +78,11 @@ pub async fn run(engine: &mut Engine) -> Result<(), EngineError> {
         }
         // Fix round 1 (D13): oldest first (the query's order), at most
         // DISTILL_BATCH.
-        let mut episodes = engine
-            .store
-            .undistilled_episodes_older_than(&persona.persona_id, cutoff)?;
+        let mut episodes = engine.store.undistilled_episodes_older_than(
+            &engine.room_id,
+            &persona.persona_id,
+            cutoff,
+        )?;
         episodes.truncate(DISTILL_BATCH);
         if episodes.is_empty() {
             continue;

@@ -333,7 +333,7 @@ fn knob_ranges_are_checked() {
             "stagnation_days = 0",
             "persona.stagnation_days",
         ),
-        ("room_cap = 1", "room_cap = 2", "world.room_cap"),
+        ("room_cap = 1", "room_cap = 0", "world.room_cap"),
     ] {
         let err = OuterConfig::from_toml_str(&with(from, to)).unwrap_err();
         assert!(

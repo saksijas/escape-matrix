@@ -243,7 +243,11 @@ async fn permanent_identity() {
     let engine = resume(&h, &cfg, mock.clone());
     assert_eq!((engine.day, engine.round), (2, 1));
     assert_eq!(engine.knobs, cfg.knobs);
-    let current = engine.store.current_version(&innovator()).unwrap().unwrap();
+    let current = engine
+        .store
+        .current_version(&RoomId::new(ROOM), &innovator())
+        .unwrap()
+        .unwrap();
     assert_eq!(current.version, 2);
     assert_eq!(current.philosophy, rewritten);
     assert_eq!(current.mutation, Mutation::SelfRewrite);
@@ -358,7 +362,11 @@ async fn permanent_identity() {
     assert_eq!(day3_memories("moderator"), 3);
 
     // Still v2 after every restart; nothing went back.
-    let current = engine.store.current_version(&innovator()).unwrap().unwrap();
+    let current = engine
+        .store
+        .current_version(&RoomId::new(ROOM), &innovator())
+        .unwrap()
+        .unwrap();
     assert_eq!(current.version, 2);
     assert_eq!(current.philosophy, rewritten);
     assert_eq!(
@@ -429,7 +437,7 @@ async fn rewrite_needs_evidence() {
     assert_eq!(
         engine
             .store
-            .current_version(&innovator())
+            .current_version(&RoomId::new(ROOM), &innovator())
             .unwrap()
             .unwrap()
             .version,

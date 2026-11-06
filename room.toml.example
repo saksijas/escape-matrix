@@ -73,7 +73,7 @@ seeds = "seeds/personas"
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas
 # may change by vote; the caps above are never knobs.
 [world]
-room_cap = 1                     # v0 runs one room
+room_cap = 1                     # rooms one room.db may hold (D4); >= 1
 cost_pressure_usd_per_day = 10.0 # daily soft cap; <= caps.usd_per_day
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox

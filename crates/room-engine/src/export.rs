@@ -145,7 +145,8 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
         store,
         "SELECT t.event_seq AS seq, t.ts, t.turn_id, t.day, t.round, t.slot, t.persona_id, \
          p.name, t.version, t.text, t.tool_call_ids, t.injected_memory_ids \
-         FROM turns t LEFT JOIN personas p ON p.persona_id = t.persona_id \
+         FROM turns t LEFT JOIN personas p \
+         ON p.session_id = t.session_id AND p.persona_id = t.persona_id \
          WHERE t.session_id = ?1 AND t.phase = 'spoken' ORDER BY t.event_seq",
         room,
         &["tool_call_ids", "injected_memory_ids"],
@@ -210,7 +211,8 @@ pub fn persona_versions(
         "SELECT v.event_seq AS seq, v.ts, v.persona_id, v.version, v.prev_version, v.philosophy, \
          v.mutation, v.by_kind, v.by_id, v.by_via, v.reason, v.evidence, c.diff \
          FROM persona_versions v LEFT JOIN persona_changes c \
-         ON c.persona_id = v.persona_id AND c.to_version = v.version \
+         ON c.session_id = v.session_id AND c.persona_id = v.persona_id \
+         AND c.to_version = v.version \
          WHERE v.session_id = ?1 AND v.persona_id = ?2 ORDER BY v.event_seq",
         &[&room.as_str(), &persona.as_str()],
         &["evidence"],
@@ -246,9 +248,11 @@ pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         "SELECT p.event_seq AS seq, p.persona_id, p.name, p.birth_kind, p.parents, p.generation, \
          p.birth_day, p.inherited_memory_ids, p.tools_allowed, \
          s.day AS retired_day, s.reason AS retired_reason, \
-         (SELECT MAX(v.version) FROM persona_versions v WHERE v.persona_id = p.persona_id) \
+         (SELECT MAX(v.version) FROM persona_versions v \
+          WHERE v.session_id = p.session_id AND v.persona_id = p.persona_id) \
          AS version \
-         FROM personas p LEFT JOIN persona_status s ON s.persona_id = p.persona_id \
+         FROM personas p LEFT JOIN persona_status s \
+         ON s.session_id = p.session_id AND s.persona_id = p.persona_id \
          WHERE p.session_id = ?1 ORDER BY p.event_seq",
         room,
         &["parents", "inherited_memory_ids", "tools_allowed"],

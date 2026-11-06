@@ -85,6 +85,15 @@ impl SeqIdGen {
     pub fn new() -> Self {
         Self::default()
     }
+
+    // v1 Task 1
+    /// Continues after ids already used: the next id of `prefix` is
+    /// `counters[prefix] + 1` (a store replayed from another run).
+    pub fn with_counters(counters: BTreeMap<String, u64>) -> Self {
+        Self {
+            counters: Mutex::new(counters),
+        }
+    }
 }
 
 impl IdGen for SeqIdGen {

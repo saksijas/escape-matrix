@@ -36,6 +36,11 @@ impl Row {
         self.set("session_id", opt(e.session_id.as_ref().map(|s| s.as_str())))
     }
 
+    // v1 Task 1 (migration 2): an identity row is keyed by its room.
+    fn room(self, e: &Event) -> Result<Self, StoreError> {
+        Ok(self.set("session_id", session_required(e)?))
+    }
+
     fn turn(self, e: &Event) -> Self {
         self.set("turn_id", opt(e.turn_id.as_ref().map(|s| s.as_str())))
     }
@@ -100,7 +105,7 @@ fn enum_str<T: Serialize>(v: &T) -> Result<String, StoreError> {
 /// memory is its own `memory.written`), `persona.seated`,
 /// `stagnation.flagged`, `rule.proposed/voted/rejected`,
 /// `reflection.failed`, `action.replied/clamped`, `human.*` and
-/// `kill.pulled`.
+/// `kill.pulled`; v1 Task 1: `store.upgraded`.
 ///
 /// retarget Task 2: every evolution-room table of design §5.8.
 pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
@@ -203,7 +208,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     "about_persona_id",
                     opt(p.about_persona_id.as_ref().map(|id| id.as_str())),
                 )
-                .session(e),
+                .room(e)?,
         ],
         K::MemoryAccessed(p) => vec![
             Row::new("memory_access", e)?
@@ -223,7 +228,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
                 .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
-                .session(e),
+                .room(e)?,
         ],
         K::PersonaVersioned(p) => {
             let mutation = enum_str(&p.mutation)?;
@@ -235,7 +240,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .set("philosophy", text(&p.philosophy))
                     .set("mutation", text(&mutation))
                     .provenance(&p.provenance)?
-                    .session(e),
+                    .room(e)?,
             ];
             if p.version > 1 {
                 rows.push(
@@ -246,7 +251,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                         .set("diff", text(&p.diff))
                         .set("mutation", text(mutation))
                         .provenance(&p.provenance)?
-                        .session(e),
+                        .room(e)?,
                 );
             }
             rows
@@ -257,7 +262,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("status", text("retired"))
                 .set("reason", text(&p.reason))
                 .set("day", int(p.day))
-                .session(e),
+                .room(e)?,
         ],
         K::VitalityComputed(p) => vec![
             Row::new("vitality", e)?
@@ -266,12 +271,16 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("rewrite_delta", real(p.rewrite_delta))
                 .set("memory_novelty", real(p.memory_novelty))
                 .set("relational_shift", real(p.relational_shift))
-                .session(e),
+                .room(e)?,
         ],
         K::RuleApplied(p) => {
             let mut rows = vec![];
             if p.from_version.is_none() {
-                rows.push(Row::new("rules", e)?.set("rule_id", text(&p.rule)));
+                rows.push(
+                    Row::new("rules", e)?
+                        .set("rule_id", text(&p.rule))
+                        .room(e)?, // v1 Task 1
+                );
             }
             rows.push(
                 Row::new("rule_versions", e)?
@@ -280,7 +289,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     .set("prev_version", p.from_version.map_or(Value::Null, int))
                     .set("value", json(&p.value)?)
                     .provenance(&p.provenance)?
-                    .session(e),
+                    .room(e)?,
             );
             rows
         }
@@ -360,7 +369,8 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::HumanNudged(_)
         | K::HumanReplied(_)
         | K::HumanSilent(_)
-        | K::KillPulled(_) => vec![],
+        | K::KillPulled(_)
+        | K::StoreUpgraded(_) => vec![], // v1 Task 1
     };
     Ok(rows)
 }

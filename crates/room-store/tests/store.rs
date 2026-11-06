@@ -112,7 +112,11 @@ fn append_assigns_monotonic_seq_and_stores_canonical_event() {
 
 fn assert_refused(store: &mut Store, body: EventKind) {
     let before = events(store);
-    let new = store.new_event(persona_actor(), body);
+    // v1 Task 1: in the room the identities live in, so the refusal is the
+    // check under test, not a missing room.
+    let new = store
+        .new_event(persona_actor(), body)
+        .session(room_core::id::SessionId::new(ROOM));
     assert!(store.append(new).is_err());
     assert_eq!(events(store), before, "a refused append wrote an event");
 }
@@ -474,19 +478,15 @@ fn append_all_is_one_transaction() {
     let before = (events(&store), store.dump().unwrap());
     // A batch whose last event is refused (a second birth of the same id)
     // writes nothing at all, not even its valid first events.
-    let a = store.new_event(Actor::system("test"), born("skeptic"));
-    let b = store
-        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
-        .caused_by(a.id.clone());
-    let bad = store.new_event(Actor::system("test"), born("revenue"));
+    let a = in_room(&store, born("skeptic"));
+    let b = in_room(&store, versioned("skeptic", 1, None)).caused_by(a.id.clone());
+    let bad = in_room(&store, born("revenue"));
     assert!(store.append_all(vec![a, b, bad]).is_err());
     assert_eq!((events(&store), store.dump().unwrap()), before);
     // The same batch without the bad event lands whole, in order, with
     // its caused_by chain intact.
-    let a = store.new_event(Actor::system("test"), born("skeptic"));
-    let b = store
-        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
-        .caused_by(a.id.clone());
+    let a = in_room(&store, born("skeptic"));
+    let b = in_room(&store, versioned("skeptic", 1, None)).caused_by(a.id.clone());
     let out = store.append_all(vec![a, b]).unwrap();
     assert_eq!(out.len(), 2);
     assert_eq!(out[1].seq, out[0].seq + 1);
@@ -509,7 +509,7 @@ fn append_all_if_writes_only_when_the_guard_holds() {
     let mut store = fresh();
     put_system(&mut store, born("revenue"));
     let before = (events(&store), store.dump().unwrap());
-    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let a = in_room(&store, born("skeptic"));
     let none = store
         .append_all_if(
             |c| {
@@ -521,7 +521,7 @@ fn append_all_if_writes_only_when_the_guard_holds() {
         .unwrap();
     assert!(none.is_none());
     assert_eq!((events(&store), store.dump().unwrap()), before);
-    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let a = in_room(&store, born("skeptic"));
     let some = store
         .append_all_if(
             |c| {
@@ -533,4 +533,93 @@ fn append_all_if_writes_only_when_the_guard_holds() {
         .unwrap();
     assert_eq!(some.map(|v| v.len()), Some(1));
     assert_eq!(events(&store), before.0 + 1);
+}
+
+// v1 Task 1
+/// A new event in room `ROOM` (an identity needs a room).
+fn in_room(store: &Store, body: EventKind) -> room_core::event::NewEvent {
+    store
+        .new_event(Actor::system("test"), body)
+        .session(room_core::id::SessionId::new(ROOM))
+}
+
+// v1 Task 1
+/// Appends `body` in room `room`, day 1, round 1.
+fn put_in(store: &mut Store, room: &str, body: EventKind) -> Event {
+    let new = store
+        .new_event(Actor::system("seed"), body)
+        .session(room_core::id::SessionId::new(room))
+        .day(1)
+        .round(1);
+    store.append(new).unwrap()
+}
+
+// v1 Task 1 (migration 2): identities are keyed by room. Ways it can fail:
+// the second birth of a seed id is refused as a duplicate; a version in one
+// room advances (or is checked against) the other room's lineage; a
+// retirement in one room retires the other copy; a query reads the other
+// room's row.
+#[test]
+fn same_seed_lives_in_two_rooms() {
+    use room_core::id::{PersonaId, RoomId};
+    let mut store = fresh();
+    let (a, b) = (RoomId::new("room-a"), RoomId::new("room-b"));
+    for room in ["room-a", "room-b"] {
+        put_in(&mut store, room, born("skeptic"));
+        put_in(&mut store, room, versioned("skeptic", 1, None));
+        put_in(
+            &mut store,
+            room,
+            rule_applied("w", None, 1, serde_json::json!(1)),
+        );
+    }
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM personas WHERE persona_id = 'skeptic'"
+        ),
+        2
+    );
+    // Room A's lineage moves on; room B's does not.
+    put_in(&mut store, "room-a", rewritten("skeptic", 2));
+    put_in(
+        &mut store,
+        "room-a",
+        rule_applied("w", Some(1), 2, serde_json::json!(2)),
+    );
+    let skeptic = PersonaId::new("skeptic");
+    let version = |room: &RoomId| {
+        store
+            .current_version(room, &skeptic)
+            .unwrap()
+            .unwrap()
+            .version
+    };
+    assert_eq!((version(&a), version(&b)), (2, 1));
+    assert_eq!(store.current_rule(&a, "w").unwrap().unwrap().0, 2);
+    assert_eq!(store.current_rule(&b, "w").unwrap().unwrap().0, 1);
+    // Each room checks its own sequence: B's next is 2, never 3.
+    let jump = store
+        .new_event(Actor::system("seed"), versioned("skeptic", 3, Some(2)))
+        .session(room_core::id::SessionId::new("room-b"));
+    assert!(store.append(jump).is_err());
+    put_in(&mut store, "room-b", rewritten("skeptic", 2));
+    assert_eq!(store.versions_by_day(&a, &skeptic).unwrap().len(), 2);
+    assert_eq!(store.versions_by_day(&b, &skeptic).unwrap().len(), 2);
+    // Retiring A's copy leaves B's alive.
+    put_in(&mut store, "room-a", retired("skeptic"));
+    assert!(store.living_persona(&a, &skeptic).unwrap().is_none());
+    assert!(store.living_persona(&b, &skeptic).unwrap().is_some());
+    // Memories are the room's own.
+    put_in(&mut store, "room-b", memory("mem_0001", "skeptic"));
+    assert!(store.memories_for(&a, &skeptic).unwrap().is_empty());
+    assert_eq!(store.memories_for(&b, &skeptic).unwrap().len(), 1);
+    // An identity needs a room: no `persona.born` without one.
+    let roomless = store.new_event(Actor::system("seed"), born("drifter"));
+    assert!(matches!(
+        store.append(roomless),
+        Err(StoreError::Refused(_))
+    ));
+    let replayed = rebuild(&store.events(None).unwrap(), None).unwrap();
+    assert_eq!(replayed.dump().unwrap(), store.dump().unwrap());
 }

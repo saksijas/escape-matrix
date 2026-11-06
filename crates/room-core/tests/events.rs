@@ -67,6 +67,7 @@ const DESIGN_KINDS: &[&str] = &[
     "human.replied",
     "human.silent",
     "kill.pulled",
+    "store.upgraded", // v1 Task 1
 ];
 
 fn clock() -> FakeClock {
@@ -226,7 +227,12 @@ fn golden_all_kinds_jsonl() {
 }
 
 fn line_of(kind_json: &str) -> String {
-    let mut line = to_canonical_string(all_events().last().unwrap()).unwrap();
+    // v1 Task 1: `kill.pulled` is no longer the last kind.
+    let kill = all_events()
+        .into_iter()
+        .find(|e| matches!(e.body, EventKind::KillPulled(_)))
+        .unwrap();
+    let mut line = to_canonical_string(&kill).unwrap();
     let start = line.find(r#""kind":"kill.pulled""#).unwrap();
     let end = line.find(r#","caused_by""#).unwrap();
     line.replace_range(start..end, kind_json);

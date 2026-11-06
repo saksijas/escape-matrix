@@ -44,7 +44,7 @@ pub fn current_version(
     engine: &Engine,
     persona: &PersonaId,
 ) -> Result<Option<PersonaVersion>, EngineError> {
-    Ok(engine.store.current_version(persona)?)
+    Ok(engine.store.current_version(&engine.room_id, persona)?)
 }
 
 /// Appends the persona's next version (by `actor`, caused by `caused_by`,
@@ -67,7 +67,10 @@ pub fn new_version(
     {
         return Err(EngineError::UnknownPersona(v.persona_id));
     }
-    let Some(current) = engine.store.current_version(&v.persona_id)? else {
+    let Some(current) = engine
+        .store
+        .current_version(&engine.room_id, &v.persona_id)?
+    else {
         return Err(EngineError::UnknownPersona(v.persona_id));
     };
     if v.mutation == Mutation::SelfRewrite && v.provenance.evidence.is_empty() {
@@ -98,6 +101,6 @@ pub fn new_version(
     engine.append(event)?;
     engine
         .store
-        .current_version(&v.persona_id)?
+        .current_version(&engine.room_id, &v.persona_id)?
         .ok_or(EngineError::UnknownPersona(v.persona_id))
 }

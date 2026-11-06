@@ -184,6 +184,7 @@ fn inject(
     query.push(day_summary);
     let all = score_all(
         &engine.store,
+        &engine.room_id,
         persona_id,
         &query.join("\n"),
         engine.day,
@@ -211,7 +212,7 @@ fn inject(
     for p in others {
         let latest = engine
             .store
-            .relationships_about(persona_id, &p.persona_id)?
+            .relationships_about(&engine.room_id, persona_id, &p.persona_id)?
             .into_iter()
             .next();
         let blurb = match latest {

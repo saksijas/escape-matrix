@@ -97,7 +97,8 @@ pub struct RoomKnobs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct World {
-    /// v0 runs exactly one room.
+    /// v1 Task 1: how many rooms one `room.db` may hold (D4: `room start`
+    /// refuses more). At least 1; the default 1 keeps v0 behaviour.
     pub room_cap: u32,
     /// Daily soft cap: crossing it pauses the room until the next day. Must
     /// not exceed the hard `caps.usd_per_day`.
@@ -244,9 +245,8 @@ impl RoomKnobs {
 
     fn validate(&self, caps: &Caps) -> Result<(), ConfigError> {
         let (w, p) = (&self.world, &self.persona);
-        if w.room_cap != 1 {
-            return invalid("world.room_cap must be 1 (v0 runs one room)");
-        }
+        // v1 Task 1: D4 refuses more than `room_cap` rooms.
+        nonzero("world.room_cap", u64::from(w.room_cap))?;
         positive(
             "world.cost_pressure_usd_per_day",
             w.cost_pressure_usd_per_day,

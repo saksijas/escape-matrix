@@ -71,7 +71,7 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         if born_today(engine, id)? || engine.store.vitality_on(&room, id, day)?.is_some() {
             continue;
         }
-        let v = vitality::compute(&engine.store, id, day, &ids)?;
+        let v = vitality::compute(&engine.store, &engine.room_id, id, day, &ids)?;
         vitality::record(engine, id, &v)?;
     }
 

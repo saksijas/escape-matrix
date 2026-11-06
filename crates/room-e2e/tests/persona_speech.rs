@@ -204,10 +204,14 @@ async fn second_room_start_is_refused_and_writes_nothing() {
     )
     .err()
     .expect("second start must be refused");
-    assert!(matches!(err, EngineError::RoomExists), "{err:?}");
+    // v1 Task 1: D4 refuses more than `world.room_cap` (default 1) rooms.
+    assert!(
+        matches!(err, EngineError::RoomCap { cap: 1, held: 1 }),
+        "{err:?}"
+    );
     assert_eq!(
         err.to_string(),
-        "room.db already holds a room; use `room resume`"
+        "room.db already holds 1 room(s), the world.room_cap of 1; use `room resume`"
     );
     assert_eq!(
         h.store.events(None).unwrap().len(),

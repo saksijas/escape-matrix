@@ -180,8 +180,11 @@ pub fn put(store: &mut Store, actor: Actor, body: EventKind) -> Event {
     store.append(new).unwrap()
 }
 
+/// v1 Task 1: in room `ROOM` (an identity needs a room), no day or round.
 pub fn put_system(store: &mut Store, body: EventKind) -> Event {
-    let new: NewEvent = store.new_event(Actor::system("seed"), body);
+    let new: NewEvent = store
+        .new_event(Actor::system("seed"), body)
+        .session(SessionId::new(ROOM));
     store.append(new).unwrap()
 }
 

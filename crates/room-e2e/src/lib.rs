@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use room_core::config::OuterConfig;
-use room_core::event::write_jsonl;
+use room_core::event::{Event, write_jsonl};
 use room_core::id::{RoomId, SeqIdGen, SessionId};
 use room_core::search::{BoxFuture, SearchError, SearchRequest, SearchResponse, WebSearch};
 use room_core::time::{FakeClock, Timestamp};
@@ -55,6 +55,36 @@ impl Harness {
             .expect("open e2e store");
         Self {
             store,
+            clock,
+            ids,
+            scenario: scenario.to_owned(),
+            artifacts: e2e_root().join("artifacts"),
+            dir,
+        }
+    }
+
+    // v1 Task 1
+    /// A harness whose `room.db` is `room upgrade` of the old database
+    /// `from` (whose log is `events`). The clock starts one step after the
+    /// last old event and the ids continue after the old ones, so what the
+    /// scenario appends next is deterministic and never collides.
+    pub fn upgraded(scenario: &str, from: &Path, events: &[Event]) -> Self {
+        let dir = tempfile::tempdir().expect("e2e temp dir");
+        let start = events.last().map_or_else(
+            || Timestamp::parse_rfc3339(START).expect("START is RFC 3339"),
+            |e| e.ts.checked_add_millis(STEP_MS).expect("clock fits"),
+        );
+        let clock = Arc::new(FakeClock::new(start, STEP_MS));
+        let ids = Arc::new(SeqIdGen::with_counters(id_counters(events)));
+        let up = room_store::upgrade(
+            from,
+            &dir.path().join("room.db"),
+            clock.clone(),
+            ids.clone(),
+        )
+        .expect("upgrade the old room.db");
+        Self {
+            store: up.store,
             clock,
             ids,
             scenario: scenario.to_owned(),
@@ -160,6 +190,38 @@ impl Harness {
             panic!("replay differs from the live store\n{diff}");
         }
     }
+}
+
+// v1 Task 1
+/// The highest `<prefix>_<n>` used anywhere in `events` (ids are strings
+/// in the envelope and the payloads), per prefix: what a [`SeqIdGen`]
+/// continues after.
+fn id_counters(events: &[Event]) -> std::collections::BTreeMap<String, u64> {
+    fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeMap<String, u64>) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Some((prefix, n)) = s.rsplit_once('_')
+                    && !prefix.is_empty()
+                    && prefix.chars().all(|c| c.is_ascii_lowercase())
+                    && let Ok(n) = n.parse::<u64>()
+                {
+                    let max = out.entry(prefix.to_owned()).or_insert(0);
+                    *max = (*max).max(n);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for e in events {
+        walk(
+            &serde_json::to_value(e).expect("events serialise"),
+            &mut out,
+        );
+    }
+    out
 }
 
 // retarget Task 4: building an engine against the mock.

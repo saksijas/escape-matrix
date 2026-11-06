@@ -478,7 +478,7 @@ fn check_rewrite(
     };
     let current = engine
         .store
-        .current_version(persona)?
+        .current_version(&engine.room_id, persona)?
         .map(|v| v.philosophy)
         .unwrap_or_default();
     if text == current {

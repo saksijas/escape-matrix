@@ -281,5 +281,10 @@ pub fn all() -> Vec<EventKind> {
             source: "stop_all".into(),
             reason: None,
         }),
+        // v1 Task 1
+        K::StoreUpgraded(StoreUpgraded {
+            from_user_version: 1,
+            events_replayed: 75,
+        }),
     ]
 }

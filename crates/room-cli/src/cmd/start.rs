@@ -1,4 +1,5 @@
-//! `room start` (design §5.2, §5.8; ruling D4).
+//! `room start` (design §5.2, §5.8; ruling D4, v1 Task 1: up to
+//! `world.room_cap` rooms).
 
 use std::path::PathBuf;
 
@@ -56,9 +57,21 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     };
     // Ruling D4, checked before the kill switch is cleared so a refused
     // start (say, a supervisor restarting it) never undoes `stop-all`.
+    // v1 Task 1: refuse the room twice, or more than `world.room_cap` rooms.
     let rooms = store.room_ids().map_err(|e| e.to_string())?;
-    if let Some(r) = rooms.first() {
-        return Err(format!("room.db already holds room {r}; use `room resume`"));
+    if rooms.contains(&room_id) {
+        return Err(format!(
+            "room.db already holds room {room_id}; use `room resume`"
+        ));
+    }
+    let cap = cfg.knobs.world.room_cap;
+    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
+        let held: Vec<String> = rooms.iter().map(ToString::to_string).collect();
+        return Err(format!(
+            "room.db already holds {} room(s) ({}), the world.room_cap of {cap}; use `room resume`",
+            rooms.len(),
+            held.join(", ")
+        ));
     }
     boot.kill
         .clear_for_start()

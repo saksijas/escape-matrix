@@ -14,7 +14,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use room_core::id::PersonaId;
+use room_core::id::{PersonaId, RoomId};
 use room_core::kinds::MemoryKind;
 use room_store::{Memory, Store, StoreError};
 
@@ -53,10 +53,11 @@ pub fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
     a.intersection(b).count() as f64 / union as f64
 }
 
-/// Every memory of `persona_id`, scored for `query` on `day`, best first
+/// Every memory of `persona_id` in `room` (v1 Task 1), scored for `query` on `day`, best first
 /// (ties by memory id).
 pub fn score_all(
     store: &Store,
+    room: &RoomId,
     persona_id: &PersonaId,
     query: &str,
     day: u32,
@@ -64,7 +65,7 @@ pub fn score_all(
 ) -> Result<Vec<ScoredMemory>, StoreError> {
     let query = tokens(query);
     let mut scored = vec![];
-    for memory in store.memories_for(persona_id)? {
+    for memory in store.memories_for(room, persona_id)? {
         let seen = store
             .last_access_day(&memory.memory_id)?
             .unwrap_or(memory.day)
@@ -77,7 +78,7 @@ pub fn score_all(
         };
         if let Some(about) = about {
             let since = store
-                .last_spoke_day(about)?
+                .last_spoke_day(room, about)?
                 .unwrap_or(memory.day)
                 .max(memory.day);
             let quiet = i32::try_from(day.saturating_sub(since)).unwrap_or(i32::MAX);
@@ -97,13 +98,14 @@ pub fn score_all(
 /// The top `k` of [`score_all`].
 pub fn retrieve(
     store: &Store,
+    room: &RoomId,
     persona_id: &PersonaId,
     query: &str,
     day: u32,
     trust_decay: f64,
     k: usize,
 ) -> Result<Vec<ScoredMemory>, StoreError> {
-    let mut all = score_all(store, persona_id, query, day, trust_decay)?;
+    let mut all = score_all(store, room, persona_id, query, day, trust_decay)?;
     all.truncate(k);
     Ok(all)
 }

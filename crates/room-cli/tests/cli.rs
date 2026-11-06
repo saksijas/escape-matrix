@@ -895,3 +895,41 @@ fn run_leaves_an_open_intervention_window_open() {
     };
     assert_eq!(status.code(), Some(4));
 }
+
+// v1 Task 1 (D4 → "refuse more than `room_cap` rooms"). Ways it can fail:
+// a second room is still refused under a cap of 2; a room id is started
+// twice; the start beyond the cap writes something or clears the kill
+// switch; two rooms cannot hold the same seed.
+#[test]
+fn start_refuses_beyond_room_cap() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "room_cap = 2\n",
+    );
+    rig.ok(&["start", "--room-id", "room-a", "--days", "0"]);
+    let again = rig.run(&["start", "--room-id", "room-a", "--days", "0"]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(stderr(&again).contains("room-a"), "{}", stderr(&again));
+    rig.ok(&["start", "--room-id", "room-b", "--days", "0"]);
+    // Both rooms seat the fixed Moderator: one seed id, two rows.
+    let moderators: i64 = rig
+        .store()
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM personas WHERE persona_id = 'moderator'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(moderators, 2);
+    rig.ok(&["stop-all"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["start", "--room-id", "room-c", "--days", "0"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("world.room_cap"), "{err}");
+    assert!(err.contains("room resume"), "{err}");
+    assert!(rig.path("KILL").exists(), "a refused start clears nothing");
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}

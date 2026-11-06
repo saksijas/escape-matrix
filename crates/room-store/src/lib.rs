@@ -9,6 +9,8 @@ mod project;
 // v0 Task 6
 mod queries;
 mod schema;
+// v1 Task 1
+mod upgrade;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,6 +37,8 @@ pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
 pub use queries::{ActionRequest, PauseRow};
 // v0 Task 12 fix round 1
 pub use queries::resumed_after;
+// v1 Task 1
+pub use upgrade::{RoomCount, Upgraded, upgrade};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -49,7 +53,21 @@ pub enum StoreError {
     Refused(String),
     #[error("corrupt store: {0}")]
     Corrupt(String),
+    // v1 Task 1 (D33)
+    /// The database predates the current schema (a v0 `room.db` is
+    /// user_version 1). It is never migrated in place: `room upgrade`
+    /// replays it into a new file.
+    #[error(
+        "room.db has schema version {found}, this room needs {SCHEMA_VERSION}; \
+         run `room upgrade --from <old.db> --to <new.db>` and point paths.db at the new file \
+         (the old file is kept as the rollback)"
+    )]
+    NeedsUpgrade { found: u32 },
 }
+
+// v1 Task 1
+/// The schema version (`PRAGMA user_version`) this code creates.
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -63,7 +81,9 @@ pub struct Store {
     ids: Arc<dyn IdGen>,
 }
 
-const MIGRATIONS: &[&str] = &[schema::V1];
+const MIGRATIONS: &[&str] = &[schema::V1, schema::V2]; // v1 Task 1: V2
+// v1 Task 1: one migration per schema version.
+const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
 impl Store {
     /// Opens (or creates) a file store in WAL mode and runs migrations.
@@ -73,6 +93,9 @@ impl Store {
         ids: Arc<dyn IdGen>,
     ) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
+        // v1 Task 1: refuse an old schema before anything (even the WAL
+        // pragma) touches the file.
+        refuse_old_schema(&conn)?;
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if mode != "wal" {
             return Err(StoreError::Corrupt(format!(
@@ -326,7 +349,7 @@ pub fn rebuild(events: &[Event], until: Option<u64>) -> Result<Store, StoreError
     Ok(store)
 }
 
-fn cell(v: ValueRef<'_>) -> serde_json::Value {
+pub(crate) fn cell(v: ValueRef<'_>) -> serde_json::Value {
     match v {
         ValueRef::Null => serde_json::Value::Null,
         ValueRef::Integer(i) => i.into(),
@@ -341,7 +364,29 @@ fn cell(v: ValueRef<'_>) -> serde_json::Value {
     }
 }
 
+// v1 Task 1
+/// `NeedsUpgrade` for a database made by an earlier schema (0 is a new,
+/// empty file; [`SCHEMA_VERSION`] is current).
+fn refuse_old_schema(conn: &Connection) -> Result<(), StoreError> {
+    let found = user_version(conn)?;
+    if found > 0 && found < SCHEMA_VERSION {
+        return Err(StoreError::NeedsUpgrade { found });
+    }
+    if found > SCHEMA_VERSION {
+        return Err(StoreError::Corrupt(format!(
+            "schema version {found} is newer than this room ({SCHEMA_VERSION})"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    u32::try_from(v).map_err(|_| StoreError::Corrupt(format!("user_version {v}")))
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    refuse_old_schema(conn)?;
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let current = usize::try_from(current)
         .map_err(|_| StoreError::Corrupt(format!("user_version {current}")))?;

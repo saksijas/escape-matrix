@@ -80,6 +80,8 @@ event_kinds! {
     HumanReplied(HumanReplied) = "human.replied",
     HumanSilent(HumanSilent) = "human.silent",
     KillPulled(KillPulled) = "kill.pulled",
+    // v1 Task 1 (R3)
+    StoreUpgraded(StoreUpgraded) = "store.upgraded",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -513,5 +515,16 @@ payloads! {
         /// e.g. `stop_all`.
         pub source: String,
         pub reason: Option<String>,
+    }
+
+    /// v1 Task 1 (D33, R3): `room upgrade` replayed a v0 `room.db` into
+    /// this one. The operator's, with no room: everything before it in
+    /// `seq` order came from the old database. An action approved before it
+    /// was approved under v0 and is never sent (D36).
+    pub struct StoreUpgraded {
+        /// The old database's schema version (`PRAGMA user_version`).
+        pub from_user_version: u32,
+        /// How many events were replayed, unchanged, from the old database.
+        pub events_replayed: u64,
     }
 }

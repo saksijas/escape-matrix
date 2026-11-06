@@ -160,7 +160,8 @@ fn memory_from(
 
 const LIVING: &str = "SELECT p.persona_id, p.name, v.version, v.philosophy, p.tools_allowed \
      FROM living_personas p \
-     JOIN current_persona_versions v ON v.persona_id = p.persona_id \
+     JOIN current_persona_versions v ON v.session_id = p.session_id \
+     AND v.persona_id = p.persona_id \
      WHERE p.session_id = ?1";
 
 fn living_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, u32, String, String)> {
@@ -234,7 +235,7 @@ impl Store {
     pub fn current_rules(&self, room: &RoomId) -> Result<Vec<CurrentRule>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT c.rule_id, c.version, c.value FROM current_rules c \
-             JOIN rules r ON r.rule_id = c.rule_id \
+             JOIN rules r ON r.session_id = c.session_id AND r.rule_id = c.rule_id \
              WHERE c.session_id = ?1 ORDER BY r.event_seq",
         )?;
         let rows = stmt.query_map([room.as_str()], |r| {
@@ -418,13 +419,18 @@ impl Store {
     }
 
     // v0 Task 7
-    /// Every memory of `persona`, oldest first (persona ids are global in
-    /// v0: one room per DB).
-    pub fn memories_for(&self, persona: &PersonaId) -> Result<Vec<Memory>, StoreError> {
+    /// Every memory of `persona` in `room`, oldest first (v1 Task 1:
+    /// persona ids are per room).
+    pub fn memories_for(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<Memory>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 ORDER BY event_seq"
+            "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND persona_id = ?2 \
+             ORDER BY event_seq"
         ))?;
-        let rows = stmt.query_map([persona.as_str()], memory_row)?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
@@ -442,26 +448,33 @@ impl Store {
     }
 
     // v0 Task 7
-    /// `owner`'s `relationship` memories about `about`, newest first.
+    /// `owner`'s `relationship` memories about `about` in `room`, newest
+    /// first.
     pub fn relationships_about(
         &self,
+        room: &RoomId,
         owner: &PersonaId,
         about: &PersonaId,
     ) -> Result<Vec<Memory>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {MEMORY_COLS} FROM memories WHERE persona_id = ?1 \
-             AND kind = 'relationship' AND about_persona_id = ?2 ORDER BY event_seq DESC"
+            "SELECT {MEMORY_COLS} FROM memories WHERE session_id = ?1 AND persona_id = ?2 \
+             AND kind = 'relationship' AND about_persona_id = ?3 ORDER BY event_seq DESC"
         ))?;
-        let rows = stmt.query_map([owner.as_str(), about.as_str()], memory_row)?;
+        let rows = stmt.query_map([room.as_str(), owner.as_str(), about.as_str()], memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
     // v0 Task 7
-    /// The last sim day `persona` finished a turn, or `None`.
-    pub fn last_spoke_day(&self, persona: &PersonaId) -> Result<Option<u32>, StoreError> {
+    /// The last sim day `persona` finished a turn in `room`, or `None`.
+    pub fn last_spoke_day(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<u32>, StoreError> {
         Ok(self.conn().query_row(
-            "SELECT MAX(day) FROM turns WHERE persona_id = ?1 AND phase = 'spoken'",
-            [persona.as_str()],
+            "SELECT MAX(day) FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+             AND phase = 'spoken'",
+            [room.as_str(), persona.as_str()],
             |r| r.get(0),
         )?)
     }
@@ -508,17 +521,20 @@ impl Store {
     }
 
     // v0 Task 8
-    /// `persona`'s current `persona_versions` row (its self, design §5.1).
+    /// `persona`'s current `persona_versions` row in `room` (its self,
+    /// design §5.1).
     pub fn current_version(
         &self,
+        room: &RoomId,
         persona: &PersonaId,
     ) -> Result<Option<PersonaVersion>, StoreError> {
         let row: Option<VersionCols> = self
             .conn()
             .query_row(
                 "SELECT persona_id, version, prev_version, philosophy, mutation, by_kind, by_id, \
-                 by_via, reason, evidence FROM current_persona_versions WHERE persona_id = ?1",
-                [persona.as_str()],
+                 by_via, reason, evidence FROM current_persona_versions \
+                 WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
                 |r| {
                     Ok((
                         r.get(0)?,
@@ -718,6 +734,7 @@ impl Store {
     /// `source_ids`, oldest first. Seed episodes (day 0) count.
     pub fn undistilled_episodes_older_than(
         &self,
+        room: &RoomId,
         persona: &PersonaId,
         day_cutoff: u32,
     ) -> Result<Vec<Memory>, StoreError> {
@@ -727,11 +744,13 @@ impl Store {
             .collect::<Vec<_>>()
             .join(", ");
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {cols} FROM memories m WHERE m.persona_id = ?1 AND m.kind = 'episodic' \
-             AND m.day < ?2 AND NOT EXISTS (SELECT 1 FROM memories d, json_each(d.source_ids) s \
-             WHERE d.kind = 'distilled' AND s.value = m.memory_id) ORDER BY m.event_seq"
+            "SELECT {cols} FROM memories m WHERE m.session_id = ?1 AND m.persona_id = ?2 \
+             AND m.kind = 'episodic' AND m.day < ?3 \
+             AND NOT EXISTS (SELECT 1 FROM memories d, json_each(d.source_ids) s \
+             WHERE d.session_id = m.session_id AND d.kind = 'distilled' \
+             AND s.value = m.memory_id) ORDER BY m.event_seq"
         ))?;
-        let rows = stmt.query_map((persona.as_str(), day_cutoff), memory_row)?;
+        let rows = stmt.query_map((room.as_str(), persona.as_str(), day_cutoff), memory_row)?;
         rows.map(|r| memory_from(r?)).collect()
     }
 
@@ -769,7 +788,8 @@ impl Store {
                   WHERE e.kind = 'persona.seated' AND e.session_id = ?1 \
                   AND json_extract(e.json, '$.payload.persona_id') = ?2 ORDER BY e.seq LIMIT 1) \
                  FROM personas p JOIN persona_versions v \
-                 ON v.persona_id = p.persona_id AND v.version = 1 \
+                 ON v.session_id = p.session_id AND v.persona_id = p.persona_id \
+                 AND v.version = 1 \
                  WHERE p.session_id = ?1 AND p.persona_id = ?2",
                 [room.as_str(), persona.as_str()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -932,14 +952,19 @@ fn vitality_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<VitalityRow> {
 
 // v0 Task 10
 impl Store {
-    /// Every version of `persona`, oldest first, with its envelope day.
-    pub fn versions_by_day(&self, persona: &PersonaId) -> Result<Vec<VersionDay>, StoreError> {
+    /// Every version of `persona` in `room`, oldest first, with its
+    /// envelope day.
+    pub fn versions_by_day(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<VersionDay>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT v.version, json_extract(e.json, '$.day'), v.philosophy \
              FROM persona_versions v JOIN events e ON e.seq = v.event_seq \
-             WHERE v.persona_id = ?1 ORDER BY v.version",
+             WHERE v.session_id = ?1 AND v.persona_id = ?2 ORDER BY v.version",
         )?;
-        let rows = stmt.query_map([persona.as_str()], |r| {
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
             Ok(VersionDay {
                 version: r.get(0)?,
                 day: r.get(1)?,
@@ -1269,7 +1294,8 @@ pub struct PauseRow {
 
 // v0 Task 12: the read commands and the export bundle.
 impl Store {
-    /// Every room in this DB (`rooms`), in start order. v0 holds one.
+    /// Every room in this DB (`rooms`), in start order (at most
+    /// `world.room_cap`, D4).
     pub fn room_ids(&self) -> Result<Vec<RoomId>, StoreError> {
         let mut stmt = self
             .conn()
