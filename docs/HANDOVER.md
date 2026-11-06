@@ -1,6 +1,6 @@
 # Handover — 2026-11-06
 
-> **Fix before the first paid run (Task 13):** `crates/room-llm/src/router.rs` `backoff_ms` waits exactly the provider's `Retry-After` with no floor — `Retry-After: 0/1` allows hundreds of attempts per 10-minute window, each counted at its estimate, which can clamp a $5 day for up to 24 h. Make the wait `max(Retry-After, exponential backoff)` and add a `Retry-After: 0` test (decision D42). Also yours to decide: count 429/5xx attempts at $0 instead of their estimate. Minor: `crates/room-e2e/tests/permanent_identity.rs` header comment still says a refused rewrite discards the reflection (it now keeps the memories), and the empty-evidence refusal lost its E2E case.
+> **D42 fixed (2026-11-06 morning):** `backoff_ms` now waits `max(Retry-After, exponential backoff)`, so `Retry-After: 0/1` no longer allows a burst of retries (test `a_short_retry_after_does_not_undercut_backoff`). Still yours to decide: count 429/5xx attempts at $0 instead of their estimate. Minor: `crates/room-e2e/tests/permanent_identity.rs` header comment still says a refused rewrite discards the reflection (it now keeps the memories), and the empty-evidence refusal lost its E2E case.
 
 
 ## State

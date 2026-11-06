@@ -1470,6 +1470,38 @@ async fn retry_after_is_honoured_and_capped() {
     );
 }
 
+// D42: a `Retry-After` of 0 or 1 s must not shorten the exponential
+// backoff, or a 429 burst makes hundreds of estimated-cost attempts.
+const RETRY_AFTER_ZERO: &str = r#"{"chat": [
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "status": 429, "retry_after": 0, "raw": "{\"error\":\"rate limited\"}"},
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "status": 429, "retry_after": 1, "raw": "{\"error\":\"rate limited\"}"},
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "text": "Backed off anyway.", "usage": {"input": 10, "cached": 0, "output": 10}}
+]}"#;
+
+#[tokio::test]
+async fn a_short_retry_after_does_not_undercut_backoff() {
+    let mut r = rig_full(caps(), None, RETRY_AFTER_ZERO);
+    let out = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(out.response.text, "Backed off anyway.");
+    let a = attempts(&r.store);
+    assert_eq!(a.len(), 3);
+    // Retry-After 0 on retry 0 still waits the 2 s first backoff,
+    // Retry-After 1 on retry 1 still waits 4 s.
+    assert!(a[1].0 - a[0].1 >= 2_000, "{a:?}");
+    assert!(a[2].0 - a[1].1 >= 4_000, "{a:?}");
+    assert_eq!(room_llm::backoff_ms(0, Some(0)), 2_000);
+    assert_eq!(room_llm::backoff_ms(3, Some(1)), 16_000);
+    assert_eq!(room_llm::backoff_ms(0, Some(7)), 7_000);
+    assert_eq!(room_llm::backoff_ms(0, Some(100_000)), 120_000);
+}
+
 #[tokio::test]
 async fn a_400_is_not_retried() {
     let mut r = rig_full(caps(), None, TRANSIENT);

@@ -300,7 +300,7 @@ impl Router {
     /// (ruling D39): a transient failure (HTTP 408, 425, 429, 5xx, or a
     /// transport error) is retried with exponential backoff
     /// ([`backoff_ms`]: 2 s, 4 s, 8 s … at most [`MAX_WAIT_MS`] per wait,
-    /// or the provider's `Retry-After` within that ceiling) while the waits
+    /// or the provider's `Retry-After` when longer, D42) while the waits
     /// add up to at most [`RETRY_WINDOW_MS`]; then the last error returns.
     /// Waits use the injected clock: real time on a real clock (in slices,
     /// so a pulled kill switch is seen within a second), an instant
@@ -795,13 +795,17 @@ pub fn is_transient(status: u16) -> bool {
 }
 
 // Final review I1
-/// The wait before retry number `retry` (0-based): the provider's
-/// `Retry-After` if it gave one, else [`FIRST_WAIT_MS`] doubled per retry;
-/// either way at most [`MAX_WAIT_MS`].
+/// The wait before retry number `retry` (0-based): [`FIRST_WAIT_MS`]
+/// doubled per retry, or the provider's `Retry-After` when that is longer
+/// (D42: a `Retry-After` of 0 or 1 s never shortens the backoff); either
+/// way at most [`MAX_WAIT_MS`].
 pub fn backoff_ms(retry: u32, retry_after_secs: Option<u64>) -> i64 {
+    let exponential = FIRST_WAIT_MS.saturating_mul(1i64 << retry.min(20));
     let ms = match retry_after_secs {
-        Some(s) => i64::try_from(s.saturating_mul(1000)).unwrap_or(i64::MAX),
-        None => FIRST_WAIT_MS.saturating_mul(1i64 << retry.min(20)),
+        Some(s) => i64::try_from(s.saturating_mul(1000))
+            .unwrap_or(i64::MAX)
+            .max(exponential),
+        None => exponential,
     };
     ms.clamp(0, MAX_WAIT_MS)
 }
