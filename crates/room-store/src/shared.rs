@@ -1,11 +1,16 @@
 //! v1 Task 2 (R4; design v1 §5.1 "one writer"): one [`Store`] shared by
 //! every room of the process, behind a mutex.
 //!
-//! The guard is a plain `std::sync::Mutex` guard: it is `!Send`, so a
-//! spawned task cannot hold it across an `.await`, and it must never be.
-//! Lock, read or append, drop. A second `lock()` on a thread that already
-//! holds the same store panics instead of deadlocking, so a guard kept
-//! alive by a `match`/`if let`/`for` scrutinee shows up at once in tests.
+//! The guard is a plain `std::sync::Mutex` guard. It must never be held
+//! across an `.await`: lock, read or append, drop. Its being `!Send` only
+//! stops that inside a `tokio::spawn`ed (`Send`) task; the rooms run under
+//! `spawn_local` on one thread (final whole-branch review M3), where a
+//! `!Send` guard may cross an `.await` as far as the compiler is concerned.
+//! The real guard is the per-thread `HELD` check: a second `lock()` on a
+//! thread that already holds the same store (another room's task resumed
+//! while the first still holds it, or a guard kept alive by a
+//! `match`/`if let`/`for` scrutinee) panics instead of deadlocking, so it
+//! shows up at once in tests.
 
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
