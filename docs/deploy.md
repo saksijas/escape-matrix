@@ -245,7 +245,28 @@ wait, or the provider's `Retry-After`) for up to about 10 minutes per call.
 Before every attempt it checks the kill switch and the caps again; every
 attempt is recorded (`model.request` / `model.response`, a failed one at
 its estimated cost). Any other 4xx (a bad key, a bad request) fails at
-once. Only an outage longer than the window exits 1 and is restarted.
+once.
+
+**A longer outage exits 1, and the start limit ends it** (final review
+C1). The window belongs to the room, not to one call: it runs from the
+room's first failed chat `model.response` after its last ok one, read from
+the log. A budget pause does not reset it (a room near its soft cap clamps
+after one or two failed attempts, waits out the cap, and its next call
+still counts from the first failure), and neither does a restart; only a
+successful response does. Embedding calls (their own per-day switch-off)
+and the weekly auditor's calls (they fail soft, `audit.failed`) are not
+counted. Once the room has been failing for longer than the window, its
+next failed attempt (or a clamp) fails the room: it records
+`room.paused "failed: provider returned HTTP 503; …"`, every other room
+stops at its next turn boundary or retry wait (`room.paused "halted: …"`),
+and `room run` exits 1. systemd starts it again 60 s later; a room whose
+provider is still down fails again at its first failed attempt (its
+window is long past), so the restarts come about a minute apart and the
+start limit (20 in an hour) stops the unit within half an hour or so.
+You see it as `systemctl status room` → `failed` (`start-limit-hit`), and
+in the log as a run of `room.paused "failed: …"`. Once the provider is
+back: `sudo systemctl reset-failed room && sudo systemctl start room`;
+the first ok response ends the streak.
 
 ## 6. Stopping, restarting, and the emergency brake
 

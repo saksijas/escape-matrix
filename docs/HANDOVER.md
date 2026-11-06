@@ -31,6 +31,13 @@
   per room and for the whole DB, spend never over any cap at any point of
   the log, no row ever updated, no secret in any export, report or web
   page.
+- **Final review fix wave** (after the whole-branch review): a provider
+  outage now fails the room even beside a binding soft cap (C1; the retry
+  window is the room's failure streak, from the log), retry waits observe
+  the R12 halt (M4), SMTP errors are scrubbed of base64 credentials and
+  the recipient (I1), and room-less events (`store.upgraded`, digests) are
+  exported to `exports/_shared/events.jsonl` and replayed (M1). Report:
+  `.superpowers/sdd/v1-plan/final-fix-report.md`.
 - **Ledger:** v1 actuals in `docs/ledger.md` are added by the controller
   after the final review.
 - **Source of truth:** the v0 design
@@ -103,20 +110,20 @@ Full steps: `docs/deploy.md` §1–§5. No agent calls a paid API.
 ## Known limitations (accepted; not bugs to fix now)
 
 v1:
-- A provider that keeps failing with transport errors, beside a binding
-  soft cap, retries each call for its whole window, waits out the soft
-  cap, and starts again: the room spends its soft cap per day on failed
-  calls (each at its estimate) until the outage ends or someone stops it.
-  Bounded by the caps; watch for long runs of failed `model.response`.
+- A provider outage longer than the retry window exits 1 (final review
+  C1: the window is the room's failure streak, from the log, across budget
+  pauses and restarts), systemd restarts it, each restart fails at its
+  first failed attempt, and the start limit (20 an hour) stops the unit.
+  Nothing restarts it after that: `systemctl status room` shows `failed`
+  (`start-limit-hit`); `systemctl reset-failed room` and start it once the
+  provider is back (`docs/deploy.md` §5). A restart while the provider is
+  still down gets no retries at all (its streak is past the window).
 - A parked room parks again on every restart until its cap is raised;
   unparking one room needs the service stopped (`docs/deploy.md` §6).
 - A halted room stops at its next poll: up to 60 s of real time during a
   budget wait.
 - The first failed embed of a day still costs one router retry window
   (about 10 minutes of real time) per room.
-- The SMTP scrub does not catch a base64-encoded `AUTH` echo in a server
-  error, and `[contact] to` is not in the scrub list (Task 8 m1, Task 9
-  m3); a send error could carry either into `action.send_failed`.
 - One malformed approved-email payload row blocks the whole outbox poll
   (Task 8 m6).
 - Exports do not mark quarantined memories; the web view does.

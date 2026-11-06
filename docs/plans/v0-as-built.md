@@ -2482,3 +2482,47 @@ every report and every web page. Harness additions:
 (backends carry the keys `Secrets` holds). Docs: README *How to run v1*,
 `docs/deploy.md` *Caps and rooms*, R9 first-run caps, unparking one room,
 `docs/HANDOVER.md`.
+
+## v1 final whole-branch review fix wave (C1, I1, M1, M3, M4)
+
+**Failure streak (C1).** `Store::failure_streak(room, exclude_actor) ->
+Option<FailureStreak { since_ts, last_status, last_error }>`: the room's
+failed chat `model.response`s (joined to their `model.request
+{purpose: "chat"}` by `caused_by`) since its last ok one, skipping
+`system/<exclude_actor>`. `room_llm::AUDITOR_ACTOR = "auditor"`
+(`audit::AUDIT_ACTOR` is it). In `Router::run`, a call with purpose chat
+and `kind != Audit` checks `max(waited_ms, streak) + wait >
+RETRY_WINDOW_MS` before each retry wait, and on a clamp returns the last
+transient error (this call's, else the log's last failure when its status
+is transient or it was a transport error) once the streak is past the
+window. Embedding calls and the auditor neither start nor end a streak.
+No new event kind; no golden changed. Tests: `room-llm/tests/router.rs`
+(`a_failure_streak_outlasts_budget_pauses_for_every_room_call_kind`,
+`a_clamp_past_the_streak_returns_the_last_transient_error`,
+`a_success_resets_the_failure_streak`,
+`audit_and_embedding_failures_do_not_start_the_streak`), E2E
+`room-e2e/tests/provider_outage.rs` (golden `provider_outage.e2e.jsonl`).
+
+**Halt in retry waits (M4).** `room_llm::HaltSignal = Arc<OnceLock<RoomId>>`
+(the engine's `Halt`); `Router::watch_halt(halt)` (replaces an earlier
+run's); `run_rooms` calls it for every engine. A retry wait ends early on
+it and no attempt is sent after it: `RouterError::Halted`, which
+`call_model`, the auditor and the embed path turn into
+`Engine::halted_by_router()` (the engine's `room.paused "halted: …"`).
+
+**SMTP scrub (I1).** `SmtpSettings::secrets()` also lists base64 (standard,
+padded and unpadded) of `"\0user\0pass"`, `user` and `pass`, longest
+first. The outbox always scrubs its own `to` as well.
+
+**Room-less events in exports (M1).** `export::SHARED_DIR = "_shared"`,
+`write_shared(store, dir)` (`<exports>/_shared/events.jsonl`: every event
+with no `session_id`, i.e. `store.upgraded` and `digest.*`),
+`read_exported(path)` (a room's `events.jsonl` plus
+`shared_beside(path)` = `<path>/../../_shared/events.jsonl`, merged by
+seq), `room_dir_name(room)` (refuses a room called `_shared`);
+`Store::roomless_events()`. `room export` writes `_shared/` beside the
+room, `--all` under `full/<date>/_shared/`; `room replay` replays the
+room-less events too (from the DB, or from the export beside `--from`).
+
+**M3.** `room_store::shared` docs: under `spawn_local` the per-thread
+`HELD` check, not `!Send`, is what catches a guard held across an await.
