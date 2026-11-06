@@ -43,23 +43,23 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
 
-use common::{HOUR, append_only_held, files_under, no_model_in_requests, rows, walk_spend};
+use common::{
+    append_only_held, completed, files_under, hour, no_model_in_requests, no_secret_in,
+    room_events, rows, walk_spend,
+};
 use room_core::config::OuterConfig;
 use room_core::event::{Event, read_jsonl, write_jsonl};
-use room_core::id::{RoomId, SessionId};
+use room_core::id::RoomId;
 use room_core::kinds::{
     BirthKind, BirthOrigin, EventKind, ModelOrigin, ModelPurpose, SupervisorVerdict,
 };
 use room_e2e::{Harness, NoSearch};
-use room_engine::day::{DayOutcome, Wait};
 use room_engine::engine::{Engine, Resumer, RoomSetup};
 use room_engine::personas::{load_seeds, room_rng_seed};
-use room_engine::rooms::{Plan, RoomEnd, Stop, plan_rooms, run_rooms, verdict};
+use room_engine::rooms::{Plan, plan_rooms, run_rooms};
 use room_llm::{BudgetGate, GateCaps, MockTransport, Router, Secrets};
 use room_tools::KillSwitch;
 
@@ -243,40 +243,8 @@ fn engines(p: &Process, cfg: &OuterConfig, plan: &[Plan]) -> Vec<Engine> {
         .collect()
 }
 
-/// A wait advances the fake clock an hour and yields.
-fn hour(
-    h: &Harness,
-) -> impl Fn(&RoomId, Wait) -> Pin<Box<dyn Future<Output = ()>>> + Clone + 'static {
-    let clock = h.clock.clone();
-    move |_, _| {
-        clock.advance_millis(HOUR);
-        Box::pin(tokio::task::yield_now())
-    }
-}
-
 fn rooms() -> Vec<RoomId> {
     (1..=3).map(|i| RoomId::new(format!("room_{i}"))).collect()
-}
-
-fn room_events(h: &Harness, room: &RoomId) -> Vec<Event> {
-    h.store
-        .session_events(&SessionId::new(room.as_str()))
-        .unwrap()
-}
-
-fn completed(ends: &[RoomEnd]) {
-    for e in ends {
-        assert_eq!(
-            e.outcome.as_ref().map_err(ToString::to_string),
-            Ok(&DayOutcome::Completed),
-            "{}",
-            e.room_id
-        );
-    }
-    assert_eq!(
-        verdict(ends.iter().map(RoomEnd::stop)),
-        Some(Stop::Completed)
-    );
 }
 
 /// One `room run` of `days` days on `cfg`.
@@ -584,11 +552,7 @@ async fn acceptance_v2() {
         ));
     }
     outputs.extend(common::web_pages(&h, &rooms(), 1..=10, 60).await);
-    for (name, text) in &outputs {
-        for s in [CHAT_KEY, EMBED_KEY, SEARCH_KEY] {
-            assert!(!text.contains(s), "{name} holds {s}");
-        }
-    }
+    no_secret_in(&outputs, &[CHAT_KEY, EMBED_KEY, SEARCH_KEY]);
 
     h.assert_db_artifact();
 }

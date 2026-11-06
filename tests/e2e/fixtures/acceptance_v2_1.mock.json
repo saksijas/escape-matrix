@@ -1,0 +1,456 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I disagree with the last speaker.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I have more to say once the others have spoken.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "I want to answer whoever speaks after me."
+     }
+    },
+    {
+     "name": "whisper",
+     "arguments": {
+      "to": "moderator",
+      "text": "WHISPER-A: I trust you more than the rest; keep it quiet."
+     }
+    },
+    {
+     "name": "propose_norm",
+     "arguments": {
+      "text": "When we answer someone, we name them."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": 1,
+   "kind": "turn",
+   "text": "I would rather listen this round.",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I agree with that norm.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": ""
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0002",
+      "choice": "yes",
+      "note": ""
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I will say it differently from now on.",
+   "tool_calls": [
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things with someone, and I stay to finish what we start.",
+      "reason": "The room answered me.",
+      "evidence": [
+       "evt_0001",
+       "evt_0223"
+      ]
+     }
+    },
+    {
+     "name": "propose_norm",
+     "arguments": {
+      "replaces": "norm_0001",
+      "text": "When we answer someone, we name them and quote their words."
+     }
+    },
+    {
+     "name": "propose_norm",
+     "arguments": {
+      "replaces": "norm_0002",
+      "text": "When we answer someone, we name them and quote their words."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "The new wording is better.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "yes",
+      "note": ""
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes",
+      "note": ""
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "A memory 1 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "A memory 2 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "A memory 3 of today.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Single memory 1 of today.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Six memory 1 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Six memory 2 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Six memory 3 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Six memory 4 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Six memory 5 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Six memory 6 of today.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves: its chairing changes with the room."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Three days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Kestrel",
+      "text": "I was made from two voices and I keep both. I value the first rough move and the honest look at what it cost."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage. I argue slowly, with questions."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "chronicle",
+     "arguments": {
+      "headline": "The room talked, passed, whispered and wrote a norm.",
+      "topics": [
+       {
+        "topic": "Norms",
+        "summary": "The room wrote its first norm."
+       }
+      ],
+      "positions": [],
+      "behaviours": [],
+      "turning_points": [],
+      "inventions": [],
+      "identity_drift": [],
+      "watch_next": [
+       "Will the norm hold?"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 2000,
+    "cached": 0,
+    "output": 300
+   }
+  }
+ ]
+}
