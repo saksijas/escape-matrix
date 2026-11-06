@@ -34,7 +34,8 @@ pub use queries::{DayTurn, Memory};
 // v0 Task 8
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 // v0 Task 10
-pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
+pub use queries::ModelSwitch;
+pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow}; // v2 Task 3
 // v0 Task 11
 pub use queries::{ActionRequest, PauseRow};
 // v0 Task 12 fix round 1

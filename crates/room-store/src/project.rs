@@ -488,7 +488,12 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::HumanReplied(_)
         | K::HumanSilent(_)
         | K::KillPulled(_)
-        | K::StoreUpgraded(_) => vec![], // v1 Task 1
+        | K::StoreUpgraded(_) // v1 Task 1
+        // v2 Task 3: events only; `Store::persona_gene` and
+        // `Store::model_switch` read them from the log.
+        | K::PersonaGeneRecorded(_)
+        | K::PersonaModelFallback(_)
+        | K::PersonaModelRestored(_) => vec![],
     };
     Ok(rows)
 }

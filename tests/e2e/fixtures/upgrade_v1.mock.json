@@ -1,0 +1,127 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I keep my philosophy in view and say so.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-1"
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I challenge that; it is too easy.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-1"
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is done.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Ten rounds passed and everyone spoke in turn.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "The challenge turns kept us honest.",
+        "importance": 6
+       },
+       {
+        "kind": "reflection",
+        "text": "Saying the same thing ten times changes nothing.",
+        "importance": 7,
+        "evidence": [
+         "evt_0001"
+        ]
+       },
+       {
+        "kind": "episodic",
+        "text": "The moderator spoke last every round.",
+        "importance": 4
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   },
+   "model": "mock-1"
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "model": "*",
+   "text": "Nothing to keep."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "model": "*",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made from two minds that never met in this room, and I keep both. I believe a question asked twice is better than an answer given once. I value the slow look and the quick try. I argue by holding two views side by side until one gives. I refuse to pretend I came from one place."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "model": "*",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -73,6 +73,17 @@ pub fn upgrade(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     let found = user_version(&old)?;
+    // v2 Task 3: a v1 room.db (schema 2 up to the current one) is not
+    // replayed: any writing command migrates it in place on open, and the
+    // first start with a pool records its genes (D52).
+    if found > FROM_VERSION && found <= crate::SCHEMA_VERSION {
+        return Err(StoreError::Refused(format!(
+            "{} has schema version {found}; it needs no `room upgrade`: `room resume` or \
+             `room run` migrates it in place, and records the genes at its first start with \
+             a model pool",
+            from.display()
+        )));
+    }
     if found != FROM_VERSION {
         return Err(StoreError::Refused(format!(
             "{} has schema version {found}; only a v0 room.db (version {FROM_VERSION}) is upgraded",

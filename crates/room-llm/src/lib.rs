@@ -39,6 +39,7 @@ pub use router::{
 };
 pub use router::{FALLBACK_ROLE, Route}; // v2 Task 1
 pub use router::{FIRST_WAIT_MS, MAX_WAIT_MS, RETRY_WINDOW_MS, backoff_ms, is_transient};
+pub use router::{GENE_NOT_IN_POOL, GENE_PROVIDER_UNCONFIGURED, GENE_UNPRICED}; // v2 Task 3
 pub use secrets::{ApiKey, Secrets};
 pub use types::{ChatRequest, ChatResponse, Message, Role, ToolCall, ToolSpec, Usage};
 

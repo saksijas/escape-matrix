@@ -93,6 +93,33 @@ impl Harness {
         }
     }
 
+    // v2 Task 3
+    /// A harness over a private copy of the v1 database `from` (whose log
+    /// is `events`), opened by the current [`Store::open`]: from schema 2
+    /// on, migrations run in place, so this is how a v1 `room.db` becomes
+    /// a v2 one. The clock starts one step after the last old event and the
+    /// ids continue after the old ones, as in [`Harness::upgraded`].
+    pub fn migrated(scenario: &str, from: &Path, events: &[Event]) -> Self {
+        let dir = tempfile::tempdir().expect("e2e temp dir");
+        let start = events.last().map_or_else(
+            || Timestamp::parse_rfc3339(START).expect("START is RFC 3339"),
+            |e| e.ts.checked_add_millis(STEP_MS).expect("clock fits"),
+        );
+        let clock = Arc::new(FakeClock::new(start, STEP_MS));
+        let ids = Arc::new(SeqIdGen::with_counters(id_counters(events)));
+        std::fs::copy(from, dir.path().join("room.db")).expect("copy the old room.db");
+        let store = Store::open(dir.path().join("room.db"), clock.clone(), ids.clone())
+            .expect("open (and migrate) the old room.db");
+        Self {
+            store,
+            clock,
+            ids,
+            scenario: scenario.to_owned(),
+            artifacts: e2e_root().join("artifacts"),
+            dir,
+        }
+    }
+
     /// Compare against (and write) artifacts in `dir` instead of
     /// `tests/e2e/artifacts`; the harness's own tests use a temp dir.
     pub fn artifacts_dir(mut self, dir: impl Into<PathBuf>) -> Self {

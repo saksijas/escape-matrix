@@ -930,13 +930,29 @@ pub struct PersonaRow {
     pub tools_allowed: Vec<String>,
     // v2 Task 1 (D44)
     /// The gene recorded at birth (`None`: no pool, or born before v2).
+    /// v2 Task 3: or, for a persona born before v2, its
+    /// `persona.gene_recorded` (then `model_origin` is `None`).
     pub model: Option<room_core::config::ModelRef>,
     pub model_origin: Option<room_core::kinds::ModelOrigin>,
 }
 
+// v2 Task 3 (D51)
+/// Where a persona's gene stands, from its last switch event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelSwitch {
+    /// `persona.model_fallback`: its calls run on `using`.
+    Fallback {
+        using: room_core::config::ModelRef,
+        reason: String,
+    },
+    /// `persona.model_restored`: its calls run on its gene.
+    Restored,
+}
+
 // v2 Task 1
 impl PersonaRow {
-    /// The persona's model gene, as recorded on its `persona.born`.
+    /// The persona's model gene, as recorded on its `persona.born` (v2
+    /// Task 3: or by `persona.gene_recorded`).
     pub fn gene(&self) -> Option<room_core::config::ModelRef> {
         self.model.clone()
     }
@@ -1057,23 +1073,33 @@ impl Store {
                 },
             )
             .optional()?;
-        row.map(
-            |((name, kind, parents, generation, birth_day, tools), gene)| {
-                let (model, model_origin) = gene_from(gene)?;
-                Ok(PersonaRow {
-                    persona_id: persona.clone(),
-                    name,
-                    birth_kind: serde_json::from_value(Value::String(kind))?,
-                    parents: serde_json::from_str(&parents)?,
-                    generation,
-                    birth_day,
-                    tools_allowed: serde_json::from_str(&tools)?,
-                    model,
-                    model_origin,
-                })
-            },
-        )
-        .transpose()
+        let row: Option<PersonaRow> = row
+            .map(
+                |((name, kind, parents, generation, birth_day, tools), gene)| {
+                    let (model, model_origin) = gene_from(gene)?;
+                    Ok::<_, StoreError>(PersonaRow {
+                        persona_id: persona.clone(),
+                        name,
+                        birth_kind: serde_json::from_value(Value::String(kind))?,
+                        parents: serde_json::from_str(&parents)?,
+                        generation,
+                        birth_day,
+                        tools_allowed: serde_json::from_str(&tools)?,
+                        model,
+                        model_origin,
+                    })
+                },
+            )
+            .transpose()?;
+        // v2 Task 3 (D52): a pre-v2 persona's recorded gene is its gene
+        // (its `model_origin` stays `None`: it was not born with one).
+        match row {
+            Some(mut r) if r.model.is_none() => {
+                r.model = self.recorded_gene(room, persona)?;
+                Ok(Some(r))
+            }
+            other => Ok(other),
+        }
     }
 
     // v2 Task 1 (D48)
@@ -1093,9 +1119,71 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        Ok(match gene {
+        let born = match gene {
             Some(g) => gene_from(g)?.0,
             None => None,
+        };
+        // v2 Task 3 (D52; Task 2 minor m3): a persona born before v2 has
+        // its gene in `persona.gene_recorded`, never in its birth columns.
+        match born {
+            Some(g) => Ok(Some(g)),
+            None => self.recorded_gene(room, persona),
+        }
+    }
+
+    // v2 Task 3 (D52)
+    /// The gene `persona.gene_recorded` gave `persona` (a persona born
+    /// before v2), if any. There is at most one per persona.
+    pub fn recorded_gene(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<room_core::config::ModelRef>, StoreError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.payload.model') FROM events \
+                 WHERE session_id = ?1 AND kind = 'persona.gene_recorded' \
+                 AND json_extract(json, '$.payload.persona_id') = ?2 ORDER BY seq LIMIT 1",
+                [room.as_str(), persona.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    // v2 Task 3 (D51)
+    /// The last `persona.model_fallback` / `persona.model_restored` of
+    /// `persona`: whether its calls run on the fallback now.
+    pub fn model_switch(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<ModelSwitch>, StoreError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json FROM events WHERE session_id = ?1 \
+                 AND kind IN ('persona.model_fallback', 'persona.model_restored') \
+                 AND json_extract(json, '$.payload.persona_id') = ?2 ORDER BY seq DESC LIMIT 1",
+                [room.as_str(), persona.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(json) = json else { return Ok(None) };
+        let e: room_core::event::Event = serde_json::from_str(&json)?;
+        Ok(match e.body {
+            room_core::kinds::EventKind::PersonaModelFallback(f) => Some(ModelSwitch::Fallback {
+                using: f.using,
+                reason: f.reason,
+            }),
+            room_core::kinds::EventKind::PersonaModelRestored(_) => Some(ModelSwitch::Restored),
+            other => {
+                return Err(StoreError::Corrupt(format!(
+                    "model switch query read {}",
+                    other.name()
+                )));
+            }
         })
     }
 

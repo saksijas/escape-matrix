@@ -110,6 +110,10 @@ event_kinds! {
     ChronicleFailed(ChronicleFailed) = "chronicle.failed",
     // Chronicle backfill: the operator's `room chronicle --day N`.
     ChronicleRequested(ChronicleRequested) = "chronicle.requested",
+    // v2 Task 3 (design v2 §6; D51, D52)
+    PersonaGeneRecorded(PersonaGeneRecorded) = "persona.gene_recorded",
+    PersonaModelFallback(PersonaModelFallback) = "persona.model_fallback",
+    PersonaModelRestored(PersonaModelRestored) = "persona.model_restored",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -445,6 +449,34 @@ payloads! {
         pub rewrite_delta: Finite,
         pub memory_novelty: Finite,
         pub relational_shift: Finite,
+    }
+
+    // v2 Task 3 (design v2 §5.6, §6; D52)
+    /// The gene of a persona born before v2 (no `model` on its
+    /// `persona.born`): the route it ran on, recorded once, by the system,
+    /// at the first start with a pool. Its `persona.born` is untouched.
+    pub struct PersonaGeneRecorded {
+        pub persona_id: PersonaId,
+        pub model: ModelRef,
+    }
+
+    // v2 Task 3 (D51)
+    /// The persona's gene cannot be called (`reason`: not in the pool, its
+    /// provider not configured, or not priced), so its persona-owned calls
+    /// run on `using`, the `[models] persona` route. The gene is kept.
+    /// Recorded once per change.
+    pub struct PersonaModelFallback {
+        pub persona_id: PersonaId,
+        pub gene: ModelRef,
+        pub using: ModelRef,
+        pub reason: String,
+    }
+
+    // v2 Task 3 (D51)
+    /// The gene can be called again: the persona's calls go back to it.
+    pub struct PersonaModelRestored {
+        pub persona_id: PersonaId,
+        pub gene: ModelRef,
     }
 
     pub struct StagnationFlagged {

@@ -1,0 +1,175 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "model": "mock-1",
+   "text": "The fallback speaks.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "model": "mock-1",
+   "text": "The fallback speaks, and challenges.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 6
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "model": "mock-a",
+   "text": "Model A speaks, and challenges.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 6
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "model": "mock-b",
+   "text": "Model B speaks, and challenges.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 6
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "model": "mock-a",
+   "text": "Model A speaks.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "model": "mock-b",
+   "text": "Model B speaks.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "model": "*",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I spoke in my own voice.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "The other voice sounded unlike mine.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Two different minds share this room.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "model": "mock-1",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "model": "mock-1",
+   "text": "Nothing to keep."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "model": "mock-1",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made from two minds that never met in this room, and I keep both. I believe a question asked twice is better than an answer given once. I value the slow look and the quick try. I argue by holding two views side by side until one gives. I refuse to pretend I came from one place."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  }
+ ]
+}

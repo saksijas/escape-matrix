@@ -25,6 +25,7 @@ pub mod distill;
 // v0 Task 10
 pub mod birth;
 pub mod evolution;
+pub mod genes; // v2 Task 3
 pub mod mutation;
 pub mod vitality;
 // v0 Task 11

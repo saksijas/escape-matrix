@@ -14,6 +14,15 @@ fn p(id: &str) -> PersonaId {
     PersonaId::new(id)
 }
 
+// v2 Task 3
+fn gene(model: &str) -> room_core::config::ModelRef {
+    room_core::config::ModelRef {
+        provider: "mock".into(),
+        model: model.into(),
+        reasoning: None,
+    }
+}
+
 fn m(id: &str) -> MemoryId {
     MemoryId::new(id)
 }
@@ -385,5 +394,20 @@ pub fn all() -> Vec<EventKind> {
         }),
         // Chronicle backfill
         K::ChronicleRequested(ChronicleRequested { day: 3 }),
+        // v2 Task 3
+        K::PersonaGeneRecorded(PersonaGeneRecorded {
+            persona_id: p("skeptic"),
+            model: gene("mock-1"),
+        }),
+        K::PersonaModelFallback(PersonaModelFallback {
+            persona_id: p("skeptic"),
+            gene: gene("mock-b"),
+            using: gene("mock-1"),
+            reason: "not in the pool".into(),
+        }),
+        K::PersonaModelRestored(PersonaModelRestored {
+            persona_id: p("skeptic"),
+            gene: gene("mock-b"),
+        }),
     ]
 }

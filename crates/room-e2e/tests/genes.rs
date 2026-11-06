@@ -1291,3 +1291,333 @@ async fn immigrant_mix_clamp_and_halt() {
     drop(engine);
     h.assert_replay_equal();
 }
+
+// ---------------------------------------------------------------------------
+// v2 Task 3 (design v2 §5.3, §6; D51; Review Focus 3): fallback and restore.
+//
+// Ways it can fail, each covered below:
+// - A gene that left the pool (or its provider, or its price) still routes
+//   to its model, or the persona stops speaking instead of using the
+//   `[models] persona` route.
+// - The fallback changes the gene: `persona.born`, the `personas` gene
+//   columns or `Store::persona_gene` read another model afterwards.
+// - The switch is not recorded, recorded on every call, day start or
+//   resume instead of once per change, or a change of reason is missed.
+// - The model coming back is not noticed (no `persona.model_restored`, the
+//   persona stays on the fallback), or the restore is recorded twice.
+// - A persona whose gene never left gets a switch event.
+// - A model id reaches a prompt.
+// - Live projections differ from their replay.
+// ---------------------------------------------------------------------------
+
+use room_core::kinds::{PersonaModelFallback, PersonaModelRestored};
+
+const FB_KNOBS: &str =
+    "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n";
+const ONLY_A: &str =
+    "[models.pool]\nentries = [\n  { provider = \"mock\", model = \"mock-a\", weight = 1 },\n]\n";
+/// [`POOL_PRICES`] without `mock-b`.
+const PRICES_NO_B: &str = r#"{"models": [
+    {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-a", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+fn full_cfg(knobs: &str) -> OuterConfig {
+    room_e2e::with_seeds(pooled_config(knobs, 1, 1))
+}
+
+fn only_a_cfg(knobs: &str) -> OuterConfig {
+    room_e2e::with_seeds(room_e2e::mock_config(&format!("{knobs}\n{ONLY_A}")))
+}
+
+fn resume_with(h: &Harness, cfg: &OuterConfig, mock: &str, prices: &str) -> Engine {
+    let kill = h.kill_switch();
+    let router =
+        room_e2e::mock_router_priced(cfg, Arc::new(h.mock(mock)), kill.clone(), None, prices);
+    Engine::resume(
+        h.open_store(),
+        cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap()
+}
+
+async fn one_day(mut engine: Engine) {
+    assert_eq!(
+        engine.run(Some(1)).await.unwrap(),
+        room_engine::day::DayOutcome::Completed
+    );
+}
+
+fn fallbacks_of(ev: &[Event]) -> Vec<PersonaModelFallback> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaModelFallback(f) => {
+                assert_eq!(e.actor.kind, room_core::event::ActorKind::System);
+                Some(f.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn restores_of(ev: &[Event]) -> Vec<PersonaModelRestored> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaModelRestored(r) => Some(r.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The 2-persona pooled room with one persona on each model, after day 1;
+/// returns the persona on `mock-b` and the one on `mock-a`.
+async fn split_room(h: &Harness) -> (PersonaId, PersonaId) {
+    let cfg = full_cfg(FB_KNOBS);
+    let base = split_seed(cfg.pool.as_ref().unwrap());
+    let engine = start(
+        h,
+        &cfg,
+        Arc::new(h.mock("genes_fallback")),
+        room_rng_seed(base, 1),
+    );
+    one_day(engine).await;
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let g = genes(&ev);
+    let on = |m: &str| {
+        g.iter()
+            .find(|(_, gene, _)| gene.as_ref().unwrap().model == m)
+            .unwrap()
+            .0
+            .clone()
+    };
+    (on("mock-b"), on("mock-a"))
+}
+
+/// `(persona, model)` of every persona-owned `turn.spoken` on `day`.
+fn spoken_on(ev: &[Event], day: u32) -> Vec<(String, String)> {
+    ev.iter()
+        .filter(|e| e.day == Some(day))
+        .filter_map(|e| match &e.body {
+            EventKind::TurnSpoken(t) => Some((t.persona_id.to_string(), t.text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn fallback_keeps_gene_and_restores() {
+    let h = Harness::new("fallback_keeps_gene_and_restores");
+    let (b, a) = split_room(&h).await;
+    let gene_b = gene_of(&h, &b).unwrap();
+    assert_eq!(gene_b.model, "mock-b");
+
+    // mock-b leaves the pool: b runs on the `persona` route (mock-1).
+    one_day(resume_with(
+        &h,
+        &only_a_cfg(FB_KNOBS),
+        "genes_fallback",
+        POOL_PRICES,
+    ))
+    .await;
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let fb = fallbacks_of(&ev);
+    assert_eq!(fb.len(), 1, "{fb:?}");
+    assert_eq!(fb[0].persona_id, b);
+    assert_eq!(fb[0].gene, gene_b);
+    assert_eq!(fb[0].using, model("mock-1", None));
+    assert_eq!(fb[0].reason, room_llm::GENE_NOT_IN_POOL);
+    // The gene is kept.
+    assert_eq!(gene_of(&h, &b), Some(gene_b.clone()));
+    let day2 = spoken_on(&ev, 2);
+    assert!(
+        day2.iter()
+            .any(|(p, t)| p == b.as_str() && t.starts_with("The fallback speaks"))
+    );
+    assert!(
+        day2.iter()
+            .any(|(p, t)| p == a.as_str() && t.starts_with("Model A speaks"))
+    );
+    for e in ev.iter().filter(|e| e.day == Some(2)) {
+        if let EventKind::ModelRequest(r) = &e.body
+            && e.actor.id == b.as_str()
+        {
+            assert_eq!(r.model, "mock-1", "b's day-2 call went to {}", r.model);
+        }
+    }
+
+    // mock-b is back: b returns to its gene, recorded once.
+    one_day(resume_with(
+        &h,
+        &full_cfg(FB_KNOBS),
+        "genes_fallback",
+        POOL_PRICES,
+    ))
+    .await;
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let rs = restores_of(&ev);
+    assert_eq!(rs.len(), 1, "{rs:?}");
+    assert_eq!(
+        (rs[0].persona_id.clone(), rs[0].gene.clone()),
+        (b.clone(), gene_b.clone())
+    );
+    assert_eq!(fallbacks_of(&ev).len(), 1);
+    assert!(
+        spoken_on(&ev, 3)
+            .iter()
+            .any(|(p, t)| p == b.as_str() && t.starts_with("Model B speaks"))
+    );
+    assert_eq!(gene_of(&h, &b), Some(gene_b));
+    // No model id or provider name in any prompt (D46).
+    for e in &ev {
+        if let EventKind::ModelRequest(r) = &e.body {
+            let body = r.body["messages"].to_string();
+            for leak in ["mock-a", "mock-b", "mock-1"] {
+                assert!(!body.contains(leak), "{leak} in a prompt");
+            }
+        }
+    }
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM));
+}
+
+#[tokio::test]
+async fn fallback_recorded_once_per_change() {
+    let h = Harness::new("fallback_recorded_once_per_change");
+    let (b, _a) = split_room(&h).await;
+    let count = |h: &Harness| {
+        let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+        (fallbacks_of(&ev), restores_of(&ev))
+    };
+    let only_a = only_a_cfg(FB_KNOBS);
+    let full = full_cfg(FB_KNOBS);
+
+    // Out of the pool across two day starts and three resumes: once.
+    one_day(resume_with(&h, &only_a, "genes_fallback", POOL_PRICES)).await;
+    one_day(resume_with(&h, &only_a, "genes_fallback", POOL_PRICES)).await;
+    drop(resume_with(&h, &only_a, "genes_fallback", POOL_PRICES));
+    let (fb, rs) = count(&h);
+    assert_eq!(fb.len(), 1, "{fb:?}");
+    assert!(rs.is_empty());
+
+    // Still out, now for another reason (its price went too): a change.
+    drop(resume_with(&h, &only_a, "genes_fallback", PRICES_NO_B));
+    drop(resume_with(&h, &only_a, "genes_fallback", PRICES_NO_B));
+    let (fb, _) = count(&h);
+    assert_eq!(fb.len(), 2, "{fb:?}");
+    assert_eq!(fb[1].reason, room_llm::GENE_UNPRICED);
+
+    // Back: one restore, however many resumes and days follow.
+    drop(resume_with(&h, &full, "genes_fallback", POOL_PRICES));
+    one_day(resume_with(&h, &full, "genes_fallback", POOL_PRICES)).await;
+    drop(resume_with(&h, &full, "genes_fallback", POOL_PRICES));
+    let (fb, rs) = count(&h);
+    assert_eq!((fb.len(), rs.len()), (2, 1));
+    // The persona whose gene never left has no switch at all.
+    assert!(fb.iter().all(|f| f.persona_id == b));
+    assert!(rs.iter().all(|r| r.persona_id == b));
+
+    // The reasons, from the router itself.
+    let kill = h.kill_switch();
+    let mock = || Arc::new(h.mock("genes_fallback"));
+    let r_full = room_e2e::mock_router_priced(&full, mock(), kill.clone(), None, POOL_PRICES);
+    let r_a = room_e2e::mock_router_priced(&only_a, mock(), kill.clone(), None, POOL_PRICES);
+    let r_no_b = room_e2e::mock_router_priced(&only_a, mock(), kill, None, PRICES_NO_B);
+    let gb = model("mock-b", Some(room_core::config::Reasoning::Off));
+    assert_eq!(r_full.gene_unavailable(&gb), None);
+    assert_eq!(r_a.gene_unavailable(&gb), Some(room_llm::GENE_NOT_IN_POOL));
+    assert_eq!(r_no_b.gene_unavailable(&gb), Some(room_llm::GENE_UNPRICED));
+    let elsewhere = ModelRef {
+        provider: "nowhere".into(),
+        model: "mock-a".into(),
+        reasoning: None,
+    };
+    assert_eq!(
+        r_full.gene_unavailable(&elsewhere),
+        Some(room_llm::GENE_PROVIDER_UNCONFIGURED)
+    );
+    assert_eq!(r_full.role_model("persona"), Some(&model("mock-1", None)));
+    h.assert_replay_equal();
+}
+
+/// `personas` gene columns, in birth order.
+type GeneDump = Vec<(
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+)>;
+
+fn gene_dump(h: &Harness) -> GeneDump {
+    let conn = h.store.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT persona_id, model_provider, model_name, model_reasoning, model_origin \
+             FROM personas ORDER BY event_seq",
+        )
+        .unwrap();
+    stmt.query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn gene_never_changes_after_birth() {
+    let h = Harness::new("gene_never_changes_after_birth");
+    let knobs = "[world]\npopulation = 3\nrounds_per_day = 1\n\
+                 [persona]\nmutation_rate = 0.0\nmodel_mutation_rate = 0.0\n";
+    let mut engine = pooled_room(&h, 0.0, 3, room_rng_seed(5, 1));
+    let s0 = gene_dump(&h);
+    assert_eq!(s0.len(), 3);
+
+    // A birth only adds a row.
+    vital(&mut engine);
+    only(&mut engine, "child");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    drop(engine);
+    let s1 = gene_dump(&h);
+    assert_eq!(s1.len(), 4);
+    assert_eq!(&s1[..3], &s0[..], "a birth changed an older gene");
+    let on_b = s1
+        .iter()
+        .filter(|r| r.2.as_deref() == Some("mock-b"))
+        .count();
+    assert!(on_b > 0, "the scenario needs a persona on mock-b: {s1:?}");
+
+    // Fallback, a second reason, restore: the columns never move.
+    drop(resume_with(&h, &only_a_cfg(knobs), "genes", POOL_PRICES));
+    assert_eq!(gene_dump(&h), s1);
+    drop(resume_with(&h, &only_a_cfg(knobs), "genes", PRICES_NO_B));
+    assert_eq!(gene_dump(&h), s1);
+    drop(resume_with(&h, &full_cfg(knobs), "genes", POOL_PRICES));
+    assert_eq!(gene_dump(&h), s1);
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    assert_eq!(fallbacks_of(&ev).len(), 2 * on_b);
+    assert_eq!(restores_of(&ev).len(), on_b);
+
+    // Every persona's gene is still its birth gene, and no event but a
+    // birth carries one for it.
+    for b in borns(&ev) {
+        assert_eq!(gene_of(&h, &b.persona_id), b.model, "{}", b.persona_id);
+    }
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::PersonaGeneRecorded(_))),
+        "a persona born with a gene got a recorded one"
+    );
+    // And the table refuses a change outright.
+    let err = h
+        .store
+        .conn()
+        .execute("UPDATE personas SET model_name = 'mock-a'", [])
+        .unwrap_err();
+    assert!(err.to_string().contains("append-only"), "{err}");
+    h.assert_replay_equal();
+}

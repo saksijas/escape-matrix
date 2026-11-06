@@ -197,6 +197,15 @@ pub enum Route {
 /// The role a [`Route::Fallback`] runs on (D51).
 pub const FALLBACK_ROLE: &str = "persona";
 
+// v2 Task 3 (D51): why a gene cannot be called, as recorded on
+// `persona.model_fallback`.
+/// The gene's provider is not configured (no backend).
+pub const GENE_PROVIDER_UNCONFIGURED: &str = "provider not configured";
+/// The price table has no row for the gene.
+pub const GENE_UNPRICED: &str = "not priced";
+/// The gene is not in `[models.pool]` (or there is no pool).
+pub const GENE_NOT_IN_POOL: &str = "not in the pool";
+
 struct Backed<'a> {
     provider: &'a str,
     model: &'a str,
@@ -242,13 +251,37 @@ impl Router {
         let Some(g) = gene else {
             return Route::Role(FALLBACK_ROLE.to_owned());
         };
-        let callable = self.pool.as_ref().is_some_and(|p| p.contains(g))
-            && self.route(&g.provider, &g.model).is_ok();
-        if callable {
+        // v2 Task 3: one test for routing and for the recorded fallback.
+        if self.gene_unavailable(g).is_none() {
             Route::Gene(g.clone())
         } else {
             Route::Fallback { gene: g.clone() }
         }
+    }
+
+    // v2 Task 3 (D51)
+    /// Why `gene` cannot be called now, or `None` when it can: its provider
+    /// has no backend ([`GENE_PROVIDER_UNCONFIGURED`]), it has no price
+    /// ([`GENE_UNPRICED`]) or it is not in the pool ([`GENE_NOT_IN_POOL`]),
+    /// checked in that order (a pool entry is always backed and priced, so
+    /// the first two name the more specific cause).
+    pub fn gene_unavailable(&self, gene: &ModelRef) -> Option<&'static str> {
+        if !self.backends.contains_key(&gene.provider) {
+            return Some(GENE_PROVIDER_UNCONFIGURED);
+        }
+        if self.prices.get(&gene.provider, &gene.model).is_none() {
+            return Some(GENE_UNPRICED);
+        }
+        if !self.pool.as_ref().is_some_and(|p| p.contains(gene)) {
+            return Some(GENE_NOT_IN_POOL);
+        }
+        None
+    }
+
+    // v2 Task 3 (D51, D52)
+    /// The model a role routes to (`[models] <role>`), if configured.
+    pub fn role_model(&self, role: &str) -> Option<&ModelRef> {
+        self.cfg.roles.get(role)
     }
 
     // Final whole-branch review M4
