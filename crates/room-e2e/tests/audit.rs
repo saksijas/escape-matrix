@@ -511,3 +511,60 @@ async fn audit_never_edits_a_row() {
     }
     h.assert_replay_equal();
 }
+
+// Fix round 1: the provider-failure path.
+#[tokio::test]
+async fn audit_provider_failure_never_blocks_the_day() {
+    let h = Harness::new("audit_outage");
+    let mock = Arc::new(h.mock("audit_outage"));
+    let mut engine = start(&h, mock);
+    day(&mut engine).await;
+    // Day 2: the audit provider answers HTTP 503 (after the router's
+    // retries); the day still completes.
+    day(&mut engine).await;
+    let ev = events(&h);
+    let failed: Vec<(Event, room_core::kinds::AuditFailed)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::AuditFailed(f) => Some((e.clone(), f.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failed.len(), 1);
+    let (failed_ev, f) = &failed[0];
+    assert_eq!(failed_ev.day, Some(2));
+    assert_eq!(
+        f.memory_ids,
+        [m("mem_0037"), m("mem_0038"), m("mem_0039"), m("mem_0040")]
+    );
+    assert!(f.reason.contains("503"), "{}", f.reason);
+    assert!(audited(&ev).is_empty());
+    let ended = ev
+        .iter()
+        .find(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == 2))
+        .expect("day 2 ended");
+    assert!(ended.seq > failed_ev.seq, "day.ended follows the failure");
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(&e.body, EventKind::RoomPaused(_))),
+        "the room was not paused"
+    );
+    // Next week: the failed notes are judged, with day 3's.
+    advance_to(&h, MONDAY);
+    day(&mut engine).await;
+    drop(engine);
+    let ev = events(&h);
+    let judged: Vec<String> = audited(&ev)
+        .into_iter()
+        .filter(|(_, _, d)| *d == 3)
+        .map(|(id, _, _)| id.to_string())
+        .collect();
+    assert_eq!(
+        judged,
+        [
+            "mem_0037", "mem_0038", "mem_0039", "mem_0040", "mem_0057", "mem_0058", "mem_0059"
+        ]
+    );
+    h.assert_artifact(&room());
+    h.assert_replay_equal();
+}

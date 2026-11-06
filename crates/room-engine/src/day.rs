@@ -204,6 +204,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     // weekly pass, after distillation and before the embed batch and the
     // tick (so today's births inherit no note it quarantines). A clamp or
     // a failed call never stops the day.
+    // Keep this after reflection: D37's "told once, on day q.day + 1"
+    // (Store::quarantine_notices) relies on today's reflections being done.
     if !in_tick {
         if let Err(e) = crate::audit::run(engine).await {
             return stop(e);
