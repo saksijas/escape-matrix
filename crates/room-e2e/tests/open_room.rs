@@ -11,7 +11,7 @@
 //! - The opening still frames existence as identity work ("you become
 //!   whoever that makes you"), the fitness line ("a persona that stops
 //!   changing is retired") is still told, "permanent" survives anywhere in
-//!   a turn request, the length instruction stays, or the neutral line about
+//!   a turn request but the rewrite_philosophy line (v2.1 Task 5), the length instruction stays, or the neutral line about
 //!   reflecting and rewriting is lost (`turn_prompt_has_no_steering_lines`).
 //! - The rules table, `stagnation` included (O-R1), the door lines, the
 //!   tools list or the untrusted-data note disappear with the steering.
@@ -51,6 +51,10 @@ seed_memories = "rich"
 
 const OPENING_TAIL: &str =
     "You live in a room with a few others over many days. Nobody has set the room a purpose.\n\n";
+
+// v2.1 Task 5 (A9): the one line that says "permanent" in a turn.
+const REWRITE_LINE: &str =
+    "rewrite_philosophy rewrites your philosophy now, in your own words; it is permanent.";
 
 /// Sentences the turn prompt must no longer hold (A1, A2, A3, A11).
 const REMOVED: &[&str] = &[
@@ -171,9 +175,17 @@ async fn turn_prompt_has_no_steering_lines() {
         for gone in REMOVED {
             assert!(!whole.contains(gone), "`{gone}` in seq {}", t.seq);
         }
-        assert!(
-            !whole.to_lowercase().contains("permanent"),
+        // v2.1 Task 5 (A9): "permanent" once, only in the
+        // rewrite_philosophy line, where a turn's rewrite happens.
+        assert_eq!(
+            whole.to_lowercase().matches("permanent").count(),
+            1,
             "`permanent` in turn seq {}",
+            t.seq
+        );
+        assert!(
+            whole.contains(REWRITE_LINE),
+            "the rewrite_philosophy line in turn seq {}",
             t.seq
         );
         // Kept: the neutral reflection line, the voice line, the rules

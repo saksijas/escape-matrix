@@ -2369,6 +2369,26 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    // v2.1 Task 5 (design v2.1 A9)
+    /// How many times `persona` rewrote its philosophy during a turn
+    /// (`persona.versioned` with `by.via = "turn"`) in `day`'s `round`.
+    pub fn turn_rewrites_in_round(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'persona.versioned' \
+             AND json_extract(json, '$.payload.persona_id') = ?2 \
+             AND json_extract(json, '$.payload.provenance.by.via') = 'turn' \
+             AND json_extract(json, '$.day') = ?3 AND json_extract(json, '$.round') = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
     /// The `floor.granted` caused by the ask `asked`, if recorded.
     pub fn floor_grant(
         &self,

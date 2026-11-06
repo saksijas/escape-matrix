@@ -70,6 +70,9 @@ use room_tools::tools::PROPOSE_NORM;
 // v2.1 Task 4
 use crate::whispers;
 use room_tools::tools::WHISPER;
+// v2.1 Task 5
+use crate::philosophy;
+use room_tools::tools::REWRITE_PHILOSOPHY;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -812,6 +815,16 @@ pub async fn take_turn_as(
                     called: &called.id,
                 };
                 whispers::send(engine, &site, args)?
+            }
+            // v2.1 Task 5 (A9): a rewrite now, checked as at night.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == REWRITE_PHILOSOPHY => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                philosophy::rewrite_in_turn(engine, &site, args)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

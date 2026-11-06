@@ -60,6 +60,10 @@ pub const NORM_KEYS: &[&str] = &["text", "replaces", "repeal"];
 pub const WHISPER: &str = "whisper";
 /// The only argument names `whisper` takes.
 pub const WHISPER_KEYS: &[&str] = &["to", "text"];
+// v2.1 Task 5 (design v2.1 A9): rewrite one's philosophy during a turn,
+// at most once a round; checked and recorded exactly as a night rewrite.
+/// Rewrite one's own philosophy now.
+pub const REWRITE_PHILOSOPHY: &str = "rewrite_philosophy";
 
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
@@ -68,7 +72,7 @@ pub const WHISPER_KEYS: &[&str] = &["to", "text"];
 /// here is granted it once by a recorded `persona.tools_granted`. Later
 /// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
 /// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
-pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM, WHISPER]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper
+pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM, WHISPER, REWRITE_PHILOSOPHY]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper; v2.1 Task 5: rewrite_philosophy
 
 // v2.1 Task 2 (O-R4)
 /// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
@@ -113,6 +117,8 @@ pub const REGISTRY: &[&str] = &[
     PROPOSE_NORM,
     // v2.1 Task 4
     WHISPER,
+    // v2.1 Task 5
+    REWRITE_PHILOSOPHY,
 ];
 
 // Chronicler
@@ -182,8 +188,10 @@ fn object(properties: Value, required: &[&str]) -> Value {
 
 // v0 Task 7
 /// Fewest and most memories one reflection writes (design §5.2).
-pub const REFLECT_MIN: usize = 3;
-pub const REFLECT_MAX: usize = 5;
+/// v2.1 Task 5 (design v2.1 A10): 1 to 8 (was 3 to 5). More than
+/// `REFLECT_MAX` keeps the first `REFLECT_MAX`; the rest are dropped.
+pub const REFLECT_MIN: usize = 1;
+pub const REFLECT_MAX: usize = 8;
 /// The memory kinds a reflection may write (design §5.3).
 pub const REFLECT_KINDS: &[&str] = &["episodic", "relationship", "reflection"];
 
@@ -202,14 +210,7 @@ fn reflect_schema() -> Value {
         }),
         &["kind", "text", "importance"],
     );
-    let rewrite = object(
-        json!({
-            "text": {"type": "string"},
-            "reason": {"type": "string"},
-            "evidence": {"type": "array", "items": {"type": "string"}},
-        }),
-        &["text", "reason", "evidence"],
-    );
+    let rewrite = rewrite_schema(); // v2.1 Task 5: shared with the turn tool
     // v2 Task 5 (design v2 §5.7, D54): the wish for a child, a reflection
     // field (not a tool), so personas born before v2 have it too.
     let wish = object(
@@ -231,6 +232,19 @@ fn reflect_schema() -> Value {
             "want_child_with": wish, // v2 Task 5
         }),
         &["memories"],
+    )
+}
+
+// v0 Task 8; v2.1 Task 5: also the turn tool's arguments.
+/// `{text, reason, evidence}`: a philosophy rewrite.
+fn rewrite_schema() -> Value {
+    object(
+        json!({
+            "text": {"type": "string"},
+            "reason": {"type": "string"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+        }),
+        &["text", "reason", "evidence"],
     )
 }
 
@@ -285,9 +299,9 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         // v0 Task 7: offered only in the end-of-day reflection call.
         REFLECT => (
             REFLECT,
-            "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
+            "Reflect on your day: write 1 to 8 memories of it, and, if you choose, \
              rewrite your philosophy or name one persona you want a child with. Memories \
-             are yours alone.", // v2 Task 5: the wish; v2.1 Task 1 (A3): "permanent" once, in the prompt
+             are yours alone.", // v2 Task 5: the wish; v2.1 Task 1 (A3): "permanent" once, in the prompt; v2.1 Task 5: 1 to 8
             reflect_schema(),
         ),
         // v0 Task 9: offered only in the end-of-day distillation call.
@@ -425,6 +439,14 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["to", "text"],
             ),
         ),
+        // v2.1 Task 5 (A9): "permanent" is said in the prompt line, not here.
+        REWRITE_PHILOSOPHY => (
+            REWRITE_PHILOSOPHY,
+            "Rewrite your philosophy now: text is the whole new philosophy, in your own words; \
+             reason is why; evidence is the ids in brackets behind it. At most once a round. \
+             Your next turn speaks from it.",
+            rewrite_schema(),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -444,7 +466,7 @@ pub fn example(name: &str) -> &'static str {
         CALL_VOTE => r#"{"question": "…"}"#,
         // v0 Task 7
         REFLECT => {
-            r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …3 to 5 in all]}"#
+            r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …1 to 8 in all]}"#
         }
         // v0 Task 9
         DISTILL => r#"{"text": "…", "source_ids": ["mem_…"]}"#,
@@ -470,6 +492,8 @@ pub fn example(name: &str) -> &'static str {
         }
         // v2.1 Task 4
         WHISPER => r#"{"to": "<persona id>", "text": "…"}"#,
+        // v2.1 Task 5
+        REWRITE_PHILOSOPHY => r#"{"text": "…", "reason": "…", "evidence": ["evt_…"]}"#,
         _ => "{}",
     }
 }

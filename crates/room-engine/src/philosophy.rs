@@ -12,8 +12,14 @@
 //! new version, with its own reason and evidence.
 
 use room_core::event::{Actor, Provenance};
-use room_core::id::{EventId, PersonaId};
+use room_core::id::{EventId, PersonaId, TurnId};
 use room_core::kinds::{EventKind, Mutation, PersonaVersioned};
+// v2.1 Task 5
+use room_core::event::{By, ByKind};
+use room_core::kinds::ToolOutcome;
+use serde_json::{Value, json};
+
+use crate::votes::CallSite;
 
 pub use room_store::PersonaVersion;
 
@@ -63,6 +69,17 @@ pub fn new_version(
     caused_by: Option<EventId>,
     v: NewVersion,
 ) -> Result<PersonaVersion, EngineError> {
+    append_version(engine, actor, caused_by, None, v)
+}
+
+// v2.1 Task 5: [`new_version`], also carrying the turn it was made in.
+fn append_version(
+    engine: &mut Engine,
+    actor: Actor,
+    caused_by: Option<EventId>,
+    turn: Option<&TurnId>,
+    v: NewVersion,
+) -> Result<PersonaVersion, EngineError> {
     if engine
         .store
         .lock()
@@ -103,10 +120,123 @@ pub fn new_version(
     if let Some(cause) = caused_by {
         event = event.caused_by(cause);
     }
+    if let Some(turn) = turn {
+        event = event.turn(turn.clone()); // v2.1 Task 5
+    }
     engine.append(event)?;
     engine
         .store
         .lock()
         .current_version(&engine.room_id, &v.persona_id)?
         .ok_or(EngineError::UnknownPersona(v.persona_id))
+}
+
+// v2.1 Task 5 (design v2.1 A9): one write path for a persona's own
+// rewrite, at night (reflection) or during a turn.
+/// `by.via` of a rewrite made during a turn (a night rewrite's is
+/// [`crate::reflect::REWRITE_VIA`]). `Store::turn_rewrites_in_round`
+/// matches this value.
+pub const TURN_VIA: &str = "turn";
+
+/// Appends a checked self-rewrite ([`crate::reflect::check_rewrite`]) as
+/// the persona's next version: `by = {persona, <id>, via}`, `mutation =
+/// self_rewrite`, caused by the tool call that carried it (and in `turn`,
+/// when made during one).
+pub(crate) fn self_rewrite(
+    engine: &mut Engine,
+    persona: &PersonaId,
+    actor: &Actor,
+    called: &EventId,
+    turn: Option<&TurnId>,
+    rewrite: crate::reflect::Rewrite,
+    via: &str,
+) -> Result<PersonaVersion, EngineError> {
+    append_version(
+        engine,
+        actor.clone(),
+        Some(called.clone()),
+        turn,
+        NewVersion {
+            persona_id: persona.clone(),
+            text: rewrite.text,
+            provenance: Provenance {
+                by: By {
+                    kind: ByKind::Persona,
+                    id: persona.to_string(),
+                    via: via.to_owned(),
+                },
+                reason: rewrite.reason,
+                evidence: rewrite.evidence,
+            },
+            mutation: Mutation::SelfRewrite,
+        },
+    )
+}
+
+/// A deferred turn `rewrite_philosophy`: the `tool.result` outcome and
+/// value. At most one per persona per round (a second is clamped, nothing
+/// written); checked exactly as a night rewrite (a refusal is `failed`,
+/// with `rewrite_refused`, nothing written, and does not use up the
+/// round); else the next version, `by.via = "turn"`, from the next turn on.
+pub(crate) fn rewrite_in_turn(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    let done = engine.store.lock().turn_rewrites_in_round(
+        &engine.room_id,
+        site.persona,
+        engine.day,
+        engine.round,
+    )?;
+    if done >= 1 {
+        return Ok((
+            ToolOutcome::Clamped,
+            json!({
+                "message": "You can rewrite your philosophy once a round and have already done \
+                            so this round, so it was not rewritten. You can rewrite it again \
+                            next round."
+            }),
+        ));
+    }
+    let mut dropped_evidence = vec![];
+    let checked = match args.as_object() {
+        Some(r) => crate::reflect::check_rewrite(engine, site.persona, r, &mut dropped_evidence)?,
+        None => Err("`rewrite_philosophy` must be an object".to_owned()),
+    };
+    let rewrite = match checked {
+        Ok(r) => r,
+        Err(why) => {
+            return Ok((
+                ToolOutcome::Failed,
+                json!({
+                    "message": format!(
+                        "Your philosophy was not rewritten: {why}. It stays as it is."
+                    ),
+                    "rewrite_refused": why,
+                }),
+            ));
+        }
+    };
+    let v = self_rewrite(
+        engine,
+        site.persona,
+        site.actor,
+        site.called,
+        Some(site.turn_id),
+        rewrite,
+        TURN_VIA,
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        json!({
+            "message": format!(
+                "Your philosophy is now version {}; it stays that way. Your next turn speaks \
+                 from it.",
+                v.version
+            ),
+            "version": v.version,
+            "dropped_evidence": dropped_evidence,
+        }),
+    ))
 }

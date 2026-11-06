@@ -56,6 +56,7 @@ use std::fmt::Write;
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
 use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
+use room_tools::tools::REWRITE_PHILOSOPHY; // v2.1 Task 5
 use room_tools::tools::WHISPER; // v2.1 Task 4
 use room_tools::tools::{ASK_FLOOR, PASS};
 use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
@@ -454,6 +455,11 @@ fn memory_kind(kind: MemoryKind) -> &'static str {
     }
 }
 
+// v2.1 Task 5 (A9)
+/// The turn prompt's one line about `rewrite_philosophy`.
+pub const REWRITE_LINE: &str =
+    "rewrite_philosophy rewrites your philosophy now, in your own words; it is permanent.";
+
 // fix/prompt-doors
 /// The room's facts about the persona's own tools, one line each, built
 /// from `tools` (the tools sent with the call): the doors out
@@ -516,6 +522,11 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
             "whisper sends a message only one other persona sees; the others do not see it."
                 .to_owned(),
         );
+    }
+    // v2.1 Task 5 (A9): a fact, no encouragement. The only place a turn
+    // prompt says "permanent": the rewrite happens here.
+    if has(REWRITE_PHILOSOPHY) {
+        lines.push(REWRITE_LINE.to_owned());
     }
     lines
 }

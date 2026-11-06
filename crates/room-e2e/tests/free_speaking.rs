@@ -519,7 +519,8 @@ async fn living_personas_get_new_tools_once() {
                     "pass".to_owned(),
                     "ask_floor".to_owned(),
                     "propose_norm".to_owned(),
-                    "whisper".to_owned(), // v2.1 Task 4
+                    "whisper".to_owned(),            // v2.1 Task 4
+                    "rewrite_philosophy".to_owned(), // v2.1 Task 5
                 ],
                 "tools".to_owned(),
             )
@@ -557,6 +558,7 @@ async fn living_personas_get_new_tools_once() {
         assert!(r.4.iter().any(|t| t == "pass") && r.4.iter().any(|t| t == "ask_floor"));
         assert!(r.4.iter().any(|t| t == "propose_norm")); // v2.1 Task 3
         assert!(r.4.iter().any(|t| t == "whisper")); // v2.1 Task 4
+        assert!(r.4.iter().any(|t| t == "rewrite_philosophy")); // v2.1 Task 5
     }
     assert_eq!(of(&ev, "turn.passed").len(), 1);
     assert_eq!(of(&ev, "floor.asked").len(), 1);
