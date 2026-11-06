@@ -34,3 +34,5 @@ pub mod report;
 pub mod search;
 // v0 Task 12
 pub mod export;
+// v1 Task 3
+pub mod rooms;

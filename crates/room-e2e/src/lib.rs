@@ -212,6 +212,45 @@ impl Harness {
     }
 }
 
+impl Harness {
+    // v1 Task 3
+    /// Each room's log (its `events.jsonl`, say), replayed alone into a
+    /// fresh store, gives exactly that room's rows: per table, the rows of
+    /// every room's replay together equal the live table's rows byte for
+    /// byte (each row once). So no room's projection holds a row another
+    /// room's events made, and no event lies outside the rooms' logs.
+    pub fn assert_rooms_replay_apart(&self, rooms: &[Vec<Event>]) {
+        fn rows(dump: &str) -> Vec<String> {
+            let mut table = String::new();
+            let mut out = vec![];
+            for line in dump.lines() {
+                match line.strip_prefix("# ") {
+                    Some(t) => table = t.to_owned(),
+                    None => out.push(format!("{table}\t{line}")),
+                }
+            }
+            out
+        }
+        let mut replayed = vec![];
+        for events in rooms {
+            let store = rebuild(events, None).expect("rebuild one room");
+            replayed.extend(rows(&store.dump().expect("dump one room")));
+        }
+        let mut live = rows(&self.store.dump().expect("dump live"));
+        replayed.sort();
+        live.sort();
+        let (live, replayed) = (live.join("\n"), replayed.join("\n"));
+        if live != replayed {
+            let diff = similar::TextDiff::from_lines(&live, &replayed)
+                .unified_diff()
+                .context_radius(1)
+                .header("live", "per-room replays")
+                .to_string();
+            panic!("the rooms' replays differ from the live store\n{diff}");
+        }
+    }
+}
+
 // v1 Task 1
 /// The highest `<prefix>_<n>` used anywhere in `events` (ids are strings
 /// in the envelope and the payloads), per prefix: what a [`SeqIdGen`]

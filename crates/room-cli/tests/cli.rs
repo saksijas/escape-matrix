@@ -848,8 +848,13 @@ fn run_of_a_collapsed_room_exits_5_and_writes_nothing() {
         "action_queue.search.json",
         "population = 1\n[social]\ninnovator_fixed = false\n",
     );
-    let out = rig.ok(&["run", "--room-id", ROOM]);
-    assert!(out.contains("collapsed"), "{out}");
+    // v1 Task 3: every room of the run collapsed, so nothing is left to
+    // run: 5 (and `room.ended` is recorded).
+    let out = rig.run(&["run", "--room-id", ROOM]);
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("collapsed"), "{stdout}");
+    assert_eq!(rig.kinds().last().map(String::as_str), Some("room.ended"));
     let before = rig.store().last_seq().unwrap();
     let out = rig.run(&["run"]);
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
@@ -934,5 +939,82 @@ fn start_refuses_beyond_room_cap() {
     assert!(err.contains("world.room_cap"), "{err}");
     assert!(err.contains("room resume"), "{err}");
     assert!(rig.path("KILL").exists(), "a refused start clears nothing");
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+// v1 Task 3 (D24, R7): `room run` starts missing rooms up to `room_cap`
+// (`room_1`, `room_2`, …) and continues the ones room.db holds. Ways it
+// can fail: it starts one room only; a second run starts more rooms
+// instead of continuing; the casts are the same; named rooms over the cap
+// write something; stop-all is cleared or ignored.
+#[test]
+fn run_starts_room_cap_rooms_then_continues_them() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        // 3 rooms × $3 soft fit the rig's $10 day.
+        "room_cap = 3\ncost_pressure_usd_per_day = 3.0\n",
+    );
+    let before_any = rig.run(&[
+        "run",
+        "--room-id",
+        "a",
+        "--room-id",
+        "b",
+        "--room-id",
+        "c",
+        "--room-id",
+        "d",
+    ]);
+    assert_eq!(before_any.status.code(), Some(1));
+    assert!(
+        stderr(&before_any).contains("world.room_cap"),
+        "{}",
+        stderr(&before_any)
+    );
+    assert!(rig.kinds().is_empty(), "a refused plan writes nothing");
+
+    let out = rig.ok(&["run", "--days", "1", "--seed", "7"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(out.contains(&format!("room {r} started")), "{out}");
+    }
+    assert_eq!(count(&rig, "room.started"), 3);
+    assert_eq!(count(&rig, "day.ended"), 3);
+    let store = rig.store();
+    let casts: Vec<Vec<String>> = ["room_1", "room_2", "room_3"]
+        .iter()
+        .map(|r| {
+            let row = store
+                .room_row(&room_core::id::RoomId::new(*r))
+                .unwrap()
+                .unwrap();
+            row.seating.iter().map(|p| p.as_str().to_owned()).collect()
+        })
+        .collect();
+    for c in &casts {
+        assert!(c.contains(&"moderator".to_owned()) && c.contains(&"innovator".to_owned()));
+    }
+    // Each room drew its own cast (`hash(seed, n)`; seed 7 is fixed here).
+    assert!(
+        casts[0] != casts[1] && casts[1] != casts[2] && casts[0] != casts[2],
+        "{casts:?}"
+    );
+    drop(store);
+
+    let out = rig.ok(&["run", "--days", "1"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r} continued at day 2")),
+            "{out}"
+        );
+    }
+    assert_eq!(count(&rig, "room.started"), 3);
+    assert_eq!(count(&rig, "day.ended"), 6);
+
+    rig.ok(&["stop-all"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["run"]);
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(rig.path("KILL").exists());
     assert_eq!(rig.store().last_seq().unwrap(), before);
 }

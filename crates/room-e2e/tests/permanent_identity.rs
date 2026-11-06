@@ -294,7 +294,7 @@ async fn permanent_identity() {
             nudge: None,
         },
     );
-    assert!(matches!(again, Err(EngineError::RoomExists)));
+    assert!(matches!(again, Err(EngineError::RoomExists(_))));
 
     // Resume continues day 2 at the moderator's slot.
     let mut engine = resume(&h, &cfg, mock.clone());

@@ -24,13 +24,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use room_core::config::OuterConfig;
-use room_core::event::Actor;
 use room_core::id::{RoomId, UlidGen};
-use room_core::kinds::{EventKind, RoomEnded, StopReason};
 use room_core::search::{BoxFuture, SearchError, SearchRequest, SearchResponse, WebSearch};
 use room_core::time::{Clock, SystemClock};
-use room_engine::day::DayOutcome;
+use room_engine::day::{DayOutcome, Wait};
 use room_engine::engine::Engine;
+use room_engine::rooms::{RoomEnd, Stop};
 use room_engine::search::{BraveSearch, FakeSearch};
 use room_llm::{HttpGet, MOCK_SCHEME, PriceTable, ReqwestTransport, Router, Secrets};
 use room_store::Store;
@@ -51,7 +50,8 @@ pub enum Exit {
     Killed,
     // v0 Task 14 (ruling D21)
     /// `room run` found a room that has ended (collapsed): nothing to run,
-    /// and a supervisor must not restart around it.
+    /// and a supervisor must not restart around it. v1 Task 3: every room
+    /// of the run has ended (collapsed in it, or before it).
     Ended,
 }
 
@@ -333,28 +333,16 @@ pub fn ended_reason(store: &Store, room: &RoomId) -> Result<Option<(String, u32)
     }))
 }
 
-/// The last day that ended (0 when none has).
-fn days_ended(engine: &Engine) -> Result<u32, String> {
-    Ok(
-        match engine
-            .store
-            .lock()
-            .last_day(&engine.room_id)
-            .map_err(|e| e.to_string())?
-        {
-            None => 0,
-            Some((d, true)) => d,
-            Some((d, false)) => d - 1,
-        },
-    )
-}
-
-/// Runs the room (D18: waiting through intervention windows, polling every
-/// `POLL_SECONDS` of real time). `room.ended` is recorded only when the
-/// room collapses (D14). Reaching `--days` is a run limit (ruling D19): the
-/// process stops and the room stays alive for `room resume`; so do a kill
-/// and a budget wall.
-pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
+// v1 Task 3: `run_room` → `run_rooms` (several rooms, one process).
+/// Runs `engines` side by side, each as its own tokio task on one thread
+/// (`room_engine::rooms::run_rooms`), until every room has ended its run;
+/// prints one line per room. Each room waits through its intervention
+/// windows (D18, polling every `POLL_SECONDS` of real time) and its budget
+/// pauses on a rolling window (D22, every `BUDGET_POLL_SECONDS`).
+/// `room.ended` is recorded only when a room collapses (D14), as soon as
+/// it does. Reaching `--days` is a run limit (ruling D19): the room stays
+/// alive for `room resume`; so do a kill and a park.
+pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -363,48 +351,38 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
     // v0 Task 14 (ruling D22): a full rolling cap window is re-checked
     // once a minute.
     let budget_poll = Duration::from_secs(room_engine::day::BUDGET_POLL_SECONDS);
-    let outcome = rt
-        .block_on(engine.run_attended(days, |w| {
-            tokio::time::sleep(match w {
-                room_engine::day::Wait::Window => poll,
-                room_engine::day::Wait::Budget => budget_poll,
-            })
-        }))
-        .map_err(|e| format!("room {} stopped: {e}", engine.room_id))?;
-    let room = engine.room_id.clone();
-    let end = |engine: &mut Engine, reason: StopReason| -> Result<String, String> {
-        let days = days_ended(engine)?;
-        let body = EventKind::RoomEnded(RoomEnded { reason, days });
-        engine
-            .append(engine.event(Actor::system("room"), body))
-            .map_err(|e| e.to_string())?;
-        let name = match serde_json::to_value(reason) {
-            Ok(serde_json::Value::String(s)) => s,
-            _ => "?".into(),
-        };
-        Ok(format!("room {room} ended: {name} after day {days}"))
+    let wait = move |_: &RoomId, w: Wait| {
+        tokio::time::sleep(match w {
+            Wait::Window => poll,
+            Wait::Budget => budget_poll,
+        })
     };
-    match outcome {
-        DayOutcome::Completed => {
-            println!(
-                "room {room} stopped after its --days limit (day {} ended); `room resume` continues it",
-                days_ended(&engine)?
-            );
-            Ok(Exit::Ok)
+    let ends = rt.block_on(room_engine::rooms::run_rooms(engines, days, wait));
+    for end in &ends {
+        print_end(end)?;
+    }
+    Ok(ends)
+}
+
+/// The line `room run` / `start` / `resume` prints for a room's ending.
+fn print_end(end: &RoomEnd) -> Result<(), String> {
+    let (room, engine) = (&end.room_id, &end.engine);
+    let days = || engine.days_ended().map_err(|e| e.to_string());
+    match &end.outcome {
+        Err(e) => eprintln!("room {room} stopped: {e}"),
+        Ok(DayOutcome::Completed) => println!(
+            "room {room} stopped after its --days limit (day {} ended); `room resume` continues it",
+            days()?
+        ),
+        Ok(DayOutcome::Collapsed) => {
+            println!("room {room} ended: collapsed after day {}", days()?);
         }
-        DayOutcome::Collapsed => {
-            println!("{}", end(&mut engine, StopReason::Collapsed)?);
-            Ok(Exit::Ok)
-        }
-        DayOutcome::Killed => {
-            eprintln!(
-                "room {room} stopped: the kill switch is pulled ({}); \
-                 `room resume` releases it (recorded) and continues",
-                engine.kill.path().display()
-            );
-            Ok(Exit::Killed)
-        }
-        DayOutcome::Paused => {
+        Ok(DayOutcome::Killed) => eprintln!(
+            "room {room} stopped: the kill switch is pulled ({}); \
+             `room resume` releases it (recorded) and continues",
+            engine.kill.path().display()
+        ),
+        Ok(DayOutcome::Paused) => {
             // v0 Task 14 (D22): only a pause no wait can free gets here.
             // Final review C1: naming the cap and its numbers.
             let wall = engine
@@ -423,8 +401,42 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
                  `room read costs` shows the spend; raise or remove the cap in room.toml, \
                  then `room resume`"
             );
-            Ok(Exit::Paused)
         }
+    }
+    Ok(())
+}
+
+/// `room start` and `room resume`: one room, v0's exits (a collapse is
+/// `0`: the command did what it says, and `room.ended` is recorded).
+pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
+    let ends = run_rooms(vec![engine], days)?;
+    let Some(end) = ends.into_iter().next() else {
+        return Err("no room ran".into());
+    };
+    match end.stop() {
+        Stop::Completed | Stop::Collapsed => Ok(Exit::Ok),
+        Stop::Killed => Ok(Exit::Killed),
+        Stop::Parked => Ok(Exit::Paused),
+        Stop::Failed => Err(format!("room {} stopped", end.room_id)),
+    }
+}
+
+// v1 Task 3
+/// `room run`'s exit over its rooms' endings ([`room_engine::rooms::verdict`]):
+/// stop-all `4`; a failed room `1` (restartable); every room collapsed or
+/// ended `5`; a parked room `3`; otherwise `0`.
+pub fn run_exit(stops: Vec<Stop>) -> CmdResult {
+    let failed = stops.iter().filter(|s| **s == Stop::Failed).count();
+    let total = stops.len();
+    match room_engine::rooms::verdict(stops) {
+        None => Err("no room to run".into()),
+        Some(Stop::Completed) => Ok(Exit::Ok),
+        Some(Stop::Collapsed) => Ok(Exit::Ended),
+        Some(Stop::Killed) => Ok(Exit::Killed),
+        Some(Stop::Parked) => Ok(Exit::Paused),
+        Some(Stop::Failed) => Err(format!(
+            "{failed} of {total} room(s) stopped on an error (above); the others ran to their end"
+        )),
     }
 }
 

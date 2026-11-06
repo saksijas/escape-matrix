@@ -1,39 +1,67 @@
 //! `room run` (v0 Task 14; ruling D21): what the systemd unit runs.
 //!
-//! - room.db holds no room: start one, as `room start` does — except that
-//!   a pulled kill switch is refused, not cleared;
-//! - it holds one: continue it, as `room resume` does, recorded as the
-//!   system's restart (`Engine::resume_as(Resumer::Restart)`), which never
+//! v1 Task 3 (D24, D34): several rooms in one process.
+//! [`room_engine::rooms::plan_rooms`] decides what runs:
+//! - every room room.db holds is continued, as `room resume` does,
+//!   recorded as the system's restart (`Resumer::Restart`), which never
 //!   answers an open intervention window for the operator;
-//! - stop-all is pulled: refused, exit 4, nothing written and the kill file
-//!   left in place. Only the operator's `room resume` releases it (D20), so
-//!   no automatic restart can undo the emergency brake;
-//! - the room has ended (collapsed): refused, exit 5, nothing written.
+//! - missing rooms are started, up to `world.room_cap`, as `room_<n>`
+//!   (`--room-id`, repeatable, names exactly the rooms to run instead).
+//!   Room `n`'s rng seed is `room_rng_seed(--seed, n)`, so each draws its
+//!   own cast; a pulled kill switch is refused, not cleared;
+//! - an ended (collapsed) room is reported and never run.
+//!
+//! All rooms share one store, one budget gate (the shared caps of this
+//! room.toml), one router and the kill switch; each runs as its own tokio
+//! task, and the process exits once every room has ended its run.
+//!
+//! Exits ([`super::run_exit`], `room_engine::rooms::verdict`):
+//! - `4` stop-all is pulled: refused at start (nothing written, the kill
+//!   file left in place; only the operator's `room resume` releases it,
+//!   D20), or it stopped the rooms;
+//! - `1` a room failed (a restart continues every room where it was);
+//! - `5` every room has collapsed (now or before): nothing is left to run;
+//! - `3` a room is parked at a wall no wait can free, and no room is left
+//!   running;
+//! - `0` the `--days` limit.
 //!
 //! The unit's `RestartPreventExitStatus` lists 3, 4 and 5.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use clap::Args;
-use room_engine::engine::{Engine, Resumer};
+use room_core::id::RoomId;
+use room_core::time::{Clock, SystemClock};
+use room_engine::engine::{Engine, Resumer, RoomSetup};
+use room_engine::personas::room_rng_seed;
+use room_engine::rooms::{Plan, Stop, plan_rooms};
+use room_llm::{BudgetGate, GateCaps};
+use room_store::SharedStore;
 
-use super::start::{begin, load_cast, new_room_id};
+use super::start::load_cast;
 use super::{
-    CmdResult, Ctx, Exit, boot, ended_reason, kill_switch, load_config, open_store, resolve_room,
-    run_room, try_lock, with_mock,
+    CmdResult, Ctx, Exit, boot, ended_reason, kill_switch, load_config, open_store, run_exit,
+    run_rooms, try_lock, with_mock,
 };
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// The room: its id when `run` starts one (default `room_<ULID>`), or
-    /// which room to continue (default: the DB's only room).
+    /// v1 Task 3: run exactly these rooms (repeat the flag for several),
+    /// starting the ones room.db does not hold. Default: every room it
+    /// holds, plus new `room_<n>` rooms up to `world.room_cap`.
     #[arg(long)]
-    pub room_id: Option<String>,
-    /// Run at most this many days, then stop the process; the room stays
-    /// alive (ruling D19). Without it: until stop-all, an unfreeable budget
-    /// wall or collapse.
+    pub room_id: Vec<String>,
+    /// Run at most this many days, then stop the process; the rooms stay
+    /// alive (ruling D19). Without it: until stop-all, or until every room
+    /// is parked at an unfreeable budget wall or collapsed.
     #[arg(long)]
     pub days: Option<u32>,
+    /// v1 Task 3: the base rng seed of the rooms this run starts (default:
+    /// from the clock); room `n` is seeded `hash(seed, n)`, recorded in its
+    /// `room.started`.
+    #[arg(long)]
+    pub seed: Option<u64>,
     /// The price table.
     #[arg(long, default_value = "seeds/prices.json")]
     pub prices: PathBuf,
@@ -58,8 +86,11 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     if kill.is_pulled() {
         return refuse_killed(&kill);
     }
-    if let Some(r) = &a.room_id {
-        room_engine::export::file_id(r).map_err(|e| e.to_string())?;
+    let mut named = vec![];
+    for r in &a.room_id {
+        named.push(RoomId::new(
+            room_engine::export::file_id(r).map_err(|e| e.to_string())?,
+        ));
     }
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
     let cfg = &boot.cfg;
@@ -74,40 +105,79 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     if kill.is_pulled() {
         return refuse_killed(&kill);
     }
-    let rooms = store.room_ids().map_err(|e| e.to_string())?;
-    if rooms.is_empty() {
-        let seeds = load_cast(cfg)?;
-        let room_id = new_room_id(a.room_id)?;
-        let engine = begin(store, boot, seeds, room_id, None, None)?;
-        if a.days == Some(0) {
-            return Ok(Exit::Ok);
+    let plan = plan_rooms(&store, cfg.knobs.world.room_cap, &named).map_err(|e| e.to_string())?;
+    let mut stops = vec![];
+    for p in &plan {
+        if let Plan::Ended { room } = p {
+            let (reason, days) = ended_reason(&store, room)?.unwrap_or(("?".into(), 0));
+            eprintln!(
+                "room: room {room} has ended ({reason} after day {days}); an ended room does not \
+                 run again"
+            );
+            stops.push(Stop::Collapsed);
         }
-        return run_room(engine, a.days);
     }
-    let room = resolve_room(&store, a.room_id.as_deref())?;
-    if let Some((reason, days)) = ended_reason(&store, &room)? {
-        eprintln!(
-            "room: room {room} has ended ({reason} after day {days}); an ended room does not \
-             run again"
-        );
-        return Ok(Exit::Ended);
+    if stops.len() == plan.len() {
+        return run_exit(stops);
     }
-    let engine = Engine::resume_as(
-        store,
-        cfg,
-        boot.router,
-        boot.search,
-        boot.kill,
-        room.clone(),
-        Resumer::Restart,
-    )
-    .map_err(|e| e.to_string())?;
-    println!(
-        "room {room} continued at day {}, round {}",
-        engine.day, engine.round
-    );
+    let seeds = if plan.iter().any(|p| matches!(p, Plan::Start { .. })) {
+        load_cast(cfg)?
+    } else {
+        vec![]
+    };
+    let base = a
+        .seed
+        .unwrap_or_else(|| u64::try_from(SystemClock.now().unix_millis()).unwrap_or_default());
+    // v1 Task 3 (m7): one gate, from this room.toml's shared caps, and one
+    // router, for every room.
+    let gate = BudgetGate::new(SharedStore::new(store), GateCaps::of(cfg));
+    let router = Arc::new(boot.router);
+    let mut engines = vec![];
+    for p in plan {
+        match p {
+            Plan::Start { room, index } => {
+                let rng_seed = room_rng_seed(base, index);
+                let engine = Engine::start_with_gate(
+                    gate.clone(),
+                    cfg,
+                    router.clone(),
+                    boot.search.clone(),
+                    boot.kill.clone(),
+                    RoomSetup {
+                        room_id: room.clone(),
+                        rng_seed,
+                        seeds: seeds.clone(),
+                        nudge: None,
+                    },
+                )
+                .map_err(|e| format!("room {room}: {e}"))?;
+                println!("room {room} started (rng seed {rng_seed})");
+                engines.push(engine);
+            }
+            Plan::Continue(room) => {
+                let engine = Engine::resume_with_gate(
+                    gate.clone(),
+                    cfg,
+                    router.clone(),
+                    boot.search.clone(),
+                    boot.kill.clone(),
+                    room.clone(),
+                    Resumer::Restart,
+                )
+                .map_err(|e| format!("room {room}: {e}"))?;
+                println!(
+                    "room {room} continued at day {}, round {}",
+                    engine.day, engine.round
+                );
+                engines.push(engine);
+            }
+            Plan::Ended { .. } => {}
+        }
+    }
     if a.days == Some(0) {
         return Ok(Exit::Ok);
     }
-    run_room(engine, a.days)
+    let ends = run_rooms(engines, a.days)?;
+    stops.extend(ends.iter().map(|e| e.stop()));
+    run_exit(stops)
 }

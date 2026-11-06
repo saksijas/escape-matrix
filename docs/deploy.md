@@ -130,8 +130,11 @@ sudo systemctl enable --now room-backup.timer
 journalctl -u room -f                          # what the process prints
 ```
 
-`room run` (ruling D21) starts the room when `room.db` holds none, and
-otherwise continues it from its event log. A starter nudge needs the room
+`room run` (ruling D21) continues every room `room.db` holds from its event
+log and, v1 (D24), starts missing rooms up to `world.room_cap` (default 3:
+`room_1`, `room_2`, `room_3`), all in one process. Each room runs on its
+own; one that collapses or is parked stops alone, and the process exits once
+no room is left running. A starter nudge needs the room
 set up first: `sudo -u room room start --days 0` in `/var/lib/room`, then
 `room nudge "…"`, then `systemctl start room`.
 
@@ -141,11 +144,14 @@ How the unit treats each exit (`RestartPreventExitStatus=3 4 5`,
 
 | Exit | Means | Restarted? |
 |---|---|---|
-| 0 | a `--days` limit was reached, or the room collapsed (final) | no |
-| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window) | yes, 60 s apart, rate-limited |
-| 3 | a budget wall no wait can free (a configured lifetime session cap, or one call's estimate is over a cap by itself); the message names the cap and its numbers | no: raise or remove the cap, then `room resume` |
-| 4 | `room stop-all` is pulled | **never** |
-| 5 | the room has ended (collapsed) | no |
+| 0 | a `--days` limit was reached (rooms beside it may have collapsed) | no |
+| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window), in any room; the other rooms ran to their end first | yes, 60 s apart, rate-limited |
+| 3 | a room is parked at a budget wall no wait can free (one call's estimate is over a cap by itself), and every other room is parked or collapsed; the message names the cap and its numbers | no: raise or remove the cap, then `room resume --room-id <id>` |
+| 4 | `room stop-all` is pulled (it stops every room) | **never** |
+| 5 | every room has ended (collapsed) | no |
+
+With mixed endings the first that applies wins: 4, then 1, then 5 (all
+collapsed), then 3, then 0.
 
 **Budget caps do not stop the process** (ruling D22). At the daily soft
 cap, the daily cap or the weekly cap the room records `budget.clamped` and

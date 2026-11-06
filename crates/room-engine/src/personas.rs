@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use room_core::seed::Seed;
 
-use crate::rng::Rng;
+use crate::rng::{Rng, draw_seed};
 
 /// The chair's persona id (rule `chair.moderator_id` defaults to it).
 pub const MODERATOR_ID: &str = "moderator";
@@ -98,4 +98,13 @@ pub fn draw_cast(seeds: &[Seed], population: usize, rng_seed: u64) -> Vec<Seed> 
         .take(population)
         .cloned()
         .collect()
+}
+
+// v1 Task 3 (design v1 §5.1)
+/// The rng seed of a process's `room_index`-th room (1-based): its own
+/// seed, so each room draws its own cast (`hash(rng_seed, room_index)`),
+/// recorded as that room's `room.started.rng_seed`. Deterministic: the
+/// same base seed and index always give the same room seed.
+pub fn room_rng_seed(rng_seed: u64, room_index: u32) -> u64 {
+    draw_seed(rng_seed, &["room", &room_index.to_string()])
 }

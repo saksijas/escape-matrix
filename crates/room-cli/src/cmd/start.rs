@@ -58,20 +58,12 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     // Ruling D4, checked before the kill switch is cleared so a refused
     // start (say, a supervisor restarting it) never undoes `stop-all`.
     // v1 Task 1: refuse the room twice, or more than `world.room_cap` rooms.
-    let rooms = store.room_ids().map_err(|e| e.to_string())?;
-    if rooms.contains(&room_id) {
-        return Err(format!(
-            "room.db already holds room {room_id}; use `room resume`"
-        ));
-    }
-    let cap = cfg.knobs.world.room_cap;
-    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
-        let held: Vec<String> = rooms.iter().map(ToString::to_string).collect();
-        return Err(format!(
-            "room.db already holds {} room(s) ({}), the world.room_cap of {cap}; use `room resume`",
-            rooms.len(),
-            held.join(", ")
-        ));
+    // v1 Task 3 (m4): the engine's own check, not a copy of it.
+    if let Some(refusal) =
+        room_engine::engine::start_refusal(&store, &room_id, cfg.knobs.world.room_cap)
+            .map_err(|e| e.to_string())?
+    {
+        return Err(refusal.to_string());
     }
     boot.kill
         .clear_for_start()
@@ -88,9 +80,8 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     run_room(engine, days)
 }
 
-// v0 Task 14: shared with `room run`.
 /// `Engine::start` with production seed defaults; prints the start line.
-pub(super) fn begin(
+fn begin(
     store: room_store::Store,
     boot: super::Boot,
     seeds: Vec<room_core::seed::Seed>,
@@ -121,7 +112,7 @@ pub(super) fn begin(
 
 /// The room id `--room-id` names (checked as a safe file name: it names
 /// the export directory), or a fresh `room_<ULID>`.
-pub(super) fn new_room_id(given: Option<String>) -> Result<RoomId, String> {
+fn new_room_id(given: Option<String>) -> Result<RoomId, String> {
     Ok(match given {
         Some(r) => RoomId::new(room_engine::export::file_id(&r).map_err(|e| e.to_string())?),
         None => RoomId::new(UlidGen::new(std::sync::Arc::new(SystemClock)).next_id(prefix::ROOM)),

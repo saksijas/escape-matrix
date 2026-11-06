@@ -47,13 +47,21 @@ pub enum EngineError {
     Paused { reason: String },
     /// The store already holds this room: its `room.started`, or one of
     /// its cast born in it (ruling D4; v1 Task 1: identities are keyed by
-    /// room). Nothing is written.
-    #[error("room.db already holds this room; use `room resume`")]
-    RoomExists,
+    /// room). Nothing is written. v1 Task 3: names the room.
+    #[error("room.db already holds room {0}; use `room resume`")]
+    RoomExists(RoomId),
     // v1 Task 1 (D4 → "refuse more than `room_cap` rooms")
     /// The store already holds `world.room_cap` rooms. Nothing is written.
     #[error("room.db already holds {held} room(s), the world.room_cap of {cap}; use `room resume`")]
     RoomCap { cap: u32, held: usize },
+    // v1 Task 3
+    /// `room run --room-id …` named `new` rooms the store does not hold;
+    /// with the `held` ones that is more than `world.room_cap`. Nothing is
+    /// written.
+    #[error(
+        "room.db holds {held} room(s) and {new} more were named, over the world.room_cap of {cap}"
+    )]
+    TooManyRooms { cap: u32, held: usize, new: usize },
     /// The cast cannot be drawn from these seeds and knobs.
     #[error("cannot seat the room: {0}")]
     Cast(String),
@@ -141,7 +149,8 @@ pub struct Engine {
     ids: Arc<dyn IdGen>,
     clock: Arc<dyn Clock>,
     pub knobs: RoomKnobs,
-    pub router: Router,
+    /// v1 Task 3: one router per process, shared by every room's engine.
+    pub router: Arc<Router>,
     pub search: Arc<dyn WebSearch>,
     pub kill: Arc<KillSwitch>,
     pub room_id: RoomId,
@@ -174,15 +183,21 @@ pub struct Engine {
     budget_hold: Option<BudgetHold>,
 }
 
-// v1 Task 2
-/// The gate, id generator and clock for an engine over `store`.
-fn shared_parts(
-    store: &SharedStore,
-    cfg: &OuterConfig,
-) -> (BudgetGate, Arc<dyn IdGen>, Arc<dyn Clock>) {
-    let gate = BudgetGate::new(store.clone(), GateCaps::of(cfg));
-    let s = store.lock();
-    (gate, s.ids().clone(), s.clock().clone())
+// v1 Task 2; v1 Task 3 (m7): the gate is given, not built from the
+// engine's own config, so every engine over one store enforces the same
+// shared caps.
+/// The id generator and clock of the gate's store.
+fn shared_parts(gate: &BudgetGate) -> (Arc<dyn IdGen>, Arc<dyn Clock>) {
+    let s = gate.store().lock();
+    (s.ids().clone(), s.clock().clone())
+}
+
+// v1 Task 3
+/// The one gate a single-room engine builds for itself: `store` with the
+/// shared caps of `cfg`. Several rooms in one process share one gate
+/// instead ([`Engine::start_with_gate`]).
+fn own_gate(store: impl Into<SharedStore>, cfg: &OuterConfig) -> BudgetGate {
+    BudgetGate::new(store, GateCaps::of(cfg))
 }
 
 // v0 Task 14 (ruling D22)
@@ -213,23 +228,20 @@ pub enum Resumer {
 }
 
 // v1 Task 1: room-aware (D4 → "refuse more than `room_cap` rooms").
-/// Why `room` cannot start in this store, if it cannot: the room exists
-/// (its `rooms` row, or a cast member born in it), or the store already
-/// holds `cap` rooms.
-fn start_refusal(
+// v1 Task 3 (Task 1 finding m4): public, so `room start` asks the engine
+// instead of writing the check twice.
+/// Why `room` cannot start in this store, if it cannot (ruling D4): the
+/// room exists ([`EngineError::RoomExists`]), or the store already holds
+/// `cap` rooms ([`EngineError::RoomCap`]). [`Engine::start`] also refuses a
+/// room one of whose cast was born in it.
+pub fn start_refusal(
     store: &Store,
     room: &RoomId,
-    cast: &[Seed],
     cap: u32,
 ) -> Result<Option<EngineError>, StoreError> {
     let rooms = store.room_ids()?;
     if rooms.contains(room) {
-        return Ok(Some(EngineError::RoomExists));
-    }
-    for seed in cast {
-        if store.persona_in_room(room, seed.id.as_str())? {
-            return Ok(Some(EngineError::RoomExists));
-        }
+        return Ok(Some(EngineError::RoomExists(room.clone())));
     }
     if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
         return Ok(Some(EngineError::RoomCap {
@@ -317,6 +329,22 @@ pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String>
     (!changes.is_empty()).then(|| changes.join(", "))
 }
 
+// v1 Task 3: split from `start_refusal` (it needs the drawn cast).
+/// [`EngineError::RoomExists`] when one of `cast` was born in `room`
+/// although the room has no `rooms` row.
+fn cast_refusal(
+    store: &Store,
+    room: &RoomId,
+    cast: &[Seed],
+) -> Result<Option<EngineError>, StoreError> {
+    for seed in cast {
+        if store.persona_in_room(room, seed.id.as_str())? {
+            return Ok(Some(EngineError::RoomExists(room.clone())));
+        }
+    }
+    Ok(None)
+}
+
 fn seed_provenance(seed: &Seed) -> Provenance {
     Provenance {
         by: By {
@@ -348,11 +376,28 @@ impl Engine {
     pub fn start(
         store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         setup: RoomSetup,
     ) -> Result<Engine, EngineError> {
+        Self::start_with_gate(own_gate(store, cfg), cfg, router, search, kill, setup)
+    }
+
+    // v1 Task 3 (m7)
+    /// [`Engine::start`] over `gate`'s store, enforcing `gate`'s shared
+    /// caps: what `room run` uses for each of its rooms, with one gate (built
+    /// from the outer room.toml) and one router for all of them. The room's
+    /// knobs still come from `cfg`.
+    pub fn start_with_gate(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        setup: RoomSetup,
+    ) -> Result<Engine, EngineError> {
+        let router = router.into();
         let knobs = cfg.knobs.clone();
         let RoomSetup {
             room_id,
@@ -387,12 +432,18 @@ impl Engine {
         let cast = draw_cast(&library, population, rng_seed);
         // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
         // appending anything.
-        let store = store.into(); // v1 Task 2
-        let refusal = start_refusal(&store.lock(), &room_id, &cast, knobs.world.room_cap)?;
+        let store = gate.store().clone(); // v1 Task 2
+        let refusal = {
+            let s = store.lock();
+            match start_refusal(&s, &room_id, knobs.world.room_cap)? {
+                Some(r) => Some(r),
+                None => cast_refusal(&s, &room_id, &cast)?,
+            }
+        };
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
-        let (gate, ids, clock) = shared_parts(&store, cfg);
+        let (ids, clock) = shared_parts(&gate);
 
         let mut engine = Engine {
             store,
@@ -476,7 +527,7 @@ impl Engine {
     pub fn resume(
         store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         room_id: RoomId,
@@ -492,13 +543,29 @@ impl Engine {
     pub fn resume_as(
         store: impl Into<SharedStore>,
         cfg: &OuterConfig,
-        router: Router,
+        router: impl Into<Arc<Router>>,
         search: Arc<dyn WebSearch>,
         kill: Arc<KillSwitch>,
         room_id: RoomId,
         by: Resumer,
     ) -> Result<Engine, EngineError> {
-        let shared: SharedStore = store.into(); // v1 Task 2
+        Self::resume_with_gate(own_gate(store, cfg), cfg, router, search, kill, room_id, by)
+    }
+
+    // v1 Task 3 (m7)
+    /// [`Engine::resume_as`] over `gate`'s store, enforcing `gate`'s shared
+    /// caps (see [`Engine::start_with_gate`]).
+    pub fn resume_with_gate(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+        by: Resumer,
+    ) -> Result<Engine, EngineError> {
+        let router = router.into();
+        let shared: SharedStore = gate.store().clone(); // v1 Task 2
         let store = shared.lock();
         let Some(room) = store.room_row(&room_id)? else {
             return Err(EngineError::NoRoom(room_id));
@@ -572,7 +639,7 @@ impl Engine {
             });
         }
         drop(store);
-        let (gate, ids, clock) = shared_parts(&shared, cfg);
+        let (ids, clock) = shared_parts(&gate);
         let mut engine = Engine {
             store: shared,
             gate,
@@ -634,6 +701,29 @@ impl Engine {
             engine.append(engine.event_now(Actor::operator(), body))?;
         }
         Ok(engine)
+    }
+
+    // v1 Task 3 (moved from the CLI)
+    /// The last day of this room that ended (0 when none has).
+    pub fn days_ended(&self) -> Result<u32, EngineError> {
+        Ok(match self.store.lock().last_day(&self.room_id)? {
+            None => 0,
+            Some((d, true)) => d,
+            Some((d, false)) => d - 1,
+        })
+    }
+
+    // v1 Task 3 (moved from the CLI; ruling D14)
+    /// Records `room.ended { reason, days }` (`system/room`): final, the
+    /// room never runs again. Returns `days`.
+    pub fn record_ended(
+        &mut self,
+        reason: room_core::kinds::StopReason,
+    ) -> Result<u32, EngineError> {
+        let days = self.days_ended()?;
+        let body = EventKind::RoomEnded(room_core::kinds::RoomEnded { reason, days });
+        self.append(self.event(Actor::system("room"), body))?;
+        Ok(days)
     }
 
     // v1 Task 2
