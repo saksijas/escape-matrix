@@ -148,6 +148,10 @@ with real models, which is the known risk from v0's handover.
 - **How a persona asks.** In its end-of-day reflection, a persona may name one living persona it wants a child with. This is an optional `want_child_with {persona_id, reason}` field on the reflect schema.
   - It lives in reflection, not in a new tool, so every living persona can use it, including those born before v2 (D5 fixes tools at birth, not reflection fields).
   - The prompt states the option plainly, the same way voting is stated. It is a capability, not a topic hint.
+- **It comes from the relationship** (Mustafa: "if they feel relation between each other they can decide to have a child").
+  - A persona can only name someone it holds a relationship view of: at least one relationship memory about them. A real relation must exist.
+  - In that reflection, the persona sees its own current respect and warmth toward each candidate.
+  - **No number gates it.** Their feelings decide, so rivals may choose a child too.
 - **Mutual consent.** If A names B and B names A on the same sim day, and both are still living, a **chosen birth** happens at the end of that day.
   - The child is a blend of the two (the existing `blend` call plus mutation). It takes its gene from one of them (D44), and its lineage records `origin: chosen` with both parents.
   - No one is retired.

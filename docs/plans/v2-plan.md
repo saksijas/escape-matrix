@@ -162,6 +162,8 @@
   - `one_chosen_birth_per_day`
   - `full_population_lapses_the_wish`
   - `blend_failure_lapses_the_wish`
+  - `wish_needs_a_relationship`: naming someone with no relationship memory about them is refused and recorded.
+  - `feelings_shown_in_reflection_but_no_threshold`: both parents may have negative warmth and still have the child.
   - `pre_v2_personas_can_wish`: a persona born under v1 can still wish, because the option is a reflection field, not a tool.
   - `chosen_child_is_an_ordinary_persona`
 - [ ] **Step 2–4:** FAIL → implement → PASS.
