@@ -88,6 +88,10 @@ enum Command {
     /// Serve the read-only web view (127.0.0.1:8737 by default; open it
     /// through an SSH tunnel).
     Serve(cmd::serve::ServeArgs),
+    // Chronicle backfill
+    /// Write the daily story of ended days that have none (`--day N`,
+    /// repeatable, or `--days A-B`); safe beside a running `room run`.
+    Chronicle(cmd::chronicle::ChronicleArgs),
 }
 
 fn main() -> ExitCode {
@@ -112,6 +116,7 @@ fn main() -> ExitCode {
         Command::Run(a) => cmd::run::run(&ctx, a), // v0 Task 14
         Command::Upgrade(a) => cmd::upgrade::run(a), // v1 Task 1
         Command::Serve(a) => cmd::serve::run(&ctx, a), // v1 Task 9
+        Command::Chronicle(a) => cmd::chronicle::run(&ctx, a), // chronicle backfill
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

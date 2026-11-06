@@ -122,7 +122,9 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         .map_or((0, String::new()), |e| (e.seq, e.ts.to_rfc3339()));
     // Chronicler: the story first, when the window has one (or a failed
     // one); a report without any stays byte-identical to before.
-    if let Some(story) = plain_words(events, &window, from != day) {
+    // Chronicle backfill: a story told later (`room chronicle`) sits
+    // after the day's `day.ended`, so it is looked up in the whole log.
+    if let Some(story) = plain_words(&all, events, from..=day, from != day) {
         out.push_str(&story);
         let _ = writeln!(
             out,
@@ -602,7 +604,36 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
 /// (rendered as readable Markdown) or `chronicle.failed` (one line), in
 /// day order; `None` when the window has neither (the chronicler was off).
 /// `days` labels each day's story (a window of several days).
-fn plain_words(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
+///
+/// Chronicle backfill: the stories are taken from the whole log (`all`),
+/// by their payload's day, one per day: its `chronicle.written`, else its
+/// latest `chronicle.failed`. A log the chronicler wrote at each day's end
+/// has at most one per day, in day order, so its reports are unchanged.
+/// Persona names come from `events` (the log up to the report's cut).
+fn plain_words(
+    all: &[Event],
+    events: &[Event],
+    window: std::ops::RangeInclusive<u32>,
+    days: bool,
+) -> Option<String> {
+    let mut told: BTreeMap<u32, &Event> = BTreeMap::new();
+    for e in all {
+        match &e.body {
+            EventKind::ChronicleWritten(c) if window.contains(&c.day) => {
+                told.insert(c.day, e);
+            }
+            EventKind::ChronicleFailed(f) if window.contains(&f.day) => {
+                let written = told
+                    .get(&f.day)
+                    .is_some_and(|w| matches!(w.body, EventKind::ChronicleWritten(_)));
+                if !written {
+                    told.insert(f.day, e);
+                }
+            }
+            _ => {}
+        }
+    }
+    let window: Vec<&Event> = told.into_values().collect();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for e in events {
         if let EventKind::PersonaBorn(b) = &e.body {

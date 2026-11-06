@@ -86,6 +86,7 @@ const DESIGN_KINDS: &[&str] = &[
     "digest.send_failed",     // v1 Task 8
     "chronicle.written",      // chronicler
     "chronicle.failed",       // chronicler
+    "chronicle.requested",    // chronicle backfill
 ];
 
 fn clock() -> FakeClock {

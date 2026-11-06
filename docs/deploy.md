@@ -333,6 +333,22 @@ Reading the room never needs the service stopped: `room read report`,
 `room read costs`, `room read transcript`, `room export` (all from
 `/var/lib/room` as `room`).
 
+<!-- chronicle backfill -->
+Days that ended before the chronicler existed (or whose story failed) get
+their plain-language story with `room chronicle`, also without stopping
+the service. It calls the moderator model (one call per day, through the
+caps), so it needs the keys from `room.env`:
+
+```sh
+cd /var/lib/room && sudo -u room sh -c \
+  'set -a; . /etc/room/room.env; set +a; exec room chronicle --room-id <id> --days 1-5'
+```
+
+It refuses (writing nothing) while the chronicler is off in `room.toml`,
+while `stop-all` holds, or for a day that has not ended; a day that already
+has its story is skipped. Each told day's report file is rewritten, and
+`room read report --day N` and the web view open with the story.
+
 <!-- v1 Task 9 -->
 ### Watching from your laptop: `room serve` over an SSH tunnel (D31)
 

@@ -612,6 +612,17 @@ impl Store {
         .transpose()
     }
 
+    // Chronicle backfill
+    /// Whether `day` of `room` has its `day.ended`.
+    pub fn day_ended(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM days WHERE session_id = ?1 AND day = ?2 \
+             AND phase = 'ended')",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
     // v0 Task 8
     /// `day` if it was started and has not ended: what a resumed day loop
     /// continues instead of starting it again.

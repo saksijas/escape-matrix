@@ -31,6 +31,15 @@
 //! and the day goes on; neither pauses the room or counts toward its
 //! failure streak.
 //!
+//! **Backfill.** [`backfill`] (`room chronicle --day N`) tells an ended
+//! day that has no story, for the operator: the same reading (the log up
+//! to that day's `day.ended`), call, check and record, as the chronicler,
+//! with the call `caused_by` the operator's `chronicle.requested`. A day
+//! with `chronicle.written` is never told twice; one with only
+//! `chronicle.failed` may be told again. It then rewrites the day's report
+//! file. It runs beside a live `room run`: it writes only appends, and
+//! nothing the running day loop reads (see [`crate::engine::Engine::attach`]).
+//!
 //! **Isolation.** The story goes to `chronicle.written`, the `chronicles`
 //! table and the operator's report only. No persona prompt, retrieval,
 //! commons or memory path reads any of them, and the personas are never
@@ -41,7 +50,9 @@ use std::fmt::Write;
 
 use room_core::event::{Actor, Event};
 use room_core::id::EventId;
-use room_core::kinds::{ChronicleFailed, ChronicleWritten, EventKind, MemoryKind};
+use room_core::kinds::{
+    ChronicleFailed, ChronicleRequested, ChronicleWritten, EventKind, MemoryKind,
+};
 use room_llm::{CallContext, CallKind, ChatOutcome, ChatRequest, Message, Role, RouterError};
 use room_tools::tools::{
     CHRONICLE, CHRONICLE_HEADLINE_MAX, CHRONICLE_PERSONAS_MAX, CHRONICLE_QUOTE_MAX,
@@ -82,8 +93,32 @@ const KEYS: &[&str] = &[
 /// What a chronicle call came to, short of an engine error.
 enum Call {
     Answered(ChatOutcome),
-    /// Clamped or failed (`chronicle.failed` recorded): the day goes on.
-    Stop,
+    /// Clamped or failed (`chronicle.failed` recorded, with this reason):
+    /// the day goes on.
+    Stop(String),
+}
+
+/// How the chronicler's telling of a day ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Told {
+    /// `chronicle.written` was recorded.
+    Written,
+    /// `chronicle.failed` was recorded, with this reason.
+    Failed(String),
+}
+
+// Chronicle backfill
+/// What [`backfill`] did for one day.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Backfilled {
+    /// The chronicler was asked and answered (`Told`); `report` is the
+    /// rewritten report file (as `day.ended.report_path` names it), `None`
+    /// when no report covers the day yet or the store has no data dir.
+    Told { told: Told, report: Option<String> },
+    /// The day already has `chronicle.written`: nothing was written.
+    AlreadyWritten,
+    /// The day has no turns: nothing to tell, nothing was written.
+    NoTurns,
 }
 
 /// One spoken turn of the day.
@@ -136,7 +171,80 @@ pub async fn run(engine: &mut Engine) -> Result<(), EngineError> {
         return Ok(());
     }
     engine.check_walls()?;
-    tell(engine, &read).await
+    tell(engine, &read, None).await.map(|_| ())
+}
+
+// Chronicle backfill
+/// Why `room chronicle` must not run for `days` of `engine`'s room, if it
+/// must not: the chronicler is off in the live room.toml, the kill switch
+/// is held, or a day has not ended. Writes nothing.
+pub fn backfill_refusal(engine: &Engine, days: &[u32]) -> Result<(), EngineError> {
+    let refuse = |m: String| Err(EngineError::Chronicle(m));
+    if !engine.chronicler {
+        return refuse(
+            "the chronicler is off in room.toml ([oversight] chronicler, or absent with a \
+             mock:// moderator); set chronicler = \"on\" to backfill"
+                .into(),
+        );
+    }
+    if engine.kill.is_pulled() {
+        return refuse(format!(
+            "the kill switch is held ({} exists, `room stop-all`); no call is made while it is",
+            engine.kill.path().display()
+        ));
+    }
+    let store = engine.store.lock();
+    for &day in days {
+        if day == 0 || !store.day_ended(&engine.room_id, day)? {
+            return refuse(format!(
+                "day {day} of room {} has not ended; only an ended day is backfilled (the \
+                 chronicler tells a running day at its end)",
+                engine.room_id
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Chronicle backfill
+/// Tells ended `day` of `engine`'s room for the operator (see the module
+/// doc): refused as [`backfill_refusal`] says; a no-op when the day
+/// already has `chronicle.written` or has no turns. Otherwise appends the
+/// operator's `chronicle.requested {day}`, makes the chronicler's call
+/// (`caused_by` it; `chronicle.failed` it too when no reply carries the
+/// failure), and rewrites the report file of the window ending the day.
+pub async fn backfill(engine: &mut Engine, day: u32) -> Result<Backfilled, EngineError> {
+    backfill_refusal(engine, &[day])?;
+    let events = engine.store.lock().session_events(&engine.session_id())?;
+    if events
+        .iter()
+        .any(|e| matches!(&e.body, EventKind::ChronicleWritten(c) if c.day == day))
+    {
+        return Ok(Backfilled::AlreadyWritten);
+    }
+    // What the chronicler saw at the day's end: the log up to `day.ended`.
+    let cut = events
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == day))
+        .unwrap_or(events.len());
+    let read = read_day(&events[..cut], day);
+    let Some(round) = read.turns.iter().map(|t| t.round).max() else {
+        return Ok(Backfilled::NoTurns);
+    };
+    engine.day = day;
+    engine.round = round;
+    let body = EventKind::ChronicleRequested(ChronicleRequested { day });
+    let request = engine.append(engine.event_now(Actor::operator(), body))?;
+    let told = tell(engine, &read, Some(request.id)).await?;
+    let every = engine.knobs.world.report_every_days.max(1);
+    let end = day.div_ceil(every) * every;
+    let ended = engine.store.lock().day_ended(&engine.room_id, end)?;
+    let report = if ended {
+        crate::report::write_day(engine, end)?
+    } else {
+        None
+    };
+    Ok(Backfilled::Told { told, report })
 }
 
 /// Persona-written text as one capped, neutralised line.
@@ -483,7 +591,14 @@ fn user_prompt(day: u32, read: &Day) -> (String, Option<String>) {
     (s, compacted)
 }
 
-async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
+/// One telling: the call, a retry when malformed, and the record.
+/// `request`: the operator's `chronicle.requested` (a backfill), which the
+/// first call and a `chronicle.failed` no reply carries are `caused_by`.
+async fn tell(
+    engine: &mut Engine,
+    read: &Day,
+    request: Option<EventId>,
+) -> Result<Told, EngineError> {
     let actor = Actor::system(CHRONICLER_ACTOR);
     let day = engine.day;
     let ctx = CallContext {
@@ -491,7 +606,7 @@ async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
         session_id: Some(engine.session_id()),
         group_id: None,
         turn_id: None,
-        caused_by: None,
+        caused_by: request.clone(),
         persona: None,
         day,
         round: engine.round,
@@ -512,9 +627,9 @@ async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
         tool_choice: Some(CHRONICLE.to_owned()),
     };
     let check = |args: &Value| check(args, read);
-    let first = match call(engine, &ctx, req.clone()).await? {
+    let first = match call(engine, &ctx, req.clone(), &request).await? {
         Call::Answered(o) => o,
-        Call::Stop => return Ok(()),
+        Call::Stop(reason) => return Ok(Told::Failed(reason)),
     };
     let reason = match record(
         engine,
@@ -525,14 +640,14 @@ async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
         1,
         &check,
     )? {
-        Ok(accepted) => return written(engine, accepted, compacted),
+        Ok(accepted) => return written(engine, accepted, compacted).map(|()| Told::Written),
         Err(reason) => reason,
     };
     // Token budget: still cut off after the router's escalation; a
     // correction at the base budget would be cut off again.
     if first.response.truncated {
         let reason = format!("{reason} (the reply was cut off at its token budget)");
-        return failed(engine, &reason, Some(first.response_event));
+        return failed(engine, &reason, Some(first.response_event)).map(Told::Failed);
     }
     req.messages.push(Message {
         role: Role::Assistant,
@@ -549,9 +664,9 @@ async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
         caused_by: Some(first.response_event.clone()),
         ..ctx
     };
-    let second = match call(engine, &retry, req).await? {
+    let second = match call(engine, &retry, req, &request).await? {
         Call::Answered(o) => o,
-        Call::Stop => return Ok(()),
+        Call::Stop(reason) => return Ok(Told::Failed(reason)),
     };
     match record(
         engine,
@@ -562,8 +677,8 @@ async fn tell(engine: &mut Engine, read: &Day) -> Result<(), EngineError> {
         2,
         &check,
     )? {
-        Ok(accepted) => written(engine, accepted, compacted),
-        Err(reason) => failed(engine, &reason, Some(second.response_event)),
+        Ok(accepted) => written(engine, accepted, compacted).map(|()| Told::Written),
+        Err(reason) => failed(engine, &reason, Some(second.response_event)).map(Told::Failed),
     }
 }
 
@@ -572,6 +687,7 @@ async fn call(
     engine: &mut Engine,
     ctx: &CallContext,
     req: ChatRequest,
+    request: &Option<EventId>,
 ) -> Result<Call, EngineError> {
     let router = engine.router.clone();
     match router.chat(&engine.gate, ctx, CHRONICLE_ROLE, req).await {
@@ -588,13 +704,11 @@ async fn call(
                 "the call was clamped by the {} budget cap; no story today",
                 enum_name(&scope)
             );
-            failed(engine, &reason, None)?;
-            Ok(Call::Stop)
+            failed(engine, &reason, request.clone()).map(Call::Stop)
         }
         Err(e) => {
             let reason = engine.router.scrub_secrets(&e.to_string());
-            failed(engine, &reason, None)?;
-            Ok(Call::Stop)
+            failed(engine, &reason, request.clone()).map(Call::Stop)
         }
     }
 }
@@ -617,17 +731,23 @@ fn written(
     Ok(())
 }
 
-fn failed(engine: &mut Engine, reason: &str, cause: Option<EventId>) -> Result<(), EngineError> {
+/// Records `chronicle.failed`; returns its reason as recorded.
+fn failed(
+    engine: &mut Engine,
+    reason: &str,
+    cause: Option<EventId>,
+) -> Result<String, EngineError> {
+    let reason = cap(&one_line(reason));
     let body = EventKind::ChronicleFailed(ChronicleFailed {
         day: engine.day,
-        reason: cap(&one_line(reason)),
+        reason: reason.clone(),
     });
     let mut event = engine.event_now(Actor::system(CHRONICLER_ACTOR), body);
     if let Some(cause) = cause {
         event = event.caused_by(cause);
     }
     engine.append(event)?;
-    Ok(())
+    Ok(reason)
 }
 
 // ---- the check -------------------------------------------------------

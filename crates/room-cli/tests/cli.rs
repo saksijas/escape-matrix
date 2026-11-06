@@ -183,7 +183,7 @@ impl Rig {
         c.args(args);
         if matches!(
             args.first(),
-            Some(&"start") | Some(&"resume") | Some(&"run") // v0 Task 14
+            Some(&"start") | Some(&"resume") | Some(&"run") | Some(&"chronicle") // v0 Task 14; chronicle backfill
         ) {
             c.arg("--prices").arg(self.path("prices.json"));
         }
@@ -1275,4 +1275,60 @@ fn read_follow_prints_new_turns() {
     assert_eq!(text.matches("## Day 2").count(), 1, "{text}");
     assert!(text.find("## Day 1") < text.find("## Day 2"));
     assert_eq!(text.trim_end(), full.trim_end(), "{}", stderr(&res));
+}
+
+// Chronicle backfill
+/// `room chronicle`: refused (writing nothing) while the chronicler is off
+/// or for a day that has not ended; otherwise tells the ended day, and
+/// `read report` opens with its story; a second run is a no-op.
+#[test]
+fn chronicle_backfills_an_ended_day_once() {
+    let rig = Rig::mock("chronicle.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1", "--seed", "7"]);
+    let before = rig.kinds().len();
+    assert!(
+        !rig.ok(&["read", "report", "--day", "1"])
+            .contains("plain words")
+    );
+
+    // Absent with a mock:// moderator, the chronicler is off.
+    let out = rig.run(&["chronicle", "--days", "1-1"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("chronicler is off"),
+        "{}",
+        stderr(&out)
+    );
+    let toml = std::fs::read_to_string(rig.path("room.toml")).unwrap();
+    std::fs::write(
+        rig.path("room.toml"),
+        format!("{toml}\n[oversight]\nchronicler = \"on\"\n"),
+    )
+    .unwrap();
+    let out = rig.run(&["chronicle", "--day", "1", "--day", "2"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("day 2"), "{}", stderr(&out));
+    let out = rig.run(&["chronicle"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(rig.kinds().len(), before, "a refusal writes nothing");
+
+    let out = rig.ok(&["chronicle", "--room-id", ROOM, "--days", "1-1"]);
+    assert!(out.contains("day 1: chronicle.written"), "{out}");
+    assert!(out.contains("reports/day-1.md"), "{out}");
+    let report = rig.ok(&["read", "report", "--day", "1"]);
+    let headings: Vec<&str> = report.lines().filter(|l| l.starts_with("## ")).collect();
+    assert_eq!(headings[0], "## The day in plain words", "{report}");
+    let file = rig.path(&format!("exports/{ROOM}/reports/day-1.md"));
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        report.trim_end_matches('\n').to_owned() + "\n"
+    );
+    let kinds = rig.kinds();
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "chronicle.requested").count(),
+        1
+    );
+    let out = rig.ok(&["chronicle", "--day", "1"]);
+    assert!(out.contains("already has its story"), "{out}");
+    assert_eq!(rig.kinds().len(), kinds.len(), "never a duplicate");
 }
