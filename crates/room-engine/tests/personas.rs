@@ -224,6 +224,7 @@ fn input<'a>(
         tools: &TOOLS,
         commons: &[],  // v1 Task 4
         recalled: &[], // v1 Task 5
+        notices: &[],  // v2.1 Task 1
     }
 }
 
@@ -386,7 +387,7 @@ fn prompt_states_the_doors_of_a_persona_with_every_tool() {
         assert!(
             p.system.contains(
                 "- Tools you can call: web_search, propose_rule, vote, contact_user, \
-                 note_commons. There are no others.\n- Speak as yourself, in a few sentences.\n"
+                 note_commons. There are no others.\n- Speak as yourself.\n"
             ),
             "{}",
             p.system

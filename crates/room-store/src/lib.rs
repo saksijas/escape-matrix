@@ -53,6 +53,8 @@ pub use queries::QuarantineNotice;
 pub use queries::FailureStreak;
 // v2 Task 5
 pub use queries::ChildWish;
+// v2.1 Task 1
+pub use queries::CompanyChange;
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its

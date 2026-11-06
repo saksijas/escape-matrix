@@ -58,6 +58,8 @@ use crate::memory;
 use crate::prompt::CommonsLine;
 use crate::retrieval::{Query, score_memories, score_notes};
 use room_core::json::Embedding;
+// v2.1 Task 1
+use crate::prompt::RoomNotice;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -500,6 +502,21 @@ pub async fn take_turn(
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
+    // v2.1 Task 1 (A2): births and retirements since this persona's last
+    // turn, plain, with no reason.
+    let notices: Vec<RoomNotice> = engine
+        .store
+        .lock()
+        .company_changes(&engine.room_id, persona_id)?
+        .into_iter()
+        .map(|c| {
+            if c.joined {
+                RoomNotice::Joined(c.name)
+            } else {
+                RoomNotice::Left(c.name)
+            }
+        })
+        .collect();
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
@@ -522,6 +539,7 @@ pub async fn take_turn(
         tools: &tool_names,
         commons: &commons_lines,      // v1 Task 4
         recalled: &injected.recalled, // v1 Task 5
+        notices: &notices,            // v2.1 Task 1
     });
     let ctx = CallContext {
         actor: actor.clone(),

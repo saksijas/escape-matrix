@@ -967,6 +967,14 @@ impl PersonaRow {
     }
 }
 
+// v2.1 Task 1 (design v2.1 A2)
+/// A birth (`joined`) or a retirement in the room, by the persona's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanyChange {
+    pub joined: bool,
+    pub name: String,
+}
+
 // v0 Task 10
 /// A retired persona and its `persona.retired` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1194,6 +1202,43 @@ impl Store {
                 )));
             }
         })
+    }
+
+    // v2.1 Task 1 (design v2.1 A2)
+    /// The births and retirements of the room that `persona` has not yet
+    /// been shown, oldest first: those after its last spoken turn here (or,
+    /// before it has spoken, after its own birth), never about itself, and
+    /// only after the room's first turn (the founding cast is not news).
+    /// Read from projections of the log alone, so each change reaches each
+    /// persona on exactly its first turn after it.
+    pub fn company_changes(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<CompanyChange>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "WITH w AS (SELECT MAX( \
+                 COALESCE((SELECT MAX(event_seq) FROM turns WHERE session_id = ?1 \
+                     AND persona_id = ?2 AND phase = 'spoken'), 0), \
+                 COALESCE((SELECT event_seq FROM personas WHERE session_id = ?1 \
+                     AND persona_id = ?2), 0), \
+                 COALESCE((SELECT MIN(event_seq) FROM turns WHERE session_id = ?1), \
+                     9223372036854775807)) AS after) \
+             SELECT p.event_seq, 1, p.name FROM personas p, w \
+                 WHERE p.session_id = ?1 AND p.persona_id != ?2 AND p.event_seq > w.after \
+             UNION ALL \
+             SELECT s.event_seq, 0, p.name FROM persona_status s, w \
+                 JOIN personas p ON p.session_id = s.session_id AND p.persona_id = s.persona_id \
+                 WHERE s.session_id = ?1 AND s.persona_id != ?2 AND s.event_seq > w.after \
+             ORDER BY 1",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            Ok(CompanyChange {
+                joined: r.get::<_, i64>(1)? == 1,
+                name: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The room's retired personas, in retirement order.

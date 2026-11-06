@@ -229,7 +229,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             REFLECT,
             "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
              rewrite your philosophy or name one persona you want a child with. Memories \
-             are yours alone; a rewrite is permanent.", // v2 Task 5: the wish
+             are yours alone.", // v2 Task 5: the wish; v2.1 Task 1 (A3): "permanent" once, in the prompt
             reflect_schema(),
         ),
         // v0 Task 9: offered only in the end-of-day distillation call.

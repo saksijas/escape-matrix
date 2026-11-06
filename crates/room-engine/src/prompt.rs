@@ -1,7 +1,7 @@
 //! Turn prompt builder (design §5.2 "Turn", §5.11; retarget Task 4).
 //!
 //! `system` is the stable part: who the persona is, its current
-//! philosophy, and the room's mechanics (rounds, permanence, the tools it
+//! philosophy, and the room's mechanics (rounds, reflection, the tools it
 //! can call, rules change by vote, the doors out of the room the persona
 //! holds (fix/prompt-doors: [`door_lines`]), and the current sandbox
 //! rules table). `user` is this turn's context: who is
@@ -23,6 +23,14 @@
 //!
 //! v1 Task 5 (R13): older notes that retrieval recalls go in one more such
 //! block, id "recalled" ([`recalled_block`]), never among the memories.
+//!
+//! v2.1 Task 1 (design v2.1 A1, A2, A3, A11): the prompt states the room's
+//! mechanics and nothing about who to be or how to survive. No identity
+//! framing in the opening, no fitness line, no "permanent" (said once, in
+//! the reflection prompt) and no length instruction. Births and
+//! retirements since the persona's last turn reach it as plain notices
+//! ([`RoomNotice`]), with no reason; the rules table, `stagnation`
+//! included, stays (ruling O-R1).
 
 use std::fmt::Write;
 
@@ -157,6 +165,32 @@ pub struct PromptInput<'a> {
     /// v1 Task 5 (R13): older commons notes of the room that retrieval
     /// ranked among the turn's top [`crate::retrieval::K`], best first.
     pub recalled: &'a [CommonsLine],
+    /// v2.1 Task 1 (A2): births and retirements since the persona's last
+    /// turn, oldest first.
+    pub notices: &'a [RoomNotice],
+}
+
+// v2.1 Task 1 (design v2.1 A2)
+/// A change of the room's company since the persona's last turn, shown
+/// once as a plain line with no reason: `<Name> has joined the room.` /
+/// `<Name> has left the room.`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoomNotice {
+    Joined(String),
+    Left(String),
+}
+
+// v2.1 Task 1
+impl RoomNotice {
+    /// The notice's one line; the name is flattened, capped and
+    /// neutralised, so it cannot fake another line.
+    pub fn line(&self) -> String {
+        let (name, what) = match self {
+            Self::Joined(n) => (n, "joined"),
+            Self::Left(n) => (n, "left"),
+        };
+        format!("{} has {what} the room.", clean(&one_line(&cap(name))))
+    }
 }
 
 // v1 Task 4
@@ -314,9 +348,9 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     let mut system = String::new();
     let _ = write!(
         system,
+        // v2.1 Task 1 (A1): the opening states where, not who to become.
         "You are {} (id: {}). You live in a room with a few others over many days. \
-         Nobody has set the room a purpose. You talk, you remember, you relate to the \
-         others, and you become whoever that makes you.\n\n\
+         Nobody has set the room a purpose.\n\n\
          Your philosophy (version {}), in your own words:\n{}\n\n",
         clean(input.name),
         clean(input.persona_id.as_str()),
@@ -328,9 +362,8 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         "Each day has rounds. In a round everyone seated speaks once; the Moderator \
          chairs and speaks last.",
         "What you say becomes part of the others' memories, as theirs becomes part of yours.",
-        "At the end of each day you reflect, and you may rewrite your philosophy. \
-         Every change is permanent; nothing is ever undone.",
-        "A persona that stops changing is retired, and new personas are born from the living.",
+        // v2.1 Task 1 (A2, A3): no permanence, no fitness line.
+        "At the end of each day you reflect, and you may rewrite your philosophy.",
         "The rules below change only by a vote of the room.",
     ] {
         let _ = writeln!(system, "- {line}");
@@ -357,7 +390,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             clean(&input.tools.join(", "))
         );
     }
-    let _ = writeln!(system, "- Speak as yourself, in a few sentences.");
+    let _ = writeln!(system, "- Speak as yourself."); // v2.1 Task 1 (A11)
     let _ = write!(
         system,
         "\nCurrent rules:\n{}\n",
@@ -372,6 +405,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
 
     let mut user = String::new();
     let _ = writeln!(user, "Day {}, round {}.", input.day, input.round);
+    // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
+    if !input.notices.is_empty() {
+        let _ = writeln!(user);
+        for n in input.notices {
+            let _ = writeln!(user, "{}", n.line());
+        }
+    }
     if !input.memories.is_empty() {
         let _ = writeln!(user, "\nWhat you remember:");
         for m in &input.memories {
