@@ -138,3 +138,17 @@ Found in the Task 10 review: a birth is several events (born, first version, sea
 - Option 2: The process exits "paused"; you or a timer start it again.
 - Option 3: Ignore pauses in the long-running process.
 - Why: on a 24/7 VPS under systemd, option 2 needs extra timers and records silence late; option 1 records silence at the real deadline and keeps one process, one database writer at a time (the CLI's resume is a single append; SQLite WAL handles it).
+
+### D19 — What `room start --days N` / `room resume --days N` means
+As built in Task 12, `--days N` wrote `room.ended` after N days, so the room could never be resumed.
+- Option 1: **`--days N` is a run limit: the process stops after N more days, the room stays alive, and `room resume` continues it; `room.ended` is written only when the room collapses (under 2 living)** — selected (recommended).
+- Option 2: Keep it as built — `--days N` ends the room permanently.
+- Option 3: Add a separate `--end` flag to choose.
+- Why: the experiment is one room evolving over weeks; a test run of 1 day must not kill the society. Without `--days` the process runs until stop-all, the budget wall or collapse.
+
+### D20 — Resuming after `room stop-all`
+As built, `room resume` refused while the kill file existed, so you had to delete a file by hand.
+- Option 1: **`room resume` (an operator command) clears the kill file and records that it did, then continues; the room itself can never clear it** — selected (recommended).
+- Option 2: Keep the manual delete.
+- Option 3: A separate `room unkill` command.
+- Why: stop-all is your emergency brake and resume is your decision to release it; recording the release keeps the audit trail. Agents still have no path to the kill file (D-walls).
