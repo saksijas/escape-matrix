@@ -276,6 +276,24 @@ the README (*How to run v2*). What matters on the server:
    pool configured, each living persona's current route is recorded once
    as its gene: `moderator` for the Moderator, `persona` for the rest.
 
+### Open room (v2.1)
+
+v2.1 needs no new `room.toml` key, no new key and no new price row.
+
+1. **Upgrade.** Stop the service and take a backup first (§7). The v2.1
+   binary migrates a v2 `room.db` in place when it first opens it (schema
+   13: tables `norms` and `whispers`); as in v2, it refuses to migrate a
+   DB another `room` process holds. There is no way back on the same
+   file: the backup is the rollback.
+2. **New tools, once.** At each room's first v2.1 start every living
+   persona that lacks them gets `pass`, `ask_floor`, `propose_norm`,
+   `whisper` and `rewrite_philosophy`, recorded as one
+   `persona.tools_granted` system event each. A paused room gets them when
+   it is next resumed.
+3. **Cost.** `ask_floor` can add at most one extra turn per persona per
+   round (a round costs at most about twice as much). The caps and the
+   per-room soft cap are unchanged and still bound the day.
+
 ## 5. Start and stop
 
 ```sh

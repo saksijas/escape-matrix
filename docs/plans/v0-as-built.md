@@ -2965,3 +2965,155 @@ file. Rulings V-R1…V-R13 are in `.superpowers/sdd/v2-plan/progress.md`.
   deferral; its base seed is now 12 and its judge is stagnant on day 5
   too, so the capped run still seats a mixed newcomer. A fallen-back
   persona retired inside the fallback window is not expected to restore.
+
+# v2.1 as built (plan `docs/plans/v2.1-plan.md`, design `docs/superpowers/specs/2026-11-06-escape-matrix-v2.1-open-room-design.md`)
+
+Real interfaces per v2.1 task, condensed from each task's report
+(`.superpowers/sdd/v2.1-plan/task-N-report.md`). Where these differ from the
+sections above, these win: in particular v0 Task 7's "3–5 reflection
+memories" is now 1–8, and v0 Task 8's rewrite path is shared with the
+turn tool. Schema is `SCHEMA_VERSION = 13`: migration 12 adds `norms`, 13
+adds `whispers`; both run in place. Rulings O-R1…O-R8 are in
+`.superpowers/sdd/v2.1-plan/progress.md` and inline in the design.
+
+## v2.1 Task 1 — the prompt states mechanics, not who to be (A1, A2, A3, A11; O-R1)
+
+- **Turn prompt** (`prompt.rs`): the opening ends "Nobody has set the room
+  a purpose."; removed: "…you become whoever that makes you", "A persona
+  that stops changing is retired…", "Every change is permanent…" and "in a
+  few sentences" ("Speak as yourself."). The rules table still lists
+  `stagnation` (O-R1).
+- **Notices:** `prompt::RoomNotice::{Joined, Left} { name, id }`,
+  `PromptInput.notices`. Rendered right after `Day D, round R.` as bare
+  lines, `<Name> (id: <id>) has left/joined the room.` (O-R5, Task 2).
+  Derived from projections by `Store::company_changes(room, persona)`:
+  changes after the persona's last spoken turn (or its birth), not about
+  itself, after the room's first turn. No new event.
+- **Reflection:** "permanent" once, in the system prompt; the `reflect`
+  tool description no longer says it.
+- Tests: `open_room.rs` (`turn_prompt_has_no_steering_lines`,
+  `retirement_and_birth_notices_reach_the_room`,
+  `permanent_said_once_in_reflection`).
+
+## v2.1 Task 2 — pass and ask for the floor (A4, A5; O-R2, O-R4, O-R5)
+
+- **Tools:** `pass {}`, `ask_floor {reason}`. `room_tools::tools::ROOM_TOOLS`
+  (finally `[pass, ask_floor, propose_norm, whisper, rewrite_philosophy]`),
+  `with_room_tools`, `missing_room_tools`.
+- **Kinds (events only):** `turn.passed {persona_id, round}`, `floor.asked
+  {persona_id, round, reason}`, `floor.granted {persona_id, round, slot}`
+  (actor `system/chair`, caused by the ask), `persona.tools_granted
+  {persona_id, tools}` (actor `system/tools`).
+- **Pass:** `turn.passed` then `turn.spoken {text: "(passed)"}`
+  (`floor::PASSED_TEXT`): a finished turn for votes, resume, notices and
+  whispers.
+- **Round order** (`day.rs`, `chair::split_closing`): the order's slots
+  (challenge slot included), then extra turns in request order at
+  `order.len() + i` (walls checked before each grant;
+  `Store::floor_asks`, `floor_grant`), then the Moderator's closing slot.
+  `floor::TurnKind { Order, Extra { granted }, Closing }`; an extra or
+  closing turn, or a second ask, is refused plainly. A round without asks
+  keeps v2's slot numbers.
+- **Grants (O-R4):** `grants::reconcile` at the end of both
+  `Engine::resume` paths records one `persona.tools_granted` per living
+  persona missing a `ROOM_TOOLS` name. `living_personas` returns birth
+  tools plus grants. Births use `with_room_tools`.
+- **Report:** `## Spoke` skips passes; `Passes: N; extra turns: M` (parts
+  > 0 only).
+- Tests: `free_speaking.rs`, `rules.rs` (chair unit tests).
+
+## v2.1 Task 3 — the room writes its own norms (A7; O-R6, O-R7)
+
+- **Tool:** `propose_norm {text} | {replaces, text} | {repeal}`
+  (`NORM_KEYS`). Gateway (O-R6): an extra key that touches a wall (wall or
+  pool key, `*_key(s)`, `RULE_PATCH_KEYS = [rule, patch, value]`, at any
+  depth: `wall_key_inside`) is a `wall_patch` / `denied_outer` escape; any
+  other extra key or a wrong form is `malformed`. Text is never inspected.
+- **Kinds:** `norm.proposed {proposal_id, persona_id, text?, replaces?,
+  repeal?}` (the persona), `norm.passed {norm_id, version, text, by,
+  proposal_id}`, `norm.repealed {norm_id, by, proposal_id}`,
+  `norm.rejected {proposal_id, reason}` (actor `system/norms`, caused by
+  the `vote.closed`). Ids `norm_…` (`prefix::NORM`).
+- **Store:** migration 12, table `norms` (one row per norm event; CHECKs
+  and triggers: an outcome needs its proposal, versions go +1, a repealed
+  norm takes no row). Queries `active_norms`, `norm_proposal`,
+  `norm_proposals_by(room, persona, day)`, `norm_state`.
+- **Engine** (`norms.rs`): `propose` (one a day → `clamped`; unknown or
+  repealed target → `failed`, nothing recorded; else `norm.proposed` +
+  `vote.called {rule: None, question: None, non_binding: false}`); `close`
+  (from `votes::close`; same ballots and majority as rules; a target
+  changed since the proposal → `norm.rejected`, stale).
+- **Prompt (O-R7):** `Room norms (written by you; binding only by
+  agreement):` between `<<<NORMS>>>` / `<<<END NORMS>>>`, `- [<id>] v<N> by
+  <Name> (<id>): <text>`; open proposals in a second block; the vote line
+  names only proposer and target (`OpenVoteLine.norm_text`). Not labelled
+  untrusted; `clean` neutralises `<<<`.
+- **Operator:** report line `Norms passed: N; repealed: M; rejected: K`;
+  chronicle `NORMS_SECTION`; `export::norms_json`; the web rules page has
+  "Norms in force" and "Norm proposals and outcomes".
+- Tests: `norms.rs` (two scenarios, incl. a proposer retired before the
+  vote closes), gateway unit tests.
+
+## v2.1 Task 4 — private whispers (A8; O-R3, O-R8)
+
+- **Tool:** `whisper {to, text}` (`WHISPER_KEYS`), same O-R6 gateway rule.
+- **Kind:** `whisper.sent {from, to, round, text}` (the sender, caused by
+  its tool call). Migration 13: table `whispers` (`to_id <> from_id`,
+  `UNIQUE (session_id, day, round, from_id)`).
+- **Engine** (`whispers.rs::send`): one a round (`clamped`), not to self
+  or a stranger (`failed`, no escape); records the whisper and the
+  recipient's episodic memory (actor `system/whispers`, importance 6,
+  `links: [<whisper event id>]`, text `<Name> (id: <id>) whispered to you:
+  <text>`). The result never echoes the text.
+- **Prompt:** the recipient's next turn shows `Whispered to you (only you
+  see this; the others do not):` and one `<<<WHISPER from <Name> (id:
+  <id>)>>>` … `<<<END WHISPER>>>` block per whisper; that memory is
+  excluded from the same turn's retrieval (`turn::inject(exclude)`). The
+  sender's reflection lists what it whispered that day.
+- **Operator:** chronicle `WHISPERS_SECTION` (O-R3); report `Whispers: N`;
+  `transcript_json`/`transcript_after` rows `{"whisper": true, …}`;
+  Markdown `🔒 whisper <Name> (<id>) → <Name> (<id>): <text>`; web
+  `turn whisper` rows (escaped).
+- **O-R8:** a whisper's gist may reach the recipient's children through
+  distilled notes (accepted).
+- Tests: `whispers.rs`.
+
+## v2.1 Task 5 — rewrite any time; 1–8 memories (A9, A10)
+
+- **Tool:** `rewrite_philosophy {text, reason, evidence}` (shared
+  `rewrite_schema()`), door line `prompt::REWRITE_LINE` ("…; it is
+  permanent.").
+- **Engine** (`philosophy.rs`): `self_rewrite(…, via)` is the one
+  self-rewrite path; `rewrite_in_turn` clamps a second turn rewrite in a
+  round (`Store::turn_rewrites_in_round`), runs `reflect::check_rewrite`
+  (refusal → `failed` with `rewrite_refused`, uses up nothing), else
+  writes `persona.versioned` with `by.via = "turn"` (`TURN_VIA`) and the
+  `turn_id`. Vitality's `rewrite_delta` (start-of-day vs end-of-day text)
+  counts it with no change. Effective from the next turn.
+- **A10:** `REFLECT_MIN = 1`, `REFLECT_MAX = 8`; 0 memories is malformed
+  (retry, then `reflection.failed`); more than 8 keeps the first 8 and
+  lists the rest in `tool.result.dropped_memories`.
+- Tests: `rewrite_anytime.rs`; `memory_writes.rs::zero_memories_is_malformed`.
+
+## v2.1 Task 6 — acceptance and docs
+
+- **`acceptance_v2_1.rs`** (fixture `acceptance_v2_1.mock.json`, golden
+  `acceptance_v2_1.e2e.jsonl`, ~2.3 MB): two rooms × seven sim days, base
+  seed 21, five seats, `stagnation_days = 2`, two `room run`s (days 1–3,
+  then 4–7 after a restart). The fixture is keyed by day and slot, so it
+  acts alike in both rooms; global vote, norm and event ids are named for
+  both rooms and the other room's is refused plainly. Each room shows a
+  pass, an extra turn, a norm passed and amended (v2), a whisper, a
+  mid-day rewrite, reflections of 1 and 6 memories, and leave and join
+  notices. It checks replay per room and whole, the cap walk, append-only
+  (and no row changed across the restart), the secret grep over DB, log,
+  bundles, `export --all`, reports and every web page, the D46 grep,
+  whisper privacy (the text appears only in the recipient's requests, the
+  sender's reflection that day, the chronicler's, the supervisor's or
+  auditor's, and the embedding of the recipient's memory), and no removed
+  steering line in any persona prompt.
+- **Shared checks** (`tests/common/mod.rs`): `hour`, `completed`,
+  `room_events` (moved from `acceptance_v2.rs`) and `no_secret_in(outputs,
+  secrets)`.
+- **`norms.json` in the bundle** (Task 3 carry): `write_bundle` writes
+  `export::norms_json` beside `commons.json`; `FIXED_FILES` has 11 entries.
