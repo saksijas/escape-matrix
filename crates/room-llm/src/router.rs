@@ -166,6 +166,19 @@ impl Router {
         &self.cfg.caps
     }
 
+    // v1 Task 3 fix round 1 (R12)
+    /// `s` with every provider key this router holds replaced by
+    /// `[redacted]`: for text outside a call (an error recorded in the
+    /// log) that might quote one.
+    pub fn scrub_secrets(&self, s: &str) -> String {
+        let keys: Vec<&str> = self
+            .backends
+            .values()
+            .filter_map(|b| b.key.as_ref().map(|k| k.expose()))
+            .collect();
+        scrub(s, &keys)
+    }
+
     fn route<'a>(&'a self, provider: &'a str, model: &'a str) -> Result<Route<'a>, RouterError> {
         let price = self
             .prices

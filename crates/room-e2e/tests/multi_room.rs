@@ -476,3 +476,75 @@ fn verdict_over_mixed_endings() {
         assert_eq!(verdict(stops.clone()), want, "{stops:?}");
     }
 }
+
+// v1 Task 3 fix round 1 (R12: fail fast). Ways it can fail: the failed
+// room's log says nothing; the other rooms run on (in production, with no
+// --days, forever, so the process never exits for its restart); they stop
+// with a kill instead of a clean wall; the verdict is not a failure; a
+// restart does not continue every room.
+#[tokio::test]
+async fn one_failed_room_halts_the_others() {
+    let h = Harness::new("one_room_fails");
+    let cfg = cfg("population = 3\n");
+    let s = shared(&h, &cfg);
+    let plan = plan_rooms(&h.store, cfg.knobs.world.room_cap, &[]).unwrap();
+    let mut engines = open(&s, &cfg, &plan);
+    // room_1's provider refuses every day-2 call (HTTP 401: no retry).
+    let broken: Arc<MockTransport> = Arc::new(h.mock("one_room_fails"));
+    engines[0].router = Arc::new(room_e2e::mock_router(&cfg, broken, s.kill.clone(), None));
+    let ends = run_rooms(engines, None, hour(&h)).await;
+    assert_eq!(
+        ends.iter().map(RoomEnd::stop).collect::<Vec<_>>(),
+        [Stop::Failed, Stop::Halted, Stop::Halted]
+    );
+    let err = ends[0].outcome.as_ref().unwrap_err().to_string();
+    assert!(err.contains("401"), "{err}");
+    assert_eq!(verdict(ends.iter().map(RoomEnd::stop)), Some(Stop::Failed));
+    drop(ends);
+
+    let r = ids(3);
+    let paused = |room: &RoomId| -> String {
+        let ev = h
+            .store
+            .session_events(&SessionId::new(room.as_str()))
+            .unwrap();
+        let last = ev.last().unwrap();
+        let EventKind::RoomPaused(p) = &last.body else {
+            panic!("{room} ends with {}", last.body.name())
+        };
+        assert_eq!(last.actor.kind, room_core::event::ActorKind::System);
+        p.reason.clone()
+    };
+    let failed = paused(&r[0]);
+    assert!(
+        failed.starts_with("failed: ") && failed.contains("401"),
+        "{failed}"
+    );
+    for room in &r[1..] {
+        let halted = paused(room);
+        assert!(halted.starts_with("halted: room room_1"), "{halted}");
+        let k = kinds(&h, room);
+        assert!(!k.contains(&"kill.pulled"), "a halt is not a kill");
+        assert_eq!(k.iter().filter(|k| **k == "day.ended").count(), 1, "{room}");
+    }
+    assert!(!h.kill_switch().is_pulled());
+
+    // The restart (a healthy provider): every room continues.
+    let plan = plan_rooms(&h.store, 3, &[]).unwrap();
+    assert_eq!(
+        plan,
+        r.iter().cloned().map(Plan::Continue).collect::<Vec<_>>()
+    );
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), hour(&h)).await;
+    assert_eq!(
+        verdict(ends.iter().map(RoomEnd::stop)),
+        Some(Stop::Completed)
+    );
+    drop((ends, s));
+    for room in &r {
+        let k = kinds(&h, room);
+        assert_eq!(k.iter().filter(|k| **k == "day.ended").count(), 2, "{room}");
+    }
+    h.assert_replay_equal();
+    h.assert_db_artifact();
+}

@@ -199,20 +199,118 @@ pub fn nudge(store: &mut Store, room: &RoomId, text: &str) -> Result<MemoryId, E
 /// `room.resumed` instead of a new kind: event kinds are exactly design
 /// §5.8. Like any `room.resumed`, it also ends an intervention window that
 /// was open when the switch was pulled.)
+///
+/// v1 Task 3 fix round 1 (R11): the kill file is one switch for every room,
+/// so the release is one operator act recorded in `room` and in every other
+/// room stop-all holds ([`release_stop_all_rooms`]). Returns `room`'s
+/// release.
 pub fn release_stop_all(
     store: &mut Store,
     room: &RoomId,
     kill: &room_tools::KillSwitch,
 ) -> Result<Event, EngineError> {
+    let events = release_stop_all_rooms(store, kill, Some(room), None)?;
+    events
+        .into_iter()
+        .rev()
+        .find(|e| e.session_id.as_ref().map(|s| s.as_str()) == Some(room.as_str()))
+        .ok_or_else(|| EngineError::Action("the release wrote nothing".into()))
+}
+
+// v1 Task 3 fix round 1 (R11)
+/// How every operator release of stop-all begins (`room.resumed.reason`).
+pub const RELEASE_REASON_PREFIX: &str = "the operator released stop-all";
+
+/// The rooms stop-all holds: not ended, and their log has a `kill.pulled`
+/// with no operator release after it. In start order.
+pub fn rooms_held_by_stop_all(store: &Store) -> Result<Vec<RoomId>, EngineError> {
+    let mut held = vec![];
+    for room in store.room_ids()? {
+        if store.room_ended(&room)? {
+            continue;
+        }
+        let last = |sql: &str| -> Result<i64, EngineError> {
+            Ok(store
+                .conn()
+                .query_row(sql, [room.as_str()], |r| r.get::<_, Option<i64>>(0))
+                .map_err(room_store::StoreError::from)?
+                .unwrap_or(0))
+        };
+        let pulled =
+            last("SELECT MAX(seq) FROM events WHERE session_id = ?1 AND kind = 'kill.pulled'")?;
+        let released = last(&format!(
+            "SELECT MAX(seq) FROM events WHERE session_id = ?1 AND kind = 'room.resumed' \
+             AND json_extract(json, '$.actor.kind') = 'operator' \
+             AND json_extract(json, '$.payload.reason') LIKE '{RELEASE_REASON_PREFIX}%'"
+        ))?;
+        if pulled > released {
+            held.push(room);
+        }
+    }
+    Ok(held)
+}
+
+/// R11: releasing stop-all is one operator act. Records the release
+/// (`room.resumed` from the operator, after a `human.silent` for a window
+/// that timed out meanwhile, as [`release_stop_all`] always did) in every
+/// room stop-all holds ([`rooms_held_by_stop_all`]) and in `also`, all in
+/// one transaction, then removes the kill file. `via` names the command in
+/// the reason when it is not `room resume` (e.g. `room start`). With no
+/// room to record in (a DB without rooms), the file is only removed.
+/// Refused, writing nothing, when the switch is not pulled.
+pub fn release_stop_all_rooms(
+    store: &mut Store,
+    kill: &room_tools::KillSwitch,
+    also: Option<&RoomId>,
+    via: Option<&str>,
+) -> Result<Vec<Event>, EngineError> {
     if !kill.is_pulled() {
         return Err(EngineError::Action("the kill switch is not pulled".into()));
     }
+    let mut rooms = rooms_held_by_stop_all(store)?;
+    if let Some(r) = also
+        && !rooms.contains(r)
+    {
+        rooms.push(r.clone());
+    }
+    let mut batch = vec![];
+    for room in &rooms {
+        batch.extend(release_batch(store, room, kill, via)?);
+    }
+    let events = if batch.is_empty() {
+        vec![]
+    } else {
+        store.append_all(batch)?
+    };
+    kill.clear_for_start().map_err(|e| {
+        EngineError::Action(format!(
+            "release recorded ({} event(s)), but the kill file {} could not be removed: {e}",
+            events.len(),
+            kill.path().display()
+        ))
+    })?;
+    Ok(events
+        .into_iter()
+        .filter(|e| matches!(e.body, EventKind::RoomResumed(_)))
+        .collect())
+}
+
+/// One room's release events (not yet appended).
+fn release_batch(
+    store: &Store,
+    room: &RoomId,
+    kill: &room_tools::KillSwitch,
+    via: Option<&str>,
+) -> Result<Vec<room_core::event::NewEvent>, EngineError> {
     let day = room_day(store, room)?;
     let session = SessionId::new(room.as_str());
     let mut reason = format!(
-        "the operator released stop-all: the kill file {} is removed and the room continues",
+        "{RELEASE_REASON_PREFIX}: the kill file {} is removed and the room continues",
         kill.path().display()
     );
+    if let Some(via) = via {
+        reason = format!("{reason} ({via})");
+    }
     // v0 Task 14 (carried from Task 12's review): this `room.resumed` ends
     // an intervention window that was open when stop-all was pulled; past
     // its timeout the silence is recorded first, so it is not lost.
@@ -261,15 +359,5 @@ pub fn release_stop_all(
         resumed = resumed.caused_by(c);
     }
     batch.push(resumed);
-    let Some(event) = store.append_all(batch)?.pop() else {
-        return Err(EngineError::Action("the release wrote nothing".into()));
-    };
-    kill.clear_for_start().map_err(|e| {
-        EngineError::Action(format!(
-            "release recorded ({}), but the kill file {} could not be removed: {e}",
-            event.id,
-            kill.path().display()
-        ))
-    })?;
-    Ok(event)
+    Ok(batch)
 }

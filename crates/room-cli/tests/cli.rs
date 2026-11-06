@@ -1018,3 +1018,87 @@ fn run_starts_room_cap_rooms_then_continues_them() {
     assert!(rig.path("KILL").exists());
     assert_eq!(rig.store().last_seq().unwrap(), before);
 }
+
+// v1 Task 3 fix round 1 (R11): releasing stop-all is one operator act,
+// recorded in every room it held. Ways it can fail: only one room records
+// the release; `room resume` without `--room-id` is refused with several
+// rooms; a room's restart comes before (or without) its release.
+#[test]
+fn releasing_stop_all_is_recorded_in_every_room_it_held() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "room_cap = 3\ncost_pressure_usd_per_day = 3.0\npause_every_days = 1\n\
+         pause_timeout_hours = 24\n",
+    );
+    let mut child = rig
+        .cmd()
+        .args(["run", "--seed", "7", "--prices"])
+        .arg(rig.path("prices.json"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Every room ends day 1 and waits in its window.
+    wait_for("three windows", 60, || count(&rig, "room.paused") == 3);
+    rig.ok(&["stop-all"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the process ignored stop-all");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(4));
+    assert_eq!(count(&rig, "kill.pulled"), 3, "stop-all stops every room");
+
+    // One release, no room named: recorded in all three, nothing run.
+    let out = rig.ok(&["resume"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r}: stop-all released")),
+            "{out}"
+        );
+    }
+    assert!(!rig.path("KILL").exists());
+    assert_eq!(count(&rig, "day.started"), 3, "a bare release runs nothing");
+
+    let out = rig.ok(&["run", "--days", "1"]);
+    for r in ["room_1", "room_2", "room_3"] {
+        assert!(
+            out.contains(&format!("room {r} continued at day 2")),
+            "{out}"
+        );
+    }
+    let store = rig.store();
+    for r in ["room_1", "room_2", "room_3"] {
+        let ev = store
+            .session_events(&room_core::id::SessionId::new(r))
+            .unwrap();
+        let pos = |f: &dyn Fn(&room_core::event::Event) -> bool| {
+            ev.iter()
+                .position(f)
+                .unwrap_or_else(|| panic!("{r}: missing"))
+        };
+        let kill = pos(&|e| e.body.name() == "kill.pulled");
+        let release = pos(&|e| {
+            matches!(&e.body, room_core::kinds::EventKind::RoomResumed(x)
+                if x.reason.starts_with("the operator released stop-all"))
+                && e.actor.kind == room_core::event::ActorKind::Operator
+        });
+        let restart = pos(&|e| {
+            matches!(&e.body, room_core::kinds::EventKind::RoomResumed(x)
+                if x.reason.contains("room run"))
+        });
+        assert!(
+            kill < release && release < restart,
+            "{r}: {kill} {release} {restart}"
+        );
+        assert_eq!(
+            ev.iter().filter(|e| e.body.name() == "day.ended").count(),
+            2,
+            "{r}"
+        );
+    }
+}

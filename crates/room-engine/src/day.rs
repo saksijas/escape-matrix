@@ -343,7 +343,8 @@ impl Engine {
                     }
                     loop {
                         wait(Wait::Window).await;
-                        if let Err(e) = self.check_kill() {
+                        // v1 Task 3 fix round 1 (R12): and the halt.
+                        if let Err(e) = self.check_kill().and_then(|()| self.check_halt()) {
                             return stop(e);
                         }
                         if !human::gate(self)? {
@@ -358,7 +359,8 @@ impl Engine {
                     }
                     loop {
                         wait(Wait::Budget).await;
-                        if let Err(e) = self.check_kill() {
+                        // v1 Task 3 fix round 1 (R12): and the halt.
+                        if let Err(e) = self.check_kill().and_then(|()| self.check_halt()) {
                             return stop(e);
                         }
                         match self.budget_room()? {

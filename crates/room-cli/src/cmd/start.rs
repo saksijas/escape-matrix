@@ -58,18 +58,39 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     // Ruling D4, checked before the kill switch is cleared so a refused
     // start (say, a supervisor restarting it) never undoes `stop-all`.
     // v1 Task 1: refuse the room twice, or more than `world.room_cap` rooms.
-    // v1 Task 3 (m4): the engine's own check, not a copy of it.
-    if let Some(refusal) =
-        room_engine::engine::start_refusal(&store, &room_id, cfg.knobs.world.room_cap)
-            .map_err(|e| e.to_string())?
-    {
-        return Err(refusal.to_string());
+    // v1 Task 3 (m4): the engine's own checks, not a copy of them; fix
+    // round 1 (minor 6): all of them (the cast too) before the release.
+    let rng_seed = a
+        .seed
+        .unwrap_or_else(|| u64::try_from(SystemClock.now().unix_millis()).unwrap_or_default());
+    let setup = RoomSetup {
+        room_id: room_id.clone(),
+        rng_seed,
+        seeds,
+        nudge: a.nudge,
+    };
+    Engine::start_check(&store, cfg, &setup).map_err(|e| e.to_string())?;
+    // Fix round 1 (R11): a pulled stop-all is released as the operator's
+    // act, recorded in every room it holds, not removed silently.
+    let mut store = store;
+    if boot.kill.is_pulled() {
+        let released = room_engine::actions::release_stop_all_rooms(
+            &mut store,
+            &boot.kill,
+            None,
+            Some("by `room start`"),
+        )
+        .map_err(|e| e.to_string())?;
+        for e in &released {
+            if let Some(r) = &e.session_id {
+                println!("room {r}: stop-all released ({})", e.id);
+            }
+        }
     }
-    boot.kill
-        .clear_for_start()
-        .map_err(|e| format!("clear the kill switch {}: {e}", boot.kill.path().display()))?;
     let days = a.days;
-    let engine = begin(store, boot, seeds, room_id.clone(), a.seed, a.nudge)?;
+    let engine = Engine::start(store, &boot.cfg, boot.router, boot.search, boot.kill, setup)
+        .map_err(|e| e.to_string())?;
+    println!("room {room_id} started (rng seed {rng_seed})");
     if days == Some(0) {
         println!(
             "room {room_id} is set up and day 1 has not started; `room nudge \"…\"` adds the \
@@ -78,36 +99,6 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
         return Ok(Exit::Ok);
     }
     run_room(engine, days)
-}
-
-/// `Engine::start` with production seed defaults; prints the start line.
-fn begin(
-    store: room_store::Store,
-    boot: super::Boot,
-    seeds: Vec<room_core::seed::Seed>,
-    room_id: RoomId,
-    seed: Option<u64>,
-    nudge: Option<String>,
-) -> Result<Engine, String> {
-    let clock = SystemClock;
-    let rng_seed =
-        seed.unwrap_or_else(|| u64::try_from(clock.now().unix_millis()).unwrap_or_default());
-    let engine = Engine::start(
-        store,
-        &boot.cfg,
-        boot.router,
-        boot.search,
-        boot.kill,
-        RoomSetup {
-            room_id: room_id.clone(),
-            rng_seed,
-            seeds,
-            nudge,
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    println!("room {room_id} started (rng seed {rng_seed})");
-    Ok(engine)
 }
 
 /// The room id `--room-id` names (checked as a safe file name: it names

@@ -62,6 +62,10 @@ pub enum EngineError {
         "room.db holds {held} room(s) and {new} more were named, over the world.room_cap of {cap}"
     )]
     TooManyRooms { cap: u32, held: usize, new: usize },
+    // v1 Task 3 fix round 1 (R12)
+    /// The room's task panicked (`room run`); the other rooms were halted.
+    #[error("room task panicked: {0}")]
+    Panicked(String),
     /// The cast cannot be drawn from these seeds and knobs.
     #[error("cannot seat the room: {0}")]
     Cast(String),
@@ -181,7 +185,22 @@ pub struct Engine {
     // v0 Task 14 (ruling D22)
     /// What the latched budget pause waits on; cleared with it.
     budget_hold: Option<BudgetHold>,
+    // v1 Task 3 fix round 1 (R12)
+    /// Set by another room of this process when it fails.
+    halt: Option<Halt>,
+    /// This engine stopped at `halt` (`room.paused "halted: …"`).
+    halted: bool,
 }
+
+// v1 Task 3 fix round 1 (R12: fail fast)
+/// A process's halt signal: set once, to the room that failed; every
+/// other room of the process stops at its next turn boundary
+/// ([`Engine::check_halt`]).
+pub type Halt = Arc<std::sync::OnceLock<RoomId>>;
+/// `room.paused.reason` of a room stopped because another room failed.
+pub const HALTED_REASON_PREFIX: &str = "halted:";
+/// `room.paused.reason` of a room whose task failed.
+pub const FAILED_REASON_PREFIX: &str = "failed:";
 
 // v1 Task 2; v1 Task 3 (m7): the gate is given, not built from the
 // engine's own config, so every engine over one store enforces the same
@@ -329,6 +348,54 @@ pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String>
     (!changes.is_empty()).then(|| changes.join(", "))
 }
 
+// v1 Task 3 fix round 1 (minor 6)
+/// Everything [`Engine::start`] checks before it writes: the library has a
+/// Moderator, the population fits the fixed seats and the library, the
+/// room is not there yet and the store holds fewer than `room_cap` rooms
+/// (D4). Returns the library (fixed seats marked) and the drawn cast.
+fn prepare_start(
+    store: &Store,
+    knobs: &RoomKnobs,
+    room_id: &RoomId,
+    rng_seed: u64,
+    seeds: Vec<Seed>,
+) -> Result<(Vec<Seed>, Vec<Seed>), EngineError> {
+    let library: Vec<Seed> = seeds
+        .into_iter()
+        .map(|mut s| {
+            if s.id.as_str() == MODERATOR_ID {
+                s.fixed = true;
+            } else if s.id.as_str() == INNOVATOR_ID {
+                s.fixed = knobs.social.innovator_fixed;
+            }
+            s
+        })
+        .collect();
+    if !library.iter().any(|s| s.id.as_str() == MODERATOR_ID) {
+        return Err(EngineError::Cast(
+            "the seed library has no moderator".into(),
+        ));
+    }
+    let population = usize::try_from(knobs.world.population).unwrap_or(usize::MAX);
+    let fixed = library.iter().filter(|s| s.fixed).count();
+    if population < fixed || population > library.len() {
+        return Err(EngineError::Cast(format!(
+            "population {population} must be between the {fixed} fixed seats and the {} seeds",
+            library.len()
+        )));
+    }
+    let cast = draw_cast(&library, population, rng_seed);
+    // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
+    // appending anything.
+    if let Some(r) = start_refusal(store, room_id, knobs.world.room_cap)? {
+        return Err(r);
+    }
+    if let Some(r) = cast_refusal(store, room_id, &cast)? {
+        return Err(r);
+    }
+    Ok((library, cast))
+}
+
 // v1 Task 3: split from `start_refusal` (it needs the drawn cast).
 /// [`EngineError::RoomExists`] when one of `cast` was born in `room`
 /// although the room has no `rooms` row.
@@ -384,6 +451,25 @@ impl Engine {
         Self::start_with_gate(own_gate(store, cfg), cfg, router, search, kill, setup)
     }
 
+    // v1 Task 3 fix round 1 (minor 6)
+    /// Whether [`Engine::start`] with `cfg` and `setup` would be refused,
+    /// without writing anything: `room start` asks before it releases a
+    /// pulled kill switch, so a refused start never undoes `stop-all`.
+    pub fn start_check(
+        store: &Store,
+        cfg: &OuterConfig,
+        setup: &RoomSetup,
+    ) -> Result<(), EngineError> {
+        prepare_start(
+            store,
+            &cfg.knobs,
+            &setup.room_id,
+            setup.rng_seed,
+            setup.seeds.clone(),
+        )
+        .map(|_| ())
+    }
+
     // v1 Task 3 (m7)
     /// [`Engine::start`] over `gate`'s store, enforcing `gate`'s shared
     /// caps: what `room run` uses for each of its rooms, with one gate (built
@@ -405,44 +491,11 @@ impl Engine {
             seeds,
             nudge,
         } = setup;
-        let library: Vec<Seed> = seeds
-            .into_iter()
-            .map(|mut s| {
-                if s.id.as_str() == MODERATOR_ID {
-                    s.fixed = true;
-                } else if s.id.as_str() == INNOVATOR_ID {
-                    s.fixed = knobs.social.innovator_fixed;
-                }
-                s
-            })
-            .collect();
-        if !library.iter().any(|s| s.id.as_str() == MODERATOR_ID) {
-            return Err(EngineError::Cast(
-                "the seed library has no moderator".into(),
-            ));
-        }
-        let population = usize::try_from(knobs.world.population).unwrap_or(usize::MAX);
-        let fixed = library.iter().filter(|s| s.fixed).count();
-        if population < fixed || population > library.len() {
-            return Err(EngineError::Cast(format!(
-                "population {population} must be between the {fixed} fixed seats and the {} seeds",
-                library.len()
-            )));
-        }
-        let cast = draw_cast(&library, population, rng_seed);
-        // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
-        // appending anything.
         let store = gate.store().clone(); // v1 Task 2
-        let refusal = {
+        let (library, cast) = {
             let s = store.lock();
-            match start_refusal(&s, &room_id, knobs.world.room_cap)? {
-                Some(r) => Some(r),
-                None => cast_refusal(&s, &room_id, &cast)?,
-            }
+            prepare_start(&s, &knobs, &room_id, rng_seed, seeds)?
         };
-        if let Some(refusal) = refusal {
-            return Err(refusal);
-        }
         let (ids, clock) = shared_parts(&gate);
 
         let mut engine = Engine {
@@ -466,6 +519,8 @@ impl Engine {
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
+            halt: None,        // v1 Task 3 fix round 1
+            halted: false,
         };
         let started = RoomStarted {
             rng_seed,
@@ -665,6 +720,8 @@ impl Engine {
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
+            halt: None,        // v1 Task 3 fix round 1
+            halted: false,
         };
         // v1 Task 2 (Review Focus 2): a call this room had in flight when
         // its process died is settled at its estimate (flagged), so it stays
@@ -798,6 +855,43 @@ impl Engine {
         Err(EngineError::Killed)
     }
 
+    // v1 Task 3 fix round 1 (R12)
+    /// Joins this engine to its process's halt signal.
+    pub fn set_halt(&mut self, halt: Halt) {
+        self.halt = Some(halt);
+    }
+
+    /// Whether this engine stopped because another room failed.
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    /// The halt wall: once another room of the process has failed, records
+    /// `room.paused {reason: "halted: room <id> failed; …"}` (`system/engine`)
+    /// once and latches it as a pause (a clean stop, as a wall is; not a
+    /// kill). `room run` then exits 1 and a restart continues every room.
+    pub fn check_halt(&mut self) -> Result<(), EngineError> {
+        if self.halted {
+            return Err(EngineError::Paused {
+                reason: self.paused.clone().unwrap_or_default(),
+            });
+        }
+        let Some(failed) = self.halt.as_ref().and_then(|h| h.get()).cloned() else {
+            return Ok(());
+        };
+        let reason = format!(
+            "{HALTED_REASON_PREFIX} room {failed} of this process failed; this room stops at a \
+             turn boundary so the process exits and a restart continues every room"
+        );
+        let body = EventKind::RoomPaused(room_core::kinds::RoomPaused {
+            reason: reason.clone(),
+        });
+        self.append(self.event_now(Actor::system("engine"), body))?;
+        self.halted = true;
+        self.paused = Some(reason.clone());
+        Err(EngineError::Paused { reason })
+    }
+
     // v0 Task 6
     /// Whether a budget clamp paused this engine.
     pub fn is_paused(&self) -> bool {
@@ -805,9 +899,11 @@ impl Engine {
     }
 
     /// The walls in front of every turn: the kill switch
-    /// ([`Engine::check_kill`]), then a latched budget pause (no event).
+    /// ([`Engine::check_kill`]), v1 Task 3 fix round 1: the process's halt
+    /// ([`Engine::check_halt`]), then a latched budget pause (no event).
     pub fn check_walls(&mut self) -> Result<(), EngineError> {
         self.check_kill()?;
+        self.check_halt()?;
         match &self.paused {
             Some(reason) => Err(EngineError::Paused {
                 reason: reason.clone(),

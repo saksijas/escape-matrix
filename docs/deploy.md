@@ -190,13 +190,23 @@ search or turn and exits 4, and systemd does not restart it
 path clears it.
 
 Release it only yourself, with `room resume` (D20; recorded in the log as
-the operator's act), then hand the room back to systemd:
+the operator's act), then hand the rooms back to systemd:
 
 ```sh
 cd /var/lib/room
-sudo -u room room resume --days 0   # records the release, runs nothing
+sudo -u room room resume            # several rooms: records the release, runs nothing
+sudo -u room room resume --days 0   # one room: the same
 sudo systemctl start room
 ```
+
+v1: the kill file is one switch for every room, so the release is one act
+recorded in every room it stopped (each room whose log has a `kill.pulled`
+with no release after it); `room resume --room-id <id>` records it there
+too, and in `<id>`. `room resume` without `--room-id` only releases
+stop-all: it answers no room's intervention window (D18; that stays
+`room resume --room-id <id>`), except that a window open in a room stop-all
+stopped is ended by its release, as in v0. `room start` releases a pulled
+kill file the same way, after its own checks pass.
 
 (`room resume` without `--days 0` runs the room in your terminal instead.)
 `room resume` while the service runs and waits in an intervention window

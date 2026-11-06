@@ -10,9 +10,12 @@
 //!
 //! A room's task ends on its own: at the `--days` limit, when it collapses
 //! (`room.ended` is recorded at once), when it is parked at a budget wall
-//! no wait can free, at the kill switch, or on an error. The other rooms
-//! go on. [`run_rooms`] returns once every room's task has ended, and
-//! [`verdict`] picks the process's ending from the rooms' endings.
+//! no wait can free, or at the kill switch; the other rooms go on. A room
+//! that fails (an error or a panic) records `room.paused "failed: …"` and
+//! halts every other room at its next turn boundary (fix round 1, R12:
+//! fail fast, so the supervisor restarts them all). [`run_rooms`] returns
+//! once every room's task has ended, and [`verdict`] picks the process's
+//! ending from the rooms' endings.
 //!
 //! Scheduling: the tasks share one thread (a `LocalSet`), so they
 //! interleave at every `.await` (a provider call, a wait) and between
@@ -22,13 +25,15 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 
-use room_core::id::RoomId;
-use room_core::kinds::StopReason;
+use room_core::event::Actor;
+use room_core::id::{RoomId, SessionId};
+use room_core::kinds::{EventKind, RoomPaused, StopReason};
 use room_store::Store;
 
 use crate::day::{DayOutcome, Wait};
-use crate::engine::{Engine, EngineError};
+use crate::engine::{Engine, EngineError, FAILED_REASON_PREFIX, Halt};
 
 /// What `room run` does with one room.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,11 +126,14 @@ pub fn plan_rooms(store: &Store, cap: u32, named: &[RoomId]) -> Result<Vec<Plan>
 /// How one room's task ended.
 pub struct RoomEnd {
     pub room_id: RoomId,
-    /// The engine, back from its task (the CLI reads its day, its wall).
-    pub engine: Engine,
+    /// The engine, back from its task (the CLI reads its day, its wall);
+    /// `None` when the task panicked.
+    pub engine: Option<Engine>,
     /// `Completed`: its `--days` limit; `Collapsed`: `room.ended` was
     /// recorded; `Killed`: stop-all; `Paused`: parked at a wall no wait can
-    /// free ([`Engine::parked`]); `Err`: it failed, the others went on.
+    /// free ([`Engine::parked`]), or halted because another room failed
+    /// ([`Engine::is_halted`]); `Err`: it failed (fix round 1, R12:
+    /// `room.paused "failed: …"` is recorded and every other room halts).
     pub outcome: Result<DayOutcome, EngineError>,
 }
 
@@ -141,14 +149,19 @@ pub enum Stop {
     /// Parked at a budget wall no wait can free; the operator raises the
     /// cap and runs `room resume`.
     Parked,
-    /// An error (a provider outage past the retry window, the store, …).
+    /// An error (a provider outage past the retry window, the store, …),
+    /// or a panic.
     Failed,
+    // v1 Task 3 fix round 1 (R12)
+    /// Stopped at a turn boundary because another room failed.
+    Halted,
 }
 
 impl RoomEnd {
     pub fn stop(&self) -> Stop {
         match &self.outcome {
             Err(_) => Stop::Failed,
+            Ok(_) if self.engine.as_ref().is_some_and(Engine::is_halted) => Stop::Halted,
             Ok(DayOutcome::Completed) => Stop::Completed,
             Ok(DayOutcome::Collapsed) => Stop::Collapsed,
             Ok(DayOutcome::Killed) => Stop::Killed,
@@ -162,8 +175,8 @@ impl RoomEnd {
 ///
 /// 1. any room `Killed` → `Killed`: stop-all holds every room down, and
 ///    nothing may restart around it;
-/// 2. any room `Failed` → `Failed`: a restart may fix it (and continues
-///    the other rooms where they were);
+/// 2. any room `Failed` (or `Halted` by one) → `Failed`: a restart may
+///    fix it (and continues every room where it stopped);
 /// 3. every room `Collapsed` → `Collapsed`: nothing is left to run;
 /// 4. any room `Parked` → `Parked`: no restart frees it, the operator must
 ///    raise the cap (the rooms not parked are collapsed or at `--days`);
@@ -177,7 +190,7 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
     let any = |s: Stop| stops.contains(&s);
     Some(if any(Stop::Killed) {
         Stop::Killed
-    } else if any(Stop::Failed) {
+    } else if any(Stop::Failed) || any(Stop::Halted) {
         Stop::Failed
     } else if stops.iter().all(|s| *s == Stop::Collapsed) {
         Stop::Collapsed
@@ -195,45 +208,131 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
 ///
 /// `wait(room, what)` is each room's [`Engine::run_attended`] wait (the CLI
 /// sleeps real time; tests advance the fake clock). A collapsed room's
-/// `room.ended` is recorded as soon as it collapses. A panicking room task
-/// panics the caller once the others have ended.
-pub async fn run_rooms<W, F>(engines: Vec<Engine>, max_days: Option<u32>, wait: W) -> Vec<RoomEnd>
+/// `room.ended` is recorded as soon as it collapses.
+///
+/// Fix round 1 (R12, fail fast): when a room's task fails (an error, or a
+/// panic), `room.paused {reason: "failed: <error>"}` is recorded in its log
+/// (keys scrubbed, when the store is usable) and every other room stops at
+/// its next turn boundary or wait ([`Engine::check_halt`]), so the process
+/// ends and its supervisor restarts every room.
+pub async fn run_rooms<W, F>(
+    mut engines: Vec<Engine>,
+    max_days: Option<u32>,
+    wait: W,
+) -> Vec<RoomEnd>
 where
     W: Fn(&RoomId, Wait) -> F + Clone + 'static,
     F: Future<Output = ()> + 'static,
 {
+    let halt: Halt = Arc::new(std::sync::OnceLock::new());
+    for e in &mut engines {
+        e.set_halt(halt.clone());
+    }
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
             let tasks: Vec<_> = engines
                 .into_iter()
-                .map(|e| tokio::task::spawn_local(drive(e, max_days, wait.clone())))
+                .map(|e| {
+                    let keep = (e.room_id.clone(), e.store.clone(), e.router.clone());
+                    let task =
+                        tokio::task::spawn_local(drive(e, max_days, wait.clone(), halt.clone()));
+                    (keep, task)
+                })
                 .collect();
             let mut ends = vec![];
-            let mut panicked = None;
-            for t in tasks {
+            for ((room_id, store, router), t) in tasks {
                 match t.await {
                     Ok(end) => ends.push(end),
-                    Err(e) if e.is_panic() => panicked = panicked.or(Some(e.into_panic())),
-                    Err(e) => panic!("room task cancelled: {e}"),
+                    Err(e) => {
+                        let msg = if e.is_panic() {
+                            panic_text(e.into_panic())
+                        } else {
+                            format!("task cancelled: {e}")
+                        };
+                        let _ = halt.set(room_id.clone());
+                        let err = EngineError::Panicked(msg);
+                        let reason = failed_reason(&router, &err);
+                        let body = EventKind::RoomPaused(RoomPaused { reason });
+                        // Best effort: the failure is recorded when the
+                        // store still takes an append.
+                        let _ = {
+                            let mut s = store.lock();
+                            let ev = s
+                                .new_event(Actor::system("engine"), body)
+                                .session(SessionId::new(room_id.as_str()));
+                            s.append(ev)
+                        };
+                        ends.push(RoomEnd {
+                            room_id,
+                            engine: None,
+                            outcome: Err(err),
+                        });
+                    }
                 }
-            }
-            if let Some(p) = panicked {
-                std::panic::resume_unwind(p);
             }
             ends
         })
         .await
 }
 
+/// The text of a panic payload.
+fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
+    match p.downcast::<String>() {
+        Ok(s) => *s,
+        Err(p) => match p.downcast::<&'static str>() {
+            Ok(s) => (*s).to_owned(),
+            Err(_) => "a panic without a message".to_owned(),
+        },
+    }
+}
+
+/// The longest error text a `room.paused "failed: …"` keeps.
+pub const FAILED_TEXT_MAX: usize = 1000;
+
+/// `failed: <error>` with every provider key the router holds redacted,
+/// on one line, at most [`FAILED_TEXT_MAX`] characters of error text.
+fn failed_reason(router: &room_llm::Router, err: &EngineError) -> String {
+    let text = router.scrub_secrets(&err.to_string());
+    let line: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(FAILED_TEXT_MAX)
+        .collect();
+    format!(
+        "{FAILED_REASON_PREFIX} {line}; every other room of the process stops and a restart \
+         continues them all"
+    )
+}
+
+/// Halts the process's other rooms if the room's task unwinds (a panic).
+struct HaltOnPanic {
+    halt: Halt,
+    room: RoomId,
+}
+
+impl Drop for HaltOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.halt.set(self.room.clone());
+        }
+    }
+}
+
 /// One room's task: a day at a time (yielding between days so the other
 /// rooms get their turn), until its limit or a day that does not complete.
-async fn drive<W, F>(mut engine: Engine, max_days: Option<u32>, wait: W) -> RoomEnd
+async fn drive<W, F>(mut engine: Engine, max_days: Option<u32>, wait: W, halt: Halt) -> RoomEnd
 where
     W: Fn(&RoomId, Wait) -> F + Clone + 'static,
     F: Future<Output = ()> + 'static,
 {
     let room_id = engine.room_id.clone();
+    let _guard = HaltOnPanic {
+        halt: halt.clone(),
+        room: room_id.clone(),
+    };
     let outcome = async {
         let mut left = max_days;
         loop {
@@ -256,9 +355,16 @@ where
         }
     }
     .await;
+    if let Err(e) = &outcome {
+        // R12: halt the others first, then record why (best effort).
+        let _ = halt.set(room_id.clone());
+        let reason = failed_reason(&engine.router, e);
+        let body = EventKind::RoomPaused(RoomPaused { reason });
+        let _ = engine.append(engine.event_now(Actor::system("engine"), body));
+    }
     RoomEnd {
         room_id,
-        engine,
+        engine: Some(engine),
         outcome,
     }
 }

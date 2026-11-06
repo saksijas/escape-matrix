@@ -366,10 +366,22 @@ pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>
 
 /// The line `room run` / `start` / `resume` prints for a room's ending.
 fn print_end(end: &RoomEnd) -> Result<(), String> {
-    let (room, engine) = (&end.room_id, &end.engine);
+    let room = &end.room_id;
+    let Some(engine) = &end.engine else {
+        if let Err(e) = &end.outcome {
+            eprintln!("room {room} stopped: {e}");
+        }
+        return Ok(());
+    };
     let days = || engine.days_ended().map_err(|e| e.to_string());
     match &end.outcome {
         Err(e) => eprintln!("room {room} stopped: {e}"),
+        // v1 Task 3 fix round 1 (R12)
+        Ok(_) if engine.is_halted() => eprintln!(
+            "room {room} stopped at a turn boundary because another room failed (day {} \
+             ended); a restart continues it",
+            days()?
+        ),
         Ok(DayOutcome::Completed) => println!(
             "room {room} stopped after its --days limit (day {} ended); `room resume` continues it",
             days()?
@@ -417,7 +429,7 @@ pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
         Stop::Completed | Stop::Collapsed => Ok(Exit::Ok),
         Stop::Killed => Ok(Exit::Killed),
         Stop::Parked => Ok(Exit::Paused),
-        Stop::Failed => Err(format!("room {} stopped", end.room_id)),
+        Stop::Failed | Stop::Halted => Err(format!("room {} stopped", end.room_id)),
     }
 }
 
@@ -427,6 +439,7 @@ pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
 /// ended `5`; a parked room `3`; otherwise `0`.
 pub fn run_exit(stops: Vec<Stop>) -> CmdResult {
     let failed = stops.iter().filter(|s| **s == Stop::Failed).count();
+    let halted = stops.iter().filter(|s| **s == Stop::Halted).count();
     let total = stops.len();
     match room_engine::rooms::verdict(stops) {
         None => Err("no room to run".into()),
@@ -434,8 +447,9 @@ pub fn run_exit(stops: Vec<Stop>) -> CmdResult {
         Some(Stop::Collapsed) => Ok(Exit::Ended),
         Some(Stop::Killed) => Ok(Exit::Killed),
         Some(Stop::Parked) => Ok(Exit::Paused),
-        Some(Stop::Failed) => Err(format!(
-            "{failed} of {total} room(s) stopped on an error (above); the others ran to their end"
+        Some(Stop::Failed | Stop::Halted) => Err(format!(
+            "{failed} of {total} room(s) stopped on an error (above); {halted} other room(s) \
+             stopped at a turn boundary so a restart continues every room"
         )),
     }
 }
