@@ -324,18 +324,28 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
             Arc::new(OffSearch)
         } else {
             let env = &cfg.search.api_key_env;
-            let Some(key) = secrets.get(env) else {
-                return Err(format!(
-                    "search ({search_kind}) needs its key, but env var {env} is not set"
-                ));
-            };
-            let http: Arc<dyn HttpGet> =
-                Arc::new(ReqwestTransport::new(room_llm::HTTP_TIMEOUT).map_err(|e| e.to_string())?);
-            Arc::new(BraveSearch::new(
-                cfg.search.base_url.clone(),
-                key.clone(),
-                http,
-            ))
+            // Search is optional (docs/HANDOVER.md): without its key the
+            // personas' `web_search` reports itself unavailable and the room
+            // goes on; nothing is sent and nothing is charged.
+            match secrets.get(env) {
+                None => {
+                    eprintln!(
+                        "room: search ({search_kind}) is off: env var {env} is not set; \
+                         web_search answers \"not available\""
+                    );
+                    Arc::new(OffSearch)
+                }
+                Some(key) => {
+                    let http: Arc<dyn HttpGet> = Arc::new(
+                        ReqwestTransport::new(room_llm::HTTP_TIMEOUT).map_err(|e| e.to_string())?,
+                    );
+                    Arc::new(BraveSearch::new(
+                        cfg.search.base_url.clone(),
+                        key.clone(),
+                        http,
+                    ))
+                }
+            }
         };
     Ok(Boot {
         cfg,
