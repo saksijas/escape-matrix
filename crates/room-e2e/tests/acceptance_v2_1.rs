@@ -455,6 +455,10 @@ async fn acceptance_v2_1() {
     for room in rooms() {
         let dir = bundles.join(room.as_str());
         room_engine::export::write_bundle(&h.store, &room, &dir).unwrap();
+        // The room's norms travel in the bundle (v2.1 Task 6).
+        let norms: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("norms.json")).unwrap()).unwrap();
+        assert_eq!(norms["in_force"][0]["version"], 2, "{room}: {norms}");
         let bytes = std::fs::read(dir.join("events.jsonl")).unwrap();
         assert_eq!(bytes, write_jsonl(&room_events(&h, &room)).unwrap());
         per_room.push(read_jsonl(&bytes).unwrap());

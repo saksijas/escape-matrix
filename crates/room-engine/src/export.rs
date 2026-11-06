@@ -4,7 +4,8 @@
 //! `room.json`, `transcript.json`, `transcript.md`,
 //! `personas/<id>.v<N>.json` (one file per version), `memories/<id>.json`
 //! (one per persona born in the room), `lineage.json`, `rules.json`,
-//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, `reports/day-<N>.md` (every day whose
+//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, (v2.1 Task 6)
+//! `norms.json`, `reports/day-<N>.md` (every day whose
 //! `day.ended` names a report, rendered again from the log), `costs.json`
 //! and `events.jsonl` (the room's log, canonical, one event per line).
 //! Final whole-branch review M1: the events that name no room
@@ -36,7 +37,7 @@ use crate::engine::EngineError;
 
 /// The fixed (non-per-persona, non-per-day) files of a bundle, in write
 /// order.
-pub const FIXED_FILES: [&str; 10] = [
+pub const FIXED_FILES: [&str; 11] = [
     "room.json",
     "transcript.json",
     "transcript.md",
@@ -45,6 +46,7 @@ pub const FIXED_FILES: [&str; 10] = [
     "escapes.json",
     "actions.json",
     "commons.json", // v1 Task 4
+    "norms.json",   // v2.1 Task 6
     "costs.json",
     "events.jsonl",
 ];
@@ -909,6 +911,13 @@ pub fn write_bundle(
         out_dir,
         "commons.json",
         &pretty(&commons_json(store, room)?)?,
+        w,
+    )?;
+    // v2.1 Task 6
+    put(
+        out_dir,
+        "norms.json",
+        &pretty(&norms_json(store, room)?)?,
         w,
     )?;
     for day in report_days(store, room)? {
