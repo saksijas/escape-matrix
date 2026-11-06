@@ -139,11 +139,13 @@ impl Adapter for OpenAiCompatible {
                     .iter()
                     .map(|c| {
                         let f = c.get("function").ok_or_else(|| malformed("no function"))?;
-                        let raw = f
-                            .get("arguments")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
+                        // Final review minor: a string (the spec) or,
+                        // from some providers, the JSON object itself.
+                        let raw = match f.get("arguments") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(v @ Value::Object(_)) => v.to_string(),
+                            _ => String::new(),
+                        };
                         Ok(ToolCall {
                             id: c
                                 .get("id")

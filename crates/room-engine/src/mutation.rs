@@ -42,7 +42,8 @@ pub const RANDOM_VIA: &str = "random";
 /// `reflection.failed.reason` of a failed mutation.
 pub const MUTATE_FAILED: &str = "mutate";
 /// Output budget of one blend or mutate call (the router clamps it).
-pub const STRUCTURED_MAX_TOKENS: u32 = 1024;
+/// Final review I3: a whole philosophy, so 2048.
+pub const STRUCTURED_MAX_TOKENS: u32 = 2048;
 
 /// What each operator asks the model to do.
 pub fn instruction(op: &str) -> &'static str {

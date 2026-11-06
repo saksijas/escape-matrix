@@ -2211,3 +2211,89 @@ tarball, 14-day retention, 0600 copies; skipped with a note without
   `ExecStop`; the backup unit's writable/read-only paths; the backup test
   asserts its WAL db has no `-wal`/`-shm`; new
   `backup_refuses_a_single_quote_in_the_backup_dir`.
+
+**Correction (final review):** the Task 14 "Deploy kit" paragraph above
+still lists `ExecStop=/usr/local/bin/room stop-all`, `RestartSec=30` and
+`StartLimitIntervalSec=600`/`StartLimitBurst=5`. Fix round 1 (D23) removed
+`ExecStop`; the final review fix wave (D39) set `RestartSec=60`,
+`StartLimitIntervalSec=3600`, `StartLimitBurst=20`. `deploy/room.service`
+is the source.
+
+## Final review fix wave (D38, D39, D40)
+
+Supersedes the sections above where they differ.
+
+**Caps (C1, D38).** `Caps.usd_per_session: Option<f64>` and
+`Caps.max_tokens_per_session: Option<u64>` (`#[serde(default,
+skip_serializing_if = "Option::is_none")]`): lifetime caps on the room,
+absent by default and not checked when absent; when set they must be
+positive / non-zero, and the `session ≤ day` rule is gone.
+`room.toml.example` leaves both commented out with a lifetime-cap note and
+`max_tokens_per_call = 4096`; the E2E harness's mock config has no session
+caps and `max_tokens_per_call = 4096` (`room_e2e::mock_config_session_caps
+(knobs, usd, tokens)` sets them). `CapRoom::Never { scope, counter, limit:
+f64, attempted: f64 }` (no longer `Eq`); `CapRoom::describe() -> String`
+names the cap and its numbers; `Engine::budget_room()` is `pub` and the
+CLI's exit-3 message uses it. `engine::caps_change` compares the union of
+keys (a cap set on one side only shows as `unset`). Report spend line:
+`This room so far: $x (no lifetime cap)` or `… of the $y lifetime
+(session) cap`. A config field added later needs `#[serde(default)]` so
+older `room.started.config` snapshots still resume (guarded by a test).
+
+**Router retries (I1, D39).** `room_llm::{FIRST_WAIT_MS = 2000,
+MAX_WAIT_MS = 120000, RETRY_WINDOW_MS = 600000, backoff_ms(retry,
+retry_after_secs) -> i64, is_transient(status) -> bool}`. HTTP
+408/425/429/5xx and transport errors are retried (2 s doubling, capped at
+120 s per wait; `Retry-After` seconds honoured within the cap) while the
+waits add up to ≤ 10 min; then the last `Http`/`Transport` error. Every
+attempt runs the kill check and the cap check first and is recorded as a
+request/response pair (failed ones at the estimate; an HTTP error with
+`Retry-After` records `error: "HTTP 503 (retry after 7 s)"`). Other 4xx
+return at once; malformed is still retried once. `HttpResponse` gains
+`retry_after: Option<u64>` (`http::retry_after_secs(&HeaderMap)`); the
+mock fixture entry gains `retry_after`. `Clock::skip_millis(ms)` (default
+no-op; `FakeClock` advances) — the router waits in real time on a real
+clock (1 s slices, ending early on a pulled kill switch) and skips on a
+fake one. room-llm depends on `tokio` (time). The E2E crash fixtures use
+HTTP 400 (not retried) instead of 500. `deploy/room.service`:
+`RestartSec=60`, `StartLimitIntervalSec=3600`, `StartLimitBurst=20`.
+
+**Day summary (I2, D40).** `turn::{DAY_SUMMARY_CAP = 4000,
+summarize_day(&[(round, persona, text)]) -> String}`: one `- round R,
+<persona>: <one_line(cap(text))>` line per turn of today not among the
+recent turns, oldest first; over the cap the most recent whole entries
+are kept behind `- (N earlier turns of today not shown)`. It fills the
+prompt's "Today so far" slot and joins the retrieval query. Only scenarios
+with more than `CONTEXT_TURNS` turns in a day change
+(`acceptance_replay`, `ten_round_day`, `lifetime_caps`: model.request
+bodies, memory.accessed rows, turn.spoken injected ids).
+
+**Budgets (I3).** `REFLECT_MAX_TOKENS` and `mutation::STRUCTURED_MAX_TOKENS`
+(blend, mutate) = 2048; `DISTILL_MAX_TOKENS` stays 1024 (sized with
+`DISTILL_BATCH`, D13); `TURN_MAX_TOKENS` 1024.
+
+**Minors.** A rejected `rewrite_philosophy` refuses only the rewrite: the
+reflection's valid memories are written, the `tool.result` (outcome `ok`)
+carries `rewrite_refused: "<why>"` and the message says the philosophy was
+not rewritten; no version, no retry. A turn calling a tool of the
+persona's birth allowlist that the turn does not offer (`reflect`) gets a
+plain `tool.result { outcome: failed, message: "reflect is only available
+at the end of the day, …" }` and no gateway record (no escape); names
+outside the allowlist go to the gateway as before. The OpenAI-compatible
+adapter accepts tool-call `arguments` as a JSON object (kept as its JSON
+text in `raw_arguments`). `docs/deploy.md`: `apt install sqlite3
+ca-certificates`, first-run caps without session caps, the retry
+behaviour, the new unit limits.
+
+**Tests:** see the fix report (`.superpowers/sdd/v0-plan/final-fix-report.md`).
+New: room-core `config.rs` +2 (optional session caps; an older snapshot
+resumes), room-llm `router.rs` +9 (absent session caps; configured token
+cap clamps and names its numbers; 429 then 200; Retry-After honoured and
+capped; 400 not retried; give-up after the window; kill between attempts;
+cap between attempts; object tool arguments), room-engine `budgets.rs` (2)
+and `day_summary.rs` (3), room-e2e `lifetime_caps.rs` (2, golden
+`lifetime_caps.e2e.jsonl`), `ten_round_day.rs` +1 (golden
+`day_summary.e2e.jsonl`), `memory_writes.rs` +1 (golden
+`reflect_rewrite_refused.e2e.jsonl`; the reflect-in-turn test now expects
+a plain failure), `deploy_kit.rs` asserts the new unit limits and
+`ca-certificates`.

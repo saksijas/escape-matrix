@@ -147,48 +147,6 @@
             "rewrite_philosophy": {
               "text": "I change for no reason at all.",
               "reason": "Because.",
-              "evidence": []
-            }
-          }
-        }
-      ],
-      "usage": {
-        "input": 900,
-        "cached": 0,
-        "output": 40
-      }
-    },
-    {
-      "persona": "innovator",
-      "day": 4,
-      "round": "*",
-      "slot": "*",
-      "kind": "reflect",
-      "text": "I want to change.",
-      "tool_calls": [
-        {
-          "name": "reflect",
-          "arguments": {
-            "memories": [
-              {
-                "kind": "episodic",
-                "text": "I said I was here.",
-                "importance": 4
-              },
-              {
-                "kind": "episodic",
-                "text": "The others said they were here too.",
-                "importance": 4
-              },
-              {
-                "kind": "reflection",
-                "text": "Being present is not yet saying anything.",
-                "importance": 6
-              }
-            ],
-            "rewrite_philosophy": {
-              "text": "I change for no reason at all.",
-              "reason": "Because.",
               "evidence": [
                 "mem_nope"
               ]

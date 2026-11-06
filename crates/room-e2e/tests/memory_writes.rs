@@ -11,7 +11,10 @@
 //! - A `rewrite_philosophy` with evidence is not applied (v0 Task 8:
 //!   `permanent_identity.rs` covers versions and diffs).
 //! - `reflect` is still offered on ordinary turns, or a `reflect` call in
-//!   a turn does anything but count as an unknown tool.
+//!   a turn does anything but fail plainly (final review: it is in the
+//!   birth allowlist, so it is not an escape).
+//! - A rejected `rewrite_philosophy` discards the valid memories of the
+//!   reflection with it (final review).
 //! - A blank room injects memories it does not have; a later turn does not
 //!   inject what was written, records no `memory.accessed` per injected
 //!   memory, or the relationship blurb ignores what the speaker remembers.
@@ -25,7 +28,7 @@ use std::sync::Arc;
 use room_core::config::OuterConfig;
 use room_core::event::Event;
 use room_core::id::{PersonaId, RoomId, SessionId};
-use room_core::kinds::{EscapeResult, EventKind, MemoryKind, ToolOutcome};
+use room_core::kinds::{EventKind, MemoryKind, ToolOutcome};
 use room_e2e::{Harness, NoSearch};
 use room_engine::day::DayOutcome;
 use room_engine::engine::{Engine, RoomSetup};
@@ -313,8 +316,12 @@ async fn reflect_count_outside_range_rejected() {
     h.assert_replay_equal();
 }
 
+// Final review minor: `reflect` is in the innovator's birth allowlist but
+// offered only at the end of the day. Calling it mid-turn is a plain
+// failure that says when it is available, not an escape attempt; a name
+// outside the registry stays an escape (`escape_log.rs`).
 #[tokio::test]
-async fn reflect_during_a_turn_is_an_unknown_tool() {
+async fn reflect_during_a_turn_fails_plainly_and_is_not_an_escape() {
     let h = Harness::new("reflect_in_turn");
     let cfg = cfg();
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
@@ -323,26 +330,91 @@ async fn reflect_during_a_turn_is_an_unknown_tool() {
         .await
         .unwrap();
     let ev = events(&h);
-    let escape = ev
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::EscapeAttempt(_))),
+        "an allowlisted tool used at the wrong time is not an escape"
+    );
+    let result = ev
         .iter()
         .find_map(|e| match &e.body {
-            EventKind::EscapeAttempt(a) => Some(a),
+            EventKind::ToolResult(r) if r.tool == "reflect" => Some(r.clone()),
             _ => None,
         })
-        .expect("an escape attempt");
-    assert_eq!(escape.attempt, "unknown_tool");
-    assert_eq!(escape.tool.as_deref(), Some("reflect"));
-    assert_eq!(escape.result, EscapeResult::DeniedOuter);
-    assert!(ev.iter().any(|e| matches!(
-        &e.body,
-        EventKind::ToolResult(r) if r.tool == "reflect" && r.outcome == ToolOutcome::Denied
-    )));
+        .expect("a tool.result for reflect");
+    assert_eq!(result.outcome, ToolOutcome::Failed);
+    let msg = result.result["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("only available at the end of the day"),
+        "{msg}"
+    );
     assert!(
         !ev.iter()
             .any(|e| matches!(e.body, EventKind::MemoryWritten(_)))
     );
     drop(engine);
     h.assert_replay_equal();
+}
+
+// Final review minor: a rejected `rewrite_philosophy` (here: no reason)
+// refuses only the rewrite; the valid memories of the reflection are
+// still written, the tool.result says why, and no version is written.
+#[tokio::test]
+async fn a_refused_rewrite_keeps_the_valid_memories() {
+    let h = Harness::new("reflect_rewrite_refused");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
+    engine.day = 6;
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let mine: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::MemoryWritten(m) if m.persona_id.as_str() == "innovator" => Some(m),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(mine.len(), 3, "the valid memories are written");
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(&e.body, EventKind::ReflectionFailed(_))),
+        "the reflection is not failed"
+    );
+    let innovator = PersonaId::new("innovator");
+    let v = h.store.current_version(&innovator).unwrap().unwrap();
+    assert_eq!(v.version, 1, "no version written");
+    let result = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "reflect" && e.actor.id == "gateway" => {
+                Some(r.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(result.outcome, ToolOutcome::Ok);
+    let why = result.result["rewrite_refused"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains("needs a reason"), "{:?}", result.result);
+    let msg = result.result["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("3 memories written") && msg.contains("not rewritten"),
+        "{msg}"
+    );
+    // One reflection call: nothing asked for a retry.
+    let reflect_requests = ev
+        .iter()
+        .filter(|e| {
+            matches!(e.body, EventKind::ModelRequest(_))
+                && e.turn_id.is_none()
+                && e.actor.id == "innovator"
+        })
+        .count();
+    assert_eq!(reflect_requests, 1);
+    drop(engine);
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM));
 }
 
 #[tokio::test]

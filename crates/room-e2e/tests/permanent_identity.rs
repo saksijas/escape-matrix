@@ -381,29 +381,29 @@ async fn rewrite_needs_evidence() {
         Arc::new(h.mock("permanent_identity")),
         &room_e2e::seeds_dir(),
     );
-    // Fixture day 4: the innovator rewrites with evidence [], then with
-    // evidence that names nothing in the room.
+    // Fixture day 4: the innovator rewrites with evidence that names
+    // nothing in the room. Final review minor: the rewrite is refused, the
+    // reflection's valid memories are still written, nothing is retried.
     engine.day = 4;
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     let ev = events(&h);
-    let failed: Vec<_> = ev
+    assert_eq!(
+        count(&ev, |e| matches!(e.body, EventKind::ReflectionFailed(_))),
+        0
+    );
+    let refused = ev
         .iter()
-        .filter_map(|e| match &e.body {
-            EventKind::ReflectionFailed(f) => Some(f),
+        .find_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "reflect" && e.turn_id.is_none() => {
+                r.result.get("rewrite_refused").cloned()
+            }
             _ => None,
         })
-        .collect();
-    assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].persona_id, innovator());
+        .expect("the rewrite is refused in the tool.result");
+    let why = refused.as_str().unwrap();
     assert!(
-        failed[0].reason.contains("evidence"),
-        "{}",
-        failed[0].reason
-    );
-    assert!(
-        failed[0].reason.contains("mem_nope"),
-        "{}",
-        failed[0].reason
+        why.contains("evidence") && why.contains("mem_nope"),
+        "{why}"
     );
     assert_eq!(
         count(
@@ -416,25 +416,16 @@ async fn rewrite_needs_evidence() {
     assert_eq!(
         count(&ev, |e| matches!(&e.body,
             EventKind::MemoryWritten(m) if m.day == 4 && m.persona_id == innovator())),
-        0,
-        "a failed reflection writes nothing"
+        3,
+        "the valid memories are kept"
     );
-    // The retry was told why the first attempt failed.
-    let retry = ev
-        .iter()
-        .filter_map(|e| match &e.body {
-            EventKind::ModelRequest(r) if e.turn_id.is_none() && e.actor.id == "innovator" => {
-                Some(r.body.clone())
-            }
-            _ => None,
-        })
-        .nth(1)
-        .unwrap();
-    let last = retry["messages"].as_array().unwrap().last().unwrap()["content"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(last.contains("evidence"), "{last}");
+    assert_eq!(
+        count(&ev, |e| matches!(e.body, EventKind::ModelRequest(_))
+            && e.turn_id.is_none()
+            && e.actor.id == "innovator"),
+        1,
+        "nothing to retry"
+    );
     assert_eq!(
         engine
             .store

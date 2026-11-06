@@ -47,8 +47,9 @@ use crate::prompt::{cap, clean, one_line};
 use crate::tools::schemas;
 use crate::turn::{GATEWAY_ACTOR, call_model, echo};
 
-/// Output budget for one reflection call (the router clamps it).
-pub const REFLECT_MAX_TOKENS: u32 = 1024;
+/// Output budget for one reflection call (the router clamps it). Final
+/// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024.
+pub const REFLECT_MAX_TOKENS: u32 = 2048;
 /// The actor of `reflection.failed`.
 pub const REFLECT_ACTOR: &str = "reflect";
 
@@ -70,6 +71,9 @@ struct Accepted {
     dropped_evidence: Vec<String>,
     // v0 Task 8
     rewrite: Option<Rewrite>,
+    /// Final review minor: why a `rewrite_philosophy` was refused. The
+    /// memories are still written; only the rewrite is not.
+    rewrite_refused: Option<String>,
 }
 
 // v0 Task 8
@@ -423,6 +427,13 @@ fn write_all(
         );
         version = Some(v.version);
     }
+    // Final review minor
+    if let Some(why) = &reflection.rewrite_refused {
+        let _ = write!(
+            message,
+            " Your philosophy was not rewritten: {why}. It stays as it is."
+        );
+    }
     let mut result = json!({
         "message": message,
         "memory_ids": ids,
@@ -430,6 +441,9 @@ fn write_all(
     });
     if let Some(v) = version {
         result["version"] = json!(v);
+    }
+    if let Some(why) = reflection.rewrite_refused {
+        result["rewrite_refused"] = json!(why);
     }
     Ok((ToolOutcome::Ok, result))
 }
@@ -552,13 +566,22 @@ fn check(
     let mut memories = vec![];
     let mut dropped_evidence = vec![];
     // v0 Task 8
+    // Final review minor: a refused rewrite no longer discards the
+    // reflection's valid memories.
+    let mut rewrite_refused = None;
     let rewrite = match obj.get("rewrite_philosophy") {
         None | Some(Value::Null) => None,
         Some(Value::Object(r)) => match check_rewrite(engine, persona, r, &mut dropped_evidence)? {
             Ok(r) => Some(r),
-            Err(reason) => return Ok(Err(reason)),
+            Err(reason) => {
+                rewrite_refused = Some(reason);
+                None
+            }
         },
-        Some(_) => return Ok(Err("`rewrite_philosophy` must be an object".into())),
+        Some(_) => {
+            rewrite_refused = Some("`rewrite_philosophy` must be an object".into());
+            None
+        }
     };
     for (i, item) in items.iter().enumerate() {
         let what = format!("memory {}", i + 1);
@@ -651,5 +674,6 @@ fn check(
         memories,
         dropped_evidence,
         rewrite,
+        rewrite_refused,
     }))
 }

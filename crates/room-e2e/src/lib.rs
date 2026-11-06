@@ -190,7 +190,7 @@ const MOCK_TOML: &str = r#"
 [caps]
 weekly_usd_cap = 75.0
 usd_per_day = 10.0
-max_tokens_per_call = 1024
+max_tokens_per_call = 4096
 search_calls_per_hour = 20
 
 [providers.mock]

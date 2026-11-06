@@ -161,3 +161,112 @@ async fn ten_round_day() {
     h.assert_artifact(&RoomId::new(ROOM));
     h.assert_replay_equal();
 }
+
+// Final review I2 (ruling D40): the rolling day summary. With
+// CONTEXT_TURNS = 6 recent turns, a speaker late in a ten-round day would
+// otherwise never see what was said in the first rounds.
+//
+// Ways it can fail, each covered below:
+// - The summary is never built (the prompt has no "Today so far").
+// - It repeats turns already shown as recent turns, or shows another
+//   day's turns, or is out of order.
+// - A multi-line turn fakes extra summary lines.
+// - The live projections and their replay differ.
+#[tokio::test]
+async fn a_late_turn_sees_the_first_round_in_the_day_summary() {
+    let h = Harness::new("day_summary");
+    let cfg = room_e2e::mock_config("[world]\npopulation = 3\nrounds_per_day = 10\n");
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("day_summary")), kill.clone(), None);
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM_SUMMARY),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    let ev: Vec<Event> = h
+        .store
+        .session_events(&SessionId::new(ROOM_SUMMARY))
+        .unwrap();
+    // Turn prompts (user message) in order, with their day and round.
+    let prompts: Vec<(u32, u32, String)> = ev
+        .iter()
+        .filter(|e| e.turn_id.is_some())
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) => Some((
+                e.day.unwrap(),
+                e.round.unwrap(),
+                r.body["messages"]
+                    .as_array()
+                    .and_then(|m| m.iter().rev().find(|x| x["role"] == "user"))
+                    .and_then(|m| m["content"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let first_speaker = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::TurnSpoken(t) => Some(t.persona_id.to_string()),
+            _ => None,
+        })
+        .unwrap();
+    let line =
+        format!("- round 1, {first_speaker}: The first word of the day: lanterns. A second line.");
+    // The first turns of day 1 have nothing earlier than their recent turns.
+    assert!(!prompts[0].2.contains("Today so far"), "{}", prompts[0].2);
+    // The last turn of day 1 sees round 1 in the summary, once, on one line.
+    let last_day1 = prompts.iter().rev().find(|p| p.0 == 1).unwrap();
+    assert_eq!(last_day1.1, 10);
+    let user = &last_day1.2;
+    let summary = user
+        .split("\nToday so far:\n")
+        .nth(1)
+        .and_then(|s| s.split("\n\nRecent turns:").next())
+        .unwrap_or_else(|| panic!("no day summary in {user}"));
+    assert!(summary.starts_with(&line), "{summary}");
+    assert_eq!(summary.matches("lanterns").count(), 1, "{summary}");
+    assert!(
+        summary.lines().all(|l| l.starts_with("- round ")),
+        "{summary}"
+    );
+    let rounds: Vec<u32> = summary
+        .lines()
+        .map(|l| {
+            l.trim_start_matches("- round ")
+                .split(',')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert!(rounds.windows(2).all(|w| w[0] <= w[1]), "{rounds:?}");
+    // Recent turns are not repeated: summary + recent = every turn so far.
+    let day1_turns = ev
+        .iter()
+        .filter(|e| e.day == Some(1) && matches!(e.body, EventKind::TurnSpoken(_)))
+        .count();
+    let recent = user.split("\nRecent turns:\n").nth(1).unwrap();
+    let recent_n = recent.lines().take_while(|l| l.starts_with("- ")).count();
+    assert_eq!(summary.lines().count() + recent_n, day1_turns - 1);
+    // Day 2's first turn sees no day-1 line.
+    let first_day2 = prompts.iter().find(|p| p.0 == 2).unwrap();
+    assert!(!first_day2.2.contains("Today so far"), "{}", first_day2.2);
+    drop(engine);
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM_SUMMARY));
+}
+
+const ROOM_SUMMARY: &str = "room-day-summary";

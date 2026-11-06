@@ -1,0 +1,80 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "The first word of the day: lanterns.\nA second line.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I keep my philosophy in view and say so.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I challenge that; it is too easy.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is done.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Someone said lanterns first.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Then we repeated ourselves.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "A day is longer than its last round.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  }
+ ]
+}

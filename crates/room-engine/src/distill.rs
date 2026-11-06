@@ -44,7 +44,8 @@ use crate::prompt::{cap, clean, one_line};
 use crate::tools::schemas;
 use crate::turn::{GATEWAY_ACTOR, call_model, echo};
 
-/// Output budget for one distillation call (the router clamps it).
+/// Output budget for one distillation call (the router clamps it). Final
+/// review I3: kept at 1024; [`DISTILL_BATCH`] is sized for it (D13).
 pub const DISTILL_MAX_TOKENS: u32 = 1024;
 /// Importance of every `distilled` memory (plan Task 9).
 pub const DISTILL_IMPORTANCE: u8 = 7;

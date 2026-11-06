@@ -32,7 +32,7 @@ use crate::prompt::{
 };
 use crate::tools::schemas;
 // v0 Task 6
-use crate::prompt::cap;
+use crate::prompt::{cap, one_line};
 use crate::rules;
 use crate::votes::{self, CallSite};
 // v0 Task 7
@@ -239,6 +239,74 @@ fn inject(
     })
 }
 
+// Final review I2 (ruling D40)
+/// The most characters the rolling day summary may hold in all.
+pub const DAY_SUMMARY_CAP: usize = 4000;
+
+// Final review I2 (ruling D40)
+/// The rolling day summary, built in code (no model call): one line
+/// `- round R, <persona>: <text>` per `(round, persona, text)`, oldest
+/// first, each text on one line and capped at [`crate::prompt::ECHO_CAP`].
+/// Over [`DAY_SUMMARY_CAP`] in all it keeps the most recent whole entries
+/// and starts with one line saying how many earlier turns it leaves out.
+/// Empty for no turns. Pure and deterministic.
+pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
+    let lines: Vec<String> = turns
+        .iter()
+        .map(|(round, who, text)| {
+            format!(
+                "- round {round}, {}: {}",
+                one_line(&cap(who)),
+                one_line(&cap(text))
+            )
+        })
+        .collect();
+    let len = |l: &String| l.chars().count() + 1; // + the line break
+    let omitted_line = |n: usize| format!("- ({n} earlier turns of today not shown)");
+    let total: usize = lines.iter().map(len).sum();
+    let mut keep = lines.len();
+    if total > DAY_SUMMARY_CAP {
+        let mut used = 0;
+        keep = 0;
+        for l in lines.iter().rev() {
+            let omitted = lines.len() - keep - 1;
+            let head = if omitted > 0 {
+                omitted_line(omitted).chars().count() + 1
+            } else {
+                0
+            };
+            if used + len(l) + head > DAY_SUMMARY_CAP {
+                break;
+            }
+            used += len(l);
+            keep += 1;
+        }
+    }
+    let mut out = vec![];
+    let omitted = lines.len() - keep;
+    if omitted > 0 {
+        out.push(omitted_line(omitted));
+    }
+    out.extend(lines.into_iter().skip(omitted));
+    out.join("\n")
+}
+
+// Final review I2 (ruling D40)
+/// Today's spoken turns that `recent` does not already show, as the day
+/// summary. `recent` is the last [`CONTEXT_TURNS`] turns of the room and
+/// today's turns are the latest ones, so the turns to summarise are
+/// today's minus its last `recent_len`.
+fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError> {
+    let today = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let earlier = today.len().saturating_sub(recent_len);
+    let turns: Vec<(u32, String, String)> = today
+        .into_iter()
+        .take(earlier)
+        .map(|t| (t.round, t.persona_id.to_string(), t.text))
+        .collect();
+    Ok(summarize_day(&turns))
+}
+
 /// The room's last [`CONTEXT_TURNS`] spoken turns, oldest first.
 fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
     Ok(engine
@@ -299,7 +367,7 @@ pub async fn take_turn(
     let open_votes = votes::prompt_lines(engine, persona_id)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
-    // `reflect` call in a turn is an unknown tool.
+    // `reflect` call in a turn fails plainly (final review: not an escape).
     // v0 Task 9: likewise `distill`, which only the distillation call offers.
     let turn_tools: Vec<String> = speaker
         .tools_allowed
@@ -313,8 +381,10 @@ pub async fn take_turn(
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
     // v0 Task 7: retrieval, one `memory.accessed` per injected memory.
-    let day_summary = "";
+    // Final review I2 (D40): with the rolling day summary in the query.
     let recent = recent(engine)?;
+    let day_summary = day_summary(engine, recent.len())?;
+    let day_summary = day_summary.as_str();
     let injected = inject(engine, persona_id, &recent, day_summary)?;
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)
@@ -345,7 +415,7 @@ pub async fn take_turn(
         rules_table: &rules,
         memories: injected.memories,
         relationships: injected.relationships,
-        // The rolling day summary is not built yet (empty).
+        // Final review I2 (D40): today's earlier turns, built in code.
         day_summary,
         recent,
         untrusted: &untrusted,
@@ -437,6 +507,36 @@ pub async fn take_turn(
                 .turn(turn_id.clone())
                 .caused_by(outcome.response_event.clone()),
         )?;
+        // Final review minor: a tool of the persona's birth allowlist that
+        // this call does not offer (`reflect`, `distill`: end of day only)
+        // is a plain failure, not an escape attempt. Names outside the
+        // allowlist still go to the gateway (unknown tool / denied).
+        if !turn_tools.contains(&call.name) && speaker.tools_allowed.contains(&call.name) {
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(GATEWAY_ACTOR),
+                        EventKind::ToolResult(ToolResult {
+                            call_id: call_id.clone(),
+                            tool: call.name.clone(),
+                            outcome: room_core::kinds::ToolOutcome::Failed,
+                            result: json!({
+                                "message": format!(
+                                    "{} is only available at the end of the day, not in a turn; \
+                                     nothing was done",
+                                    cap(&call.name)
+                                )
+                            }),
+                            untrusted: false,
+                            error: None,
+                        }),
+                    )
+                    .turn(turn_id.clone())
+                    .caused_by(called.id),
+            )?;
+            tool_call_ids.push(call_id);
+            continue;
+        }
         let emails = if call.name == CONTACT_USER {
             engine.store.actions_requested_on(
                 &engine.room_id,

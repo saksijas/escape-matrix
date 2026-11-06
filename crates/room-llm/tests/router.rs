@@ -670,6 +670,31 @@ fn anthropic_adapter_shapes_request_and_maps_usage() {
     assert!(Anthropic.embed_request("x", None, "m", &[], None).is_err());
 }
 
+// Final review minor: some OpenAI-compatible providers send a tool call's
+// `arguments` as a JSON object instead of a string.
+#[test]
+fn openai_adapter_accepts_object_tool_arguments() {
+    let body = json!({
+        "choices": [{"message": {"content": "", "tool_calls": [
+            {"id": "c1", "type": "function",
+             "function": {"name": "vote", "arguments": {"vote_id": "v1", "choice": "yes"}}},
+            {"id": "c2", "type": "function",
+             "function": {"name": "vote", "arguments": "{\"vote_id\": \"v2\"}"}}
+        ]}, "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 5}
+    });
+    let resp = OpenAiCompatible.parse_chat(&body.to_string()).unwrap();
+    assert_eq!(
+        resp.tool_calls[0].arguments,
+        Some(json!({"vote_id": "v1", "choice": "yes"}))
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&resp.tool_calls[0].raw_arguments).unwrap(),
+        json!({"vote_id": "v1", "choice": "yes"})
+    );
+    assert_eq!(resp.tool_calls[1].arguments, Some(json!({"vote_id": "v2"})));
+}
+
 #[test]
 fn openai_adapter_keeps_malformed_tool_arguments_raw() {
     let body = json!({
