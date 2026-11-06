@@ -1827,3 +1827,58 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
+
+// Final whole-branch review C1
+/// A room's current run of failed chat calls: the first failed chat
+/// `model.response` after its last ok one, and the latest failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureStreak {
+    /// `ts` of the first failure of the run (RFC 3339).
+    pub since_ts: String,
+    /// The latest failure's HTTP status (`None`: a transport error).
+    pub last_status: Option<u16>,
+    /// The latest failure's recorded error text (keys already scrubbed).
+    pub last_error: Option<String>,
+}
+
+impl Store {
+    // Final whole-branch review C1
+    /// `room`'s failure streak, or `None` when its latest chat
+    /// `model.response` is ok (or it has none). Counts only responses to a
+    /// `model.request {purpose: "chat"}` (linked by `caused_by`), so
+    /// embedding calls (their own per-day latch) stay out, and skips the
+    /// actor `exclude_actor` (`system/<id>`: the auditor, whose failures
+    /// are soft). A budget pause writes no response, so it never resets
+    /// the streak; a restart reads the same log, so it keeps it.
+    pub fn failure_streak(
+        &self,
+        room: &str,
+        exclude_actor: &str,
+    ) -> Result<Option<FailureStreak>, StoreError> {
+        let mut stmt = self.conn().prepare_cached(
+            "WITH chat AS ( \
+                 SELECT r.seq AS seq, r.ts AS ts, \
+                        json_extract(r.json, '$.payload.outcome') AS outcome, \
+                        json_extract(r.json, '$.payload.status') AS status, \
+                        json_extract(r.json, '$.payload.error') AS error \
+                 FROM events r JOIN events q ON q.id = r.caused_by \
+                 WHERE r.session_id = ?1 AND r.kind = 'model.response' \
+                 AND q.kind = 'model.request' \
+                 AND json_extract(q.json, '$.payload.purpose') = 'chat' \
+                 AND NOT (r.actor_kind = 'system' AND r.actor_id = ?2)), \
+             run AS (SELECT * FROM chat WHERE outcome <> 'ok' AND seq > \
+                 COALESCE((SELECT MAX(seq) FROM chat WHERE outcome = 'ok'), 0)) \
+             SELECT (SELECT ts FROM run ORDER BY seq LIMIT 1), status, error \
+             FROM run ORDER BY seq DESC LIMIT 1",
+        )?;
+        Ok(stmt
+            .query_row((room, exclude_actor), |r| {
+                Ok(FailureStreak {
+                    since_ts: r.get(0)?,
+                    last_status: r.get(1)?,
+                    last_error: r.get(2)?,
+                })
+            })
+            .optional()?)
+    }
+}

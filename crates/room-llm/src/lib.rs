@@ -31,6 +31,7 @@ pub use router::CapRoom; // v0 Task 14
 pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation};
 // Final review I1
 pub use router::scrub; // v1 Task 8
+pub use router::{AUDITOR_ACTOR, HaltSignal}; // final whole-branch review C1, M4
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,

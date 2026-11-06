@@ -166,6 +166,8 @@ fn soft(engine: &mut Engine, e: room_llm::RouterError) -> Result<(), EngineError
             Err(EngineError::Killed)
         }
         room_llm::RouterError::Store(e) => Err(e.into()),
+        // Final whole-branch review M4: a halt is not an embed outage.
+        room_llm::RouterError::Halted => Err(engine.halted_by_router()),
         room_llm::RouterError::Clamped { .. } => Ok(()),
         e => {
             let reason = cap(&one_line(&engine.router.scrub_secrets(&e.to_string())));

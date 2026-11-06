@@ -892,6 +892,18 @@ impl Engine {
         Err(EngineError::Paused { reason })
     }
 
+    // Final whole-branch review M4
+    /// The router stopped a call because the process's halt is set
+    /// ([`room_llm::RouterError::Halted`]): records the halt as
+    /// [`Engine::check_halt`] does and returns its pause.
+    pub(crate) fn halted_by_router(&mut self) -> EngineError {
+        match self.check_halt() {
+            Err(e) => e,
+            // The router watched a halt this engine was not joined to.
+            Ok(()) => EngineError::Router(room_llm::RouterError::Halted),
+        }
+    }
+
     // v0 Task 6
     /// Whether a budget clamp paused this engine.
     pub fn is_paused(&self) -> bool {

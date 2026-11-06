@@ -59,7 +59,9 @@ use crate::tools::schemas;
 use crate::turn::echo;
 
 /// The auditor's actor id (`system/auditor`).
-pub const AUDIT_ACTOR: &str = "auditor";
+/// Final whole-branch review C1: the router's [`room_llm::AUDITOR_ACTOR`],
+/// whose calls stay out of the room's failure streak.
+pub const AUDIT_ACTOR: &str = room_llm::AUDITOR_ACTOR;
 /// The model role the auditor runs on (design v1 §5.4: the moderator's).
 pub const AUDIT_ROLE: &str = "moderator";
 /// Output budget for one audit call (ten short verdicts).
@@ -277,6 +279,8 @@ async fn call(
             Err(EngineError::Killed)
         }
         Err(RouterError::Store(e)) => Err(e.into()),
+        // Final whole-branch review M4: a halt is not an audit failure.
+        Err(RouterError::Halted) => Err(engine.halted_by_router()),
         // The gate recorded `budget.clamped`; the room is not paused.
         Err(RouterError::Clamped { .. }) => Ok(Call::Stop),
         Err(e) => {

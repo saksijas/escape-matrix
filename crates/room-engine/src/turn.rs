@@ -784,6 +784,8 @@ pub(crate) async fn call_model(
             engine.mark_killed();
             Err(EngineError::Killed)
         }
+        // Final whole-branch review M4: another room failed mid-retry.
+        Err(RouterError::Halted) => Err(engine.halted_by_router()),
         Err(RouterError::Clamped {
             scope,
             counter,

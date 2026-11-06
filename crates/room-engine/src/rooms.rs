@@ -227,6 +227,8 @@ where
     let halt: Halt = Arc::new(std::sync::OnceLock::new());
     for e in &mut engines {
         e.set_halt(halt.clone());
+        // Final whole-branch review M4: retry waits observe it too.
+        e.router.watch_halt(halt.clone());
     }
     let local = tokio::task::LocalSet::new();
     local

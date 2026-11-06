@@ -1647,3 +1647,242 @@ async fn a_cap_reached_between_attempts_stops_retrying() {
         ["model.request", "model.response", "budget.clamped"]
     );
 }
+
+// Final whole-branch review C1: a room's failure streak. The retry window
+// of one call is not enough: a room near its soft cap clamps within one or
+// two attempts, pauses, resumes and starts a fresh call, so no single call
+// waits the window out and the room never fails. The streak is the time
+// since the room's first failed chat `model.response` after its last ok
+// one, read from the log (so a budget pause and a restart keep it). Ways
+// it can fail, each covered below:
+// - A budget pause (or a new call) resets the streak, so the outage loops.
+// - A success in between does not reset it, so one later blip fails the
+//   room at once.
+// - The streak is only checked for turns (reflect, distill, blend, mutate,
+//   challenge and vote calls loop on).
+// - An embeddings outage (own per-day latch, Task 5 R16) or the auditor's
+//   soft failures (`audit.failed`) start a streak the room's chat calls
+//   then trip over.
+// - (M4) A retry wait ignores the R12 halt, so a room runs ~10 min after
+//   another room of the process failed.
+
+const STREAK: &str = r#"{"chat": [
+  {"persona": "*", "day": 1, "round": 1, "slot": "*", "kind": "*",
+   "status": 503, "raw": "{\"error\":\"overloaded\"}"},
+  {"persona": "skeptic", "day": 1, "round": 2, "slot": 0, "kind": "turn",
+   "text": "Back.", "usage": {"input": 10, "cached": 0, "output": 10}},
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "status": 503, "raw": "{\"error\":\"overloaded\"}"},
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "text": "Recovered.", "usage": {"input": 10, "cached": 0, "output": 10}}
+],
+ "embedding_failures": [{"day": 1, "status": 503}]
+}"#;
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// `kind`'s call in slot 0 of round 1 on day 1, for skeptic.
+fn ctx_kind(kind: CallKind) -> CallContext {
+    CallContext { kind, ..ctx(1) }
+}
+
+#[tokio::test]
+async fn a_failure_streak_outlasts_budget_pauses_for_every_room_call_kind() {
+    for kind in [
+        CallKind::Turn,
+        CallKind::Challenge,
+        CallKind::Reflect,
+        CallKind::Distill,
+        CallKind::Blend,
+        CallKind::Mutate,
+        CallKind::Vote,
+    ] {
+        // A daily soft cap with room for one estimate, not two: the first
+        // attempt fails, its retry clamps (the room would pause).
+        let r = rig_full(gate_caps(), Some(0.004), STREAK);
+        let err = r
+            .router
+            .chat(&r.gate, &ctx_kind(kind), "persona", request())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RouterError::Clamped {
+                    scope: BudgetScope::DaySoft,
+                    ..
+                }
+            ),
+            "{kind:?}: {err:?}"
+        );
+        assert_eq!(r.mock.calls(), 1, "{kind:?}");
+        // The window frees a day later; the room resumes and calls again.
+        // The provider is still down and the streak is a day old: the
+        // room fails with the provider's error instead of pausing again.
+        r.clock.advance_millis(25 * HOUR_MS);
+        let err = r
+            .router
+            .chat(&r.gate, &ctx_kind(kind), "persona", request())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RouterError::Http { status: 503 }),
+            "{kind:?}: {err:?}"
+        );
+        assert_eq!(r.mock.calls(), 2, "{kind:?}: no retry past the window");
+        assert_eq!(
+            kinds(&r.store).last().copied(),
+            Some("model.response"),
+            "{kind:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_clamp_past_the_streak_returns_the_last_transient_error() {
+    // The room's last call failed (503) and its retry clamped. A day later
+    // other spend keeps the room's soft cap full, so the next call clamps
+    // before it is sent: with the streak past the window that is the
+    // provider's last error, not one more pause.
+    let mut r = rig_full(gate_caps(), Some(0.004), STREAK);
+    let _ = r
+        .router
+        .chat(&r.gate, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    r.clock.advance_millis(25 * HOUR_MS);
+    spend(&mut r, 0.004, Some("room-2026-11-05-a"));
+    let err = r
+        .router
+        .chat(&r.gate, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 503 }), "{err:?}");
+    assert_eq!(r.mock.calls(), 1, "nothing was sent past the cap");
+}
+
+#[tokio::test]
+async fn a_success_resets_the_failure_streak() {
+    let r = rig_full(gate_caps(), None, STREAK);
+    // A long outage: the call gives up after the window.
+    let err = r
+        .router
+        .chat(&r.gate, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 503 }), "{err:?}");
+    r.clock.advance_millis(HOUR_MS);
+    // The provider is back: the streak ends.
+    let ok = r
+        .router
+        .chat(&r.gate, &ctx(2), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(ok.response.text, "Back.");
+    r.clock.advance_millis(HOUR_MS);
+    // A fresh blip is retried, not failed as part of the old outage.
+    let before = r.mock.calls();
+    let ok = r
+        .router
+        .chat(&r.gate, &ctx(3), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(ok.response.text, "Recovered.");
+    assert_eq!(r.mock.calls() - before, 2);
+}
+
+#[tokio::test]
+async fn audit_and_embedding_failures_do_not_start_the_streak() {
+    let r = rig_full(gate_caps(), None, STREAK);
+    // The auditor's call (system/auditor, kind audit) fails for its whole
+    // window: its failure is soft (`audit.failed`) and stays out of the
+    // room's streak.
+    let audit = CallContext {
+        actor: Actor::system(AUDITOR_ACTOR),
+        persona: None,
+        kind: CallKind::Audit,
+        ..ctx(1)
+    };
+    let err = r
+        .router
+        .chat(&r.gate, &audit, "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 503 }), "{err:?}");
+    // The embeddings provider is down all day (its own latch, R16).
+    let err = r
+        .router
+        .embed(&r.gate, &ctx(1), &["paid digest".to_owned()])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 503 }), "{err:?}");
+    r.clock.advance_millis(HOUR_MS);
+    // The room's own chat call still gets its retries.
+    let ok = r
+        .router
+        .chat(&r.gate, &ctx(3), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(ok.response.text, "Recovered.");
+}
+
+/// Answers 503 and sets the process's halt, as another room failing would
+/// while this room's router waits to retry.
+struct FailThenHalt(HaltSignal);
+
+impl HttpTransport for FailThenHalt {
+    fn send<'a>(
+        &'a self,
+        _key: &'a CallKey,
+        _req: &'a HttpRequest,
+    ) -> room_core::search::BoxFuture<'a, Result<HttpResponse, TransportError>> {
+        let _ = self.0.set(room_core::id::RoomId::new("room_2"));
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 503,
+                body: "{}".into(),
+                retry_after: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_halt_between_attempts_stops_retrying() {
+    let mut r = rig();
+    let halt: HaltSignal = Arc::new(std::sync::OnceLock::new());
+    r.router = Router::new(
+        RouterConfig {
+            caps: caps(),
+            roles: [(
+                "persona".to_owned(),
+                ModelRef {
+                    provider: "mock".into(),
+                    model: "mock-1".into(),
+                },
+            )]
+            .into(),
+            embeddings: None,
+            kill: r.kill.clone(),
+        },
+        prices(),
+        [(
+            "mock".to_owned(),
+            Backend {
+                adapter: Arc::new(OpenAiCompatible),
+                transport: Arc::new(FailThenHalt(halt.clone())),
+                base_url: "mock://llm".into(),
+                key: None,
+            },
+        )]
+        .into(),
+    );
+    r.router.watch_halt(halt);
+    let err = r
+        .router
+        .chat(&r.gate, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Halted), "{err:?}");
+    assert_eq!(kinds(&r.store), ["model.request", "model.response"]);
+}

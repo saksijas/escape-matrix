@@ -5,17 +5,17 @@
 //! code cannot raise them.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use room_core::config::{Caps, ModelRef};
 use room_core::event::{Actor, Cost};
-use room_core::id::{EventId, GroupId, PersonaId, SessionId, TurnId, prefix};
+use room_core::id::{EventId, GroupId, PersonaId, RoomId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
 use room_core::kinds::{
     BudgetCounter, BudgetScope, CallOutcome, EventKind, KillPulled, ModelPurpose, ModelRequest,
     ModelResponse,
 };
-use room_core::time::Clock;
+use room_core::time::{Clock, Timestamp};
 use room_store::{SharedStore, Store, StoreError};
 use room_tools::KillSwitch;
 
@@ -34,6 +34,18 @@ pub const MAX_WAIT_MS: i64 = 120_000;
 /// The most the waits of one call may add up to (~10 minutes); past it
 /// the call fails with the provider's last error.
 pub const RETRY_WINDOW_MS: i64 = 600_000;
+// Final whole-branch review C1
+/// The drift auditor's actor id (`system/auditor`). Its calls fail soft
+/// (`audit.failed`), so they neither start nor end a room's failure
+/// streak ([`Store::failure_streak`]).
+pub const AUDITOR_ACTOR: &str = "auditor";
+
+// Final whole-branch review M4
+/// A process's halt signal (R12): set once, to the room that failed. The
+/// engine's `Halt` is this type; [`Router::watch_halt`] makes retry waits
+/// observe it.
+pub type HaltSignal = Arc<OnceLock<RoomId>>;
+
 /// Conservative bytes-per-token for the pre-call estimate.
 const BYTES_PER_TOKEN: u64 = 3;
 
@@ -120,6 +132,11 @@ pub enum RouterError {
     /// and nothing was sent.
     #[error("kill switch pulled")]
     Killed,
+    /// Final whole-branch review M4: another room of the process failed
+    /// (R12) while this call waited to retry; nothing more was sent. The
+    /// engine records its `room.paused "halted: …"`.
+    #[error("halted: another room of the process failed")]
+    Halted,
     /// retarget Task 3: `Router::from_config` could not build a backend.
     /// Names env vars and paths, never key values.
     #[error("router config: {0}")]
@@ -144,6 +161,8 @@ pub struct Router {
     cfg: RouterConfig,
     prices: PriceTable,
     backends: BTreeMap<String, Backend>,
+    /// Final whole-branch review M4: the halt of the run using this router.
+    halt: Mutex<Option<HaltSignal>>,
 }
 
 struct Route<'a> {
@@ -159,7 +178,28 @@ impl Router {
             cfg,
             prices,
             backends,
+            halt: Mutex::new(None),
         }
+    }
+
+    // Final whole-branch review M4
+    /// Makes every call observe `halt` (R12): a retry wait ends early once
+    /// it is set, and no attempt is sent after it ([`RouterError::Halted`]).
+    /// Replaces the halt of an earlier run.
+    pub fn watch_halt(&self, halt: HaltSignal) {
+        *self
+            .halt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(halt);
+    }
+
+    /// Whether the watched halt is set.
+    fn halted(&self) -> bool {
+        self.halt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|h| h.get().is_some())
     }
 
     pub fn caps(&self) -> &Caps {
@@ -335,6 +375,16 @@ impl Router {
     /// on a real clock (in slices, so a pulled kill switch is seen within a
     /// second), an instant [`Clock::skip_millis`] on a fake one. Any other
     /// 4xx returns at once.
+    ///
+    /// Final whole-branch review C1: a room's chat calls (every kind but
+    /// the auditor's) also share the room's failure streak, read from the
+    /// log ([`Store::failure_streak`]): the time since its first failed
+    /// chat response after its last ok one. A budget pause does not reset
+    /// it and a restart keeps it. A retry wait that would take the streak
+    /// past [`RETRY_WINDOW_MS`] returns the last error instead, and so does
+    /// a reservation that clamps once the streak is past the window (the
+    /// room fails rather than pausing again; R12 then halts the others).
+    /// M4: no attempt is sent once the watched halt is set.
     #[allow(clippy::too_many_arguments)]
     async fn run<T>(
         &self,
@@ -361,13 +411,31 @@ impl Router {
         let mut malformed_retried = false;
         let mut transient_retries: u32 = 0;
         let mut waited_ms: i64 = 0;
+        // Final whole-branch review C1: this call shares the room's streak.
+        let streaked = purpose == ModelPurpose::Chat && ctx.kind != CallKind::Audit;
+        let mut last_transient: Option<RouterError> = None;
         loop {
             self.check_kill(gate.store(), ctx)?; // retarget Task 3
+            if self.halted() {
+                return Err(RouterError::Halted); // M4
+            }
             let est_usd = route.price.usd(&estimate).map_err(|_| RouterError::Cost)?;
             // v1 Task 2: the atomic reserve (sum + compare + append).
-            let reservation = gate
-                .reserve(ctx, est_usd)
-                .map_err(|e| gate_error(e, est_tokens))?;
+            let reservation = match gate.reserve(ctx, est_usd) {
+                Ok(r) => r,
+                Err(e) => {
+                    let e = gate_error(e, est_tokens);
+                    // C1: a clamp past the streak's window fails the room.
+                    if streaked && matches!(e, RouterError::Clamped { .. }) {
+                        if let Some(f) =
+                            self.past_window(gate, ctx, &clock, last_transient.take())?
+                        {
+                            return Err(f);
+                        }
+                    }
+                    return Err(e);
+                }
+            };
 
             let request = {
                 let mut store = gate.store().lock();
@@ -480,27 +548,96 @@ impl Router {
                 return Err(failure);
             }
             let wait = backoff_ms(transient_retries, retry_after);
-            if waited_ms + wait > RETRY_WINDOW_MS {
+            // C1: the room's streak, not only this call's waits.
+            let spent = if streaked {
+                waited_ms.max(self.streak_ms(gate, ctx, &clock)?)
+            } else {
+                waited_ms
+            };
+            if spent + wait > RETRY_WINDOW_MS {
                 return Err(failure);
             }
             self.wait(&clock, wait).await;
             waited_ms += wait;
             transient_retries += 1;
+            last_transient = Some(failure);
         }
+    }
+
+    // Final whole-branch review C1
+    /// How long the room of `ctx` has been failing (0: its latest chat
+    /// response is ok, or it has none).
+    fn streak_ms(
+        &self,
+        gate: &BudgetGate,
+        ctx: &CallContext,
+        clock: &Arc<dyn Clock>,
+    ) -> Result<i64, RouterError> {
+        let Some(room) = ctx.session_id.as_ref() else {
+            return Ok(0);
+        };
+        let streak = gate
+            .store()
+            .lock()
+            .failure_streak(room.as_str(), AUDITOR_ACTOR)?;
+        let Some(s) = streak else {
+            return Ok(0);
+        };
+        let since = Timestamp::parse_rfc3339(&s.since_ts).map_err(|e| {
+            StoreError::Corrupt(format!(
+                "model.response at an unreadable time {:?}: {e}",
+                s.since_ts
+            ))
+        })?;
+        Ok((clock.now().unix_millis() - since.unix_millis()).max(0))
+    }
+
+    // Final whole-branch review C1
+    /// When the room's streak is past [`RETRY_WINDOW_MS`]: the error to
+    /// fail with instead of a clamp, `in_call` (this call's last transient
+    /// failure) or else the room's last failure from the log, when that
+    /// was transient. `None`: the clamp stands (the room pauses).
+    fn past_window(
+        &self,
+        gate: &BudgetGate,
+        ctx: &CallContext,
+        clock: &Arc<dyn Clock>,
+        in_call: Option<RouterError>,
+    ) -> Result<Option<RouterError>, RouterError> {
+        if self.streak_ms(gate, ctx, clock)? < RETRY_WINDOW_MS {
+            return Ok(None);
+        }
+        if in_call.is_some() {
+            return Ok(in_call);
+        }
+        let Some(room) = ctx.session_id.as_ref() else {
+            return Ok(None);
+        };
+        let streak = gate
+            .store()
+            .lock()
+            .failure_streak(room.as_str(), AUDITOR_ACTOR)?;
+        Ok(streak.and_then(|s| match s.last_status {
+            None => Some(RouterError::Transport(s.last_error.unwrap_or_default())),
+            Some(status) if is_transient(status) => Some(RouterError::Http { status }),
+            Some(_) => None,
+        }))
     }
 
     // Final review I1
     /// Waits `ms` on `clock`: real time on a real clock, in one-second
     /// slices that end early once the kill switch is pulled (the next
-    /// attempt's kill check then records it); an instant skip on a fake
-    /// clock. No store lock is held.
+    /// attempt's kill check then records it) or, final whole-branch review
+    /// M4, the watched halt is set (the next attempt returns
+    /// [`RouterError::Halted`]); an instant skip on a fake clock. No store
+    /// lock is held.
     async fn wait(&self, clock: &Arc<dyn Clock>, ms: i64) {
         if !clock.is_real_time() {
             clock.skip_millis(ms);
             return;
         }
         let mut left = u64::try_from(ms).unwrap_or(0);
-        while left > 0 && !self.cfg.kill.is_pulled() {
+        while left > 0 && !self.cfg.kill.is_pulled() && !self.halted() {
             let slice = left.min(1000);
             tokio::time::sleep(std::time::Duration::from_millis(slice)).await;
             left -= slice;
