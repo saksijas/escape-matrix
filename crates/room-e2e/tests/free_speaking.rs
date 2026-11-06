@@ -625,3 +625,34 @@ async fn pass_marks_notices_seen() {
     }
     h.assert_replay_equal();
 }
+
+// v2.1 final fix I1: some OpenAI-compatible providers send `"arguments": ""`
+// (or whitespace) for a tool without parameters. `pass` must still pass,
+// not retry and end as a malformed call.
+#[tokio::test]
+async fn blank_pass_arguments_still_pass() {
+    let h = Harness::new("blank_pass");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+    );
+    let mut engine = start(&h, &cfg, "blank_pass");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events_of(&h, ROOM);
+
+    let mut passed: Vec<String> = of(&ev, "turn.passed")
+        .iter()
+        .map(|e| s(&payload(e)["persona_id"]))
+        .collect();
+    passed.sort();
+    assert_eq!(
+        passed,
+        ["innovator", "video-desk"],
+        "both blank passes pass"
+    );
+    let pass = results(&ev, "pass");
+    assert_eq!(pass.len(), 2, "one call each, no retry: {pass:?}");
+    assert!(pass.iter().all(|p| p.0 == "ok"), "{pass:?}");
+    assert!(of(&ev, "escape_attempt").is_empty());
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
