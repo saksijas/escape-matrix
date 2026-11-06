@@ -131,3 +131,10 @@ Found in the Task 10 review: a birth is several events (born, first version, sea
 - Option 2: Brave's published $0.005 from the spec (unverified).
 - Option 3: No price; refuse search until verified.
 - Why: an over-estimate can only make the $75 wall trip early, never late; option 3 would make the first live run blind. Listed in the Task 13 checklist.
+
+### D18 — What the running `room` process does when an intervention pause opens
+(Only matters if you set `pause_every_days` > 0; default 0 = never pause.)
+- Option 1: **The process stays up and waits: it checks every few seconds for your `room resume` (recorded by the CLI) or the timeout (then records `human.silent` on time), and still honours `room stop-all`** — selected (recommended).
+- Option 2: The process exits "paused"; you or a timer start it again.
+- Option 3: Ignore pauses in the long-running process.
+- Why: on a 24/7 VPS under systemd, option 2 needs extra timers and records silence late; option 1 records silence at the real deadline and keeps one process, one database writer at a time (the CLI's resume is a single append; SQLite WAL handles it).
