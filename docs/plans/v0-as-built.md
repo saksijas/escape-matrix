@@ -1675,3 +1675,56 @@ births another one in its place. A crash between a blend's `tool.result ok` and 
 (or a mutation's and its version) re-runs that call on resume. A collapse
 in the tick can leave `living ≥ 2` (population not reachable); the room
 still reports `Collapsed` and a later resume continues it.
+
+**Task 10 fix round 1 (rulings D14, D15; review findings).** Supersedes the
+lines above where they differ.
+- **No collapse while 2+ live (D14).** `evolution::tick` returns
+  `Result<()>` (`TickOutcome` removed). When `birth::one` returns `None`
+  the birth loop stops and the room carries on below `population`; the
+  shortfall is recorded once a day as `rule.rejected { rule: "population",
+  patch: {"value": <population>}, reason: "population not reached: <n>
+  living of <population>; …" }` from `system/evolution`
+  (`evolution::SHORT_PREFIX`, `Store::population_short_on`). Reusing
+  `rule.rejected` (the population rule could not be met) keeps the event
+  kinds exactly design §5.8. The day loop's `< 2 living` check is the only
+  `room.collapsed` path.
+- **`Engine::resume` needs `paths.seeds`:** unset → new
+  `EngineError::NoSeedsDir` (message names `paths.seeds`), unreadable →
+  `EngineError::Seed`; both before anything is written. Resume now loads
+  `engine.library` from it (used only by immigrant births and
+  `adopt_foreign_value`; the cast is still rebuilt from the log, D5).
+  Harness: `room_e2e::with_seeds(cfg)`; the resume helpers in
+  `distillation.rs`, `permanent_identity.rs`, `selection_birth.rs` use it.
+- **Atomic births (D15).** `Store::append_all(Vec<NewEvent>) -> Result<Vec<Event>, StoreError>`
+  writes every event and its projection rows in one transaction (each gets
+  the next `seq`; ids minted when each `NewEvent` is built, so `caused_by`
+  chains within the batch work; any refusal rolls all back). `birth.rs`
+  builds each birth as a `BirthBatch` — `persona.born`, v1, `persona.seated`,
+  inherited copies, stubs / seed memories — and commits it with one
+  `append_all`. The child's mutation (a model call) stays outside; evolution
+  step 4a finishes it after a crash. Event ids, timestamps and order are
+  unchanged, so no golden changed. The "orphan born without a version"
+  known limit is gone.
+- **Single stagnation window.** The tick (flag and parent ranking) reads only
+  `stagnation.days`. `rules::mirror_window(engine, rule, value, applied)`,
+  called by vote close after a passed `rule.applied`, keeps the scalar
+  `stagnation_days` equal: a passed patch to either applies the other
+  (`rule.applied` by `{system, rules, mirror}`, actor `system/rules`,
+  evidence `[applied event]`, caused by it) when the day count differs.
+  `rules::WINDOW_RULES`.
+- `vitality_once` is `UNIQUE(session_id, persona_id, day)`.
+- `adopt_foreign_value` excludes the persona's whole lineage:
+  `mutation::lineage(store, room, persona)` = the persona and every
+  ancestor via `personas.parents` (a clone's original seed, a child's
+  parents and theirs), for both the library pool and the living fallback.
+- Tests: 172 pass, 0 ignored. New: room-store `append_all_is_one_transaction`;
+  room-engine `tests/mutation.rs` `lineage_walks_every_ancestor`; room-e2e
+  `no_birth_possible_leaves_the_room_short` (replaces
+  `no_birth_possible_collapses_the_room`: seeds dir = the 3 cast seeds →
+  clone, clone, then `Completed` with 3 living and one shortfall row),
+  `resume_without_seeds_dir_is_refused`, `birth_batch_failure_writes_nothing`
+  (persona id `persona_0001` taken by another room's persona: blend
+  accepted, batch refused, nothing of the birth written, replay equal; next
+  run births `persona_0002` replacing the same retirement),
+  `stagnation_window_is_one_number` (fixture `window_mirror.mock.json`).
+  Changed: `resume_needs_the_room_and_keeps_its_knobs` (library = the seeds).

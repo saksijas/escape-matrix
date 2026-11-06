@@ -4,7 +4,7 @@
 //! `Rng::for_draw(rng_seed, ["mutation-op", day, persona])`, is applied by
 //! one `CallKind::Mutate` model call forced (D12) to call `mutate {text}`.
 //! `adopt_foreign_value` also shows an excerpt of a random library seed's
-//! philosophy (never the persona's own). The new text becomes the next
+//! philosophy (never one of the persona's own lineage, [`lineage`]). The new text becomes the next
 //! version: `by = {mutation, <op>, random}`, reason `random mutation: <op>`,
 //! no evidence (allowed for random mutations only), `mutation =
 //! random:<op>`. It is permanent like every version.
@@ -243,6 +243,28 @@ pub(crate) fn text_fields(args: &Value, keys: &[&str]) -> Result<Vec<String>, St
         .collect()
 }
 
+// v0 Task 10 fix round 1
+/// `persona` and every ancestor of it in this room (parents, their
+/// parents, …), from the `personas` rows.
+pub fn lineage(
+    store: &room_store::Store,
+    room: &room_core::id::RoomId,
+    persona: &PersonaId,
+) -> Result<std::collections::BTreeSet<PersonaId>, EngineError> {
+    let mut seen = std::collections::BTreeSet::from([persona.clone()]);
+    let mut todo = vec![persona.clone()];
+    while let Some(p) = todo.pop() {
+        if let Some(row) = store.persona_row(room, &p)? {
+            for parent in row.parents {
+                if seen.insert(parent.clone()) {
+                    todo.push(parent);
+                }
+            }
+        }
+    }
+    Ok(seen)
+}
+
 /// Applies one random mutation to living `persona` (caused by
 /// `caused_by`). `Ok(None)` when no operator is allowed or the call failed
 /// twice (`reflection.failed { reason: "mutate" }` recorded).
@@ -266,10 +288,13 @@ pub async fn random(
     // `paths.seeds`), from another living persona's philosophy, so the
     // drawn operator never changes with the process's state.
     let foreign: Option<(String, String)> = if op == "adopt_foreign_value" {
+        // Fix round 1: never its own lineage (a clone's original seed, a
+        // child's parents and their ancestors).
+        let own = lineage(&engine.store, &engine.room_id, persona)?;
         let mut pool: Vec<(String, String)> = engine
             .seed_library()?
             .into_iter()
-            .filter(|s| s.id != *persona)
+            .filter(|s| !own.contains(&s.id))
             .map(|s| (s.name, s.philosophy))
             .collect();
         if pool.is_empty() {
@@ -277,7 +302,7 @@ pub async fn random(
                 .store
                 .living_personas(&engine.room_id)?
                 .into_iter()
-                .filter(|o| o.persona_id != *persona)
+                .filter(|o| !own.contains(&o.persona_id))
                 .map(|o| (o.name, o.philosophy))
                 .collect();
         }

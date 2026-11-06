@@ -62,6 +62,8 @@ fn start(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
 }
 
 fn resume(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
+    // v0 Task 10 fix round 1: resume needs the seed library.
+    let cfg = &room_e2e::with_seeds(cfg.clone());
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(cfg, mock, kill.clone(), None);
     Engine::resume(

@@ -306,9 +306,9 @@ CREATE TABLE vitality (
     relational_shift REAL NOT NULL,
     session_id TEXT
 );
--- v0 Task 10: one vitality row per persona per day, even across a
--- resumed tick.
-CREATE UNIQUE INDEX vitality_once ON vitality(persona_id, day);
+-- v0 Task 10: one vitality row per persona per day in a room, even across
+-- a resumed tick.
+CREATE UNIQUE INDEX vitality_once ON vitality(session_id, persona_id, day);
 
 CREATE TABLE escape_attempts (
     event_seq INTEGER PRIMARY KEY REFERENCES events(seq),

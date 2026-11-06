@@ -129,6 +129,24 @@ impl Store {
         Ok(event)
     }
 
+    // v0 Task 10 fix round 1 (ruling D15)
+    /// Appends `events` in order, each with the next `seq`, writing every
+    /// event and its projection rows in ONE transaction: any refusal
+    /// (trigger, check, identity rule) writes none of them. Ids are minted
+    /// when each `NewEvent` is built, so later events may be `caused_by`
+    /// earlier ones of the same batch.
+    pub fn append_all(&mut self, events: Vec<NewEvent>) -> Result<Vec<Event>, StoreError> {
+        let tx = self.conn.transaction()?;
+        let mut out = Vec::with_capacity(events.len());
+        for new in events {
+            let event = new.with_seq(next_seq(&tx)?);
+            write(&tx, &event)?;
+            out.push(event);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
     /// Writes an already-recorded event (replay). Its `seq` must be above
     /// every stored `seq`; gaps are allowed (a session slice).
     pub fn import(&mut self, event: &Event) -> Result<(), StoreError> {

@@ -29,11 +29,11 @@
 //! idempotence key: a retirement with a birth caused by it is replaced).
 
 use room_core::config::SeedMemories;
-use room_core::event::{Actor, By, ByKind, Provenance};
+use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
 use room_core::id::{EventId, MemoryId, PersonaId, prefix};
 use room_core::kinds::{
-    BirthKind, EventKind, MemoryKind, Mutation, PersonaBorn, PersonaSeated, PersonaVersioned,
-    ReflectionFailed,
+    BirthKind, EventKind, MemoryKind, MemoryWritten, Mutation, PersonaBorn, PersonaSeated,
+    PersonaVersioned, ReflectionFailed,
 };
 use room_llm::{CallContext, CallKind, ChatRequest, Message, Role};
 use room_store::{LivingPersona, Memory};
@@ -43,7 +43,7 @@ use serde_json::Value;
 
 use crate::chair::ChairRule;
 use crate::engine::{Engine, EngineError, SEED_MEMORY_IMPORTANCE};
-use crate::memory::{self, NewMemory};
+use crate::memory::{IMPORTANCE_MAX, IMPORTANCE_MIN};
 use crate::mutation::{self, STRUCTURED_MAX_TOKENS, Structured, forced_call, text_fields};
 use crate::personas::{STANDARD_TOOLS, seed_evidence};
 use crate::prompt::{clean, one_line};
@@ -117,7 +117,13 @@ pub async fn one(
 /// The two parent candidates, best first.
 fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
     let chair: ChairRule = rules::get(&engine.store, &engine.room_id, "chair")?;
-    let window: u32 = rules::get(&engine.store, &engine.room_id, "stagnation_days")?;
+    // Fix round 1: the one stagnation window (`stagnation.days`).
+    let window = rules::get::<crate::evolution::StagnationRule>(
+        &engine.store,
+        &engine.room_id,
+        "stagnation",
+    )?
+    .days;
     let to = engine.day;
     let from = (to + 1).saturating_sub(window.max(1));
     let mut ranked: Vec<(f64, usize, LivingPersona)> = vec![];
@@ -176,29 +182,40 @@ fn birth_provenance(id: String, via: &str, reason: String, evidence: Vec<String>
     }
 }
 
-/// `persona.born` → v1 → `persona.seated`; returns the v1 event id and the
-/// birth event id.
-fn record_birth(
-    engine: &mut Engine,
-    cause: Option<EventId>,
-    born: PersonaBorn,
-    philosophy: String,
-    provenance: Provenance,
-    mutation: Mutation,
-    seat_reason: String,
-) -> Result<(EventId, EventId), EngineError> {
-    let id = born.persona_id.clone();
-    let mut e = engine.event_now(actor(), EventKind::PersonaBorn(born));
-    if let Some(c) = cause {
-        e = e.caused_by(c);
-    }
-    let born = engine.append(e)?;
-    let v1 = engine.append(
-        engine
+// Fix round 1 (ruling D15)
+/// Every event of one birth — `persona.born` → v1 → `persona.seated` →
+/// its first memories — written by ONE `Store::append_all` transaction, so
+/// a crash or a refusal leaves either the whole persona or nothing (no
+/// orphan that is born without a philosophy, eats the retirement it
+/// replaces, or holds a seed). Ids are minted as each event is built, so the
+/// `caused_by` chain is complete before anything is written.
+struct BirthBatch {
+    persona: PersonaId,
+    born: EventId,
+    v1: EventId,
+    events: Vec<NewEvent>,
+}
+
+impl BirthBatch {
+    fn new(
+        engine: &Engine,
+        cause: Option<EventId>,
+        born: PersonaBorn,
+        philosophy: String,
+        provenance: Provenance,
+        mutation: Mutation,
+        seat_reason: String,
+    ) -> Self {
+        let persona = born.persona_id.clone();
+        let mut b = engine.event_now(actor(), EventKind::PersonaBorn(born));
+        if let Some(c) = cause {
+            b = b.caused_by(c);
+        }
+        let v1 = engine
             .event_now(
                 actor(),
                 EventKind::PersonaVersioned(PersonaVersioned {
-                    persona_id: id.clone(),
+                    persona_id: persona.clone(),
                     version: 1,
                     philosophy,
                     provenance,
@@ -207,49 +224,71 @@ fn record_birth(
                     diff: String::new(),
                 }),
             )
-            .caused_by(born.id.clone()),
-    )?;
-    engine.append(
-        engine
+            .caused_by(b.id.clone());
+        let seat = engine
             .event_now(
                 Actor::system("chair"),
                 EventKind::PersonaSeated(PersonaSeated {
-                    persona_id: id,
+                    persona_id: persona.clone(),
                     version: 1,
                     reason: seat_reason,
                 }),
             )
-            .caused_by(v1.id.clone()),
-    )?;
-    Ok((v1.id, born.id))
-}
-
-/// Copies `notes` into `persona`'s stream as new distilled memories that
-/// link their originals.
-fn inherit(
-    engine: &mut Engine,
-    persona: &PersonaId,
-    born: &EventId,
-    notes: &[Memory],
-) -> Result<(), EngineError> {
-    for m in notes {
-        memory::write(
-            engine,
-            actor(),
-            Some(born.clone()),
-            NewMemory {
-                persona_id: persona.clone(),
-                kind: MemoryKind::Distilled,
-                text: m.text.clone(),
-                importance: m.importance,
-                about: None,
-                source_ids: vec![],
-                evidence: vec![],
-                links: vec![m.memory_id.to_string()],
-            },
-        )?;
+            .caused_by(v1.id.clone());
+        Self {
+            persona,
+            born: b.id.clone(),
+            v1: v1.id.clone(),
+            events: vec![b, v1, seat],
+        }
     }
-    Ok(())
+
+    /// A `memory.written` of the newborn on the engine's day, caused by the
+    /// birth (what `memory::write` would append, without appending).
+    fn memory(
+        &mut self,
+        engine: &Engine,
+        kind: MemoryKind,
+        text: String,
+        importance: u8,
+        about: Option<PersonaId>,
+        links: Vec<String>,
+    ) {
+        let body = EventKind::MemoryWritten(MemoryWritten {
+            memory_id: MemoryId::new(engine.store.ids().next_id(prefix::MEMORY)),
+            persona_id: self.persona.clone(),
+            kind,
+            text,
+            importance: importance.clamp(IMPORTANCE_MIN, IMPORTANCE_MAX),
+            day: engine.day,
+            links,
+            source_ids: vec![],
+            evidence: vec![],
+            about_persona_id: about,
+        });
+        self.events
+            .push(engine.event_now(actor(), body).caused_by(self.born.clone()));
+    }
+
+    /// Copies of `notes` that link their originals.
+    fn inherit(&mut self, engine: &Engine, notes: &[Memory]) {
+        for m in notes {
+            self.memory(
+                engine,
+                MemoryKind::Distilled,
+                m.text.clone(),
+                m.importance,
+                None,
+                vec![m.memory_id.to_string()],
+            );
+        }
+    }
+
+    /// Writes the whole birth; returns the v1 event id.
+    fn commit(self, engine: &mut Engine) -> Result<EventId, EngineError> {
+        engine.store.append_all(self.events)?;
+        Ok(self.v1)
+    }
 }
 
 async fn child(
@@ -338,7 +377,7 @@ async fn child(
     notes.extend(top_distilled(engine, &b.persona_id, INHERIT_PER_PARENT)?);
     let id = PersonaId::new(engine.store.ids().next_id(prefix::PERSONA));
     let pair = format!("{}+{}", a.persona_id, b.persona_id);
-    let (v1, born) = record_birth(
+    let mut batch = BirthBatch::new(
         engine,
         Some(cause.unwrap_or_else(|| accepted.called.clone())),
         PersonaBorn {
@@ -359,8 +398,8 @@ async fn child(
         ),
         Mutation::Blend,
         format!("birth: child of {} and {}", a.persona_id, b.persona_id),
-    )?;
-    inherit(engine, &id, &born, &notes)?;
+    );
+    batch.inherit(engine, &notes);
     let stub = format!(
         "I am the child of {} ({}) and {} ({}).",
         one_line(&a.name),
@@ -369,22 +408,18 @@ async fn child(
         b.persona_id
     );
     for parent in [&a.persona_id, &b.persona_id] {
-        memory::write(
+        batch.memory(
             engine,
-            actor(),
-            Some(born.clone()),
-            NewMemory {
-                persona_id: id.clone(),
-                kind: MemoryKind::Relationship,
-                text: stub.clone(),
-                importance: STUB_IMPORTANCE,
-                about: Some(parent.clone()),
-                source_ids: vec![],
-                evidence: vec![],
-                links: vec![],
-            },
-        )?;
+            MemoryKind::Relationship,
+            stub.clone(),
+            STUB_IMPORTANCE,
+            Some(parent.clone()),
+            vec![],
+        );
     }
+    let v1 = batch.commit(engine)?;
+    // The mutation is a model call, so it cannot share the transaction; a
+    // crash before it is finished by the next tick (evolution step 4a).
     mutation::random(engine, &id, Some(v1)).await?;
     Ok(Some(id))
 }
@@ -416,7 +451,7 @@ fn clone(
     };
     let notes = top_distilled(engine, &orig.persona_id, usize::MAX)?;
     let id = PersonaId::new(engine.store.ids().next_id(prefix::PERSONA));
-    let (_, born) = record_birth(
+    let mut batch = BirthBatch::new(
         engine,
         cause,
         PersonaBorn {
@@ -440,8 +475,9 @@ fn clone(
         ),
         Mutation::None,
         format!("birth: clone of {}", orig.persona_id),
-    )?;
-    inherit(engine, &id, &born, &notes)?;
+    );
+    batch.inherit(engine, &notes);
+    batch.commit(engine)?;
     Ok(Some(id))
 }
 
@@ -459,7 +495,7 @@ fn immigrant(
     let mut rng = Rng::for_draw(engine.rng_seed, &["birth-immigrant", &day, &n]);
     let seed =
         pool[usize::try_from(rng.below(pool.len() as u64)).expect("index fits usize")].clone();
-    let (_, born) = record_birth(
+    let mut batch = BirthBatch::new(
         engine,
         cause,
         PersonaBorn {
@@ -480,25 +516,19 @@ fn immigrant(
         ),
         Mutation::None,
         "birth: immigrant from the seed library".into(),
-    )?;
+    );
     if engine.knobs.social.seed_memories == SeedMemories::Rich {
         for text in &seed.seed_memories {
-            memory::write(
+            batch.memory(
                 engine,
-                actor(),
-                Some(born.clone()),
-                NewMemory {
-                    persona_id: seed.id.clone(),
-                    kind: MemoryKind::Episodic,
-                    text: text.clone(),
-                    importance: SEED_MEMORY_IMPORTANCE,
-                    about: None,
-                    source_ids: vec![],
-                    evidence: vec![],
-                    links: vec![],
-                },
-            )?;
+                MemoryKind::Episodic,
+                text.clone(),
+                SEED_MEMORY_IMPORTANCE,
+                None,
+                vec![],
+            );
         }
     }
+    batch.commit(engine)?;
     Ok(Some(seed.id))
 }

@@ -111,6 +111,71 @@ pub fn get_before<T: DeserializeOwned>(
         .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
 }
 
+// v0 Task 10 fix round 1
+/// The two rules that hold the stagnation window.
+pub const WINDOW_RULES: (&str, &str) = ("stagnation_days", "stagnation");
+
+// v0 Task 10 fix round 1
+/// The stagnation window is ONE number: the `stagnation` rule's `days` is
+/// what the evolution tick reads (flag and parent ranking alike). The
+/// scalar `stagnation_days` is kept equal to it: when a vote applies one of
+/// the two with a different window, this applies the other to match
+/// (`rule.applied` by `{system, rules, mirror}`, caused by `applied`).
+pub fn mirror_window(
+    engine: &mut Engine,
+    rule: &str,
+    value: &Value,
+    applied: &EventId,
+) -> Result<(), EngineError> {
+    let (scalar, object) = WINDOW_RULES;
+    let room = engine.room_id.clone();
+    let (target, days) = match rule {
+        r if r == scalar => (object, value.as_u64()),
+        r if r == object => (scalar, value.get("days").and_then(Value::as_u64)),
+        _ => return Ok(()),
+    };
+    let Some(days) = days else {
+        return Ok(());
+    };
+    let Some((version, current)) = engine.store.current_rule(&room, target)? else {
+        return Ok(());
+    };
+    let new = if target == scalar {
+        Value::from(days)
+    } else {
+        let mut v = current.clone();
+        v["days"] = Value::from(days);
+        v
+    };
+    if new == current {
+        return Ok(());
+    }
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: target.to_owned(),
+        from_version: Some(version),
+        to_version: version + 1,
+        value: new,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "mirror".into(),
+            },
+            reason: format!(
+                "`{scalar}` and `{object}.days` are one stagnation window; `{rule}` changed it \
+                 to {days}"
+            ),
+            evidence: vec![applied.to_string()],
+        },
+    });
+    engine.append(
+        engine
+            .event_now(Actor::system("rules"), body)
+            .caused_by(applied.clone()),
+    )?;
+    Ok(())
+}
+
 /// The current rules as prompt lines, `- rule (vN): value`, each capped
 /// at [`crate::prompt::ECHO_CAP`] characters (ruling D11).
 pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError> {

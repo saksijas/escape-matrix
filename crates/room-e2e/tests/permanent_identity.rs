@@ -74,6 +74,8 @@ fn start(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>, seeds: &Path)
 }
 
 fn resume(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
+    // v0 Task 10 fix round 1: resume needs the seed library.
+    let cfg = &room_e2e::with_seeds(cfg.clone());
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(cfg, mock, kill.clone(), None);
     Engine::resume(
@@ -489,7 +491,9 @@ async fn resume_needs_the_room_and_keeps_its_knobs() {
         assert_eq!(c.tools_allowed, s.tools_allowed);
         assert_eq!(c.fixed, s.fixed || c.id.as_str() == "moderator");
     }
-    assert!(engine.library.is_empty());
+    // v0 Task 10 fix round 1: the library (immigrants only) is read from
+    // paths.seeds; the cast above never is.
+    assert_eq!(engine.library, seeds);
     drop(engine);
     h.assert_replay_equal();
 }

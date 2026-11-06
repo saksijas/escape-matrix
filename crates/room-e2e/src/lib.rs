@@ -170,6 +170,14 @@ pub fn seeds_dir() -> PathBuf {
 }
 
 /// The env var the mock provider's key is named by in [`mock_config`].
+// v0 Task 10 fix round 1
+/// `cfg` with `paths.seeds` = the repo's seed library: what
+/// `Engine::resume` needs (it refuses without one).
+pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
+    cfg.paths.seeds = Some(seeds_dir().display().to_string());
+    cfg
+}
+
 pub const MOCK_KEY_ENV: &str = "MOCK_API_KEY";
 /// The mock model's price row (every E2E routes both roles to it).
 pub const MOCK_PRICES: &str = r#"{"models": [{"provider": "mock", "model": "mock-1",

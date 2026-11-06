@@ -465,3 +465,39 @@ fn import_rejects_out_of_order_seq() {
     target.import(&all[4]).unwrap();
     assert_eq!(events(&target), 3);
 }
+
+// v0 Task 10 fix round 1 (ruling D15)
+#[test]
+fn append_all_is_one_transaction() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    let before = (events(&store), store.dump().unwrap());
+    // A batch whose last event is refused (a second birth of the same id)
+    // writes nothing at all, not even its valid first events.
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let b = store
+        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
+        .caused_by(a.id.clone());
+    let bad = store.new_event(Actor::system("test"), born("revenue"));
+    assert!(store.append_all(vec![a, b, bad]).is_err());
+    assert_eq!((events(&store), store.dump().unwrap()), before);
+    // The same batch without the bad event lands whole, in order, with
+    // its caused_by chain intact.
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let b = store
+        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
+        .caused_by(a.id.clone());
+    let out = store.append_all(vec![a, b]).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[1].seq, out[0].seq + 1);
+    assert_eq!(out[1].caused_by.as_ref(), Some(&out[0].id));
+    assert_eq!(events(&store), before.0 + 2);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM living_personas"), 2);
+    assert_eq!(
+        rebuild(&store.events(None).unwrap(), None)
+            .unwrap()
+            .dump()
+            .unwrap(),
+        store.dump().unwrap()
+    );
+}

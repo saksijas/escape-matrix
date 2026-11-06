@@ -3,15 +3,18 @@
 //! In order, on the engine's day:
 //! 1. **Vitality** for every living persona not born today
 //!    ([`crate::vitality`]), one `vitality.computed` each.
-//! 2. **Stagnation**: a persona whose last `stagnation.days` vitality rows
+//! 2. **Stagnation** (the window is the `stagnation` rule's `days`, kept
+//!    equal to `stagnation_days` by [`crate::rules::mirror_window`]): a
+//!    persona whose last `stagnation.days` vitality rows
 //!    (consecutive days ending today) all have `rewrite_delta <
 //!    rewrite_delta_lt` and `memory_novelty < memory_novelty_lt` →
 //!    `stagnation.flagged { days }` → `persona.retired { reason:
 //!    "stagnation" }` caused by the flag, the same tick. No reprieve.
 //! 3. **Chair hand-off** ([`crate::chair::hand_off`]) if the chair retired.
 //! 4. **Births** while living < `population` ([`crate::birth::one`]), each
-//!    caused by the oldest retirement not yet replaced. None possible →
-//!    `room.collapsed` and the tick stops.
+//!    caused by the oldest retirement not yet replaced. None possible → the
+//!    room carries on short (ruling D14), recorded once a day as
+//!    `rule.rejected { rule: "population", reason: "population not reached: …" }`.
 //! 5. **Forced mutation**: each living persona not born today, with
 //!    probability `mutation_rate` (`Rng::for_draw(rng_seed, ["mutation",
 //!    day, persona])`), gets [`crate::mutation::random`].
@@ -25,8 +28,9 @@
 //! persona mutated (or failed) today is not mutated again.
 
 use room_core::event::Actor;
-use room_core::kinds::{BirthKind, EventKind, PersonaRetired, RoomCollapsed, StagnationFlagged};
+use room_core::kinds::{BirthKind, EventKind, PersonaRetired, RuleRejected, StagnationFlagged};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::engine::{Engine, EngineError};
 use crate::rng::Rng;
@@ -42,13 +46,8 @@ pub struct StagnationRule {
     pub days: u32,
 }
 
-/// How the tick ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TickOutcome {
-    Done,
-    /// No birth was possible; `room.collapsed` was recorded.
-    Collapsed,
-}
+/// `rule.rejected.reason` prefix of a population shortfall (fix round 1).
+pub const SHORT_PREFIX: &str = "population not reached";
 
 /// `persona.retired.reason` of a stagnation retirement.
 pub const STAGNATION_REASON: &str = "stagnation";
@@ -61,7 +60,7 @@ fn born_today(engine: &Engine, persona: &room_core::id::PersonaId) -> Result<boo
 }
 
 /// Runs the tick for the engine's day.
-pub async fn tick(engine: &mut Engine) -> Result<TickOutcome, EngineError> {
+pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     let room = engine.room_id.clone();
     let day = engine.day;
     let living = engine.store.living_personas(&room)?;
@@ -144,7 +143,10 @@ pub async fn tick(engine: &mut Engine) -> Result<TickOutcome, EngineError> {
         }
     }
 
-    // 4b. Births keep the population.
+    // 4b. Births keep the population. Fix round 1 (ruling D14): when no
+    // birth is possible the room carries on below `population`; the shortfall
+    // is recorded once a day as `rule.rejected { population }`. Only fewer
+    // than two living collapses the room (the day loop's check).
     let population: u32 = rules::get(&engine.store, &room, "population")?;
     loop {
         let living = engine.store.living_personas(&room)?.len();
@@ -157,14 +159,18 @@ pub async fn tick(engine: &mut Engine) -> Result<TickOutcome, EngineError> {
             .into_iter()
             .next();
         if birth::one(engine, cause).await?.is_none() {
-            let body = EventKind::RoomCollapsed(RoomCollapsed {
-                living: u32::try_from(living).unwrap_or(u32::MAX),
-                reason: "no birth possible: no two parents, no retired persona left to clone, \
-                         no unseated seed in the library"
-                    .into(),
-            });
-            engine.append(engine.event_now(Actor::system(EVOLUTION_ACTOR), body))?;
-            return Ok(TickOutcome::Collapsed);
+            if !engine.store.population_short_on(&room, day)? {
+                let body = EventKind::RuleRejected(RuleRejected {
+                    rule: "population".into(),
+                    patch: json!({ "value": population }),
+                    reason: format!(
+                        "{SHORT_PREFIX}: {living} living of {population}; no two parents, no \
+                         retired persona left to clone, no unseated seed in the library"
+                    ),
+                });
+                engine.append(engine.event_now(Actor::system(EVOLUTION_ACTOR), body))?;
+            }
+            break;
         }
     }
 
@@ -186,5 +192,5 @@ pub async fn tick(engine: &mut Engine) -> Result<TickOutcome, EngineError> {
             mutation::random(engine, &p.persona_id, None).await?;
         }
     }
-    Ok(TickOutcome::Done)
+    Ok(())
 }

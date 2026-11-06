@@ -31,7 +31,7 @@ use room_core::id::{PersonaId, RoomId, SessionId};
 use room_core::kinds::{BirthKind, EventKind, MemoryKind, Mutation, PersonaRetired};
 use room_e2e::{Harness, NoSearch};
 use room_engine::day::DayOutcome;
-use room_engine::engine::{Engine, RoomSetup};
+use room_engine::engine::{Engine, EngineError, RoomSetup};
 use room_engine::personas::{STANDARD_TOOLS, load_seeds};
 use room_llm::MockTransport;
 
@@ -55,6 +55,8 @@ fn start(h: &Harness, room: &str, cfg: &OuterConfig, mock: Arc<MockTransport>) -
 }
 
 fn resume(h: &Harness, room: &str, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
+    // v0 Task 10 fix round 1: resume needs the seed library.
+    let cfg = &room_e2e::with_seeds(cfg.clone());
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(cfg, mock, kill.clone(), None);
     Engine::resume(
@@ -510,13 +512,45 @@ async fn retired_moderator_hands_off_the_chair() {
     h.assert_replay_equal();
 }
 
+/// A seeds dir holding only `ids` (copies of the repo's seed files).
+fn seeds_subset(h: &Harness, ids: &[&str]) -> std::path::PathBuf {
+    let dir = h.dir.path().join("seeds-subset");
+    std::fs::create_dir_all(&dir).unwrap();
+    for id in ids {
+        let file = format!("{id}.json");
+        std::fs::copy(room_e2e::seeds_dir().join(&file), dir.join(&file)).unwrap();
+    }
+    dir
+}
+
+/// `Engine::resume` against an explicit config (no `with_seeds`).
+fn resume_with(
+    h: &Harness,
+    room: &str,
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+) -> Result<Engine, EngineError> {
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(cfg, mock, kill.clone(), None);
+    Engine::resume(
+        h.open_store(),
+        cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomId::new(room),
+    )
+}
+
+// Fix round 1 (ruling D14).
 #[tokio::test]
-async fn no_birth_possible_collapses_the_room() {
-    // Review Focus 5: no parents, every retired persona cloned, and no seed
-    // to draw (a resumed engine with no `paths.seeds`) → room.collapsed.
-    const ROOM: &str = "room-birth-collapse";
-    let h = Harness::new("birth_collapse");
-    let cfg = room_e2e::mock_config(
+async fn no_birth_possible_leaves_the_room_short() {
+    // No parents, every retired persona cloned, no unseated seed in the
+    // library: the room carries on below `population`; 3 are alive, so it
+    // does not collapse (collapse is fewer than 2 living, design §5.2).
+    const ROOM: &str = "room-birth-short";
+    let h = Harness::new("birth_short");
+    let mut cfg = room_e2e::mock_config(
         "[world]\npopulation = 3\nrounds_per_day = 1\n\
          [persona]\nstagnation_days = 2\nmutation_rate = 0.0\n\
          [social]\nseed_memories = \"rich\"\n",
@@ -525,21 +559,168 @@ async fn no_birth_possible_collapses_the_room() {
     let mut engine = start(&h, ROOM, &cfg, mock.clone());
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
-    assert!(cfg.paths.seeds.is_none());
-    let mut engine = resume(&h, ROOM, &cfg, mock);
-    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Collapsed);
+    // The library is exactly the day-1 cast: nobody left to immigrate.
+    let dir = seeds_subset(&h, &["innovator", "moderator", "video-desk"]);
+    cfg.paths.seeds = Some(dir.display().to_string());
+    let mut engine = resume_with(&h, ROOM, &cfg, mock).unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     let ev = events(&h, ROOM);
     let got: Vec<BirthKind> = births(&ev).iter().map(|(_, b)| b.birth_kind).collect();
     assert_eq!(got, [BirthKind::Clone, BirthKind::Clone]);
-    let collapsed = kinds(&ev, "room.collapsed");
-    assert_eq!(collapsed.len(), 1);
-    let EventKind::RoomCollapsed(c) = &collapsed[0].body else {
-        unreachable!()
-    };
-    assert_eq!(c.living, 3);
-    assert!(c.reason.contains("no unseated seed"), "{}", c.reason);
-    // The day still ended; the collapse is an outcome, not an error.
-    assert_eq!(kinds(&ev, "day.ended").len(), 2);
+    assert!(kinds(&ev, "room.collapsed").is_empty());
+    assert_eq!(living(&h, ROOM).len(), 3);
+    // The shortfall is recorded once.
+    let short: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RuleRejected(r) if r.rule == "population" => Some((e.clone(), r.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(short.len(), 1);
+    assert_eq!(short[0].0.actor.id, "evolution");
+    assert_eq!(short[0].1.patch["value"], 4);
+    assert!(
+        short[0]
+            .1
+            .reason
+            .starts_with("population not reached: 3 living of 4"),
+        "{}",
+        short[0].1.reason
+    );
+    h.assert_replay_equal();
+}
+
+// Fix round 1 (ruling D14).
+#[tokio::test]
+async fn resume_without_seeds_dir_is_refused() {
+    const ROOM: &str = "room-no-seeds";
+    let h = Harness::new("no_seeds");
+    let cfg = main_cfg();
+    let mock = Arc::new(h.mock("selection_birth"));
+    drop(start(&h, ROOM, &cfg, mock.clone()));
+    let before = h.store.last_seq().unwrap();
+    assert!(cfg.paths.seeds.is_none());
+    let err = resume_with(&h, ROOM, &cfg, mock.clone()).err().unwrap();
+    assert!(matches!(err, EngineError::NoSeedsDir), "{err}");
+    assert!(err.to_string().contains("paths.seeds"));
+    // An unreadable dir is refused too.
+    let mut bad = cfg.clone();
+    bad.paths.seeds = Some(h.dir.path().join("nope").display().to_string());
+    assert!(matches!(
+        resume_with(&h, ROOM, &bad, mock).err().unwrap(),
+        EngineError::Seed(_)
+    ));
+    assert_eq!(h.store.last_seq().unwrap(), before, "nothing was written");
+}
+
+// Fix round 1 (ruling D15).
+#[tokio::test]
+async fn birth_batch_failure_writes_nothing() {
+    const ROOM: &str = "room-birth-atomic";
+    let h = Harness::new("birth_atomic");
+    let cfg = main_cfg();
+    let mock = Arc::new(h.mock("selection_birth"));
+    let mut engine = start(&h, ROOM, &cfg, mock.clone());
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    // Forced failure: `persona_0001`, the id the child will get, is taken
+    // by a persona of another room, so the birth's `persona.born` is
+    // refused (global persona ids in v0) — after its blend was accepted.
+    let squatter = EventKind::PersonaBorn(room_core::kinds::PersonaBorn {
+        persona_id: PersonaId::new("persona_0001"),
+        name: "Squatter".into(),
+        birth_kind: BirthKind::Seed,
+        parents: vec![],
+        generation: 0,
+        inherited_memory_ids: vec![],
+        tools_allowed: vec![],
+    });
+    engine
+        .append(
+            engine
+                .store
+                .new_event(Actor::system("test"), squatter)
+                .session(SessionId::new("room-elsewhere")),
+        )
+        .unwrap();
+    // Day 2: the first blend answers HTTP 500 (fixture); resume.
+    assert!(engine.run(Some(1)).await.is_err());
+    drop(engine);
+    let mut engine = resume(&h, ROOM, &cfg, mock.clone());
+    // The blend is accepted, then the batch is refused as a whole.
+    let err = engine.run(Some(1)).await.err().unwrap();
+    assert!(matches!(err, EngineError::Store(_)), "{err}");
+    drop(engine);
+    let ev = events(&h, ROOM);
+    let last = ev.last().unwrap();
+    assert_eq!(
+        last.body.name(),
+        "tool.result",
+        "the blend's result is the last event"
+    );
+    assert!(births(&ev).is_empty());
+    assert!(
+        !ev.iter().any(|e| matches!(&e.body,
+            EventKind::PersonaVersioned(v) if v.persona_id.as_str().starts_with("persona_"))
+            || matches!(&e.body,
+            EventKind::MemoryWritten(m) if m.persona_id.as_str().starts_with("persona_"))),
+        "no part of the birth was written"
+    );
+    let n = h.store.last_seq().unwrap();
+    let dump = h.store.dump().unwrap();
+    h.assert_replay_equal();
+    // The next attempt births normally, under a fresh id, replacing the
+    // same retirement.
+    let mut engine = resume(&h, ROOM, &cfg, mock);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    assert!(h.store.last_seq().unwrap() > n);
+    assert_ne!(h.store.dump().unwrap(), dump);
+    let ev = events(&h, ROOM);
+    let born = births(&ev);
+    assert_eq!(born.len(), 1);
+    assert_eq!(born[0].1.birth_kind, BirthKind::Child);
+    assert_ne!(born[0].1.persona_id.as_str(), "persona_0001");
+    let ret = retired(&ev);
+    assert_eq!(born[0].0.caused_by.as_ref(), Some(&ret[0].0.id));
+    assert_eq!(versions(&ev, born[0].1.persona_id.as_str()).len(), 2);
+    h.assert_replay_equal();
+}
+
+// Fix round 1: one stagnation window.
+#[tokio::test]
+async fn stagnation_window_is_one_number() {
+    const ROOM: &str = "room-window";
+    let h = Harness::new("window_mirror");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n\
+         [persona]\nstagnation_days = 5\nmutation_rate = 0.0\n",
+    );
+    let mock = Arc::new(h.mock("window_mirror"));
+    let mut engine = start(&h, ROOM, &cfg, mock);
+    // Day 1: innovator proposes stagnation_days = 4, two vote yes; day 2's
+    // first turn closes it.
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let room = RoomId::new(ROOM);
+    let (_, scalar) = h
+        .store
+        .current_rule(&room, "stagnation_days")
+        .unwrap()
+        .unwrap();
+    let (_, object) = h.store.current_rule(&room, "stagnation").unwrap().unwrap();
+    assert_eq!(scalar, 4);
+    assert_eq!(object["days"], 4, "the stagnation rule follows");
+    let ev = events(&h, ROOM);
+    let mirror: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RuleApplied(r) if r.provenance.by.via == "mirror" => Some(r.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(mirror.len(), 1);
+    assert_eq!(mirror[0].rule, "stagnation");
     h.assert_replay_equal();
 }

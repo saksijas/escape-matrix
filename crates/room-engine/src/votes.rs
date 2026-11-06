@@ -341,7 +341,7 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
         .store
         .current_rule(&engine.room_id, rule)?
         .map(|(v, _)| v);
-    engine.append(
+    let applied = engine.append(
         engine
             .event_now(
                 Actor::system(RULES_ACTOR),
@@ -366,7 +366,17 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
             )
             .caused_by(voted.id),
     )?;
+    // v0 Task 10 fix round 1: one stagnation window.
+    crate::rules::mirror_window(engine, rule, &applied_value(&applied), &applied.id)?;
     Ok(())
+}
+
+// v0 Task 10 fix round 1
+fn applied_value(e: &room_core::event::Event) -> Value {
+    match &e.body {
+        EventKind::RuleApplied(r) => r.value.clone(),
+        _ => Value::Null,
+    }
 }
 
 /// The open votes as `persona` sees them in its prompt.

@@ -1140,3 +1140,19 @@ impl Store {
         Ok(out)
     }
 }
+
+// v0 Task 10 fix round 1 (ruling D14)
+impl Store {
+    /// Whether the tick of `day` already recorded a population shortfall
+    /// (`rule.rejected { rule: "population" }` from `system/evolution`).
+    pub fn population_short_on(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND kind = 'rule.rejected' \
+             AND actor_kind = 'system' AND actor_id = 'evolution' \
+             AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.rule') = 'population')",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+}

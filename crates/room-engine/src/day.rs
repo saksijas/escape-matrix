@@ -36,7 +36,7 @@ use crate::reflect;
 // v0 Task 9
 use crate::distill;
 // v0 Task 10
-use crate::evolution::{self, TickOutcome};
+use crate::evolution;
 
 /// How a day (or a run of days) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,10 +179,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
     }
     // v0 Task 10: 3. the evolution tick (design §5.4).
-    let tick = match evolution::tick(engine).await {
-        Ok(t) => t,
-        Err(e) => return stop(e),
-    };
+    if let Err(e) = evolution::tick(engine).await {
+        return stop(e);
+    }
     // v0 Task 7: `day.ended` carries the last round in its envelope.
     engine.append(
         engine
@@ -201,10 +200,6 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     }
     engine.day = day + 1;
     engine.round = 1;
-    // v0 Task 10: no birth was possible; `room.collapsed` is recorded.
-    if tick == TickOutcome::Collapsed {
-        return Ok(DayOutcome::Collapsed);
-    }
     Ok(DayOutcome::Completed)
 }
 

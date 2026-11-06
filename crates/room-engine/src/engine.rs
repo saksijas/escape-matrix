@@ -77,6 +77,14 @@ pub enum EngineError {
     /// The room's recorded config snapshot does not read back.
     #[error("room config snapshot: {0}")]
     Snapshot(String),
+    // v0 Task 10 fix round 1 (ruling D14)
+    /// `Engine::resume` without `paths.seeds`: immigrant births would have
+    /// no library to draw from, so the room would starve; nothing is
+    /// written.
+    #[error(
+        "room.toml has no paths.seeds: a resumed room needs the seed library for immigrant births"
+    )]
+    NoSeedsDir,
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -119,7 +127,7 @@ pub struct Engine {
     pub library: Vec<Seed>,
     // v0 Task 10
     /// `paths.seeds` from `room.toml`: where an immigrant birth reads the
-    /// library when `library` is empty (a resumed engine).
+    /// library when `library` is empty. `resume` always loads it.
     pub seeds_dir: Option<std::path::PathBuf>,
     killed: bool,
     // v0 Task 6
@@ -282,7 +290,9 @@ impl Engine {
     /// [`crate::day::run_day`] at its next slot, an ended one moves to the
     /// next day), and every persona's self from `current_persona_versions`
     /// as the turns read it. `cast` is the day-1 cast rebuilt from its
-    /// births (v1 text, birth tools, no seed memories); `library` is empty.
+    /// births (v1 text, birth tools, no seed memories); `library` is read
+    /// from `cfg.paths.seeds` (v0 Task 10 fix round 1; refused with
+    /// [`EngineError::NoSeedsDir`] when unset).
     /// Appends `room.resumed { reason }` (`system/engine`). The kill switch
     /// is not cleared and a budget wall is checked again on the next call.
     ///
@@ -303,6 +313,13 @@ impl Engine {
         if store.room_ended(&room_id)? {
             return Err(EngineError::RoomEnded(room_id));
         }
+        // v0 Task 10 fix round 1 (ruling D14): the library is read now, so a
+        // missing or unreadable seeds dir is refused before anything is
+        // written, not discovered at the first immigrant birth.
+        let Some(seeds_dir) = cfg.paths.seeds.as_ref().map(std::path::PathBuf::from) else {
+            return Err(EngineError::NoSeedsDir);
+        };
+        let library = crate::personas::load_seeds(&seeds_dir)?;
         let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
             .map_err(|e| EngineError::Snapshot(e.to_string()))?;
         let (day, round, reason) = match store.last_day(&room_id)? {
@@ -352,10 +369,11 @@ impl Engine {
             day,
             round,
             cast,
-            library: vec![],
             // v0 Task 10: the live room.toml's seeds dir (an operational
-            // path, not a room knob).
-            seeds_dir: cfg.paths.seeds.as_ref().map(std::path::PathBuf::from),
+            // path, not a room knob). Only immigrant births and
+            // `adopt_foreign_value` read it; no living persona does (D5).
+            library,
+            seeds_dir: Some(seeds_dir),
             killed: false,
             paused: None,
         };
