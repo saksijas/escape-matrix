@@ -73,3 +73,15 @@ E2E with the mock:
 - **A5 (O-R2):** one extra turn per persona per round (built), or unlimited within the caps.
 - **A8 (O-R3):** whispers visible to the chronicler (built), or kept out of the story.
 - **A8 (O-R8):** whisper gists may pass to children through distilled notes (built), or whisper memories are left out of distillation.
+
+## 7. Free talk: a group chat in beats (Mustafa, 2026-11-06 ~21:45)
+
+Mustafa asked to turn off the chair mechanics: "they should speak freely… always listen and then interact". He chose shape A, a group chat in beats, folded into v2.1.
+
+| # | Decision |
+|---|---|
+| A12 | **No chair.** There is no turn order, no Moderator-speaks-last and no challenge slot. The `chair` rule is retired: it no longer appears in the rules table and can't be voted on. A one-time system event at the first v2.1 start records the retirement. The Moderator becomes an ordinary persona and keeps its id, name, philosophy and gene. |
+| A13 | **A beat.** In each beat every living persona is called once and sees everything said since its own last beat. It either speaks (text) or stays silent (`pass`, or an empty reply that it marks silent). A beat's messages appear together, in an order shuffled by the room's seeded RNG (stream "beat", keyed by day and beat). Everyone hears them in the next beat. Addressing by name is plain text and needs no tool. |
+| A14 | **Silence is real.** A silent persona puts nothing into the conversation. No "(passed)" line is shown to personas. The operator's transcript marks silence with a small · line. `turn.passed` stays recorded. This also closes the "(passed)" forgery minor. |
+| A15 | **A day.** The day runs up to `rounds_per_day` beats. The rule keeps its name for replay but now means beats per day, and it stays votable. The day ends early after **2 consecutive fully silent beats**. Votes close after a number of beats instead of rounds. |
+| A16 | **Speed and limits.** Calls within a beat may run concurrently, each through the BudgetGate (concurrency-safe). Results are recorded in a fixed order (seat order, then shuffle for display), so replay stays byte-equal. Per beat, each persona gets at most 1 whisper and 1 mid-day rewrite; norm proposals stay at 1 per day. `ask_floor` is removed before it ever runs live, because with no floor it has no purpose: it comes out of `ROOM_TOOLS` and the registry, and is never granted. |
