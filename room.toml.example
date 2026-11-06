@@ -33,6 +33,12 @@ usd_per_day = 12.0
 usd_per_room_day = 5.0
 max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate/chronicle 2048)
 search_calls_per_hour = 20
+# Brave budget (2026-11-07): search calls (news and web_search, every room)
+# in a rolling 30 days, counted from the log like the hourly cap. Brave bills
+# about $0.0075 a call, so 600 is about $4.50 of a $5 month. Over it,
+# web_search is `clamped` and news is recorded as failed ("clamped"); the
+# room never pauses for it. Absent: 600.
+search_calls_per_month = 600
 
 [providers.anthropic]
 kind = "anthropic"
@@ -109,14 +115,25 @@ kind = "brave"
 base_url = "https://api.search.brave.com/res/v1/web/search"
 api_key_env = "BRAVE_API_KEY"
 
-# News from outside: at the start of each sim day, each room receives one
-# real headline (Brave's news search, past day; a category drawn by the
-# room's seeded RNG). The system chooses it; it is untrusted data in that
-# day's turn prompts, never a topic. One search per room per day at the
-# search price, through the caps. Absent: on when BRAVE_API_KEY is set.
+# News from outside: on a day that has news, each room receives one real
+# headline at the start of the day (Brave's news search, past day; a
+# category drawn by the room's seeded RNG). The system chooses it; it is
+# untrusted data in that day's turn prompts, never a topic. One search per
+# headline at the search price, through the caps. Absent: on when
+# BRAVE_API_KEY is set, with the defaults below.
+# Brave budget (2026-11-07): a day d has news when d is a multiple of
+# every_days (days 10, 20, ...) or when the room was circling on day d-1:
+# at least half of the personas who spoke that day repeated, word for word
+# after normalisation, at least loop_threshold of their sentences from
+# their own earlier turns that day (the supervisor's repetition measure).
+# Never when the room had a headline on any of the min_gap_days days
+# before d.
 # [news]
 # enabled = true
-# per_day = 1      # 1 to 3
+# per_day = 1          # 1 to 3
+# every_days = 10      # 1 to 365
+# loop_threshold = 0.5 # above 0, at most 1 (1 turns the loop trigger off)
+# min_gap_days = 3     # 0 to 365
 
 [paths]
 db = "room.db"

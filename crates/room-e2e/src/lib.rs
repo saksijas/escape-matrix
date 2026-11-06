@@ -433,6 +433,17 @@ pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
     mock_config_caps(knobs_toml, usd, usd, usd)
 }
 
+// Brave budget (2026-11-07)
+/// [`mock_config`] with one more `[caps]` line (e.g.
+/// `"search_calls_per_month = 2"`).
+pub fn mock_config_with_cap(knobs_toml: &str, cap_line: &str) -> OuterConfig {
+    let toml = MOCK_TOML.replace(
+        "search_calls_per_hour = 20\n",
+        &format!("search_calls_per_hour = 20\n{cap_line}\n"),
+    );
+    OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("mock room.toml")
+}
+
 // v1 Task 10
 /// [`mock_config`] with its three USD hard caps set: the shared week and
 /// day, and the per-room day. The knobs set the per-room soft cap

@@ -282,6 +282,7 @@ async fn two_rooms_have_calls_in_flight_at_once() {
                 usd_per_room_day: 5.0,
                 max_tokens_per_call: 256,
                 search_calls_per_hour: 20,
+                search_calls_per_month: None,
             },
             roles: [(
                 "persona".to_owned(),

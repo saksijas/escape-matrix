@@ -198,6 +198,10 @@ pub struct Engine {
     /// off): [`OuterConfig::news_per_day`] of the live `room.toml`, keyed
     /// by whether the search backend is a real one with a key.
     pub news_per_day: u32,
+    // Brave budget (2026-11-07)
+    /// When this room's news arrives ([`OuterConfig::news_cadence`] of the
+    /// live `room.toml`).
+    pub news_cadence: room_core::config::NewsCadence,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -547,6 +551,7 @@ impl Engine {
             chronicler: cfg.chronicler_on(),        // chronicler
             chronicler_role: cfg.chronicler_role(), // chronicler role
             news_per_day: news,                     // news from outside
+            news_cadence: cfg.news_cadence(),       // Brave budget
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -752,6 +757,7 @@ impl Engine {
             chronicler: cfg.chronicler_on(),        // chronicler
             chronicler_role: cfg.chronicler_role(), // chronicler role
             news_per_day: news,                     // news from outside
+            news_cadence: cfg.news_cadence(),       // Brave budget
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -849,6 +855,7 @@ impl Engine {
             chronicler: cfg.chronicler_on(),
             chronicler_role: cfg.chronicler_role(),
             news_per_day: news,
+            news_cadence: cfg.news_cadence(), // Brave budget
             killed: false,
             paused: None,
             budget_hold: None,

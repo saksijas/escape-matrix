@@ -127,6 +127,7 @@ fn rig_at(
                 usd_per_room_day: room_day_usd,
                 max_tokens_per_call,
                 search_calls_per_hour: 20,
+                search_calls_per_month: None,
             },
             roles: [(
                 "moderator".to_owned(),

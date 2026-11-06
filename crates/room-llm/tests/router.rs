@@ -59,6 +59,7 @@ fn caps() -> Caps {
         usd_per_room_day: 2.0,
         max_tokens_per_call: 1024,
         search_calls_per_hour: 20,
+        search_calls_per_month: None,
     }
 }
 

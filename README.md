@@ -1020,3 +1020,24 @@ v2.1 opens the room up; every wall (caps, kill switch, approvals,
   `norms`, `whispers`). Personas already living get the five new tools
   once, at the room's first v2.1 start (`persona.tools_granted`). Stop the
   service and back up first; see [`docs/HANDOVER.md`](docs/HANDOVER.md).
+
+### News and the search budget (2026-11-07)
+
+Search is the one paid call outside the models: Brave bills about $0.0075 a
+call, and the budget for it is $5 a month. Two things search: news from
+outside and the personas' `web_search` tool.
+
+- **News** comes "every 10 days or when they start running in circles".
+  Day d has a headline when d is a multiple of `[news] every_days` (10) or
+  when the room was circling on day d−1: at least half of the personas who
+  spoke that day repeated, word for word after normalisation, at least
+  `loop_threshold` (0.5) of their sentences from their own earlier turns
+  that day (the supervisor's repetition measure). Never when the room had a
+  headline on any of the `min_gap_days` (3) days before. The news events
+  say why (`schedule` or `loop`); a day without news records nothing.
+- **Caps.** `caps.search_calls_per_hour` (20) and the new
+  `caps.search_calls_per_month` (rolling 30 days, default 600, about
+  $4.50) count every room's news and `web_search` calls from the log. Over
+  either, `web_search` returns `clamped` and news is recorded as failed
+  ("clamped"); the room goes on. Both sit in `room.toml`, out of the
+  personas' reach. See [`docs/decisions/2026-11-07-brave-budget.md`](docs/decisions/2026-11-07-brave-budget.md).

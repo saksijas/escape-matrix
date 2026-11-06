@@ -517,6 +517,7 @@ async fn prompt_text_is_what_model_request_records() {
                 usd_per_room_day: 5.0,
                 max_tokens_per_call: 512,
                 search_calls_per_hour: 20,
+                search_calls_per_month: None,
             },
             roles: [(
                 "persona".to_owned(),

@@ -676,6 +676,28 @@ pub struct Caps {
     pub usd_per_room_day: f64,
     pub max_tokens_per_call: u32,
     pub search_calls_per_hour: u32,
+    // Brave budget (Mustafa 2026-11-07)
+    /// Search calls (news and `web_search`, every room) in a rolling 30
+    /// days, counted from the log like the hourly cap. `None` (absent):
+    /// [`DEFAULT_SEARCH_CALLS_PER_MONTH`]; left out of the snapshot then,
+    /// so older snapshots stay byte-identical. Read it with
+    /// [`Caps::search_calls_per_month`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_calls_per_month: Option<u32>,
+}
+
+// Brave budget
+/// The monthly search cap when `caps.search_calls_per_month` is absent:
+/// 600 calls, about $4.50 at Brave's $0.0075 a call, under a $5 month.
+pub const DEFAULT_SEARCH_CALLS_PER_MONTH: u32 = 600;
+
+impl Caps {
+    // Brave budget
+    /// `caps.search_calls_per_month`, or its default.
+    pub fn search_calls_per_month(&self) -> u32 {
+        self.search_calls_per_month
+            .unwrap_or(DEFAULT_SEARCH_CALLS_PER_MONTH)
+    }
 }
 
 /// v1 Task 2 (D34): the per-room daily hard cap a snapshot from before it
@@ -761,15 +783,62 @@ pub struct SearchConfig {
 }
 
 // News from outside (Mustafa 2026-11-06)
-/// `[news] enabled = true|false, per_day = 1`: at the start of each sim
-/// day, each room receives `per_day` real headlines (1 by default, at most
+/// `[news] enabled = true|false, per_day = 1`: on a sim day that has news,
+/// each room receives `per_day` real headlines (1 by default, at most
 /// [`NEWS_PER_DAY_MAX`]), chosen by the system, never by the operator.
+///
+/// Brave budget (Mustafa 2026-11-07): a day has news when it is a multiple
+/// of `every_days` (schedule) or when the room was circling the day before
+/// (loop: at least half of the personas who spoke that day have a
+/// repetition of at least `loop_threshold`), and not when the room had a
+/// headline on any of the `min_gap_days` days before it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewsConfig {
     pub enabled: bool,
     #[serde(default = "default_news_per_day")]
     pub per_day: u32,
+    // Brave budget
+    #[serde(default = "default_news_every_days")]
+    pub every_days: u32,
+    #[serde(default = "default_news_loop_threshold")]
+    pub loop_threshold: f64,
+    #[serde(default = "default_news_min_gap_days")]
+    pub min_gap_days: u32,
+}
+
+// Brave budget
+/// When news may arrive (see [`NewsConfig`]); the defaults when `[news]`
+/// is absent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NewsCadence {
+    pub every_days: u32,
+    pub loop_threshold: f64,
+    pub min_gap_days: u32,
+}
+
+/// `[news] every_days` default: a scheduled headline on days 10, 20, ….
+pub const DEFAULT_NEWS_EVERY_DAYS: u32 = 10;
+/// `[news] loop_threshold` default: a persona circles on a day when at
+/// least half of its sentences that day repeat, word for word after
+/// normalisation, a sentence it already said earlier that day (the
+/// supervisor's repetition measure).
+pub const DEFAULT_NEWS_LOOP_THRESHOLD: f64 = 0.5;
+/// `[news] min_gap_days` default.
+pub const DEFAULT_NEWS_MIN_GAP_DAYS: u32 = 3;
+/// The longest `every_days` and `min_gap_days`.
+pub const NEWS_DAYS_MAX: u32 = 365;
+
+fn default_news_every_days() -> u32 {
+    DEFAULT_NEWS_EVERY_DAYS
+}
+
+fn default_news_loop_threshold() -> f64 {
+    DEFAULT_NEWS_LOOP_THRESHOLD
+}
+
+fn default_news_min_gap_days() -> u32 {
+    DEFAULT_NEWS_MIN_GAP_DAYS
 }
 
 /// The most headlines a room may receive a day.
@@ -882,6 +951,24 @@ impl OuterConfig {
         }
     }
 
+    // Brave budget
+    /// When news may arrive: `[news]`'s cadence, or the defaults when it
+    /// is absent.
+    pub fn news_cadence(&self) -> NewsCadence {
+        match &self.news {
+            Some(n) => NewsCadence {
+                every_days: n.every_days,
+                loop_threshold: n.loop_threshold,
+                min_gap_days: n.min_gap_days,
+            },
+            None => NewsCadence {
+                every_days: DEFAULT_NEWS_EVERY_DAYS,
+                loop_threshold: DEFAULT_NEWS_LOOP_THRESHOLD,
+                min_gap_days: DEFAULT_NEWS_MIN_GAP_DAYS,
+            },
+        }
+    }
+
     // Chronicler role
     /// The model role the chronicler calls: [`CHRONICLER_ROLE`] when
     /// `[models] chronicler` is set, else [`MODERATOR_ROLE`].
@@ -916,6 +1003,10 @@ impl OuterConfig {
             "caps.search_calls_per_hour",
             u64::from(c.search_calls_per_hour),
         )?;
+        // Brave budget
+        if let Some(m) = c.search_calls_per_month {
+            nonzero("caps.search_calls_per_month", u64::from(m))?;
+        }
 
         for (name, p) in &self.providers {
             env_name(&format!("providers.{name}.api_key_env"), &p.api_key_env)?;
@@ -948,6 +1039,21 @@ impl OuterConfig {
                 return invalid(&format!(
                     "news.per_day must be between 1 and {NEWS_PER_DAY_MAX}"
                 ));
+            }
+            // Brave budget
+            if !(1..=NEWS_DAYS_MAX).contains(&n.every_days) {
+                return invalid(&format!(
+                    "news.every_days must be a whole number from 1 to {NEWS_DAYS_MAX}"
+                ));
+            }
+            if n.min_gap_days > NEWS_DAYS_MAX {
+                return invalid(&format!(
+                    "news.min_gap_days must be a whole number from 0 to {NEWS_DAYS_MAX}"
+                ));
+            }
+            let t = n.loop_threshold;
+            if !(t.is_finite() && t > 0.0 && t <= 1.0) {
+                return invalid("news.loop_threshold must be above 0 and at most 1");
             }
         }
         // v1 Task 8

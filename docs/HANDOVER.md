@@ -67,6 +67,25 @@
   `child.wish_lapsed` (`bond: …` / `cooldown: …`), in the report's
   "Chosen wishes lapsed" line and the chronicle's lives. Tests:
   `crates/room-e2e/tests/bond_rule.rs`.
+- **News and the search budget** (branch `feat/brave-budget`, Mustafa
+  2026-11-07, `docs/decisions/2026-11-07-brave-budget.md`). Brave bills
+  about $0.0075 a search (32 calls = $0.24) against a $5 month, and news
+  came once per room per sim day (every few real minutes). Now a room gets
+  a headline on day d only when d is a multiple of `[news] every_days`
+  (10: days 10, 20, …) or the room was **circling** on day d−1 (at least
+  half of the personas who spoke had a repetition ≥ `loop_threshold`, 0.5,
+  the supervisor's measure over that day's own turns), and never within
+  `min_gap_days` (3) of its last headline. `news.arrived` / `news.failed`
+  carry `why: "schedule" | "loop"`; a day without news records nothing;
+  the report marks a loop headline "(the room was circling)". A new outer
+  cap `caps.search_calls_per_month` (rolling 30 days, every room, news and
+  `web_search` together, default 600 ≈ $4.50) clamps `web_search` and
+  fails news ("clamped: … per 30 days"), never pausing the room. The hourly
+  cap stays. `seeds/prices.json` prices Brave at $0.0075, verified, so the
+  "unverified prices in use: search brave" warning is gone. No new env key;
+  the live `room.toml` needs no change (the defaults apply on restart), but
+  can set the four knobs. Tests: the Brave-budget part of
+  `crates/room-e2e/tests/news.rs`.
 
 ## What to do first: switch the live DB to v2.1 (Mustafa's steps)
 
