@@ -111,6 +111,8 @@ fn seed_old_memories(engine: &mut Engine) -> Vec<(MemoryId, String)> {
             source_ids: vec![],
             evidence: vec![],
             about_persona_id: None,
+            respect: None, // v1 Task 6
+            warmth: None,
         });
         let e = engine.event_now(Actor::persona(who.as_str(), 1), body);
         engine.append(e).unwrap();

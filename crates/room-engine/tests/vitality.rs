@@ -94,6 +94,8 @@ fn memory(s: &mut Store, id: &str, kind: MemoryKind, day: u32, text: &str, about
         source_ids: vec![],
         evidence: vec![],
         about_persona_id: about.map(PersonaId::new),
+        respect: None, // v1 Task 6
+        warmth: None,
     });
     let e = s
         .new_event(Actor::system("test"), body)

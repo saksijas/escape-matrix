@@ -226,6 +226,7 @@ pub fn persona_versions(
 
 /// `memories/<id>.json`: the persona's memories, oldest first, with how
 /// often each was injected into a prompt.
+/// v1 Task 6: with `respect` and `warmth` (null unless written).
 pub fn memories_json(
     store: &Store,
     room: &RoomId,
@@ -233,7 +234,7 @@ pub fn memories_json(
 ) -> Result<Value, EngineError> {
     Ok(arr(store.query_json(
         "SELECT m.event_seq AS seq, m.ts, m.memory_id, m.persona_id, m.kind, m.text, \
-         m.importance, m.day, m.links, m.source_ids, m.evidence, m.about_persona_id, \
+         m.importance, m.day, m.links, m.source_ids, m.evidence, m.about_persona_id, m.respect, m.warmth, \
          (SELECT COUNT(*) FROM memory_access a WHERE a.memory_id = m.memory_id) AS accessed \
          FROM memories m WHERE m.session_id = ?1 AND m.persona_id = ?2 ORDER BY m.event_seq",
         &[&room.as_str(), &persona.as_str()],

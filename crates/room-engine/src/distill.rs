@@ -367,6 +367,8 @@ fn write_note(
             source_ids: source_ids.clone(),
             evidence: vec![],
             links: vec![], // v0 Task 10
+            respect: None, // v1 Task 6: a note carries no feelings
+            warmth: None,
         },
     )?;
     engine.append(

@@ -699,6 +699,19 @@ BEGIN
 END;
 "#;
 
+// v1 Task 6
+/// Migration 6 (design v1 §5.7, D32): a relationship memory's `respect` and
+/// `warmth`, each −1..1 or NULL. Only a `relationship` memory may carry
+/// them. `ALTER TABLE … ADD COLUMN` runs in place on a v5 database; every
+/// existing row reads NULL, as its event (which has no such fields) replays.
+/// The table keeps its append-only triggers.
+pub const V6: &str = r#"
+ALTER TABLE memories ADD COLUMN respect REAL
+    CHECK (respect IS NULL OR (respect BETWEEN -1 AND 1 AND kind = 'relationship'));
+ALTER TABLE memories ADD COLUMN warmth REAL
+    CHECK (warmth IS NULL OR (warmth BETWEEN -1 AND 1 AND kind = 'relationship'));
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

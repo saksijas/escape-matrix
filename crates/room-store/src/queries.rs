@@ -93,6 +93,10 @@ pub struct Memory {
     pub source_ids: Vec<MemoryId>,
     pub evidence: Vec<String>,
     pub about_persona_id: Option<PersonaId>,
+    // v1 Task 6 (design v1 §5.7, D32)
+    /// A relationship memory's respect and warmth (−1..1), when written.
+    pub respect: Option<f64>,
+    pub warmth: Option<f64>,
 }
 
 // v0 Task 7
@@ -108,7 +112,7 @@ pub struct DayTurn {
 
 // v0 Task 7
 const MEMORY_COLS: &str = "memory_id, persona_id, kind, text, importance, day, links, \
-     source_ids, evidence, about_persona_id";
+     source_ids, evidence, about_persona_id, respect, warmth"; // v1 Task 6: respect, warmth
 
 // v0 Task 7
 type MemoryCols = (
@@ -122,6 +126,9 @@ type MemoryCols = (
     String,
     String,
     Option<String>,
+    // v1 Task 6
+    Option<f64>,
+    Option<f64>,
 );
 
 // v0 Task 7
@@ -137,12 +144,14 @@ fn memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCols> {
         r.get(7)?,
         r.get(8)?,
         r.get(9)?,
+        r.get(10)?, // v1 Task 6
+        r.get(11)?,
     ))
 }
 
 // v0 Task 7
 fn memory_from(
-    (id, persona, kind, text, importance, day, links, sources, evidence, about): MemoryCols,
+    (id, persona, kind, text, importance, day, links, sources, evidence, about, respect, warmth): MemoryCols,
 ) -> Result<Memory, StoreError> {
     Ok(Memory {
         memory_id: MemoryId::new(id),
@@ -155,6 +164,8 @@ fn memory_from(
         source_ids: serde_json::from_str(&sources)?,
         evidence: serde_json::from_str(&evidence)?,
         about_persona_id: about.map(PersonaId::new),
+        respect, // v1 Task 6
+        warmth,
     })
 }
 

@@ -7,7 +7,9 @@
 //! the gateway allows only `reflect` here, so any other tool is an unknown
 //! tool). The first `reflect` call is checked: 3–5 memories, each
 //! `episodic | relationship | reflection` with text and importance 1–10;
-//! a `relationship` memory names another persona of the room. Evidence ids
+//! a `relationship` memory names another persona of the room (v1 Task 6:
+//! and may carry `respect` and `warmth`, each a finite number in −1..1;
+//! either on any other kind is invalid). Evidence ids
 //! that are neither a memory nor an event of this room are dropped (and
 //! listed in the `tool.result`). Valid → one `memory.written` per memory
 //! (by the persona, day = the engine's day) and `tool.result` `ok`. A
@@ -42,10 +44,13 @@ use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineError};
 use crate::memory::{self, IMPORTANCE_MAX, IMPORTANCE_MIN, NewMemory};
+// v1 Task 6
+use crate::memory::{FEELING_MAX, FEELING_MIN};
 use crate::personas::MODERATOR_ID;
 use crate::prompt::{cap, clean, one_line};
 use crate::tools::schemas;
 use crate::turn::{GATEWAY_ACTOR, call_model, echo};
+use room_core::json::Finite;
 
 /// Output budget for one reflection call (the router clamps it). Final
 /// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024.
@@ -53,7 +58,15 @@ pub const REFLECT_MAX_TOKENS: u32 = 2048;
 /// The actor of `reflection.failed`.
 pub const REFLECT_ACTOR: &str = "reflect";
 
-const MEMORY_KEYS: &[&str] = &["kind", "text", "importance", "about_persona_id", "evidence"];
+const MEMORY_KEYS: &[&str] = &[
+    "kind",
+    "text",
+    "importance",
+    "about_persona_id",
+    "evidence",
+    "respect", // v1 Task 6
+    "warmth",
+];
 const TOP_KEYS: &[&str] = &["memories", "rewrite_philosophy"];
 
 /// One checked memory of a reflection.
@@ -63,6 +76,9 @@ struct Checked {
     importance: u8,
     about: Option<PersonaId>,
     evidence: Vec<String>,
+    // v1 Task 6
+    respect: Option<Finite>,
+    warmth: Option<Finite>,
 }
 
 /// A reflection that passed the checks.
@@ -130,6 +146,9 @@ fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
          other persona; set about_persona_id to its id), reflection (what it means to you). \
          Give each an importance from {IMPORTANCE_MIN} to {IMPORTANCE_MAX}. Evidence is a \
          list of the ids shown in brackets. These memories are what you will remember.\n\
+         A relationship memory may also carry respect (how much you trust their judgement) \
+         and warmth (how much you like them), each a number from -1 to 1. They can \
+         disagree: you may respect someone you dislike.\n\
          You may also rewrite your philosophy with rewrite_philosophy {{text, reason, \
          evidence}}. A rewrite is permanent; nothing is ever undone.\n"
     );
@@ -397,7 +416,9 @@ fn write_all(
                 about: m.about,
                 source_ids: vec![],
                 evidence: m.evidence,
-                links: vec![], // v0 Task 10
+                links: vec![],      // v0 Task 10
+                respect: m.respect, // v1 Task 6
+                warmth: m.warmth,
             },
         )?;
         ids.push(memory.memory_id.to_string());
@@ -451,6 +472,21 @@ fn write_all(
         result["rewrite_refused"] = json!(why);
     }
     Ok((ToolOutcome::Ok, result))
+}
+
+// v1 Task 6
+/// A memory's optional `respect` / `warmth`: absent or null, or a finite
+/// number from −1 to 1 inclusive. `Err` says why, as every reflection check.
+fn feeling(m: &Map<String, Value>, name: &str, what: &str) -> Result<Option<Finite>, String> {
+    let bad = || format!("{what} has a {name} that is not a number from -1 to 1");
+    match m.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => match n.as_f64().map(Finite::new) {
+            Some(Ok(x)) if (FEELING_MIN..=FEELING_MAX).contains(&x.get()) => Ok(Some(x)),
+            _ => Err(bad()),
+        },
+        Some(_) => Err(bad()),
+    }
 }
 
 fn unknown_key(obj: &Map<String, Value>, allowed: &[&str], what: &str) -> Option<String> {
@@ -651,6 +687,20 @@ fn check(
                 "{what} is a relationship memory; set about_persona_id"
             )));
         }
+        // v1 Task 6 (design v1 §5.7, D32)
+        let respect = match feeling(m, "respect", &what) {
+            Ok(x) => x,
+            Err(r) => return Ok(Err(r)),
+        };
+        let warmth = match feeling(m, "warmth", &what) {
+            Ok(x) => x,
+            Err(r) => return Ok(Err(r)),
+        };
+        if kind != MemoryKind::Relationship && (respect.is_some() || warmth.is_some()) {
+            return Ok(Err(format!(
+                "{what} has respect or warmth, but only a relationship memory carries them"
+            )));
+        }
         let mut evidence = vec![];
         match m.get("evidence") {
             None | Some(Value::Null) => {}
@@ -676,6 +726,8 @@ fn check(
             importance,
             about,
             evidence,
+            respect, // v1 Task 6
+            warmth,
         });
     }
     Ok(Ok(Accepted {

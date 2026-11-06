@@ -132,6 +132,8 @@ pub fn all() -> Vec<EventKind> {
             source_ids: vec![],
             evidence: vec!["evt_0009".into()],
             about_persona_id: Some(p("innovator")),
+            respect: None, // v1 Task 6
+            warmth: None,
         }),
         K::MemoryAccessed(MemoryAccessed {
             memory_id: m("mem_0001"),

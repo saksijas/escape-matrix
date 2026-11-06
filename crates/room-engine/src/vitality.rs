@@ -14,6 +14,8 @@
 //! - `relational_shift`: the fraction of the other living personas whose
 //!   latest `relationship` memory about this persona was written today and
 //!   differs from their previous one (a first view counts as a change).
+//!   v1 Task 6 (design v1 §5.7): it differs when its text, its `respect`
+//!   or its `warmth` does (a number written or dropped is a change too).
 
 use room_core::event::{Actor, Event};
 use room_core::id::{PersonaId, RoomId};
@@ -130,7 +132,10 @@ fn relational_shift(
             continue;
         };
         let before = views.iter().find(|m| m.day < day);
-        if before.is_none_or(|b| b.text != today.text) {
+        // v1 Task 6: a change in either number counts as well as the text.
+        if before.is_none_or(|b| {
+            b.text != today.text || b.respect != today.respect || b.warmth != today.warmth
+        }) {
             changed += 1;
         }
     }

@@ -109,6 +109,8 @@ pub fn reply(store: &mut Store, action_id: &ActionId, text: &str) -> Result<Memo
                 source_ids: vec![],
                 evidence: vec![],
                 about_persona_id: None,
+                respect: None, // v1 Task 6
+                warmth: None,
             }),
         )
         .session(SessionId::new(session))
@@ -181,6 +183,8 @@ pub fn nudge(store: &mut Store, room: &RoomId, text: &str) -> Result<MemoryId, E
                 source_ids: vec![],
                 evidence: vec![],
                 about_persona_id: None,
+                respect: None, // v1 Task 6
+                warmth: None,
             }),
         )
         .session(session)

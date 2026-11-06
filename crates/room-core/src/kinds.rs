@@ -320,6 +320,18 @@ payloads! {
         pub evidence: Vec<String>,
         /// The other persona a `relationship` memory is about.
         pub about_persona_id: Option<PersonaId>,
+        // v1 Task 6 (design v1 §5.7, D32)
+        /// A `relationship` memory's respect for the other persona's
+        /// judgement, −1..1, as the persona wrote it. Absent on every other
+        /// memory, on a relationship written without it and in v0 logs, and
+        /// never serialised when absent (old lines stay byte-identical).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub respect: Option<Finite>,
+        // v1 Task 6
+        /// A `relationship` memory's warmth toward the other persona, −1..1;
+        /// absent as `respect` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub warmth: Option<Finite>,
     }
 
     /// One per memory injected into a turn (envelope `turn_id`). Access is

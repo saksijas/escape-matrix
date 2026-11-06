@@ -1048,6 +1048,8 @@ impl Engine {
             source_ids: vec![],
             evidence: vec![],
             about_persona_id: None,
+            respect: None, // v1 Task 6
+            warmth: None,
         }
     }
 }

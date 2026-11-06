@@ -73,6 +73,9 @@ fn reflect_schema() -> Value {
             "importance": {"type": "integer", "minimum": 1, "maximum": 10},
             "about_persona_id": {"type": "string"},
             "evidence": {"type": "array", "items": {"type": "string"}},
+            // v1 Task 6 (design v1 §5.7, D32): a relationship's two numbers.
+            "respect": {"type": "number", "minimum": -1, "maximum": 1},
+            "warmth": {"type": "number", "minimum": -1, "maximum": 1},
         }),
         &["kind", "text", "importance"],
     );

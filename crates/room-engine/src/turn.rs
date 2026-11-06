@@ -37,6 +37,7 @@ use crate::rules;
 use crate::votes::{self, CallSite};
 // v0 Task 7
 use crate::prompt::PromptMemory;
+use crate::prompt::feelings; // v1 Task 6
 use crate::retrieval::K;
 use room_core::id::MemoryId;
 use room_core::json::Finite;
@@ -256,7 +257,12 @@ fn inject(
         memories.push(PromptMemory {
             id: m.memory.memory_id.clone(),
             kind: m.memory.kind,
-            text: cap(&m.memory.text),
+            // v1 Task 6: a retrieved relationship memory shows its numbers.
+            text: format!(
+                "{}{}",
+                cap(&m.memory.text),
+                feelings(m.memory.respect, m.memory.warmth)
+            ),
             day: m.memory.day,
         });
     }
@@ -285,7 +291,13 @@ fn inject(
                         .map_or(0.0, |s| s.score);
                     accessed.push((m.memory_id.clone(), score));
                 }
-                format!("{}. You remember: {}", p.name, cap(&m.text))
+                // v1 Task 6: the speaker's own numbers, after the text.
+                format!(
+                    "{}. You remember: {}{}",
+                    p.name,
+                    cap(&m.text),
+                    feelings(m.respect, m.warmth)
+                )
             }
             None => format!("{}; nothing between you yet.", p.name),
         };

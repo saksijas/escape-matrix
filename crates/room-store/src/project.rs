@@ -208,6 +208,9 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                     "about_persona_id",
                     opt(p.about_persona_id.as_ref().map(|id| id.as_str())),
                 )
+                // v1 Task 6
+                .set("respect", p.respect.map_or(Value::Null, real))
+                .set("warmth", p.warmth.map_or(Value::Null, real))
                 .room(e)?,
         ],
         K::MemoryAccessed(p) => vec![

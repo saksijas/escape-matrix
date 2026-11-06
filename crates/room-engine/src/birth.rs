@@ -268,6 +268,8 @@ impl BirthBatch {
             source_ids: vec![],
             evidence: vec![],
             about_persona_id: about,
+            respect: None, // v1 Task 6
+            warmth: None,
         });
         self.events
             .push(engine.event_now(actor(), body).caused_by(self.born.clone()));
@@ -403,6 +405,9 @@ async fn child(
         Mutation::Blend,
         format!("birth: child of {} and {}", a.persona_id, b.persona_id),
     );
+    // v1 Task 6 (design v1 §5.7, D32): a child gets the parents' distilled
+    // notes and these two stubs, never a parent's relationship memories (or
+    // their respect and warmth); `relationships.rs` child_inherits_no_grudge.
     batch.inherit(engine, &notes);
     let stub = format!(
         "I am the child of {} ({}) and {} ({}).",

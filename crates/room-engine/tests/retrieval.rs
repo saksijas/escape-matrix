@@ -79,6 +79,8 @@ fn remember(
         source_ids: vec![],
         evidence: vec![],
         about_persona_id: about.map(PersonaId::new),
+        respect: None, // v1 Task 6
+        warmth: None,
     });
     let e = store
         .new_event(Actor::persona(persona, 1), body)

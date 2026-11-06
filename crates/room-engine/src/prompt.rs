@@ -60,6 +60,21 @@ pub struct PromptMemory {
     pub day: u32,
 }
 
+// v1 Task 6 (design v1 §5.7, D32)
+/// A relationship memory's numbers as the prompt shows them after its
+/// text: ` (respect 0.80, warmth -0.50)`, only the ones written, or `""`.
+pub fn feelings(respect: Option<f64>, warmth: Option<f64>) -> String {
+    let parts: Vec<String> = [("respect", respect), ("warmth", warmth)]
+        .into_iter()
+        .filter_map(|(name, x)| x.map(|x| format!("{name} {x:.2}")))
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Relationship {
     pub persona_id: PersonaId,

@@ -17,6 +17,14 @@ use room_core::kinds::{CommonsEmbedded, MemoryEmbedded};
 // v1 Task 5 fix round 1
 use crate::prompt::{cap, one_line};
 use room_core::kinds::EmbedDisabledForDay;
+// v1 Task 6
+use room_core::json::Finite;
+
+// v1 Task 6
+/// Bounds of a relationship memory's `respect` and `warmth` (design v1
+/// §5.7), inclusive.
+pub const FEELING_MIN: f64 = -1.0;
+pub const FEELING_MAX: f64 = 1.0;
 
 /// Importance bounds (design §5.3).
 pub const IMPORTANCE_MIN: u8 = 1;
@@ -39,12 +47,19 @@ pub struct NewMemory {
     /// Ids this memory was copied from (an inherited note links its
     /// original); empty for everything else.
     pub links: Vec<String>,
+    // v1 Task 6 (design v1 §5.7, D32)
+    /// A `relationship` memory's respect and warmth, each −1..1; `None`
+    /// on every other memory (already checked by the caller; [`write`]
+    /// refuses anything else).
+    pub respect: Option<Finite>,
+    pub warmth: Option<Finite>,
 }
 
 /// Appends `memory.written` (by `actor`, caused by `caused_by`, on the
 /// engine's day and round) and returns the memory as stored. Refuses
 /// ([`EngineError::Memory`], nothing written) empty text or an importance
-/// outside 1–10.
+/// outside 1–10. v1 Task 6: also respect or warmth outside −1..1, or on a
+/// memory that is not a `relationship`.
 pub fn write(
     engine: &mut Engine,
     actor: Actor,
@@ -60,6 +75,21 @@ pub fn write(
             m.importance
         )));
     }
+    // v1 Task 6
+    for (name, x) in [("respect", m.respect), ("warmth", m.warmth)] {
+        let Some(x) = x else { continue };
+        if m.kind != MemoryKind::Relationship {
+            return Err(EngineError::Memory(format!(
+                "{name} belongs to a relationship memory only"
+            )));
+        }
+        if !(FEELING_MIN..=FEELING_MAX).contains(&x.get()) {
+            return Err(EngineError::Memory(format!(
+                "{name} {} is outside {FEELING_MIN}..{FEELING_MAX}",
+                x.get()
+            )));
+        }
+    }
     let memory = Memory {
         memory_id: MemoryId::new(engine.ids().next_id(prefix::MEMORY)),
         persona_id: m.persona_id,
@@ -71,6 +101,8 @@ pub fn write(
         source_ids: m.source_ids,
         evidence: m.evidence,
         about_persona_id: m.about,
+        respect: m.respect.map(Finite::get), // v1 Task 6
+        warmth: m.warmth.map(Finite::get),
     };
     let body = EventKind::MemoryWritten(MemoryWritten {
         memory_id: memory.memory_id.clone(),
@@ -83,6 +115,8 @@ pub fn write(
         source_ids: memory.source_ids.clone(),
         evidence: memory.evidence.clone(),
         about_persona_id: memory.about_persona_id.clone(),
+        respect: m.respect, // v1 Task 6
+        warmth: m.warmth,
     });
     let mut event = engine.event_now(actor, body);
     if let Some(cause) = caused_by {
