@@ -21,7 +21,7 @@ use rusqlite::types::{Value, ValueRef};
 use rusqlite::{OptionalExtension, Transaction, params_from_iter};
 
 use room_core::event::{Actor, ActorKind, Event, NewEvent};
-use room_core::id::{ActionId, IdGen, SessionId, UlidGen};
+use room_core::id::{ActionId, IdGen, RoomId, SessionId, UlidGen}; // v1 Task 9: RoomId
 use room_core::json::{CanonicalError, to_canonical_string};
 use room_core::kinds::{ActionApproved, ActionDenied, EventKind, MemoryKind};
 use room_core::time::{Clock, SystemClock};
@@ -131,6 +131,45 @@ impl Store {
             )));
         }
         Self::init(conn, clock, ids)
+    }
+
+    // v1 Task 9 (D31)
+    /// Opens an existing file store for reading only: the connection is
+    /// `SQLITE_OPEN_READ_ONLY` (it cannot create, migrate, checkpoint or
+    /// write the file) and `PRAGMA query_only = ON`. Nothing is migrated:
+    /// a schema other than [`SCHEMA_VERSION`] is refused (a writing
+    /// command migrates it first). The web view and `room read --follow`
+    /// read through this; it is never a service's write store.
+    pub fn open_read_only(
+        path: impl AsRef<Path>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGen>,
+    ) -> Result<Self, StoreError> {
+        use rusqlite::OpenFlags;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.execute_batch("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")?;
+        refuse_old_schema(&conn)?;
+        let found = user_version(&conn)?;
+        if found != SCHEMA_VERSION {
+            return Err(StoreError::Refused(format!(
+                "room.db has schema version {found}, this binary reads {SCHEMA_VERSION}; \
+                 a read-only open never migrates (any writing command, e.g. `room run`, does)"
+            )));
+        }
+        Ok(Self { conn, clock, ids })
+    }
+
+    // v1 Task 9
+    /// True when this store's connection cannot write: opened read-only,
+    /// or `query_only` is on.
+    pub fn refuses_writes(&self) -> bool {
+        let ro = self.conn.is_readonly(rusqlite::MAIN_DB).unwrap_or(false);
+        let q: bool = self
+            .conn
+            .query_row("PRAGMA query_only", [], |r| r.get(0))
+            .unwrap_or(false);
+        ro && q
     }
 
     pub fn open_in_memory(clock: Arc<dyn Clock>, ids: Arc<dyn IdGen>) -> Result<Self, StoreError> {
@@ -293,6 +332,30 @@ impl Store {
             "SELECT json FROM events WHERE session_id = ?1 ORDER BY seq",
             session.as_str(),
         )
+    }
+
+    // v1 Task 9 (D31)
+    /// `room`'s events with `seq > after`, in order: the tail query the
+    /// web view's SSE stream and `room read transcript --follow` poll.
+    pub fn events_after(&self, room: &RoomId, after: u64) -> Result<Vec<Event>, StoreError> {
+        let after = i64::try_from(after)
+            .map_err(|_| StoreError::Corrupt(format!("seq {after} exceeds i64")))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json FROM events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq")?;
+        let rows = stmt.query_map((room.as_str(), after), |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
+    // v1 Task 9
+    /// The highest `seq` of `room`'s events (0 when it has none).
+    pub fn room_last_seq(&self, room: &RoomId) -> Result<u64, StoreError> {
+        let seq: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = ?1",
+            [room.as_str()],
+            |r| r.get(0),
+        )?;
+        u64::try_from(seq).map_err(|_| StoreError::Corrupt(format!("negative seq {seq}")))
     }
 
     fn read_events(&self, sql: &str, arg: impl rusqlite::ToSql) -> Result<Vec<Event>, StoreError> {

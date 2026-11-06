@@ -157,31 +157,113 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
 /// `transcript.md`: the same turns as Markdown, by day and round.
 pub fn transcript_md(store: &Store, room: &RoomId) -> Result<String, EngineError> {
     let turns = transcript_json(store, room)?;
-    let mut out = format!("# Transcript: {room}\n");
-    let (mut day, mut round) = (None, None);
+    let mut out = transcript_md_head(room);
+    let mut at = MdCursor::default();
     for t in turns.as_array().into_iter().flatten() {
-        let d = t["day"].as_i64();
-        let r = t["round"].as_i64();
-        if d != day {
-            let _ = write!(out, "\n## Day {}\n", d.unwrap_or_default());
-            day = d;
-            round = None;
-        }
-        if r != round {
-            let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
-            round = r;
-        }
-        let _ = write!(
-            out,
-            "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
-            t["name"].as_str().unwrap_or("?"),
-            t["persona_id"].as_str().unwrap_or("?"),
-            t["version"].as_i64().unwrap_or_default(),
-            t["slot"].as_i64().unwrap_or_default(),
-            t["text"].as_str().unwrap_or("").trim_end(),
-        );
+        turn_md(&mut out, t, &mut at);
     }
     Ok(out)
+}
+
+// v1 Task 9: the Markdown transcript, one turn at a time, so a follower
+// (`room read transcript --follow`) prints exactly what `transcript_md`
+// gives for the whole log.
+/// The transcript's first line.
+pub fn transcript_md_head(room: &RoomId) -> String {
+    format!("# Transcript: {room}\n")
+}
+
+/// The day and round the Markdown transcript is in (headers are written
+/// when a turn changes them).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MdCursor {
+    day: Option<i64>,
+    round: Option<i64>,
+}
+
+/// Appends one turn row (the shape of [`transcript_json`]'s rows) as
+/// Markdown, with day/round headers when they change.
+pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
+    let d = t["day"].as_i64();
+    let r = t["round"].as_i64();
+    if d != at.day {
+        let _ = write!(out, "\n## Day {}\n", d.unwrap_or_default());
+        at.day = d;
+        at.round = None;
+    }
+    if r != at.round {
+        let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
+        at.round = r;
+    }
+    let _ = write!(
+        out,
+        "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
+        t["name"].as_str().unwrap_or("?"),
+        t["persona_id"].as_str().unwrap_or("?"),
+        t["version"].as_i64().unwrap_or_default(),
+        t["slot"].as_i64().unwrap_or_default(),
+        t["text"].as_str().unwrap_or("").trim_end(),
+    );
+}
+
+// v1 Task 9 (D31)
+/// What the log added to `room` after `after`: the spoken turns among
+/// those events (rows shaped as [`transcript_json`]'s), and the seq to
+/// poll after next. Built on [`Store::events_after`], the one tail query
+/// the web view's SSE stream and `room read transcript --follow` share.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tail {
+    pub turns: Vec<Value>,
+    pub last_seq: u64,
+}
+
+pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail, EngineError> {
+    use room_core::kinds::EventKind;
+    let events = store.events_after(room, after)?;
+    let last_seq = events.last().map_or(after, |e| e.seq);
+    let spoken: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::TurnSpoken(t) => Some((e, t)),
+            _ => None,
+        })
+        .collect();
+    let names: BTreeMap<String, Value> = if spoken.is_empty() {
+        BTreeMap::new()
+    } else {
+        rows(
+            store,
+            "SELECT persona_id, name FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+            room,
+            &[],
+        )?
+        .into_iter()
+        .filter_map(|r| {
+            let id = r.get("persona_id")?.as_str()?.to_owned();
+            Some((id, r.get("name").cloned().unwrap_or(Value::Null)))
+        })
+        .collect()
+    };
+    let turns = spoken
+        .into_iter()
+        .map(|(e, t)| {
+            json!({
+                "seq": e.seq,
+                "ts": e.ts.to_rfc3339(),
+                "turn_id": e.turn_id.as_ref().map(|t| t.as_str().to_owned()),
+                "day": e.day,
+                "round": e.round,
+                "slot": t.slot,
+                "persona_id": t.persona_id.as_str(),
+                "name": names.get(t.persona_id.as_str()).cloned().unwrap_or(Value::Null),
+                "version": t.version,
+                "text": t.text,
+                "tool_call_ids": t.tool_call_ids,
+                "injected_memory_ids": t.injected_memory_ids,
+            })
+        })
+        .collect();
+    Ok(Tail { turns, last_seq })
 }
 
 /// The personas born in this room, in birth order.

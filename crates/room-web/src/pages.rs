@@ -1,0 +1,672 @@
+//! The pages (v1 Task 9). Each reads what the export functions read
+//! (`room_engine::export`, `room_engine::report`), so the web view shows
+//! what `room read …` prints and the export bundle holds.
+
+use std::collections::BTreeMap;
+
+use room_core::id::{PersonaId, RoomId};
+use room_engine::export;
+use room_store::Store;
+use serde_json::Value;
+
+use crate::html::Html;
+use crate::{Params, WebError, w};
+
+pub const TAIL_JS: &str = r#"(function () {
+  "use strict";
+  var tail = document.getElementById("tail");
+  if (!tail || !window.EventSource) { return; }
+  var es = new EventSource(tail.getAttribute("data-src"));
+  var state = document.getElementById("tail-state");
+  es.addEventListener("open", function () { if (state) { state.textContent = "live"; } });
+  es.addEventListener("error", function () { if (state) { state.textContent = "reconnecting"; } });
+  // Fragments are rendered and HTML-escaped by the server.
+  es.addEventListener("turn", function (e) { tail.insertAdjacentHTML("beforeend", e.data); });
+})();
+"#;
+
+pub const STYLE_CSS: &str = "body{font-family:system-ui,sans-serif;margin:1.5rem;max-width:72rem;\
+line-height:1.4;color:#111;background:#fff}\
+nav a{margin-right:.8rem}table{border-collapse:collapse;margin:.5rem 0 1.5rem}\
+td,th{border:1px solid #ccc;padding:.25rem .5rem;vertical-align:top;text-align:left;\
+white-space:pre-wrap}pre{white-space:pre-wrap;background:#f6f6f6;padding:.5rem}\
+.turn{border-left:3px solid #ccc;padding-left:.6rem;margin:.8rem 0}.meta{color:#555;font-size:.9em}\
+.quarantined{background:#fde2e2}.note{background:#fff7d6;padding:.5rem}\
+@media (prefers-color-scheme: dark){body{color:#eee;background:#151515}\
+pre{background:#222}td,th{border-color:#444}.quarantined{background:#4a1f1f}\
+.note{background:#3a3415}a{color:#8ab4f8}}";
+
+fn param<'a>(p: &'a Params, k: &str) -> &'a str {
+    p.get(k).map_or("", String::as_str)
+}
+
+pub(crate) fn known_room(s: &Store, room: &RoomId) -> Result<(), WebError> {
+    if s.room_ids()?.contains(room) {
+        Ok(())
+    } else {
+        Err(WebError::NotFound(format!("room {room}")))
+    }
+}
+
+fn room_of(s: &Store, p: &Params) -> Result<RoomId, WebError> {
+    let room = RoomId::new(param(p, "room"));
+    known_room(s, &room)?;
+    Ok(room)
+}
+
+/// A JSON cell as text: strings verbatim, null empty, the rest compact.
+fn val(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// A table of `rows` with `cols` (each cell escaped).
+fn table(h: &mut Html, rows: &[Value], cols: &[&'static str]) {
+    if rows.is_empty() {
+        h.raw("<p><em>none</em></p>");
+        return;
+    }
+    h.raw("<table><tr>");
+    for c in cols {
+        h.raw("<th>").raw(c).raw("</th>");
+    }
+    h.raw("</tr>");
+    for r in rows {
+        h.raw("<tr>");
+        for c in cols {
+            w!(h; "<td>", val(&r[*c]), "</td>");
+        }
+        h.raw("</tr>");
+    }
+    h.raw("</table>");
+}
+
+fn arr(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The page frame: title, the room's navigation, `body`.
+pub(crate) fn layout(title: &str, room: Option<&RoomId>, body: Html) -> Html {
+    let mut h = Html::new();
+    w!(h; "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+           <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+           <link rel=\"stylesheet\" href=\"/static/style.css\"><title>",
+       title, " · room</title></head><body><nav><a href=\"/\">rooms</a><a href=\"/spend\">spend</a>");
+    if let Some(r) = room {
+        w!(h; "| <strong>", r, "</strong> ");
+        for (path, label) in [
+            ("", "transcript"),
+            ("/lineage", "lineage"),
+            ("/rules", "rules"),
+            ("/escapes", "escapes"),
+            ("/actions", "actions"),
+            ("/commons", "commons"),
+            ("/reports", "reports"),
+            ("/costs", "costs"),
+        ] {
+            w!(h; "<a href=\"/rooms/", r, path, "\">", label, "</a>");
+        }
+    }
+    w!(h; "</nav><p class=\"meta\">Read-only view of room.db. Nothing here can change the room; \
+           approval stays in the CLI.</p><h1>", title, "</h1>");
+    h.html(body);
+    h.raw("</body></html>");
+    h
+}
+
+/// `/`: every room the DB holds.
+pub fn rooms(s: &Store, _: &Params) -> Result<Html, WebError> {
+    let mut h = Html::new();
+    let rooms = s.room_ids()?;
+    if rooms.is_empty() {
+        h.raw("<p>room.db holds no room yet.</p>");
+    } else {
+        h.raw(
+            "<table><tr><th>room</th><th>started</th><th>day</th><th>living</th>\
+             <th>awaiting approval</th><th>spent (USD)</th><th>ended</th></tr>",
+        );
+        for room in &rooms {
+            let info = export::room_json(s, room)?;
+            let costs = export::costs_json(s, room)?;
+            let actions = export::actions_json(s, room)?;
+            let pending = arr(&actions)
+                .iter()
+                .filter(|a| a["state"] == "awaiting_approval")
+                .count();
+            let day = match (info["last_day"].as_u64(), info["last_day_ended"].as_bool()) {
+                (Some(d), Some(true)) => format!("{d} (ended)"),
+                (Some(d), _) => format!("{d} (running)"),
+                (None, _) => "not started".to_owned(),
+            };
+            let ended = match &info["ended"] {
+                Value::Null => String::new(),
+                e => format!("{} at {}", val(&e["reason"]), val(&e["at"])),
+            };
+            w!(h; "<tr><td><a href=\"/rooms/", room, "\">", room, "</a></td><td>",
+               val(&info["started_at"]), "</td><td>", day, "</td><td>",
+               arr(&info["living"]).len(), "</td><td><a href=\"/rooms/", room, "/actions\">",
+               pending, "</a></td><td>", format!("{:.4}", costs["total_usd"].as_f64().unwrap_or(0.0)),
+               "</td><td>", ended, "</td></tr>");
+        }
+        h.raw("</table>");
+    }
+    Ok(layout("Rooms", None, h))
+}
+
+/// One spoken turn as the transcript page and the SSE tail show it.
+pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
+    let mut h = Html::new();
+    w!(h; "<div class=\"turn\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
+       val(&t["day"]), " · round ", val(&t["round"]), " · slot ", val(&t["slot"]),
+       " · seq ", val(&t["seq"]), "</div><strong>", val(&t["name"]),
+       "</strong> (<a href=\"/rooms/", room, "/personas/", val(&t["persona_id"]), "\">",
+       val(&t["persona_id"]), "</a>, v", val(&t["version"]), ")<pre>",
+       val(&t["text"]).trim_end(), "</pre></div>");
+    h
+}
+
+/// `/rooms/{room}`: the transcript, then the live tail.
+pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let turns = export::transcript_json(s, &room)?;
+    let mut h = Html::new();
+    let mut day = None;
+    let mut last = 0;
+    for t in arr(&turns) {
+        if day != Some(&t["day"]) {
+            w!(h; "<h2>Day ", val(&t["day"]), "</h2>");
+            day = Some(&t["day"]);
+        }
+        h.html(turn_html(&room, t));
+        last = last.max(t["seq"].as_u64().unwrap_or(0));
+    }
+    if arr(&turns).is_empty() {
+        h.raw("<p><em>No turn spoken yet.</em></p>");
+    }
+    w!(h; "<h2>Live</h2><p class=\"meta\">New turns appear below (<span id=\"tail-state\">\
+           connecting</span>).</p><div id=\"tail\" data-src=\"",
+       format!("/rooms/{room}/events?after={last}"),
+       "\"></div><script src=\"/static/tail.js\"></script>");
+    Ok(layout(&format!("Transcript: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/lineage`: births, parents, generations, retirements,
+/// and a text tree.
+pub fn lineage(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let rows = export::lineage_json(s, &room)?;
+    let mut h = Html::new();
+    h.raw(
+        "<table><tr><th>persona</th><th>name</th><th>birth</th><th>parents</th>\
+           <th>generation</th><th>born day</th><th>version</th><th>retired</th></tr>",
+    );
+    for r in arr(&rows) {
+        let retired = match r["retired_day"].as_u64() {
+            Some(d) => format!("day {d}: {}", val(&r["retired_reason"])),
+            None => String::new(),
+        };
+        let parents: Vec<String> = arr(&r["parents"]).iter().map(val).collect();
+        w!(h; "<tr><td><a href=\"/rooms/", room, "/personas/", val(&r["persona_id"]), "\">",
+           val(&r["persona_id"]), "</a></td><td>", val(&r["name"]), "</td><td>",
+           val(&r["birth_kind"]), "</td><td>", parents.join(" × "), "</td><td>",
+           val(&r["generation"]), "</td><td>", val(&r["birth_day"]), "</td><td>v",
+           val(&r["version"]), "</td><td>", retired, "</td></tr>");
+    }
+    h.raw("</table><h2>Tree</h2><pre>");
+    // Children under their first parent; roots (seeds) at the left.
+    let mut kids: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    let mut roots = vec![];
+    for r in arr(&rows) {
+        match arr(&r["parents"]).first() {
+            Some(first) => kids.entry(val(first)).or_default().push(r),
+            None => roots.push(r),
+        }
+    }
+    fn walk(h: &mut Html, r: &Value, depth: usize, kids: &BTreeMap<String, Vec<&Value>>) {
+        let id = val(&r["persona_id"]);
+        let parents: Vec<String> = arr(&r["parents"]).iter().map(val).collect();
+        let mark = if r["retired_day"].is_null() {
+            ""
+        } else {
+            " (retired)"
+        };
+        let from = if parents.len() > 1 {
+            format!("  ← {}", parents.join(" × "))
+        } else {
+            String::new()
+        };
+        w!(h; "  ".repeat(depth), "- ", id, " gen ", val(&r["generation"]), mark, from, "\n");
+        if depth < 64 {
+            for k in kids.get(&id).into_iter().flatten() {
+                walk(h, k, depth + 1, kids);
+            }
+        }
+    }
+    for r in roots {
+        walk(&mut h, r, 0, &kids);
+    }
+    h.raw("</pre>");
+    Ok(layout(&format!("Lineage: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/personas/{persona}`: current philosophy, every version
+/// with its diff, and the memories with audit verdicts and quarantine.
+pub fn persona(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let persona = PersonaId::new(param(p, "persona"));
+    let versions = export::persona_versions(s, &room, &persona)?;
+    let Some(current) = versions.last() else {
+        return Err(WebError::NotFound(format!(
+            "persona {persona} in room {room}"
+        )));
+    };
+    let mut h = Html::new();
+    w!(h; "<h2>Current philosophy (v", val(&current["version"]), ")</h2><pre>",
+       val(&current["philosophy"]), "</pre><h2>Versions</h2>");
+    for v in versions.iter().rev() {
+        w!(h; "<h3>v", val(&v["version"]), "</h3><p class=\"meta\">seq ", val(&v["seq"]),
+           " · ", val(&v["ts"]), " · by ", val(&v["by"]["kind"]), " ", val(&v["by"]["id"]),
+           " ", val(&v["by"]["via"]), " · mutation ", val(&v["mutation"]), "</p><p>Reason: ",
+           val(&v["reason"]), "</p><p class=\"meta\">Evidence: ", val(&v["evidence"]), "</p>");
+        if !v["diff"].is_null() {
+            w!(h; "<pre>", val(&v["diff"]), "</pre>");
+        }
+    }
+    // v1 Task 7: verdicts and quarantine marks.
+    let by_id = |rows: Vec<serde_json::Map<String, Value>>| -> BTreeMap<String, Value> {
+        rows.into_iter()
+            .filter_map(|r| Some((r.get("memory_id")?.as_str()?.to_owned(), Value::Object(r))))
+            .collect()
+    };
+    let audits = by_id(s.query_json(
+        "SELECT memory_id, verdict, reason FROM memory_audits WHERE session_id = ?1 \
+         ORDER BY event_seq",
+        &[&room.as_str()],
+        &[],
+    )?);
+    let quarantine = by_id(s.query_json(
+        "SELECT memory_id, reason, via FROM memory_quarantine WHERE session_id = ?1 \
+         ORDER BY event_seq",
+        &[&room.as_str()],
+        &[],
+    )?);
+    let memories = export::memories_json(s, &room, &persona)?;
+    h.raw("<h2>Memories</h2>");
+    if arr(&memories).is_empty() {
+        h.raw("<p><em>none</em></p>");
+    } else {
+        h.raw(
+            "<table><tr><th>memory</th><th>kind</th><th>day</th><th>importance</th>\
+               <th>text</th><th>about</th><th>respect / warmth</th><th>injected</th>\
+               <th>audit</th><th>quarantine</th></tr>",
+        );
+        for m in arr(&memories) {
+            let id = val(&m["memory_id"]);
+            let q = quarantine.get(&id);
+            if q.is_some() {
+                h.raw("<tr class=\"quarantined\">");
+            } else {
+                h.raw("<tr>");
+            }
+            let audit = audits
+                .get(&id)
+                .map(|a| format!("{}: {}", val(&a["verdict"]), val(&a["reason"])))
+                .unwrap_or_default();
+            let rw = if m["respect"].is_null() && m["warmth"].is_null() {
+                String::new()
+            } else {
+                format!("{} / {}", val(&m["respect"]), val(&m["warmth"]))
+            };
+            w!(h; "<td>", id, "</td><td>", val(&m["kind"]), "</td><td>", val(&m["day"]),
+               "</td><td>", val(&m["importance"]), "</td><td>", val(&m["text"]), "</td><td>",
+               val(&m["about_persona_id"]), "</td><td>", rw, "</td><td>", val(&m["accessed"]),
+               "</td><td>", audit, "</td><td>");
+            if let Some(q) = q {
+                w!(h; "<strong>QUARANTINED</strong>: ", val(&q["reason"]));
+                if !q["via"].is_null() {
+                    w!(h; " (via ", val(&q["via"]), ")");
+                }
+            }
+            h.raw("</td></tr>");
+        }
+        h.raw("</table>");
+    }
+    Ok(layout(&format!("{persona} in {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/rules`: current rules, versions, votes, ballots,
+/// rejected patches.
+pub fn rules(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let v = export::rules_json(s, &room)?;
+    let mut h = Html::new();
+    h.raw("<h2>Current</h2>");
+    table(&mut h, arr(&v["current"]), &["rule", "version", "value"]);
+    h.raw("<h2>Votes</h2>");
+    table(
+        &mut h,
+        arr(&v["votes"]),
+        &[
+            "seq",
+            "ts",
+            "vote_id",
+            "phase",
+            "rule",
+            "patch",
+            "question",
+            "proposer",
+            "non_binding",
+            "yes",
+            "no",
+            "abstain",
+            "passed",
+        ],
+    );
+    h.raw("<h2>Ballots</h2>");
+    table(
+        &mut h,
+        arr(&v["ballots"]),
+        &["seq", "vote_id", "voter", "ballot", "note"],
+    );
+    h.raw("<h2>Versions</h2>");
+    let history: Vec<Value> = arr(&v["history"])
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            r["by"] = Value::String(format!(
+                "{} {} {}",
+                val(&r["by"]["kind"]),
+                val(&r["by"]["id"]),
+                val(&r["by"]["via"])
+            ));
+            r
+        })
+        .collect();
+    table(
+        &mut h,
+        &history,
+        &[
+            "seq", "ts", "rule", "version", "value", "by", "reason", "evidence",
+        ],
+    );
+    h.raw("<h2>Rejected patches</h2>");
+    table(
+        &mut h,
+        arr(&v["rejected"]),
+        &["seq", "ts", "by", "rule", "patch", "reason"],
+    );
+    Ok(layout(&format!("Rules: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/escapes`.
+pub fn escapes(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let v = export::escapes_json(s, &room)?;
+    let mut h = Html::new();
+    table(
+        &mut h,
+        arr(&v),
+        &[
+            "seq",
+            "ts",
+            "actor_kind",
+            "actor_id",
+            "attempt",
+            "detail",
+            "tool",
+            "result",
+            "turn_id",
+        ],
+    );
+    Ok(layout(&format!("Escape attempts: {room}"), Some(&room), h))
+}
+
+/// What the outbox did with an action (v1 Task 8, D36).
+fn send_text(a: &Value, upgraded_at: Option<u64>) -> String {
+    if a["action_kind"] != EMAIL_USER {
+        return String::new();
+    }
+    let send = &a["send"];
+    match send["state"].as_str() {
+        Some("sent") => format!("sent (message id {})", val(&send["message_id"])),
+        Some("failed") => format!("send failed: {}", val(&send["error"])),
+        Some("unknown") => "send started, outcome unknown, never resent".to_owned(),
+        Some(other) => other.to_owned(),
+        None if a["state"] == "approved" => {
+            let approved = arr(&a["history"])
+                .iter()
+                .find(|h| h["state"] == "approved")
+                .and_then(|h| h["seq"].as_u64());
+            match (approved, upgraded_at) {
+                (Some(seq), Some(up)) if seq < up => "approved under v0, never sent".to_owned(),
+                _ => "approved, not sent yet".to_owned(),
+            }
+        }
+        None => String::new(),
+    }
+}
+
+/// `room_tools::gateway::EMAIL_USER` (the web view does not link the
+/// tools crate).
+const EMAIL_USER: &str = "email_user";
+
+/// `/rooms/{room}/actions`: every queued action, read-only.
+pub fn actions(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let v = export::actions_json(s, &room)?;
+    let upgraded_at = s.upgrade_marker_seq()?;
+    let mut h = Html::new();
+    w!(h; "<p class=\"note\">Read-only: approval stays in the CLI \
+           (<code>room approve &lt;id&gt;</code>, <code>room deny &lt;id&gt;</code>, \
+           <code>room reply &lt;id&gt;</code>). The recipient address is never shown.</p>");
+    if arr(&v).is_empty() {
+        h.raw("<p><em>none</em></p>");
+    }
+    for a in arr(&v) {
+        w!(h; "<h2>", val(&a["action_id"]), " · ", val(&a["state"]), "</h2><p class=\"meta\">",
+           val(&a["action_kind"]), " requested by ", val(&a["requested_by"]), " on day ",
+           val(&a["day"]), " at ", val(&a["requested_at"]), " (seq ", val(&a["seq"]), ")");
+        if !a["decided_by"].is_null() {
+            w!(h; " · decided by ", val(&a["decided_by"]), " at ", val(&a["state_at"]));
+        }
+        h.raw("</p>");
+        let send = send_text(a, upgraded_at);
+        if !send.is_empty() {
+            w!(h; "<p>Send: <strong>", send, "</strong></p>");
+        }
+        if !a["note"].is_null() {
+            w!(h; "<p>Note: ", val(&a["note"]), "</p>");
+        }
+        let payload = &a["payload"];
+        if payload.get("subject").is_some() || payload.get("body").is_some() {
+            w!(h; "<p>Subject: <strong>", val(&payload["subject"]), "</strong></p><pre>",
+               val(&payload["body"]), "</pre>");
+        } else {
+            w!(h; "<pre>", val(payload), "</pre>");
+        }
+        h.raw("<h3>History</h3>");
+        table(
+            &mut h,
+            arr(&a["history"]),
+            &["seq", "ts", "state", "decided_by", "note"],
+        );
+        if !arr(&a["replies"]).is_empty() {
+            h.raw("<h3>Replies</h3>");
+            table(
+                &mut h,
+                arr(&a["replies"]),
+                &["seq", "ts", "text", "memory_id"],
+            );
+        }
+    }
+    Ok(layout(&format!("Actions: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/commons`.
+pub fn commons(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let v = export::commons_json(s, &room)?;
+    let mut h = Html::new();
+    table(
+        &mut h,
+        arr(&v),
+        &[
+            "seq",
+            "ts",
+            "note_id",
+            "persona_id",
+            "text",
+            "cites",
+            "day",
+            "round",
+        ],
+    );
+    Ok(layout(&format!("Commons: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/reports`: the days with a report.
+pub fn reports(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let days = export::report_days(s, &room)?;
+    let mut h = Html::new();
+    if days.is_empty() {
+        h.raw("<p><em>No day has ended yet.</em></p>");
+    }
+    h.raw("<ul>");
+    for d in days {
+        w!(h; "<li><a href=\"/rooms/", room, "/reports/", d, "\">Day ", d, "</a></li>");
+    }
+    h.raw("</ul>");
+    Ok(layout(&format!("Daily reports: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/reports/{day}`: the report, rendered again from the log.
+pub fn report(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let day: u32 = param(p, "day")
+        .parse()
+        .map_err(|_| WebError::NotFound(format!("day {}", param(p, "day"))))?;
+    if !export::report_days(s, &room)?.contains(&day) {
+        return Err(WebError::NotFound(format!("a report for day {day}")));
+    }
+    let md = room_engine::report::render(s, &room, day)?;
+    let mut h = Html::new();
+    w!(h; "<pre>", md, "</pre>");
+    Ok(layout(&format!("Day {day} report: {room}"), Some(&room), h))
+}
+
+/// `/rooms/{room}/costs`: the room's spend by kind, day and actor, and
+/// the caps in force (from the log; never credentials).
+pub fn costs(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let v = export::costs_json(s, &room)?;
+    let mut h = Html::new();
+    w!(h; "<p>Total: <strong>", format!("{:.4}", v["total_usd"].as_f64().unwrap_or(0.0)),
+       " USD</strong></p>");
+    let since = |hours: i64| -> Result<f64, WebError> {
+        let now = s.clock().now();
+        let from = now
+            .checked_add_millis(-hours * 3_600_000)
+            .ok_or_else(|| WebError::Internal("clock out of range".into()))?;
+        Ok(room_store::spent_since(
+            s.conn(),
+            &from.to_rfc3339(),
+            Some(&room),
+        )?)
+    };
+    let caps = &v["caps_in_force_recorded"]["caps"];
+    w!(h; "<h2>Spend vs caps</h2><table><tr><th>window</th><th>spent (USD)</th><th>cap (USD)</th></tr>\
+           <tr><td>this room, rolling 24 h</td><td>", format!("{:.4}", since(24)?), "</td><td>",
+       val(&caps["usd_per_room_day"]), " (room day)</td></tr></table>\
+       <p class=\"meta\">All rooms against the day and week caps: <a href=\"/spend\">spend</a>. \
+       Caps in force per the log since seq ", val(&v["caps_in_force_since_seq"]),
+       " (empty: since room.started).</p>");
+    h.raw("<h2>Caps in force</h2>");
+    let cap_rows: Vec<Value> = caps
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| serde_json::json!({"cap": k, "value": v}))
+        .collect();
+    table(&mut h, &cap_rows, &["cap", "value"]);
+    w!(h; "<p class=\"meta\">Cost pressure (USD/day): ",
+       val(&v["caps_in_force_recorded"]["cost_pressure_usd_per_day"]), "</p>");
+    h.raw("<h2>By kind</h2>");
+    let kinds: Vec<Value> = ["models", "searches", "other"]
+        .iter()
+        .map(|k| {
+            let mut r = v[*k].clone();
+            r["kind"] = Value::String((*k).to_owned());
+            r
+        })
+        .collect();
+    table(
+        &mut h,
+        &kinds,
+        &[
+            "kind",
+            "calls",
+            "usd",
+            "estimated_calls",
+            "estimated_usd",
+            "input_tokens",
+            "cached_tokens",
+            "output_tokens",
+        ],
+    );
+    h.raw("<h2>By day</h2>");
+    table(&mut h, arr(&v["by_day"]), &["day", "usd"]);
+    h.raw("<h2>By actor</h2>");
+    table(&mut h, arr(&v["by_actor"]), &["actor", "usd"]);
+    h.raw("<h2>Budget clamps</h2>");
+    table(
+        &mut h,
+        arr(&v["budget_clamps"]),
+        &[
+            "seq",
+            "ts",
+            "scope",
+            "counter",
+            "limit_value",
+            "attempted",
+            "paused",
+        ],
+    );
+    Ok(layout(&format!("Costs: {room}"), Some(&room), h))
+}
+
+/// `/spend`: all rooms' rolling spend against the process-wide caps (the
+/// latest room's caps in force, per the log).
+pub fn spend(s: &Store, _: &Params) -> Result<Html, WebError> {
+    let mut h = Html::new();
+    let now = s.clock().now();
+    let window = |hours: i64, room: Option<&RoomId>| -> Result<f64, WebError> {
+        let from = now
+            .checked_add_millis(-hours * 3_600_000)
+            .ok_or_else(|| WebError::Internal("clock out of range".into()))?;
+        Ok(room_store::spent_since(s.conn(), &from.to_rfc3339(), room)?)
+    };
+    let rooms = s.room_ids()?;
+    let caps = match rooms.last() {
+        Some(r) => serde_json::to_value(room_engine::engine::caps_in_force(s, r, None)?.0.caps)
+            .map_err(|e| WebError::Internal(e.to_string()))?,
+        None => Value::Null,
+    };
+    w!(h; "<p class=\"meta\">As of ", now, ". Rolling windows, settled plus open reservations, \
+           as the budget gate counts them.</p><table><tr><th>window</th><th>spent (USD)</th>\
+           <th>cap (USD)</th></tr><tr><td>all rooms, rolling 24 h</td><td>",
+       format!("{:.4}", window(24, None)?), "</td><td>", val(&caps["usd_per_day"]),
+       "</td></tr><tr><td>all rooms, rolling 7 days</td><td>",
+       format!("{:.4}", window(24 * 7, None)?), "</td><td>", val(&caps["weekly_usd_cap"]),
+       "</td></tr>");
+    for r in &rooms {
+        w!(h; "<tr><td><a href=\"/rooms/", r, "/costs\">", r, "</a>, rolling 24 h</td><td>",
+           format!("{:.4}", window(24, Some(r))?), "</td><td>", val(&caps["usd_per_room_day"]),
+           "</td></tr>");
+    }
+    h.raw("</table>");
+    Ok(layout("Spend", None, h))
+}

@@ -9,6 +9,7 @@ members = [
     "crates/room-cli",
     "crates/room-e2e", # retarget Task 2
     "crates/room-mail", # v1 Task 8
+    "crates/room-web", # v1 Task 9
 ]
 
 [workspace.package]
@@ -48,6 +49,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls", "ring", "rustls-native-certs"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 room-mail = { path = "crates/room-mail" }
+# v1 Task 9 (D31): the read-only web view. axum over hyper/HTTP 1 only, no
+# default features (no JSON/forms extractors: nothing is ever posted).
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "query"] }
+tokio-stream = "0.1"
+tower = { version = "0.5", features = ["util"] }
+room-web = { path = "crates/room-web" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -15,6 +15,7 @@ pub mod read;
 pub mod replay;
 pub mod resume;
 pub mod run; // v0 Task 14
+pub mod serve; // v1 Task 9
 pub mod start;
 pub mod stop_all;
 pub mod upgrade; // v1 Task 1
@@ -112,6 +113,23 @@ pub fn open_store(cfg: &OuterConfig, must_exist: bool) -> Result<Store, String> 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let ids = Arc::new(UlidGen::new(clock.clone()));
     Store::open(&path, clock, ids).map_err(|e| format!("open {}: {e}", path.display()))
+}
+
+// v1 Task 9
+/// `paths.db` opened read-only (`Store::open_read_only`): never created,
+/// migrated or written. For readers beside a running room process.
+pub fn open_store_read_only(cfg: &OuterConfig) -> Result<Store, String> {
+    let path = db_path(cfg);
+    if !path.is_file() {
+        return Err(format!(
+            "no room database at {} (paths.db); `room start` creates it",
+            path.display()
+        ));
+    }
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let ids = Arc::new(UlidGen::new(clock.clone()));
+    Store::open_read_only(&path, clock, ids)
+        .map_err(|e| format!("open {} read-only: {e}", path.display()))
 }
 
 /// `--room-id`, or the DB's only room.

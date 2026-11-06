@@ -1123,3 +1123,124 @@ fn releasing_stop_all_is_recorded_in_every_room_it_held() {
         );
     }
 }
+
+// v1 Task 9
+
+/// Lines a child writes to stdout, collected on a thread so the test can
+/// poll them without blocking.
+fn collect_stdout(child: &mut std::process::Child) -> Arc<std::sync::Mutex<String>> {
+    use std::io::BufRead as _;
+    let out = Arc::new(std::sync::Mutex::new(String::new()));
+    let stdout = child.stdout.take().unwrap();
+    let sink = out.clone();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { return };
+            let mut s = sink.lock().unwrap();
+            s.push_str(&line);
+            s.push('\n');
+        }
+    });
+    out
+}
+
+#[test]
+fn default_bind_is_loopback() {
+    // The default is loopback (D31, §7: SSH tunnel only).
+    let help = rig_help(&["serve", "--help"]);
+    assert!(help.contains("127.0.0.1:8737"), "{help}");
+    let default: std::net::SocketAddr = room_web::DEFAULT_BIND.parse().unwrap();
+    assert!(default.ip().is_loopback());
+    assert_eq!(default.port(), 8737);
+    assert!(room_web::bind_warning(&default).is_none());
+    for addr in ["0.0.0.0:8737", "[::]:8737", "192.168.1.5:8737"] {
+        let w = room_web::bind_warning(&addr.parse().unwrap()).expect(addr);
+        assert!(w.contains("not loopback"), "{w}");
+    }
+
+    // A real serve on a loopback port the test picks (port 0: any free).
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    let mut child = rig
+        .cmd()
+        .args(["serve", "--bind", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = collect_stdout(&mut child);
+    let mut addr = None;
+    wait_for("serve to listen", 20, || {
+        addr = out
+            .lock()
+            .unwrap()
+            .lines()
+            .find_map(|l| l.split("http://").nth(1))
+            .and_then(|a| a.split_whitespace().next())
+            .map(str::to_owned);
+        addr.is_some()
+    });
+    let addr = addr.unwrap();
+    let page = {
+        use std::io::{Read as _, Write as _};
+        let mut s = std::net::TcpStream::connect(&addr).unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut page = String::new();
+        s.read_to_string(&mut page).unwrap();
+        page
+    };
+    child.kill().unwrap();
+    let res = child.wait_with_output().unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains(ROOM), "{page}");
+    assert!(!stderr(&res).contains("warning"), "{}", stderr(&res));
+}
+
+fn rig_help(args: &[&str]) -> String {
+    let out = room().args(args).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn read_follow_prints_new_turns() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    // A short poll and a bounded loop: the follower exits on its own.
+    let mut child = rig
+        .cmd()
+        .args([
+            "read",
+            "transcript",
+            "--follow",
+            "--poll-ms",
+            "20",
+            "--max-polls",
+            "1500",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = collect_stdout(&mut child);
+    wait_for("the transcript so far", 20, || {
+        out.lock().unwrap().contains("## Day 1")
+    });
+    assert!(!out.lock().unwrap().contains("## Day 2"));
+
+    rig.ok(&["resume", "--days", "1"]);
+    let full = rig.ok(&["read", "transcript"]);
+    assert!(full.contains("## Day 2"), "{full}");
+    wait_for("day 2's turns", 20, || {
+        out.lock().unwrap().trim_end() == full.trim_end()
+    });
+    child.kill().unwrap();
+    let res = child.wait_with_output().unwrap();
+    let text = out.lock().unwrap().clone();
+    // The follow output is the full transcript, in order, nothing twice.
+    assert_eq!(text.matches("## Day 1").count(), 1, "{text}");
+    assert_eq!(text.matches("## Day 2").count(), 1, "{text}");
+    assert!(text.find("## Day 1") < text.find("## Day 2"));
+    assert_eq!(text.trim_end(), full.trim_end(), "{}", stderr(&res));
+}

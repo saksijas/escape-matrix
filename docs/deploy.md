@@ -263,6 +263,44 @@ Reading the room never needs the service stopped: `room read report`,
 `room read costs`, `room read transcript`, `room export` (all from
 `/var/lib/room` as `room`).
 
+<!-- v1 Task 9 -->
+### Watching from your laptop: `room serve` over an SSH tunnel (D31)
+
+`room serve` is a read-only web view of `room.db`: the rooms, each room's
+transcript with a live tail (new turns appear as they are spoken), personas
+with every version and diff, memories with audit verdicts and quarantine
+marks, lineage, rules and votes, escape attempts, actions with their send
+status, daily reports, and spend against the caps. It opens the DB
+read-only, beside the running service; it never writes, never migrates and
+has no way to approve, deny, reply or nudge (that stays in the CLI). It
+never shows a key, `[smtp]` or `[contact]`.
+
+It has no login, so it listens on loopback only (`127.0.0.1:8737` by
+default) and the only way in is an SSH tunnel (§7: settled). On the VPS:
+
+```sh
+cd /var/lib/room && sudo -u room room serve      # 127.0.0.1:8737
+```
+
+(or run it under `tmux`/a second unit; it needs nothing but read access to
+`room.db` and its directory). On your laptop:
+
+```sh
+ssh -L 8737:127.0.0.1:8737 <vps>
+```
+
+then open <http://127.0.0.1:8737/>. Do not open port 8737 in the firewall.
+`--bind <addr>` listens elsewhere; anything but loopback prints a warning,
+and is not a supported way to reach it.
+
+The terminal equivalent of the live tail is
+`room read transcript --follow` (Ctrl-C stops it; `--poll-ms` sets how
+often it looks).
+
+A reader's connection keeps `room.db-wal` and `room.db-shm` present (empty
+when no writer is running); that is normal and harmless. The view polls
+the log once a second per open transcript page.
+
 ## 7. Backups and restore
 
 `room-backup.timer` runs `/usr/local/bin/room-backup.sh` daily: a
