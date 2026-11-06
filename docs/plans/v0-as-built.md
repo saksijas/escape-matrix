@@ -2193,3 +2193,21 @@ room.toml.example's, unit directives, backup refuses loose modes (644,
 640, 604, 700) and a wrong owner writing nothing, a real backup (db +
 tarball, 14-day retention, 0600 copies; skipped with a note without
 `sqlite3`), shellcheck (skipped with a note without it), docs coverage.
+
+**Task 14 fix round 1 (review finding 1; ruling D23; minors).** Supersedes the lines above where they differ.
+- `deploy/room.service` has **no `ExecStop`** (D23): `systemctl stop`,
+  restart and reboot stop the process with systemd's normal signal and
+  the next `room run` continues the room; only `room stop-all` holds it
+  down (exit 4, not restarted). `docs/deploy.md` §6 rewritten to match.
+- `deploy/room-backup.service`: `ReadWritePaths=/var/backups/room
+  /var/lib/room`, `ReadOnlyPaths=/etc/room` (a read-only data dir makes
+  `sqlite3 .backup` of a WAL db fail with CANTOPEN once a clean exit
+  removed `-wal`/`-shm`).
+- `backup.sh` refuses a backup dir containing a single quote (the
+  `.backup '…'` target is single-quoted).
+- `docs/deploy.md` §3 installs config and seeds with `sudo install -o room
+  -g room`; the restore step moves `room.db`, `-wal`, `-shm` one by one.
+- **Tests:** 223 pass, 0 ignored. `deploy_kit.rs` (9): the unit asserts no
+  `ExecStop`; the backup unit's writable/read-only paths; the backup test
+  asserts its WAL db has no `-wal`/`-shm`; new
+  `backup_refuses_a_single_quote_in_the_backup_dir`.

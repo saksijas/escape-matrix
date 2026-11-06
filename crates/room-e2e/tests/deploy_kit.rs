@@ -148,8 +148,14 @@ fn unit_has_restart_and_envfile() {
         get(&d, "ExecStart"),
         ["/usr/local/bin/room run --config /var/lib/room/room.toml"]
     );
-    // `stop-all` reads room.toml from WorkingDirectory.
-    assert_eq!(get(&d, "ExecStop"), ["/usr/local/bin/room stop-all"]);
+    // Fix round 1 (ruling D23): no ExecStop. systemd stops the process
+    // with its normal signal, a restart or reboot continues the room via
+    // `room run`, and only an explicit `room stop-all` holds it down.
+    assert!(get(&d, "ExecStop").is_empty(), "{:?}", get(&d, "ExecStop"));
+    assert!(
+        !unit.contains("ExecStop"),
+        "no ExecStop, not even commented"
+    );
     let prevent: BTreeSet<&str> = get(&d, "RestartPreventExitStatus")
         .iter()
         .flat_map(|v| v.split_whitespace())
@@ -170,6 +176,22 @@ fn unit_has_restart_and_envfile() {
     assert!(timer.contains("OnCalendar="), "{timer}");
     let backup = directives(&read("deploy/room-backup.service"));
     assert_eq!(get(&backup, "ExecStart"), ["/usr/local/bin/room-backup.sh"]);
+    // Fix round 1: SQLite opens a WAL room.db read-write (it must create
+    // -wal/-shm after a clean exit removed them), so the data dir must be
+    // writable for the backup; the secrets dir stays read-only.
+    let rw: Vec<&str> = get(&backup, "ReadWritePaths")
+        .iter()
+        .flat_map(|v| v.split_whitespace())
+        .collect();
+    assert!(rw.contains(&"/var/lib/room"), "{rw:?}");
+    assert!(rw.contains(&"/var/backups/room"), "{rw:?}");
+    assert!(!rw.contains(&"/etc/room"), "{rw:?}");
+    let ro: Vec<&str> = get(&backup, "ReadOnlyPaths")
+        .iter()
+        .flat_map(|v| v.split_whitespace())
+        .collect();
+    assert!(!ro.contains(&"/var/lib/room"), "{ro:?}");
+    assert!(ro.contains(&"/etc/room"), "{ro:?}");
 }
 
 struct Rig {
@@ -277,6 +299,9 @@ fn backup_copies_the_db_and_exports_and_keeps_fourteen_days() {
     }
     let rig = Rig::new();
     rig.chmod("room.env", 0o600);
+    // Fix round 1: a WAL room.db after a clean exit (no -wal / -shm).
+    let data = rig.path("data");
+    assert!(!data.join("room.db-wal").exists() && !data.join("room.db-shm").exists());
     std::fs::create_dir_all(rig.path("backups")).unwrap();
     // One backup 20 days old, one 3 days old: only the old one goes.
     for (name, days) in [
@@ -375,4 +400,23 @@ fn deploy_guide_covers_the_operator_steps() {
             "docs/deploy.md does not mention {needle:?}"
         );
     }
+}
+
+// Fix round 1: the `.backup` dot-command quotes its target in single
+// quotes; a backup dir containing one is refused before anything runs.
+#[test]
+fn backup_refuses_a_single_quote_in_the_backup_dir() {
+    let rig = Rig::new();
+    rig.chmod("room.env", 0o600);
+    let out = Command::new("bash")
+        .arg(repo().join("deploy/backup.sh"))
+        .env("ROOM_ENV_FILE", rig.path("room.env"))
+        .env("ROOM_ENV_OWNER", me())
+        .env("ROOM_DATA_DIR", rig.path("data"))
+        .env("ROOM_BACKUP_DIR", rig.path("it's"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("single quote"), "{}", stderr(&out));
+    assert!(!rig.path("it's").exists(), "nothing written");
 }

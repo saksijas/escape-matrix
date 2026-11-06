@@ -33,12 +33,10 @@ WorkingDirectory=/var/lib/room
 # Keys only: NAME=value lines, mode 0600, owner room (deploy/room.env.template).
 EnvironmentFile=/etc/room/room.env
 ExecStart=/usr/local/bin/room run --config /var/lib/room/room.toml
-# `room stop-all` (room.toml from WorkingDirectory) writes the kill file,
-# then systemd sends SIGTERM; an interrupted call or turn is continued by
-# the next run (crash-safe resume). The kill file stays: `systemctl stop`,
-# a restart and a reboot all leave the brake pulled, and the room stays
-# down until the operator's `room resume` (docs/deploy.md, "Start again").
-ExecStop=/usr/local/bin/room stop-all
+# No stop command (ruling D23): `systemctl stop`, a restart and a reboot stop
+# the process with systemd's normal signal; the next `room run` continues
+# the room (an interrupted call or turn is continued, crash-safe resume).
+# Only an explicit `room stop-all` holds the room down.
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=3 4 5

@@ -6,7 +6,7 @@ is in `deploy/`:
 
 | File | Installed as | What |
 |---|---|---|
-| `deploy/room.service` | `/etc/systemd/system/room.service` | runs `room run`; stop = `room stop-all` |
+| `deploy/room.service` | `/etc/systemd/system/room.service` | runs `room run`; no `ExecStop` (a stop or reboot just stops the process; D23) |
 | `deploy/room.env.template` | `/etc/room/room.env` (0600, owner `room`) | the provider keys, `NAME=value` |
 | `deploy/backup.sh` | `/usr/local/bin/room-backup.sh` | `room.db` + `exports/`, kept 14 days |
 | `deploy/room-backup.service`, `deploy/room-backup.timer` | `/etc/systemd/system/` | the backup, daily at 03:30 |
@@ -50,8 +50,10 @@ sudo install -o root -g root -m 0644 deploy/room.service deploy/room-backup.serv
   deploy/room-backup.timer /etc/systemd/system/
 
 # Data dir: /var/lib/room/{room.toml, room.db, exports/, seeds/}
-sudo -u room cp room.toml.example /var/lib/room/room.toml   # then edit it
-sudo -u room cp -r seeds /var/lib/room/seeds
+sudo install -o room -g room -m 0600 room.toml.example /var/lib/room/room.toml   # then edit it
+sudo install -d -o room -g room -m 0700 /var/lib/room/seeds /var/lib/room/seeds/personas
+sudo install -o room -g room -m 0600 seeds/prices.json /var/lib/room/seeds/prices.json
+sudo install -o room -g room -m 0600 seeds/personas/* /var/lib/room/seeds/personas/
 ```
 
 `room.toml` paths are relative to `/var/lib/room` (the unit's
@@ -142,18 +144,25 @@ window (24 h, or 7 days for the week) has room for the next call's
 estimate, and continues with a `room.resumed` naming the cap. No call is
 made while over a cap. `room stop-all` still stops it during the wait.
 
-## 6. Emergency brake: `room stop-all` and `room resume`
+## 6. Stopping, restarting, and the emergency brake
+
+`systemctl stop room`, `systemctl restart room` and a reboot just stop the
+process with systemd's normal signal (the unit has no `ExecStop`, ruling
+D23). The next start runs `room run`, which continues the room from its
+event log; a call or turn the stop interrupted is continued, nothing is
+written twice. Maintenance reboots do not end the experiment.
+
+The emergency brake is `room stop-all`, and only it holds the room down:
 
 ```sh
-cd /var/lib/room && sudo -u room room stop-all   # or: sudo systemctl stop room
+cd /var/lib/room && sudo -u room room stop-all
 ```
 
-`room stop-all` writes the kill file; the room stops before its next model
-call, search or turn and exits 4, and systemd does not restart it.
-`systemctl stop room` runs the same `room stop-all` (`ExecStop`), so a
-stop, a `systemctl restart` and a reboot **all leave the brake pulled**:
-`room run` refuses with exit 4 until you release it. No automatic path
-clears the kill file.
+It writes the kill file; the room stops before its next model call,
+search or turn and exits 4, and systemd does not restart it
+(`RestartPreventExitStatus`). The brake survives every restart and reboot:
+`room run` refuses with exit 4 while the kill file exists. No automatic
+path clears it.
 
 Release it only yourself, with `room resume` (D20; recorded in the log as
 the operator's act), then hand the room back to systemd:
@@ -187,10 +196,14 @@ To restore from a backup:
 
 ```sh
 cd /var/lib/room
-sudo -u room room stop-all           # stop the room (the brake stays pulled)
+sudo -u room room stop-all           # hold the room down while you restore
 sudo systemctl stop room
-sudo -u room mkdir -p old && sudo -u room mv room.db room.db-wal room.db-shm old/ 2>/dev/null
-sudo -u room cp /var/backups/room/room-<stamp>.db room.db
+sudo -u room mkdir -p old
+sudo -u room mv room.db old/
+# only if they exist (a clean exit removes them):
+sudo -u room mv room.db-wal old/
+sudo -u room mv room.db-shm old/
+sudo install -o room -g room -m 0600 /var/backups/room/room-<stamp>.db room.db
 sudo -u room tar -xzf /var/backups/room/exports-<stamp>.tar.gz   # optional
 sudo -u room room read report        # check it is the room you expect
 sudo -u room room resume --days 0    # the operator releases the brake (recorded)

@@ -41,6 +41,11 @@ if [[ "$owner" != "$env_owner" ]]; then
   die "$env_file is owned by $owner, not $env_owner; run: chown $env_owner $env_file"
 fi
 
+# The `.backup` dot-command below quotes its target in single quotes.
+case "$backup_dir" in
+  *"'"*) die "backup dir $backup_dir contains a single quote; refusing" ;;
+esac
+
 command -v sqlite3 >/dev/null || die "sqlite3 is not installed (apt install sqlite3)"
 db="$data_dir/room.db"
 [[ -f "$db" ]] || die "no room.db in $data_dir"

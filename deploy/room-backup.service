@@ -11,6 +11,9 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/var/backups/room
-ReadOnlyPaths=/var/lib/room /etc/room
+# The data dir is writable: SQLite opens the WAL room.db read-write and
+# must create room.db-wal / -shm when a clean exit removed them. The
+# secrets dir stays read-only (the script only stats the env file).
+ReadWritePaths=/var/backups/room /var/lib/room
+ReadOnlyPaths=/etc/room
 UMask=0077
