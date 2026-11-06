@@ -83,7 +83,7 @@ pub const NEWS_COUNT: u32 = 5;
 pub const NEWS_SOURCE: &str = "news";
 /// The line "How the room works" gains while news is on.
 pub const HOW_LINE: &str =
-    "Each day one headline from outside may reach the room, as untrusted information.";
+    "Now and then a headline from outside may reach the room, as untrusted information.";
 
 /// The `n`-th (from 0) category of `day`, drawn with the room's seed
 /// (stream `news`, keyed by day; the index joins the key from the second
