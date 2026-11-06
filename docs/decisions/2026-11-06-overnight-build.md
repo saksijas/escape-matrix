@@ -166,3 +166,10 @@ As built, a budget pause made `room` exit (code 3). On a 24/7 server that means 
 - Option 2: Exit on any budget pause; you restart it.
 - Option 3: Exit only on the weekly cap; wait on daily caps.
 - Why: the walls still hold exactly (no call is made while over a cap); waiting just lets the experiment run unattended across days, which is what the daily soft cap was for. You still get the pause in the daily report.
+
+### D23 — What `systemctl stop` / a reboot does to the room
+As built from the plan, the unit's `ExecStop` ran `room stop-all`, so every reboot or service restart pulled your emergency brake and the room stayed down until you came back.
+- Option 1: **No `ExecStop`: systemd stops the process with its normal signal; a restart or reboot brings the room back via `room run` (which continues it, D21); `room stop-all` stays your deliberate brake and still survives every restart** — selected (recommended).
+- Option 2: Keep `ExecStop = room stop-all` (every stop is an emergency stop).
+- Option 3: A separate `room-stop.service` you run when you mean "stop for good".
+- Why: the room is meant to run unattended for weeks; VPS maintenance reboots shouldn't end the experiment. A process killed mid-call is already handled (resume continues the open day, nothing is written twice, D15). Your brake is unchanged: `room stop-all` writes the kill file, and `room run` refuses while it exists (exit 4, not restarted).
