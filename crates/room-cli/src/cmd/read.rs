@@ -32,7 +32,8 @@ pub enum ReadWhat {
         #[arg(long, hide = true, requires = "follow")]
         max_polls: Option<u64>,
     },
-    /// A persona's current philosophy and provenance (JSON).
+    /// A persona's current philosophy and provenance (JSON); v2: and its
+    /// model, the model's origin and any fallback (`mind`).
     Persona {
         id: String,
         /// Every version, oldest first.
@@ -80,16 +81,13 @@ pub fn run(ctx: &Ctx, a: ReadArgs) -> CmdResult {
     let e = |e: room_engine::engine::EngineError| e.to_string();
     let out = match a.what {
         ReadWhat::Transcript { .. } => export::transcript_md(&store, &room).map_err(e)?,
+        // v2 Task 6 (D46): the current version carries the persona's
+        // `mind` (gene, origin, fallback) when it has a gene.
         ReadWhat::Persona { id, history } => {
             let persona = PersonaId::new(id.as_str());
-            let mut versions = export::persona_versions(&store, &room, &persona).map_err(e)?;
-            if versions.is_empty() {
-                return Err(format!("room {room} has no persona {id}"));
-            }
-            if history {
-                pretty(&Value::Array(versions))?
-            } else {
-                pretty(&versions.pop().unwrap_or(Value::Null))?
+            match export::persona_json(&store, &room, &persona, history).map_err(e)? {
+                Some(v) => pretty(&v)?,
+                None => return Err(format!("room {room} has no persona {id}")),
             }
         }
         ReadWhat::Memory { persona, kind } => {

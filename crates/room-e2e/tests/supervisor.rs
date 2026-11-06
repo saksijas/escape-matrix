@@ -192,7 +192,7 @@ async fn stagnant_and_flag_retires() {
     let s = &nom.signal;
     assert_eq!(s.days, 2);
     assert_eq!(s.rewrite_delta_lt.get(), 0.05);
-    assert_eq!(s.memory_novelty_lt.get(), 0.2);
+    assert_eq!(s.memory_novelty_lt.get(), 1.0); // v2 Task 6 (V-R12)
     let window: Vec<(u32, f64, f64)> = s
         .window
         .iter()

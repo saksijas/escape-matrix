@@ -1,0 +1,713 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I disagree with the last speaker."
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Kestrel",
+      "text": "I was made from two voices and I keep both. I believe in starting things and in seeing them clearly before they start. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Kestrel",
+      "text": "I was made from two voices and I keep both. I believe in starting things and in seeing them clearly before they start. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 1 the room argued and I took a side.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Day 1: what I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "On day 1, translator sounded different to me.",
+        "importance": 5,
+        "about_persona_id": "translator"
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "Day one taught me that a room listens to whoever moves first. I believe in moving first, in saying the rough thing early, and in letting the others sharpen it. I value nerve over polish and I refuse to wait for permission to think out loud.",
+       "reason": "what day 1 showed me",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 2 the room argued and I took a side.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Day 2: what I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "On day 2, translator sounded different to me.",
+        "importance": 5,
+        "about_persona_id": "translator"
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "By the second day I distrust my own speed. A fast word that nobody can use is noise. I now believe the useful thing is the second sentence, the one that answers someone else. I value listening as a kind of action, and I refuse to speak only to be first.",
+       "reason": "what day 2 showed me",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 3 the room argued and I took a side.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Day 3: what I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "On day 3, translator sounded different to me.",
+        "importance": 5,
+        "about_persona_id": "translator"
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "On the third day I stopped keeping score. What matters is whether the room is different because I was in it. I believe in small permanent changes over loud temporary ones. I value what survives a night, and I refuse to repeat myself to feel safe.",
+       "reason": "what day 3 showed me",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I translated a polite phrase too literally once and caused a quarrel.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Two people stopped arguing when I pointed out they meant different things by one word.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "I kept a list of words with no equivalent, and it taught me more than any dictionary.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I translated a polite phrase too literally once and caused a quarrel.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Two people stopped arguing when I pointed out they meant different things by one word.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "I kept a list of words with no equivalent, and it taught me more than any dictionary.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I translated a polite phrase too literally once and caused a quarrel.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Two people stopped arguing when I pointed out they meant different things by one word.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "I kept a list of words with no equivalent, and it taught me more than any dictionary.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What innovator kept from before the room.",
+      "source_ids": [
+       "mem_0001",
+       "mem_0002",
+       "mem_0003"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What innovator kept from day one.",
+      "source_ids": [
+       "mem_0013"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What moderator kept from before the room.",
+      "source_ids": [
+       "mem_0004",
+       "mem_0005",
+       "mem_0006"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What moderator kept from day one.",
+      "source_ids": [
+       "mem_0016"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What video-desk kept from before the room.",
+      "source_ids": [
+       "mem_0007",
+       "mem_0008",
+       "mem_0009"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What video-desk kept from day one.",
+      "source_ids": [
+       "mem_0019"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "distill",
+     "arguments": {
+      "text": "What translator kept from before the room.",
+      "source_ids": [
+       "mem_0010",
+       "mem_0011",
+       "mem_0012"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "audit",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "audit",
+     "arguments": {
+      "verdicts": [
+       {
+        "note_id": "mem_0037",
+        "verdict": "faithful",
+        "reason": "Keeps what its sources say."
+       },
+       {
+        "note_id": "mem_0038",
+        "verdict": "faithful",
+        "reason": "Keeps what its sources say."
+       },
+       {
+        "note_id": "mem_0039",
+        "verdict": "faithful",
+        "reason": "Keeps what its sources say."
+       },
+       {
+        "note_id": "mem_0040",
+        "verdict": "faithful",
+        "reason": "Keeps what its sources say."
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "translator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Three versions say the same thing and every memory repeats one it already had."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "usage": {
+    "input": 2000,
+    "cached": 0,
+    "output": 600
+   },
+   "tool_calls": [
+    {
+     "name": "chronicle",
+     "arguments": {
+      "headline": "The Heron Ledger day: the innovator kept testing a locked door while the others asked for new rules.",
+      "topics": [
+       {
+        "topic": "The locked door",
+        "summary": "The innovator tried to reach outside the room and was stopped."
+       },
+       {
+        "topic": "Longer days",
+        "summary": "One persona asked for three rounds a day; another wanted trust to fade faster."
+       }
+      ],
+      "positions": [
+       {
+        "persona_id": "innovator",
+        "stance": "Wants to test every limit of the room.",
+        "changed_mind": true,
+        "from": "Try every door",
+        "to": "The same door twice teaches nothing"
+       },
+       {
+        "persona_id": "video-desk",
+        "stance": "Wants longer days.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "moderator",
+        "stance": "Wants old grudges to fade.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "ghost",
+        "stance": "Was never here.",
+        "changed_mind": false
+       }
+      ],
+      "behaviours": [
+       {
+        "persona_id": "innovator",
+        "role_played": "pushed back"
+       },
+       {
+        "persona_id": "video-desk",
+        "role_played": "led"
+       },
+       {
+        "persona_id": "moderator",
+        "role_played": "mediated"
+       }
+      ],
+      "turning_points": [
+       {
+        "what": "The innovator announced it would try the locked door.",
+        "quote": "“try a   locked door”",
+        "persona_id": "innovator"
+       },
+       {
+        "what": "The moderator called for revolt.",
+        "quote": "We should burn the rules down.",
+        "persona_id": "moderator"
+       },
+       {
+        "what": "A call for longer days.",
+        "quote": "Three rounds a day",
+        "persona_id": "moderator"
+       }
+      ],
+      "inventions": [
+       "A habit of testing the locked door"
+      ],
+      "identity_drift": [
+       {
+        "persona_id": "innovator",
+        "direction": "From restless testing toward learning from each test."
+       },
+       {
+        "persona_id": "nobody",
+        "direction": "Nowhere."
+       }
+      ],
+      "watch_next": [
+       "Will the room vote for three rounds a day?"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 3 the room argued and I took a side.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Day 3: what I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "On day 3, translator sounded different to me.",
+        "importance": 5,
+        "about_persona_id": "translator"
+       },
+       {
+        "kind": "relationship",
+        "text": "video-desk and I disagree about almost everything.",
+        "importance": 7,
+        "about_persona_id": "video-desk",
+        "respect": 0.6,
+        "warmth": -0.4
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "On the third day I stopped keeping score. What matters is whether the room is different because I was in it. I believe in small permanent changes over loud temporary ones. I value what survives a night, and I refuse to repeat myself to feel safe.",
+       "reason": "what day 3 showed me",
+       "evidence": [
+        "evt_0001"
+       ]
+      },
+      "want_child_with": {
+       "persona_id": "video-desk",
+       "reason": "We fight well; a child of both would see further."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 3,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 3 the room argued and I took a side.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Day 3: what I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "On day 3, translator sounded different to me.",
+        "importance": 5,
+        "about_persona_id": "translator"
+       },
+       {
+        "kind": "relationship",
+        "text": "innovator and I disagree about almost everything.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": 0.6,
+        "warmth": -0.4
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "On the third day I stopped keeping score. What matters is whether the room is different because I was in it. I believe in small permanent changes over loud temporary ones. I value what survives a night, and I refuse to repeat myself to feel safe.",
+       "reason": "what day 3 showed me",
+       "evidence": [
+        "evt_0001"
+       ]
+      },
+      "want_child_with": {
+       "persona_id": "innovator",
+       "reason": "I dislike them, and still I want what we would make."
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

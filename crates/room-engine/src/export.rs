@@ -309,6 +309,67 @@ pub fn persona_versions(
         .collect())
 }
 
+// v2 Task 6 (design v2 §5.5, D46)
+/// `room read persona <id>`: the persona's current version, or every
+/// version (`history`), oldest first. `None`: no such persona.
+pub fn persona_json(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+    history: bool,
+) -> Result<Option<Value>, EngineError> {
+    let mut versions = persona_versions(store, room, persona)?;
+    if versions.is_empty() {
+        return Ok(None);
+    }
+    if history {
+        return Ok(Some(Value::Array(versions)));
+    }
+    let mut current = versions.pop().unwrap_or(Value::Null);
+    if let (Some(mind), Some(obj)) = (mind(store, room, persona)?, current.as_object_mut()) {
+        obj.insert("mind".into(), Value::Object(mind));
+    }
+    Ok(Some(current))
+}
+
+// v2 Task 6 (design v2 §5.5, D46)
+/// The operator's view of a persona's model (never a prompt's): `model`
+/// (the gene), `model_origin` (`persona.born`'s, or `{"kind":
+/// "recorded"}` for a gene recorded at the v2 upgrade) and, while its
+/// calls run on a fallback, `model_fallback {using, reason}`. `None`: no
+/// gene (no pool, or a persona born before v2 in a room without one).
+pub fn mind(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+) -> Result<Option<Map<String, Value>>, EngineError> {
+    let Some(gene) = store.persona_gene(room, persona)? else {
+        return Ok(None);
+    };
+    let origin = store
+        .persona_row(room, persona)?
+        .and_then(|r| r.model_origin)
+        .map_or_else(
+            || Ok(json!({"kind": "recorded"})),
+            |o| serde_json::to_value(o).map_err(|e| EngineError::Export(e.to_string())),
+        )?;
+    let to = |v: &room_core::config::ModelRef| {
+        serde_json::to_value(v).map_err(|e| EngineError::Export(e.to_string()))
+    };
+    let mut out = Map::new();
+    out.insert("model".into(), to(&gene)?);
+    out.insert("model_origin".into(), origin);
+    if let Some(room_store::ModelSwitch::Fallback { using, reason }) =
+        store.model_switch(room, persona)?
+    {
+        out.insert(
+            "model_fallback".into(),
+            json!({"using": to(&using)?, "reason": reason}),
+        );
+    }
+    Ok(Some(out))
+}
+
 /// `memories/<id>.json`: the persona's memories, oldest first, with how
 /// often each was injected into a prompt.
 /// v1 Task 6: with `respect` and `warmth` (null unless written).
@@ -330,7 +391,8 @@ pub fn memories_json(
 /// `lineage.json`: every persona born in the room, its parents, generation,
 /// birth and retirement, and its latest version. v2 Task 5 (D54): a chosen
 /// child also carries `"origin": "chosen"` (read from its `persona.born`);
-/// every other entry is unchanged, with no `origin` key.
+/// every other entry is unchanged, with no `origin` key. v2 Task 6: a
+/// persona with a gene also carries [`mind`]'s keys.
 pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     let mut out = rows(
         store,
@@ -352,6 +414,15 @@ pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
     for r in &mut out {
         if r.get("origin").is_some_and(Value::is_null) {
             r.remove("origin");
+        }
+        // v2 Task 6 (D46): the gene, its origin and any fallback in force,
+        // only where the persona has a gene.
+        let id = r
+            .get("persona_id")
+            .and_then(Value::as_str)
+            .map(PersonaId::new);
+        if let Some(m) = id.map(|p| mind(store, room, &p)).transpose()?.flatten() {
+            r.extend(m);
         }
     }
     Ok(arr(out))

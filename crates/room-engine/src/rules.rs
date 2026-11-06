@@ -94,6 +94,60 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
     Ok(())
 }
 
+// v2 Task 6 (ruling V-R12, Mustafa 2026-11-06)
+/// The reason recorded on the one-time switch to the v2 `stagnation`
+/// default.
+pub const V2_STAGNATION_REASON: &str = "v2 default, Mustafa 2026-11-06";
+
+// v2 Task 6 (ruling V-R12)
+/// At a room's first v2 start or resume: a room whose `stagnation` rule is
+/// still its day-1 seed AND exactly the v0 default (`rewrite_delta_lt`
+/// 0.05, `memory_novelty_lt` 0.2, `days` 3) gets one system `rule.applied`
+/// to the v2 default (novelty 1.0, so only "no rewrite for 3 days"
+/// nominates), reason [`V2_STAGNATION_REASON`]. Every room, pooled or not:
+/// nomination and the judge do not depend on the pool.
+///
+/// Exactly once, by construction: the switch makes the rule version 2, and
+/// only a version-1 rule is ever switched. A room that voted (any version
+/// above 1, even one back to the v0 values) keeps its own values, and a
+/// room seeded by v2 code already holds the new default.
+pub fn v2_stagnation_default(engine: &mut Engine) -> Result<(), EngineError> {
+    let current = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, "stagnation")?;
+    let Some((1, value)) = current else {
+        return Ok(());
+    };
+    let v0 = serde_json::json!({
+        "rewrite_delta_lt": 0.05,
+        "memory_novelty_lt": room_core::config::V0_STAGNATION_NOVELTY_LT,
+        "days": 3,
+    });
+    if value != v0 {
+        return Ok(());
+    }
+    let mut new = v0;
+    new["memory_novelty_lt"] = Value::from(room_core::config::STAGNATION_NOVELTY_LT);
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: "stagnation".into(),
+        from_version: Some(1),
+        to_version: 2,
+        value: new,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "v2_default".into(),
+            },
+            reason: V2_STAGNATION_REASON.into(),
+            evidence: vec!["ruling V-R12".into()],
+        },
+    });
+    engine.append(engine.event_now(Actor::system("rules"), body))?;
+    Ok(())
+}
+
 /// The current value of `name`, deserialised.
 pub fn get<T: DeserializeOwned>(
     store: &Store,

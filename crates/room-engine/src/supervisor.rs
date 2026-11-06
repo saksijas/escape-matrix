@@ -188,6 +188,18 @@ pub fn describe(signal: &StagnationSignal) -> String {
         (Some(a), _) => format!("day {}", a.day),
         _ => "no days".to_owned(),
     };
+    // v2 Task 6 (V-R12): a rule whose novelty bound cannot bind (1.0, the
+    // v2 default) nominated on rewrites alone; novelty is still shown.
+    if signal.memory_novelty_lt.get() >= 1.0 {
+        return format!(
+            "On each of its last {} days ({days}) rewrite_delta stayed below {:.3} ({}); \
+             its memory_novelty was ({}), which the rule does not count.",
+            signal.days,
+            signal.rewrite_delta_lt.get(),
+            list(&|d| d.rewrite_delta.get()),
+            list(&|d| d.memory_novelty.get()),
+        );
+    }
     format!(
         "On each of its last {} days ({days}) rewrite_delta stayed below {:.3} ({}) and \
          memory_novelty below {:.3} ({}).",

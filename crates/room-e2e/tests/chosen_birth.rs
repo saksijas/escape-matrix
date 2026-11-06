@@ -716,7 +716,7 @@ async fn chosen_child_is_an_ordinary_persona() {
         .vitality_window(&RoomId::new(ROOM), &child, 2, 3)
         .unwrap()
         .iter()
-        .all(|r| r.rewrite_delta < 0.05 && r.memory_novelty < 0.2);
+        .all(|r| r.rewrite_delta < 0.05 && r.memory_novelty < 1.0); // v2 Task 6 (V-R12)
     assert_eq!(nominated, stuck, "the numeric rule judges it like anyone");
     h.assert_replay_equal();
 }

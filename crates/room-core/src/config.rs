@@ -494,6 +494,13 @@ pub const MUTATION_OPERATORS: [&str; 4] = [
 ];
 
 // v2 Task 5 (D8, D54)
+// v2 Task 6 (ruling V-R12)
+/// The default `stagnation.memory_novelty_lt`: 1.0, so novelty never
+/// gates a nomination (v0's was [`V0_STAGNATION_NOVELTY_LT`]).
+pub const STAGNATION_NOVELTY_LT: f64 = 1.0;
+/// v0's default `stagnation.memory_novelty_lt`.
+pub const V0_STAGNATION_NOVELTY_LT: f64 = 0.2;
+
 /// The population wall every population rule stays inside.
 pub const POPULATION_WALL: (u32, u32) = (2, 32);
 
@@ -523,9 +530,12 @@ impl RoomKnobs {
                 "chair",
                 json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2}),
             ),
+            // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06): nominate on
+            // "no philosophy rewrite for `days` days"; novelty (always
+            // below 1.0) no longer gates, the judge still reads it.
             (
                 "stagnation",
-                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2,
+                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": STAGNATION_NOVELTY_LT,
                        "days": p.stagnation_days}),
             ),
             (

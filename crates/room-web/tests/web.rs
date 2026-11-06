@@ -23,6 +23,9 @@
 //!   arrives without its section, or after it (`sse_new_day_brings_its_section`).
 //! - A page without the back-to-top anchor or without its `#top` target
 //!   (`every_page_has_back_to_top`).
+//! - v2 Task 6 (D46): the persona or lineage page hides a persona's model,
+//!   its origin or a fallback in force, or shows a model id unescaped
+//!   (`web_lineage_shows_models`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -555,4 +558,86 @@ async fn report_page_opens_with_the_escaped_story() {
     let story = body.find("## The day in plain words").expect("the story");
     let counts = body.find("## Spoke").expect("the counts");
     assert!(story < counts, "the story comes first");
+}
+
+// v2 Task 6 (design v2 §5.5, D46)
+/// A model id that would break the page if it were not escaped.
+const HOSTILE_MODEL: &str = r#"zq<b>"&'x"#;
+
+/// The persona and lineage pages show each persona's model (its gene),
+/// escaped, and a fallback in force; a room without genes shows no model
+/// column.
+#[tokio::test]
+async fn web_lineage_shows_models() {
+    let h = Harness::new("web_models");
+    let pool = format!(
+        "[models.pool]\nentries = [\n  {{ provider = \"mock\", model = {:?}, weight = 1 }},\n]\n",
+        HOSTILE_MODEL
+    );
+    let pooled = room_e2e::with_seeds(room_e2e::mock_config(&format!("{KNOBS}{pool}")));
+    let prices = format!(
+        r#"{{"models": [
+        {{"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}},
+        {{"provider": "mock", "model": {}, "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}}],
+        "search": [{{"provider": "brave", "usd_per_call": 0.005, "verified": false}}]}}"#,
+        serde_json::Value::from(HOSTILE_MODEL)
+    );
+    let mock = || Arc::new(h.mock("web_view"));
+    let e = Engine::start(
+        h.open_store(),
+        &pooled,
+        room_e2e::mock_router_priced(&pooled, mock(), h.kill_switch(), None, &prices),
+        Arc::new(NoSearch),
+        h.kill_switch(),
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    drop(e);
+    let app = web(&db(&h));
+    let escaped = format!("mock/{}", room_web::html::escape(HOSTILE_MODEL));
+    let (_, lineage) = get(&app, &format!("/rooms/{ROOM}/lineage")).await;
+    assert!(lineage.contains("<th>model</th>"), "{lineage}");
+    assert!(lineage.contains(&escaped), "{lineage}");
+    assert!(lineage.contains("drawn"), "{lineage}");
+    let (_, persona) = get(&app, &format!("/rooms/{ROOM}/personas/innovator")).await;
+    assert!(persona.contains(&format!("Model: {escaped}")), "{persona}");
+    for body in [&lineage, &persona] {
+        assert!(!body.contains(HOSTILE_MODEL) && !body.contains("zq<b>"));
+    }
+
+    // The pool is gone: the gene falls back to the role's model.
+    let bare = room_e2e::with_seeds(room_e2e::mock_config(KNOBS));
+    drop(
+        Engine::resume(
+            h.open_store(),
+            &bare,
+            room_e2e::mock_router_priced(&bare, mock(), h.kill_switch(), None, &prices),
+            Arc::new(NoSearch),
+            h.kill_switch(),
+            RoomId::new(ROOM),
+        )
+        .unwrap(),
+    );
+    let app = web(&db(&h));
+    let (_, lineage) = get(&app, &format!("/rooms/{ROOM}/lineage")).await;
+    assert!(
+        lineage.contains("fallback: mock/mock-1 (not in the pool)"),
+        "{lineage}"
+    );
+    let (_, persona) = get(&app, &format!("/rooms/{ROOM}/personas/innovator")).await;
+    assert!(
+        persona.contains("fallback: mock/mock-1 (not in the pool)"),
+        "{persona}"
+    );
+
+    // No genes, no model column.
+    let mut h = Harness::new("web_no_models");
+    drop(day_one(&mut h).await);
+    let (_, lineage) = get(&web(&db(&h)), &format!("/rooms/{ROOM}/lineage")).await;
+    assert!(!lineage.contains("<th>model</th>"), "{lineage}");
 }

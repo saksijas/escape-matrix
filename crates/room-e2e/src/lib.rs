@@ -451,6 +451,21 @@ pub fn mock_router_priced(
     key: Option<ApiKey>,
     prices: &str,
 ) -> Router {
+    mock_router_named(cfg, mock, kill, key, prices, "mock")
+}
+
+// v2 Task 6 (D46)
+/// [`mock_router_priced`] with the mock backend registered under
+/// `provider` (the `[providers.<provider>]` name `cfg` routes to), so a
+/// test can give the provider a name no prompt could contain by chance.
+pub fn mock_router_named(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    key: Option<ApiKey>,
+    prices: &str,
+    provider: &str,
+) -> Router {
     Router::new(
         RouterConfig {
             caps: cfg.caps.clone(),
@@ -460,7 +475,7 @@ pub fn mock_router_priced(
         },
         PriceTable::from_json(prices).expect("mock prices"),
         [(
-            "mock".to_owned(),
+            provider.to_owned(),
             Backend {
                 adapter: Arc::new(OpenAiCompatible),
                 transport: mock,

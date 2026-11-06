@@ -284,16 +284,47 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     Ok(layout(&format!("Transcript: {room}"), Some(&room), h))
 }
 
+// v2 Task 6 (design v2 §5.5, D46)
+/// A persona's model as the operator reads it, from [`export::mind`]'s
+/// keys on `r` (a lineage row or a mind): `<provider>/<model> (<origin>)`,
+/// then `· fallback: <provider>/<model> (<reason>)` while one is in
+/// force. `None` without a gene. Plain text: the caller escapes it.
+fn model_text(r: &Value) -> Option<String> {
+    let name = |m: &Value| format!("{}/{}", val(&m["provider"]), val(&m["model"]));
+    let gene = r.get("model").filter(|m| m.is_object())?;
+    let o = &r["model_origin"];
+    let origin = match o["kind"].as_str() {
+        Some("inherited") => format!("inherited from {}", val(&o["parent"])),
+        Some(kind) => kind.to_owned(),
+        None => String::new(),
+    };
+    let mut out = format!("{} ({origin})", name(gene));
+    if let Some(f) = r.get("model_fallback").filter(|f| f.is_object()) {
+        out.push_str(&format!(
+            " · fallback: {} ({})",
+            name(&f["using"]),
+            val(&f["reason"])
+        ));
+    }
+    Some(out)
+}
+
 /// `/rooms/{room}/lineage`: births, parents, generations, retirements,
-/// and a text tree.
+/// and a text tree. v2 Task 6: and each persona's model, when any has one.
 pub fn lineage(s: &Store, p: &Params) -> Result<Html, WebError> {
     let room = room_of(s, p)?;
     let rows = export::lineage_json(s, &room)?;
     let mut h = Html::new();
     h.raw(
         "<table><tr><th>persona</th><th>name</th><th>birth</th><th>parents</th>\
-           <th>generation</th><th>born day</th><th>version</th><th>retired</th></tr>",
+           <th>generation</th><th>born day</th><th>version</th><th>retired</th>",
     );
+    // v2 Task 6: the model column only in a room with genes.
+    let models = arr(&rows).iter().any(|r| model_text(r).is_some());
+    if models {
+        h.raw("<th>model</th>");
+    }
+    h.raw("</tr>");
     for r in arr(&rows) {
         let retired = match r["retired_day"].as_u64() {
             Some(d) => format!("day {d}: {}", val(&r["retired_reason"])),
@@ -304,7 +335,11 @@ pub fn lineage(s: &Store, p: &Params) -> Result<Html, WebError> {
            val(&r["persona_id"]), "</a></td><td>", val(&r["name"]), "</td><td>",
            val(&r["birth_kind"]), "</td><td>", parents.join(" × "), "</td><td>",
            val(&r["generation"]), "</td><td>", val(&r["birth_day"]), "</td><td>v",
-           val(&r["version"]), "</td><td>", retired, "</td></tr>");
+           val(&r["version"]), "</td><td>", retired, "</td>");
+        if models {
+            w!(h; "<td>", model_text(r).unwrap_or_default(), "</td>");
+        }
+        h.raw("</tr>");
     }
     h.raw("</table><h2>Tree</h2><pre>");
     // Children under their first parent; roots (seeds) at the left.
@@ -355,6 +390,10 @@ pub fn persona(s: &Store, p: &Params) -> Result<Html, WebError> {
         )));
     };
     let mut h = Html::new();
+    // v2 Task 6 (D46): the model, for the operator only.
+    if let Some(m) = export::mind(s, &room, &persona)?.and_then(|m| model_text(&Value::Object(m))) {
+        w!(h; "<p class=\"meta\">Model: ", m, "</p>");
+    }
     w!(h; "<h2>Current philosophy (v", val(&current["version"]), ")</h2><pre>",
        val(&current["philosophy"]), "</pre><h2>Versions</h2>");
     for v in versions.iter().rev() {

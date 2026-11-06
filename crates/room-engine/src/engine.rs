@@ -765,6 +765,7 @@ impl Engine {
                 engine.append(engine.event_now(Actor::system("engine"), body))?;
             }
             crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
+            crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -778,6 +779,7 @@ impl Engine {
             engine.append(engine.event_now(Actor::operator(), body))?;
         }
         crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
+        crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
         Ok(engine)
     }
 

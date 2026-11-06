@@ -289,6 +289,14 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
+    // v2 Task 6 (design v2 §5.5, D46): the minds, after the count
+    // sections. Only in a room with a pool or a gene, so reports of rooms
+    // without either stay byte-identical.
+    let pooled = config.as_ref().is_some_and(|c| c.pool.is_some());
+    if let Some(section) = minds(events, &window, from, pooled) {
+        out.push_str(&section);
+    }
+
     // Rule patches: applied; rejected and failed votes (system/rules,
     // chair); the population shortfall (system/evolution) on its own.
     out.push_str("\n## Rule patches\n\n### Applied\n\n");
@@ -660,6 +668,236 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
     Ok(out)
+}
+
+// v2 Task 6 (design v2 §5.5, D46)
+/// A model as the report names it: `<provider>/<model>`.
+fn model_name(m: &room_core::config::ModelRef) -> String {
+    format!("{}/{}", flat(&m.provider), flat(&m.model))
+}
+
+/// `"<model> n (a, b); …"` of `(model, persona)` pairs, by model; `none`
+/// when empty.
+fn per_model(pairs: &[(String, String)]) -> String {
+    let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (m, p) in pairs {
+        by.entry(m.as_str()).or_default().push(p.as_str());
+    }
+    if by.is_empty() {
+        return "none".to_owned();
+    }
+    by.into_iter()
+        .map(|(m, mut ps)| {
+            ps.sort_unstable();
+            format!("{m} {} ({})", ps.len(), ps.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+// v2 Task 6 (design v2 §5.5, D46; §5.4 bias guard)
+/// `## Minds`: each persona's model, shown only to the operator. `None`
+/// when the room has no pool and no persona has a gene (as of the cut).
+///
+/// - living personas per model, as of the cut;
+/// - births and retirements of the window per model;
+/// - the window's gene origins (a report whose window starts on day 1
+///   counts the day-1 cast, born before any day);
+/// - fallbacks in force as of the cut, and the window's switches;
+/// - the window's spend per model that answered;
+/// - the window's supervisor verdicts per judged persona's model.
+fn minds(events: &[Event], window: &[&Event], from: u32, pooled: bool) -> Option<String> {
+    use room_core::kinds::{BirthOrigin, ModelOrigin};
+    const NO_GENE: &str = "no gene";
+    let mut gene: BTreeMap<String, String> = BTreeMap::new();
+    let mut living: BTreeMap<String, ()> = BTreeMap::new();
+    let mut fallback: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        match &e.body {
+            EventKind::PersonaBorn(b) => {
+                living.insert(b.persona_id.to_string(), ());
+                if let Some(m) = &b.model {
+                    gene.insert(b.persona_id.to_string(), model_name(m));
+                }
+            }
+            EventKind::PersonaGeneRecorded(r) => {
+                gene.insert(r.persona_id.to_string(), model_name(&r.model));
+            }
+            EventKind::PersonaRetired(r) => {
+                living.remove(r.persona_id.as_str());
+            }
+            EventKind::PersonaModelFallback(f) => {
+                fallback.insert(
+                    f.persona_id.to_string(),
+                    format!(
+                        "{}: {} → {} ({})",
+                        f.persona_id,
+                        model_name(&f.gene),
+                        model_name(&f.using),
+                        flat(&f.reason)
+                    ),
+                );
+            }
+            EventKind::PersonaModelRestored(r) => {
+                fallback.remove(r.persona_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    if !pooled && gene.is_empty() {
+        return None;
+    }
+    let of = |p: &str| gene.get(p).cloned().unwrap_or_else(|| NO_GENE.to_owned());
+    let pair = |p: &str| (of(p), p.to_owned());
+    let born: Vec<&Event> = events
+        .iter()
+        .filter(|e| {
+            matches!(e.body, EventKind::PersonaBorn(_))
+                && match e.day {
+                    Some(d) => window.iter().any(|w| w.id == e.id) || (from == 1 && d == 0),
+                    None => from == 1,
+                }
+        })
+        .collect();
+    // In this order; `chosen` counts chosen births (whose gene is also
+    // `inherited` or `mutated`).
+    let mut origins: Vec<(&str, u32)> = [
+        "drawn",
+        "inherited",
+        "mutated",
+        "cloned",
+        "immigrant",
+        "chosen",
+    ]
+    .into_iter()
+    .map(|k| (k, 0))
+    .collect();
+    let mut bump = |k: &str| {
+        if let Some(o) = origins.iter_mut().find(|o| o.0 == k) {
+            o.1 += 1;
+        }
+    };
+    let mut born_pairs = vec![];
+    for e in &born {
+        let EventKind::PersonaBorn(b) = &e.body else {
+            continue;
+        };
+        born_pairs.push(pair(b.persona_id.as_str()));
+        let kind = match &b.model_origin {
+            Some(ModelOrigin::Drawn) => Some("drawn"),
+            Some(ModelOrigin::Inherited { .. }) => Some("inherited"),
+            Some(ModelOrigin::Mutated) => Some("mutated"),
+            Some(ModelOrigin::Cloned) => Some("cloned"),
+            Some(ModelOrigin::Immigrant) => Some("immigrant"),
+            None => None,
+        };
+        if let Some(k) = kind {
+            bump(k);
+        }
+        if b.origin == Some(BirthOrigin::Chosen) {
+            bump("chosen");
+        }
+    }
+    let recorded = window
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::PersonaGeneRecorded(_)))
+        .count();
+    let retired: Vec<(String, String)> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaRetired(r) => Some(pair(r.persona_id.as_str())),
+            _ => None,
+        })
+        .collect();
+    let living: Vec<(String, String)> = living.keys().map(|p| pair(p)).collect();
+    let switched = |f: &dyn Fn(&EventKind) -> bool| window.iter().filter(|e| f(&e.body)).count();
+    let mut spend: BTreeMap<String, (f64, u32)> = BTreeMap::new();
+    for e in window {
+        if let (EventKind::ModelResponse(r), Some(c)) = (&e.body, &e.cost) {
+            let s = spend
+                .entry(format!("{}/{}", flat(&r.provider), flat(&r.model)))
+                .or_default();
+            s.0 += c.usd.get();
+            s.1 += 1;
+        }
+    }
+    let mut verdicts: BTreeMap<String, [u32; 3]> = BTreeMap::new();
+    for e in window {
+        let (p, i) = match &e.body {
+            EventKind::SupervisorJudged(j) => (
+                j.persona_id.as_str(),
+                match j.verdict {
+                    SupervisorVerdict::Stagnant => 0,
+                    SupervisorVerdict::Evolving => 1,
+                },
+            ),
+            EventKind::SupervisorFailed(f) => (f.persona_id.as_str(), 2),
+            _ => continue,
+        };
+        verdicts.entry(of(p)).or_default()[i] += 1;
+    }
+
+    let mut out = String::from(
+        "\n## Minds\n\nEach persona's model is a hidden trait: no prompt names it (D46). \
+         Shown here only.\n\n",
+    );
+    let _ = writeln!(out, "- living: {}", per_model(&living));
+    let _ = writeln!(out, "- born: {}", per_model(&born_pairs));
+    let _ = writeln!(out, "- retired: {}", per_model(&retired));
+    let mut line: Vec<String> = origins.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    if recorded > 0 {
+        line.push(format!("recorded at upgrade {recorded}"));
+    }
+    let _ = writeln!(out, "- gene origins: {}", line.join(", "));
+    let now: Vec<String> = fallback.into_values().collect();
+    let _ = writeln!(
+        out,
+        "- on fallback now: {}",
+        if now.is_empty() {
+            "none".to_owned()
+        } else {
+            now.join("; ")
+        }
+    );
+    let _ = writeln!(
+        out,
+        "- switches: fallback {}, restored {}",
+        switched(&|k| matches!(k, EventKind::PersonaModelFallback(_))),
+        switched(&|k| matches!(k, EventKind::PersonaModelRestored(_)))
+    );
+    let _ = writeln!(
+        out,
+        "- spend: {}",
+        if spend.is_empty() {
+            "none".to_owned()
+        } else {
+            spend
+                .iter()
+                .map(|(m, (usd_, n))| {
+                    format!(
+                        "{m} {} ({n} call{})",
+                        usd(*usd_),
+                        if *n == 1 { "" } else { "s" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+    );
+    let _ = writeln!(
+        out,
+        "- supervisor verdicts by the judged persona's model: {}",
+        if verdicts.is_empty() {
+            "none".to_owned()
+        } else {
+            verdicts
+                .iter()
+                .map(|(m, [s, e, f])| format!("{m} stagnant {s}, evolving {e}, failed {f}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+    );
+    Some(out)
 }
 
 // Chronicler

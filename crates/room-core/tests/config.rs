@@ -467,7 +467,8 @@ fn sandbox_rule_seeds_follow_knobs_and_design() {
     );
     assert_eq!(
         get("stagnation"),
-        json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2, "days": 2})
+        // v2 Task 6 (V-R12): novelty no longer gates (1.0).
+        json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 1.0, "days": 2})
     );
     assert_eq!(
         get("birth"),
