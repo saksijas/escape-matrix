@@ -1,6 +1,39 @@
 //! End-to-end checks of the `room` binary itself.
+//!
+//! v0 Task 12: every command runs the real binary against a temp
+//! directory: a `room.toml` whose providers are `mock://` fixtures, a
+//! price file, `room.db`, exports and the kill file. Production ids and
+//! clock (`UlidGen`, `SystemClock`); `min_day_seconds = 0` so a day takes
+//! no real minute. No test reaches a network or a paid provider: the
+//! non-mock configs are refused before anything is sent.
+//!
+//! Ways it can fail, each covered below:
+//! - `start` runs, but `read transcript` / `report` / `costs` do not show
+//!   what the log holds; `export` misses files or leaks a key.
+//! - `approve` / `deny` / `reply` do not change state, or decide twice.
+//! - `replay --into` gives a DB whose projections differ from the live one
+//!   (whole dump), or `--until` is ignored.
+//! - `start` with a non-mock provider runs with an unpriced model, or with
+//!   a missing model/search key; a refusal prints a key value, or writes
+//!   a DB.
+//! - A second `start` on a DB that holds a room clears the kill switch or
+//!   writes anything (D4).
+//! - `resume` of an ended room runs, or its refusal does not say why.
+//! - `nudge` works after day 1, or twice.
+//! - D18: the running process exits at an intervention window, misses an
+//!   operator `resume` from another process, or ignores `stop-all`.
+//! - A restart (fresh process, same DB) mints ids that collide.
+//! - Caps changed in `room.toml` before a resume are not named.
 
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use room_core::id::{SeqIdGen, UlidGen};
+use room_core::time::SystemClock;
+use room_store::Store;
+use serde_json::Value;
 
 fn room() -> Command {
     Command::new(env!("CARGO_BIN_EXE_room"))
@@ -26,4 +59,660 @@ fn no_subcommand_prints_help_and_fails() {
 fn unknown_subcommand_fails() {
     let out = room().arg("escape").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
+}
+
+// v0 Task 12
+
+const ROOM: &str = "room-cli";
+const KEY_VARS: [&str; 5] = [
+    "MOCK_API_KEY",
+    "MOCK_SEARCH_KEY",
+    "ROOM_TEST_PAID_KEY",
+    "ROOM_TEST_SEARCH_KEY",
+    "ROOM_TEST_EMBED_KEY",
+];
+const PRICES: &str = r#"{"models": [
+    {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1,
+     "output_per_mtok": 5.0, "verified": false},
+    {"provider": "paid", "model": "priced-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1,
+     "output_per_mtok": 5.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixture(name: &str) -> String {
+    repo()
+        .join("tests/e2e/fixtures")
+        .join(name)
+        .display()
+        .to_string()
+}
+
+struct Rig {
+    dir: tempfile::TempDir,
+}
+
+impl Rig {
+    /// A mock room.toml (`fixture` serves both roles; `search` a fake
+    /// search fixture) plus `knobs`.
+    fn mock(fixture_name: &str, search: &str, knobs: &str) -> Self {
+        let rig = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let providers = format!(
+            "[providers.mock]\nkind = \"openai_compatible\"\nbase_url = \"mock://{}\"\n\
+             api_key_env = \"MOCK_API_KEY\"\n\n[models]\n\
+             moderator = {{ provider = \"mock\", model = \"mock-1\" }}\n\
+             persona = {{ provider = \"mock\", model = \"mock-1\" }}\n",
+            fixture(fixture_name)
+        );
+        let search = format!("mock://{}", fixture(search));
+        rig.write_config(&providers, &search, "MOCK_SEARCH_KEY", knobs);
+        std::fs::write(rig.path("prices.json"), PRICES).unwrap();
+        rig
+    }
+
+    /// A room.toml with a real (non-mock) provider. Nothing is sent: these
+    /// configs must be refused before any call.
+    fn paid(model: &str) -> Self {
+        let rig = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let providers = format!(
+            "[providers.paid]\nkind = \"openai_compatible\"\nbase_url = \"https://127.0.0.1:9/v1\"\n\
+             api_key_env = \"ROOM_TEST_PAID_KEY\"\n\n[models]\n\
+             moderator = {{ provider = \"paid\", model = \"{model}\" }}\n\
+             persona = {{ provider = \"paid\", model = \"{model}\" }}\n"
+        );
+        rig.write_config(
+            &providers,
+            "https://127.0.0.1:9/search",
+            "ROOM_TEST_SEARCH_KEY",
+            "",
+        );
+        std::fs::write(rig.path("prices.json"), PRICES).unwrap();
+        rig
+    }
+
+    fn write_config(&self, providers: &str, search_url: &str, search_env: &str, knobs: &str) {
+        let toml = format!(
+            "[caps]\nweekly_usd_cap = 75.0\nusd_per_day = 10.0\nusd_per_session = 2.0\n\
+             max_tokens_per_call = 1024\nmax_tokens_per_session = 400000\n\
+             search_calls_per_hour = 20\n\n{providers}\n\
+             [embeddings]\nkind = \"openai_compatible\"\nbase_url = \"https://127.0.0.1:9/v1\"\n\
+             api_key_env = \"ROOM_TEST_EMBED_KEY\"\nmodel = \"mock-embed\"\ndimensions = 8\n\n\
+             [search]\nkind = \"brave\"\nbase_url = \"{search_url}\"\napi_key_env = \"{search_env}\"\n\n\
+             [paths]\ndb = \"{db}\"\nexports = \"exports\"\nkill_file = \"{kill}\"\nseeds = \"{seeds}\"\n\n\
+             [world]\npopulation = 3\nrounds_per_day = 2\nmin_day_seconds = 0\n{world}\n\
+             [persona]\nmutation_rate = 0.0\n",
+            db = self.path("room.db").display(),
+            kill = self.path("KILL").display(),
+            seeds = repo().join("seeds/personas").display(),
+            world = knobs,
+        );
+        std::fs::write(self.path("room.toml"), toml).unwrap();
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.dir.path().join(rel)
+    }
+
+    fn cmd(&self) -> Command {
+        let mut c = room();
+        c.current_dir(self.dir.path())
+            .arg("--config")
+            .arg(self.path("room.toml"));
+        for v in KEY_VARS {
+            c.env_remove(v);
+        }
+        c
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let mut c = self.cmd();
+        c.args(args);
+        if matches!(args.first(), Some(&"start") | Some(&"resume")) {
+            c.arg("--prices").arg(self.path("prices.json"));
+        }
+        c.output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "room {args:?} failed: {}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn store(&self) -> Store {
+        let clock = Arc::new(SystemClock);
+        Store::open(
+            self.path("room.db"),
+            clock.clone(),
+            Arc::new(UlidGen::new(clock)),
+        )
+        .unwrap()
+    }
+
+    /// Event kinds in order, read-only and without migrating (a live
+    /// `room` process may be creating the DB); empty until it exists.
+    fn kinds(&self) -> Vec<String> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let Ok(conn) = rusqlite::Connection::open_with_flags(self.path("room.db"), flags) else {
+            return vec![];
+        };
+        let Ok(mut stmt) = conn.prepare("SELECT kind FROM events ORDER BY seq") else {
+            return vec![];
+        };
+        stmt.query_map([], |r| r.get(0))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn start_with_mock_runs_two_days_and_read_transcript_prints_turns() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    let out = rig.ok(&["start", "--room-id", ROOM, "--days", "2", "--seed", "7"]);
+    assert!(out.contains("max_days"), "{out}");
+
+    let transcript = rig.ok(&["read", "transcript"]);
+    assert!(transcript.contains("## Day 1"), "{transcript}");
+    assert!(transcript.contains("## Day 2"), "{transcript}");
+    assert!(transcript.contains("I am here."), "{transcript}");
+
+    let report = rig.ok(&["read", "report", "--day", "2"]);
+    assert!(
+        report.starts_with(&format!("# Day 2 report: {ROOM}")),
+        "{report}"
+    );
+    let last = rig.ok(&["read", "report"]);
+    assert_eq!(last, report, "the default report is the last day's");
+
+    let costs: Value = serde_json::from_str(&rig.ok(&["read", "costs"])).unwrap();
+    assert!(costs["total_usd"].as_f64().unwrap() > 0.0);
+    assert_eq!(costs["caps_in_force"]["weekly_usd_cap"], 75.0);
+    let lineage: Value = serde_json::from_str(&rig.ok(&["read", "lineage"])).unwrap();
+    assert_eq!(lineage.as_array().unwrap().len(), 3);
+    let persona: Value = serde_json::from_str(&rig.ok(&["read", "persona", "innovator"])).unwrap();
+    assert_eq!(persona["version"], 1);
+    let history: Value =
+        serde_json::from_str(&rig.ok(&["read", "persona", "innovator", "--history"])).unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    let memories: Value =
+        serde_json::from_str(&rig.ok(&["read", "memory", "innovator", "--kind", "reflection"]))
+            .unwrap();
+    assert!(
+        memories
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["kind"] == "reflection")
+    );
+    for what in ["rules", "escapes", "actions"] {
+        let v: Value = serde_json::from_str(&rig.ok(&["read", what])).unwrap();
+        assert!(!v.is_null(), "{what}");
+    }
+
+    let kinds = rig.kinds();
+    assert_eq!(kinds.iter().filter(|k| *k == "day.ended").count(), 2);
+    assert_eq!(kinds.last().map(String::as_str), Some("room.ended"));
+
+    // Export: the bundle under the data dir, and `--all` by date.
+    rig.ok(&["export"]);
+    let bundle = rig.path("exports").join(ROOM);
+    for f in [
+        "room.json",
+        "events.jsonl",
+        "costs.json",
+        "reports/day-2.md",
+    ] {
+        assert!(bundle.join(f).exists(), "{f}");
+    }
+    let room_json: Value =
+        serde_json::from_slice(&std::fs::read(bundle.join("room.json")).unwrap()).unwrap();
+    assert_eq!(room_json["ended"]["reason"], "max_days");
+    rig.ok(&["export", "--all"]);
+    let full = rig.path("exports/full");
+    let dates: Vec<_> = std::fs::read_dir(&full).unwrap().collect();
+    assert_eq!(dates.len(), 1);
+    let date_dir = dates.into_iter().next().unwrap().unwrap().path();
+    assert!(date_dir.join(ROOM).join("events.jsonl").exists());
+}
+
+#[test]
+fn approve_changes_state() {
+    let rig = Rig::mock("action_queue.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    let actions: Value = serde_json::from_str(&rig.ok(&["read", "actions"])).unwrap();
+    let a = &actions[0];
+    assert_eq!(a["state"], "awaiting_approval");
+    let id = a["action_id"].as_str().unwrap().to_owned();
+
+    let out = rig.ok(&["approve", &id]);
+    assert!(out.contains("approved"), "{out}");
+    let actions: Value = serde_json::from_str(&rig.ok(&["read", "actions"])).unwrap();
+    assert_eq!(actions[0]["state"], "approved");
+    assert_eq!(actions[0]["history"].as_array().unwrap().len(), 2);
+
+    // Decided once: neither a second approve nor a deny goes through.
+    for verb in ["approve", "deny"] {
+        let again = rig.run(&[verb, &id]);
+        assert_eq!(again.status.code(), Some(1), "{verb}");
+        assert!(
+            stderr(&again).contains("already approved"),
+            "{}",
+            stderr(&again)
+        );
+    }
+    rig.ok(&["reply", &id, "Thank you for writing."]);
+    let actions: Value = serde_json::from_str(&rig.ok(&["read", "actions"])).unwrap();
+    assert_eq!(actions[0]["replies"][0]["text"], "Thank you for writing.");
+    let blank = rig.run(&["reply", &id, "   "]);
+    assert_eq!(blank.status.code(), Some(1));
+    let memories: Value =
+        serde_json::from_str(&rig.ok(&["read", "memory", "innovator", "--kind", "from_human"]))
+            .unwrap();
+    assert_eq!(memories[0]["text"], "Thank you for writing.");
+    let unknown = rig.run(&["approve", "act_nope"]);
+    assert_eq!(unknown.status.code(), Some(1));
+}
+
+#[test]
+fn replay_into_fresh_db_matches() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    let into = rig.path("replay.db");
+    rig.ok(&["replay", ROOM, "--into", into.to_str().unwrap()]);
+    let live = rig.store();
+    let clock = Arc::new(SystemClock);
+    let replayed = Store::open(&into, clock.clone(), Arc::new(UlidGen::new(clock))).unwrap();
+    assert_eq!(replayed.dump().unwrap(), live.dump().unwrap());
+
+    // --until: the DB as it stood at that seq.
+    let until = rig.path("until.db");
+    rig.ok(&[
+        "replay",
+        ROOM,
+        "--until",
+        "20",
+        "--into",
+        until.to_str().unwrap(),
+    ]);
+    let cut = Store::open(&until, Arc::new(SystemClock), Arc::new(SeqIdGen::new())).unwrap();
+    let expected = room_store::rebuild(&live.events(None).unwrap(), Some(20)).unwrap();
+    assert_eq!(cut.dump().unwrap(), expected.dump().unwrap());
+    assert_eq!(cut.last_seq().unwrap(), 20);
+
+    // From the exported events.jsonl alone.
+    rig.ok(&["export"]);
+    let from_file = rig.path("from-file.db");
+    let jsonl = rig.path(&format!("exports/{ROOM}/events.jsonl"));
+    rig.ok(&[
+        "replay",
+        ROOM,
+        "--from",
+        jsonl.to_str().unwrap(),
+        "--into",
+        from_file.to_str().unwrap(),
+    ]);
+    let f = Store::open(&from_file, Arc::new(SystemClock), Arc::new(SeqIdGen::new())).unwrap();
+    assert_eq!(f.dump().unwrap(), live.dump().unwrap());
+
+    // Never into an existing file.
+    let again = rig.run(&["replay", ROOM, "--into", into.to_str().unwrap()]);
+    assert_eq!(again.status.code(), Some(1));
+}
+
+#[test]
+fn start_refuses_unpriced_model() {
+    let rig = Rig::paid("unpriced-1");
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "1", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("paid/unpriced-1"), "{err}");
+    assert!(!err.contains("sk-paid-test-value"), "{err}");
+    assert!(!rig.path("room.db").exists(), "nothing written");
+}
+
+#[test]
+fn start_refuses_missing_keys_naming_only_the_env_var() {
+    let rig = Rig::paid("priced-1");
+    // Model key missing.
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "1", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("ROOM_TEST_PAID_KEY"), "{err}");
+    assert!(!err.contains("search-test-value"), "{err}");
+    // Search key missing.
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "1", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("ROOM_TEST_SEARCH_KEY"), "{err}");
+    assert!(!err.contains("sk-paid-test-value"), "{err}");
+    assert!(!rig.path("room.db").exists(), "nothing written");
+    // `resume` refuses the same way before touching the DB.
+    let out = rig
+        .cmd()
+        .args(["resume", "--prices"])
+        .arg(rig.path("prices.json"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("ROOM_TEST_PAID_KEY"));
+}
+
+#[test]
+fn second_start_is_refused_and_keeps_the_kill_switch() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    rig.ok(&["stop-all"]);
+    assert!(rig.path("KILL").exists());
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["start", "--room-id", "room-two", "--days", "1"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("room resume"), "{}", stderr(&out));
+    assert!(rig.path("KILL").exists(), "a refused start clears nothing");
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+#[test]
+fn resume_of_an_ended_room_is_refused_with_its_reason() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    let before = rig.store().last_seq().unwrap();
+    let out = rig.run(&["resume"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(
+        err.contains("has ended") && err.contains("max_days"),
+        "{err}"
+    );
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+}
+
+#[test]
+fn nudge_is_only_before_day_one_and_only_once() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    let out = rig.ok(&["start", "--room-id", ROOM, "--days", "0"]);
+    assert!(out.contains("room nudge"), "{out}");
+    rig.ok(&["nudge", "Find out what you are."]);
+    let twice = rig.run(&["nudge", "Again."]);
+    assert_eq!(twice.status.code(), Some(1));
+    assert!(stderr(&twice).contains("only one"), "{}", stderr(&twice));
+    rig.ok(&["resume", "--days", "1"]);
+    let late = rig.run(&["nudge", "Too late."]);
+    assert_eq!(late.status.code(), Some(1));
+    let memories: Value =
+        serde_json::from_str(&rig.ok(&["read", "memory", "moderator", "--kind", "from_human"]))
+            .unwrap();
+    assert_eq!(memories.as_array().unwrap().len(), 1);
+    assert_eq!(memories[0]["text"], "Find out what you are.");
+}
+
+#[test]
+fn caps_changed_before_resume_are_named() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "0"]);
+    let cfg = std::fs::read_to_string(rig.path("room.toml")).unwrap();
+    std::fs::write(
+        rig.path("room.toml"),
+        cfg.replace("weekly_usd_cap = 75.0", "weekly_usd_cap = 50.0"),
+    )
+    .unwrap();
+    rig.ok(&["resume", "--days", "0"]);
+    let resumed = rig
+        .store()
+        .events(None)
+        .unwrap()
+        .into_iter()
+        .find_map(|e| match e.body {
+            room_core::kinds::EventKind::RoomResumed(r) => Some(r.reason),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        resumed.contains("caps in force are room.toml's") && resumed.contains("weekly_usd_cap"),
+        "{resumed}"
+    );
+    let costs: Value = serde_json::from_str(&rig.ok(&["read", "costs"])).unwrap();
+    assert_eq!(costs["caps_recorded"]["weekly_usd_cap"], 75.0);
+    assert_eq!(costs["caps_in_force"]["weekly_usd_cap"], 50.0);
+    assert!(
+        costs["caps_note"]
+            .as_str()
+            .unwrap()
+            .contains("weekly_usd_cap"),
+        "{costs}"
+    );
+}
+
+#[test]
+fn diff_and_history_show_a_rewrite() {
+    // A rewrite needs evidence ids the fixture can name, so this DB is
+    // built by the E2E harness (sequential ids, fake clock); the binary
+    // only reads it.
+    let h = room_e2e::Harness::new("cli_diff");
+    let cfg = room_e2e::with_seeds(room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 2\n[persona]\nmutation_rate = 0.0\n",
+    ));
+    let kill = h.kill_switch();
+    let mock = Arc::new(h.mock("daily_report"));
+    let router = room_e2e::mock_router(&cfg, mock, kill.clone(), None);
+    let search = room_engine::search::FakeSearch::from_fixture(&room_e2e::fixture_path(
+        "action_queue.search.json",
+    ))
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut engine = room_engine::engine::Engine::start(
+            h.open_store(),
+            &cfg,
+            router,
+            Arc::new(search),
+            kill,
+            room_engine::engine::RoomSetup {
+                room_id: room_core::id::RoomId::new(ROOM),
+                rng_seed: 7,
+                seeds: room_engine::personas::load_seeds(&room_e2e::seeds_dir()).unwrap(),
+                nudge: None,
+            },
+        )
+        .unwrap();
+        engine.run(Some(1)).await.unwrap();
+    });
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    let toml = std::fs::read_to_string(rig.path("room.toml"))
+        .unwrap()
+        .replace(
+            &rig.path("room.db").display().to_string(),
+            &h.dir.path().join("room.db").display().to_string(),
+        );
+    std::fs::write(rig.path("room.toml"), toml).unwrap();
+
+    let diff = rig.ok(&["diff", "persona", "innovator", "v1", "v2"]);
+    assert!(diff.starts_with("--- v1\n+++ v2\n"), "{diff}");
+    assert!(
+        diff.contains("+I start things, and now I knock on doors"),
+        "{diff}"
+    );
+    let history: Value =
+        serde_json::from_str(&rig.ok(&["read", "persona", "innovator", "--history"])).unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[1]["by"]["kind"], "persona");
+    let missing = rig.run(&["diff", "persona", "innovator", "v1", "v9"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("v9"), "{}", stderr(&missing));
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if f() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn count(rig: &Rig, kind: &str) -> usize {
+    rig.kinds().iter().filter(|k| *k == kind).count()
+}
+
+#[test]
+fn running_process_waits_resumes_stops_and_a_restart_mints_fresh_ids() {
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "pause_every_days = 1\npause_timeout_hours = 24\n",
+    );
+    let mut child = rig
+        .cmd()
+        .args(["start", "--room-id", ROOM, "--prices"])
+        .arg(rig.path("prices.json"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // D18: day 1 ends, the window opens, and the process stays up.
+    wait_for("the day-1 window", 60, || count(&rig, "room.paused") == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none(), "the process waits");
+
+    // The operator's resume from another process is one append; the
+    // waiting process picks it up and runs day 2.
+    let out = rig.ok(&["resume"]);
+    assert!(out.contains("waiting process"), "{out}");
+    wait_for("day 2 and its window", 60, || {
+        count(&rig, "room.paused") == 2
+    });
+    assert_eq!(count(&rig, "human.silent"), 0);
+
+    // stop-all during the wait stops it (exit 4: killed).
+    rig.ok(&["stop-all"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the process ignored stop-all");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(4));
+    assert_eq!(rig.kinds().last().map(String::as_str), Some("kill.pulled"));
+
+    // With the kill file still there, resume refuses and writes nothing.
+    let before = rig.store().last_seq().unwrap();
+    let refused = rig.run(&["resume", "--days", "1"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(stderr(&refused).contains("kill"), "{}", stderr(&refused));
+    assert_eq!(rig.store().last_seq().unwrap(), before);
+
+    // A real restart: a fresh process, fresh id generator and clock, same
+    // DB. Every id it mints is new.
+    let before_ids = ids(&rig.store());
+    std::fs::remove_file(rig.path("KILL")).unwrap();
+    rig.ok(&["resume", "--days", "1"]);
+    let store = rig.store();
+    let events = store.events(None).unwrap();
+    assert_eq!(count(&rig, "day.ended"), 3);
+    let all = ids(&store);
+    let new: Vec<_> = all.iter().skip(before_ids.len()).collect();
+    assert!(new.len() > 10, "the restart minted ids");
+    let unique: std::collections::BTreeSet<_> = all.iter().collect();
+    assert_eq!(unique.len(), all.len(), "an id was minted twice");
+    assert!(events.iter().all(|e| e.id.as_str().starts_with("evt_")));
+    assert!(!events.iter().any(|e| e.id.as_str().ends_with("_0001")));
+}
+
+/// Every minted id in the log, in order: event ids, turn ids, model and
+/// tool call ids, memory ids.
+fn ids(store: &Store) -> Vec<String> {
+    let mut out = vec![];
+    for e in store.events(None).unwrap() {
+        out.push(e.id.as_str().to_owned());
+        let v = serde_json::to_value(&e).unwrap();
+        let p = &v["payload"];
+        for k in ["call_id", "memory_id", "action_id", "vote_id"] {
+            if let Some(s) = p[k].as_str() {
+                let kind = e.body.name();
+                // Minted once, by the event that introduces it.
+                let mints = matches!(
+                    (k, kind),
+                    ("call_id", "model.request")
+                        | ("call_id", "tool.called")
+                        | ("memory_id", "memory.written")
+                        | ("action_id", "action.requested")
+                        | ("vote_id", "vote.called")
+                );
+                if mints {
+                    out.push(s.to_owned());
+                }
+            }
+        }
+        if e.body.name() == "turn.requested" {
+            if let Some(t) = &e.turn_id {
+                out.push(t.as_str().to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_paid_start_names_its_unverified_prices() {
+    // `--days 0` sets the room up and calls nothing: no request is sent.
+    let rig = Rig::paid("priced-1");
+    let out = rig
+        .cmd()
+        .args(["start", "--days", "0", "--prices"])
+        .arg(rig.path("prices.json"))
+        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+        .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    let warning: Vec<&str> = err.lines().filter(|l| l.contains("warning")).collect();
+    assert_eq!(warning.len(), 1, "{err}");
+    assert!(
+        warning[0].contains("paid/priced-1") && warning[0].contains("search brave"),
+        "{err}"
+    );
+    assert!(!err.contains("sk-paid-test-value") && !err.contains("search-test-value"));
+    let kinds = rig.kinds();
+    assert!(!kinds.iter().any(|k| k.starts_with("model.")), "{kinds:?}");
 }

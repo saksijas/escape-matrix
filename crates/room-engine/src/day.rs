@@ -102,7 +102,14 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     let (started_seq, started_ts, spoken) = match engine.store.open_day(&engine.room_id, day)? {
         Some(open) => (
             Some(open.started_seq),
-            Timestamp::parse_rfc3339(&open.started_ts).ok(),
+            // v0 Task 12: an unreadable `day.started` time is corruption, not
+            // a reason to skip the `min_day_seconds` floor.
+            Some(Timestamp::parse_rfc3339(&open.started_ts).map_err(|e| {
+                room_store::StoreError::Corrupt(format!(
+                    "day {day} started at an unreadable time {:?}: {e}",
+                    open.started_ts
+                ))
+            })?),
             engine.store.spoken_slots(&engine.room_id, day)?,
         ),
         None => {
@@ -245,6 +252,59 @@ impl Engine {
                 return Ok(outcome);
             }
             done += 1;
+        }
+    }
+}
+
+// v0 Task 12 (ruling D18)
+impl Engine {
+    /// [`Engine::run`] for the long-running process: an intervention window
+    /// does not end the run. While one holds the room the process calls
+    /// `wait` (the CLI sleeps [`human::POLL_SECONDS`] of real time; tests
+    /// advance a fake clock) and then re-reads the log: the kill switch
+    /// (`kill.pulled`, `Killed`), an operator `room resume` recorded by
+    /// another process ([`human::end_window`]: the run goes on), or the
+    /// timeout (`human.silent` at the first poll past the deadline, then
+    /// the run goes on). A poll writes nothing otherwise. A budget pause is
+    /// not waited out: it returns `Paused` at once (the window that frees
+    /// it can be a week away; `room resume` re-checks the caps).
+    ///
+    /// `max_days = Some(n)` stops after the engine's day passes its
+    /// `n`-th day from now (a window opened by the last day is left open,
+    /// not waited out); `None` runs until kill, budget pause or collapse.
+    pub async fn run_attended<W, F>(
+        &mut self,
+        max_days: Option<u32>,
+        mut wait: W,
+    ) -> Result<DayOutcome, EngineError>
+    where
+        W: FnMut() -> F,
+        F: std::future::Future<Output = ()>,
+    {
+        let last = max_days.map(|n| self.day.saturating_add(n).saturating_sub(1));
+        let done = |e: &Engine| last.is_some_and(|l| e.day > l);
+        loop {
+            if done(self) {
+                return Ok(DayOutcome::Completed);
+            }
+            match run_day(self).await? {
+                DayOutcome::Completed => {}
+                DayOutcome::Paused if !self.is_paused() => {
+                    if done(self) {
+                        return Ok(DayOutcome::Completed);
+                    }
+                    loop {
+                        wait().await;
+                        if let Err(e) = self.check_kill() {
+                            return stop(e);
+                        }
+                        if !human::gate(self)? {
+                            break;
+                        }
+                    }
+                }
+                other => return Ok(other),
+            }
         }
     }
 }

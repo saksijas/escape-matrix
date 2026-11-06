@@ -93,6 +93,14 @@ pub enum EngineError {
     /// The day report could not be written to disk.
     #[error("report: {0}")]
     Report(String),
+    // v0 Task 12
+    /// `room resume` from another process found no open intervention
+    /// window to end; nothing was written.
+    #[error("room {0} has no open intervention window")]
+    NoWindow(RoomId),
+    /// The export bundle could not be written to disk.
+    #[error("export: {0}")]
+    Export(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -176,6 +184,28 @@ fn search_provider(cfg: &OuterConfig) -> String {
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),
     }
+}
+
+// v0 Task 12
+/// `recorded → live` for every cap that differs, as `name a → b, …`;
+/// `None` when they are the same.
+pub fn caps_change(
+    recorded: &room_core::config::Caps,
+    live: &room_core::config::Caps,
+) -> Option<String> {
+    let (a, b) = (
+        serde_json::to_value(recorded).ok()?,
+        serde_json::to_value(live).ok()?,
+    );
+    let (a, b) = (a.as_object()?, b.as_object()?);
+    let changes: Vec<String> = a
+        .iter()
+        .filter_map(|(k, v)| {
+            let w = b.get(k)?;
+            (v != w).then(|| format!("{k} {v} → {w}"))
+        })
+        .collect();
+    (!changes.is_empty()).then(|| changes.join(", "))
 }
 
 fn seed_provenance(seed: &Seed) -> Provenance {
@@ -368,6 +398,15 @@ impl Engine {
                 );
                 (d, r, reason)
             }
+        };
+        // v0 Task 12 (carried item 8): the router enforces the live room.toml
+        // caps; the room's reports show the ones `room.started` recorded. When
+        // they differ, the resume says which are in force, in the log.
+        let reason = match caps_change(&snapshot.caps, &cfg.caps) {
+            Some(change) => {
+                format!("{reason}; caps in force are room.toml's, not room.started's: {change}")
+            }
+            None => reason,
         };
         let mut cast = vec![];
         for id in &room.seating {

@@ -12,6 +12,24 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+# v0 Task 12: the commands.
+room-core.workspace = true
+room-store.workspace = true
+room-llm.workspace = true
+room-tools.workspace = true
+room-engine.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# The one-process-per-room.db lock (an exclusive SQLite transaction).
+rusqlite.workspace = true
+
+[dev-dependencies]
+# v0 Task 12: the binary's E2E tests read the DB it writes.
+room-e2e = { path = "../room-e2e" }
+room-engine.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

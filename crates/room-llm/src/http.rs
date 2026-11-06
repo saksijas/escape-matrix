@@ -117,13 +117,15 @@ pub trait HttpGet: Send + Sync {
     ) -> BoxFuture<'a, Result<HttpResponse, TransportError>>;
 }
 
-const SECRET_HEADERS: [&str; 6] = [
+const SECRET_HEADERS: [&str; 7] = [
     "authorization",
     "x-api-key",
     "api-key",
     "x-goog-api-key",
     "proxy-authorization",
     "cookie",
+    // v0 Task 12: Brave search's auth header.
+    "x-subscription-token",
 ];
 
 /// A copy safe to record: auth headers, and any header whose value

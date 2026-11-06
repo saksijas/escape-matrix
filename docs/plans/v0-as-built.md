@@ -1910,3 +1910,132 @@ deny; golden + replay), `only_the_operator_writes_human_events`,
 Changed: `tool_denial` (`web_search` → `failed`),
 `no_birth_possible_leaves_the_room_short` (the shortfall is under
 "Population shortfall", not "Rejected patches and failed votes").
+
+## Task 12 — as built: exports, CLI, replay acceptance
+
+**Export bundle (`room_engine::export`):** `write_bundle(store, room, out_dir) -> Result<Vec<PathBuf>>`
+writes exactly design §5.8's list: `room.json` (the `rooms` row with
+`seating/rules/config` parsed, `started_at/started_seq`, `last_seq`,
+`events`, `last_day`, `last_day_ended`, `living`, `ended {at, reason, days}` or null),
+`transcript.json` (spoken turns: seq, ts, turn_id, day, round, slot,
+persona_id, name, version, text, tool_call_ids, injected_memory_ids),
+`transcript.md` (`# Transcript` / `## Day d` / `### Round r` /
+`**Name** (id, vN, slot s):` + text), `personas/<id>.v<N>.json` (one per
+`persona_versions` row: philosophy, mutation, `by {kind,id,via}`, reason,
+evidence, prev_version, diff from `persona_changes`), `memories/<id>.json`
+(per persona born in the room, with an `accessed` count), `lineage.json`
+(personas + `retired_day/retired_reason` + latest version), `rules.json`
+(`{current, history, votes, ballots, rejected}`), `escapes.json`,
+`actions.json` (each request with current `state`, `history`, `replies`
+from `human.replied`), `reports/day-<N>.md` (every day whose `day.ended`
+names a report, re-rendered by `report::render`), `costs.json` (summed in
+seq order: `total_usd`, `models|searches|other {calls, usd, estimated_calls,
+estimated_usd, tokens}`, `by_day`, `by_actor`, `caps_recorded`,
+`budget_clamps`), `events.jsonl` (`write_jsonl(session_events)`).
+Pure over the log: no clock, env or room.toml; objects have sorted keys,
+so two writes are byte-identical. Persona ids are checked as safe file
+names. `write_all(store, out_root)` → `<out_root>/full/<YYYY-MM-DD>/<room>/`
+per room (date from the store's clock). The read commands print the same
+functions' output (`room_json`, `transcript_md`, `persona_versions`,
+`memories_json`, `lineage_json`, `rules_json`, `escapes_json`,
+`actions_json`, `costs_json`, `report_days`).
+
+**Store (`queries.rs`, fenced `v0 Task 12`):** `room_ids()`;
+`query_json(sql, params, json_cols) -> Vec<Map<String, Value>>` (column
+name keys; listed columns parsed as JSON; blobs refused).
+**Prices:** `PriceTable::search_price(provider) -> Option<&SearchPrice>`.
+**Redaction:** `x-subscription-token` added to the header list.
+
+**Engine:**
+- `Engine::run_attended(max_days, wait)` (ruling D18; `day.rs`): like `run`,
+  but an intervention window (`Paused` with the budget latch clear) is
+  waited out: `wait().await`, then `check_kill` (→ `Killed`), then the
+  window gate (operator resume seen → go on; past `pause_timeout_hours` →
+  `human.silent` + `room.resumed` at that poll → go on; else wait again;
+  a poll writes nothing). A budget pause returns `Paused` at once.
+  `max_days = Some(n)`: stop when the engine's day passes its n-th day; a
+  window the last day opened is left open (not waited out). The CLI's
+  `wait` sleeps `human::POLL_SECONDS = 2` s (real clock); tests advance a
+  `FakeClock`.
+- `human::end_window(store, room) -> Result<Event>`: `room resume` while
+  another process waits — one `room.resumed { "resumed by the operator
+  while the room process waited; the operator ended the intervention window
+  after day d" }` (`system/engine`, envelope day d + 1, caused by the
+  pause), or past the room's timeout `human.silent` first (one
+  `append_all`). No open window → new `EngineError::NoWindow`, nothing written.
+- `actions::nudge(store, room, text) -> Result<MemoryId>`: the starter
+  nudge after `room start --days 0`; same events as `--nudge`; refused
+  (blank, no room, day 1 started, a nudge already recorded, no living
+  moderator).
+- `Engine::resume` appends "; caps in force are room.toml's, not
+  room.started's: weekly_usd_cap 75.0 → 50.0" to its `room.resumed`
+  reason when the live caps differ (`engine::caps_change`).
+- New `EngineError::{NoWindow(RoomId), Export(String)}`.
+- Fixes carried from earlier reviews: `run_day` returns
+  `StoreError::Corrupt` when an open day's `day.started` ts does not
+  parse (was: skip the `min_day_seconds` floor); `human::timed_out` the
+  same for a pause ts (was: "not timed out", holding the room forever); a
+  `web_search` after a USD clamp in the same turn returns `clamped` at
+  once (no second `budget.clamped` / `room.paused`).
+
+**CLI (`room-cli`, `src/main.rs` + `src/cmd/*.rs`, clap derive).** Global
+`--config <path>` (default `room.toml`). Paths in room.toml are used as
+written (relative = relative to the working directory); the data dir
+(reports, exports) is `paths.db`'s directory. Every store is opened with
+`UlidGen` over `SystemClock`.
+
+| Command | Does |
+|---|---|
+| `start [--room-id] [--nudge] [--days N] [--seed N] [--prices P] [--mock F]` | prices + keys (non-mock) → seeds → open DB → process lock → refuse if the DB holds a room (before the kill file is cleared, D4) → `clear_for_start` → `Engine::start` → run. `--days 0` sets up only. Default room id `room_<ULID>`, seed = clock ms |
+| `stop-all` | pulls `paths.kill_file`; no DB, no key |
+| `resume [--room-id] [--days N] [--prices] [--mock]` | lock held by another process → `end_window` (no key needed) or refused; else prices + keys → refuse an ended room ("has ended (<reason> after day d)") or a pulled kill switch (nothing written) → `Engine::resume` → run |
+| `read transcript\|persona <id> [--history]\|memory <p> [--kind k]\|lineage\|rules\|escapes\|actions\|report [--day N]\|costs` (`--room-id`) | read-only; Markdown for transcript/report, JSON otherwise; `report` defaults to the last ended day; `costs` adds `caps_in_force` (live room.toml) and `caps_note` |
+| `diff persona <id> <vA> <vB>` | `philosophy::diff` of the two texts (`v3` or `3`) |
+| `approve <a> [--note]`, `deny <a> [--note]`, `reply <a> "<text>"`, `nudge "<text>"` | the operator's only writes (`actions::*`) |
+| `export [--room-id \| --all]` | `<data>/<exports>/<room>/` or `<data>/<exports>/full/<date>/<room>/` |
+| `replay <room> [--until S] [--from events.jsonl] --into <new.db>` | imports the room's events (from the DB or the file) into a fresh DB; refuses an existing target |
+
+Run end: `--days` reached → `room.ended { max_days, days }`; collapsed →
+`room.ended { collapsed }` (both `system/room`, final: resume refuses);
+kill → exit 4, budget wall → exit 3, both resumable (no `room.ended`).
+Exit codes: 0 ok, 1 refused/failed, 2 usage, 3 budget wall, 4 kill switch.
+`boot` (start/resume): a run whose model roles are not all `mock://` is
+refused unless the price file has every `(provider, model)` of `[models]`
+and the search provider; the model keys (via `Router::from_config`) and
+the search key must be in env (refusals name the env var only); one
+stderr warning line names the unverified prices in use. Search:
+`search.base_url = mock://<fixture>` → `FakeSearch`; `--mock` or mock
+models otherwise → search off (every query fails); else `BraveSearch`
+over `ReqwestTransport`. `--mock F` rewrites every provider and
+embeddings `base_url` to `mock://F`.
+**Process lock:** `<paths.db>.lock`, an open `BEGIN EXCLUSIVE` SQLite
+transaction held for the process's life (released by the OS on exit or
+crash). Not `std::fs::File::try_lock`: that needs Rust 1.89 and the
+workspace MSRV is 1.85 (bumping it turns on new clippy lints across
+unrelated crates).
+
+**Tests:** 202 pass, 0 ignored (183 before). room-e2e
+`acceptance_replay.rs` (1): 3 days (fixture `acceptance_replay.mock.json`,
+population 3 under seed 7, `stagnation_days = 1`): innovator rewrites
+days 1–2, `rounds_per_day` passes 2–1 (voted day 1 round 2), video-desk
+retires on day 2 and its clone (`persona_0001`) is born, an `email_user` action queued then
+approved and replied to by the operator, two searches ok; bundle file set
+= design §5.8 exactly; deterministic; no key in any file; provenance on
+every version; `events.jsonl` line count = `last_seq`, rebuilt from that
+file alone = live dump (whole DB) and `assert_replay_equal`; `write_all`;
+golden `acceptance_replay.e2e.jsonl`. `intervention_wait.rs` (4):
+silence at the deadline (12 ten-minute polls, all read-only), operator
+resume from another connection, stop-all during the wait, a budget pause
+not waited out. `action_queue.rs` +1 (searches after a clamp). room-llm
++1 (`subscription_token_header_is_redacted_by_name`). room-cli `cli.rs`
++12 (real binary, temp dirs, mock fixtures): two-day run + every read +
+export/--all; approve/deny/reply; replay (whole, `--until`, `--from`
+file, existing target refused); unpriced model refused; missing model /
+search key refused naming only the var (start and resume); second start
+refused keeping the kill file; ended room's resume refused with its
+reason; nudge only before day 1 and once; caps changed before resume
+named; diff/history over a harness-built DB; D18 across processes
+(window → operator `resume` from a second process → day 2 → `stop-all`
+→ exit 4 → resume refused while the kill file stays → fresh-process
+restart, all ids unique); the unverified-price warning (`--days 0`, no
+call).

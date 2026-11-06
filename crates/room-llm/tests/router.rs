@@ -1216,3 +1216,18 @@ fn router_from_config_refuses_missing_key_or_fixture() {
         .unwrap();
     assert!(err.to_string().contains("absent.mock.json"), "{err}");
 }
+
+// v0 Task 12 (Task 11 review minor): Brave's auth header is on the
+// redacted list by name, whatever its case, even when the caller does not
+// pass the key as a secret.
+#[test]
+fn subscription_token_header_is_redacted_by_name() {
+    let headers: std::collections::BTreeMap<String, String> = [
+        ("X-Subscription-Token".to_owned(), "tok-123".to_owned()),
+        ("Accept".to_owned(), "application/json".to_owned()),
+    ]
+    .into();
+    let safe = room_llm::redact(&headers, &[]);
+    assert_eq!(safe["X-Subscription-Token"], "[redacted]");
+    assert_eq!(safe["Accept"], "application/json");
+}

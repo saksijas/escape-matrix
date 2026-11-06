@@ -117,3 +117,74 @@ pub fn reply(store: &mut Store, action_id: &ActionId, text: &str) -> Result<Memo
     store.append_all(vec![replied, memory])?;
     Ok(memory_id)
 }
+
+// v0 Task 12
+/// `room nudge "<text>"`: the one starter nudge (design §5.1), for a room
+/// set up with `room start --days 0` and not yet run. Same events as
+/// `room start --nudge`: `human.nudged { text, memory_id }` then the
+/// Moderator's `from_human` memory (importance
+/// [`crate::engine::NUDGE_IMPORTANCE`], day 0, caused by the nudge), both
+/// from the operator, in one transaction. Refused, writing nothing: blank
+/// text, no such room, day 1 already started, or a nudge already recorded.
+pub fn nudge(store: &mut Store, room: &RoomId, text: &str) -> Result<MemoryId, EngineError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(EngineError::Action("a nudge needs text".into()));
+    }
+    if store.room_row(room)?.is_none() {
+        return Err(EngineError::NoRoom(room.clone()));
+    }
+    if store.last_day(room)?.is_some() {
+        return Err(EngineError::Action(
+            "the room has already started day 1; a nudge is only for before day 1".into(),
+        ));
+    }
+    let nudged: bool = store
+        .conn()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND kind = 'human.nudged')",
+            [room.as_str()],
+            |r| r.get(0),
+        )
+        .map_err(room_store::StoreError::from)?;
+    if nudged {
+        return Err(EngineError::Action(
+            "the room already has its starter nudge; there is only one".into(),
+        ));
+    }
+    let moderator = room_core::id::PersonaId::new(crate::personas::MODERATOR_ID);
+    if store.living_persona(room, &moderator)?.is_none() {
+        return Err(EngineError::UnknownPersona(moderator));
+    }
+    let session = SessionId::new(room.as_str());
+    let memory_id = MemoryId::new(store.ids().next_id(prefix::MEMORY));
+    let nudged = store
+        .new_event(
+            Actor::operator(),
+            EventKind::HumanNudged(room_core::kinds::HumanNudged {
+                text: text.to_owned(),
+                memory_id: memory_id.clone(),
+            }),
+        )
+        .session(session.clone());
+    let memory = store
+        .new_event(
+            Actor::operator(),
+            EventKind::MemoryWritten(MemoryWritten {
+                memory_id: memory_id.clone(),
+                persona_id: moderator,
+                kind: MemoryKind::FromHuman,
+                text: text.to_owned(),
+                importance: crate::engine::NUDGE_IMPORTANCE,
+                day: 0,
+                links: vec![],
+                source_ids: vec![],
+                evidence: vec![],
+                about_persona_id: None,
+            }),
+        )
+        .session(session)
+        .caused_by(nudged.id.clone());
+    store.append_all(vec![nudged, memory])?;
+    Ok(memory_id)
+}

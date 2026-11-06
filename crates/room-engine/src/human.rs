@@ -18,9 +18,11 @@
 //! `day.ended` and the pause still pauses: the gate runs again at the start
 //! of the next day.
 
-use room_core::event::Actor;
+use room_core::config::OuterConfig;
+use room_core::event::{Actor, Event};
+use room_core::id::{RoomId, SessionId};
 use room_core::kinds::{EventKind, HumanSilent, RoomPaused, RoomResumed};
-use room_store::PauseRow;
+use room_store::{PauseRow, Store, StoreError};
 
 use crate::engine::{Engine, EngineError};
 use crate::search::HOUR_MS;
@@ -37,11 +39,26 @@ fn due_day(engine: &Engine) -> Option<u32> {
 }
 
 /// Whole hours waited when the pause has outlived `pause_timeout_hours`.
-fn timed_out(engine: &Engine, pause: &PauseRow) -> Option<u32> {
-    let started = room_core::time::Timestamp::parse_rfc3339(&pause.ts).ok()?;
-    let waited = engine.store.clock().now().unix_millis() - started.unix_millis();
-    let limit = i64::from(engine.knobs.world.pause_timeout_hours) * HOUR_MS;
-    (waited >= limit).then(|| u32::try_from(waited / HOUR_MS).unwrap_or(u32::MAX))
+fn timed_out(engine: &Engine, pause: &PauseRow) -> Result<Option<u32>, EngineError> {
+    timed_out_at(&engine.store, pause, engine.knobs.world.pause_timeout_hours)
+}
+
+// v0 Task 12: an unreadable pause time is corruption (it used to read as
+// "not timed out", which would hold the room forever).
+fn timed_out_at(
+    store: &Store,
+    pause: &PauseRow,
+    timeout_hours: u32,
+) -> Result<Option<u32>, EngineError> {
+    let started = room_core::time::Timestamp::parse_rfc3339(&pause.ts).map_err(|e| {
+        StoreError::Corrupt(format!(
+            "room.paused at an unreadable time {:?}: {e}",
+            pause.ts
+        ))
+    })?;
+    let waited = store.clock().now().unix_millis() - started.unix_millis();
+    let limit = i64::from(timeout_hours) * HOUR_MS;
+    Ok((waited >= limit).then(|| u32::try_from(waited / HOUR_MS).unwrap_or(u32::MAX)))
 }
 
 /// `human.silent` then `room.resumed`, one transaction.
@@ -88,7 +105,7 @@ pub(crate) fn gate(engine: &mut Engine) -> Result<bool, EngineError> {
             if p.resumed {
                 return Ok(false);
             }
-            match timed_out(engine, &p) {
+            match timed_out(engine, &p)? {
                 Some(hours) => {
                     record_silence(engine, &p, hours, "")?;
                     Ok(false)
@@ -122,7 +139,7 @@ pub(crate) fn resume_window(engine: &mut Engine, reason: &str) -> Result<bool, E
     else {
         return Ok(false);
     };
-    if let Some(hours) = timed_out(engine, &p) {
+    if let Some(hours) = timed_out(engine, &p)? {
         record_silence(engine, &p, hours, &format!("{reason}; "))?;
         return Ok(true);
     }
@@ -136,4 +153,73 @@ pub(crate) fn resume_window(engine: &mut Engine, reason: &str) -> Result<bool, E
             .caused_by(p.event_id),
     )?;
     Ok(true)
+}
+
+// v0 Task 12 (ruling D18): the long-running process waits through a window.
+
+/// How often the running `room` process re-reads the log while an
+/// intervention window holds the room (real clock; tests poll a fake one).
+pub const POLL_SECONDS: u64 = 2;
+
+/// `room resume` while another process runs the room and waits in an open
+/// window (D18): one `room.resumed` caused by the pause, the operator's
+/// answer, recorded from this connection alone; the waiting process sees
+/// it on its next poll and goes on. Past the room's `pause_timeout_hours`
+/// the silence is recorded first, as the waiting process would have done.
+/// Refused ([`EngineError::NoWindow`]), writing nothing, when no window is
+/// open.
+pub fn end_window(store: &mut Store, room: &RoomId) -> Result<Event, EngineError> {
+    let Some(row) = store.room_row(room)? else {
+        return Err(EngineError::NoRoom(room.clone()));
+    };
+    let cfg: OuterConfig =
+        serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+    let Some(p) = store
+        .last_pause(room, INTERVENTION_REASON)?
+        .filter(|p| !p.resumed)
+    else {
+        return Err(EngineError::NoWindow(room.clone()));
+    };
+    let day = p.day.unwrap_or(1);
+    let session = SessionId::new(room.as_str());
+    // The room is on the day after the one whose end opened the window.
+    let next = day + 1;
+    let reason = "resumed by the operator while the room process waited";
+    let mut batch = vec![];
+    let cause = match timed_out_at(store, &p, cfg.knobs.world.pause_timeout_hours)? {
+        Some(waited_hours) => {
+            let silent = store
+                .new_event(
+                    Actor::system("engine"),
+                    EventKind::HumanSilent(HumanSilent { waited_hours }),
+                )
+                .session(session.clone())
+                .day(day)
+                .caused_by(p.event_id.clone());
+            let id = silent.id.clone();
+            batch.push(silent);
+            (
+                id,
+                format!(
+                    "{reason}; the intervention window after day {day} timed out after \
+                     {waited_hours} h with no answer; silence is data, not consent"
+                ),
+            )
+        }
+        None => (
+            p.event_id.clone(),
+            format!("{reason}; the operator ended the intervention window after day {day}"),
+        ),
+    };
+    let resumed = store
+        .new_event(
+            Actor::system("engine"),
+            EventKind::RoomResumed(RoomResumed { reason: cause.1 }),
+        )
+        .session(session)
+        .day(next)
+        .caused_by(cause.0);
+    batch.push(resumed);
+    let mut written = store.append_all(batch)?;
+    Ok(written.pop().expect("one room.resumed"))
 }

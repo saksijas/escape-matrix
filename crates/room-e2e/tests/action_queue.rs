@@ -413,3 +413,42 @@ async fn search_spend_goes_through_the_caps() {
     drop(engine);
     h.assert_replay_equal();
 }
+
+// v0 Task 12 (Task 11 review minor): after a USD clamp in a turn, every
+// later `web_search` of the same turn is clamped at once: no second
+// `budget.clamped`, no second `room.paused`, nothing sent.
+#[tokio::test]
+async fn searches_after_a_clamp_in_the_same_turn_are_clamped_at_once() {
+    let h = Harness::new("search_after_clamp");
+    let cfg = room_e2e::mock_config(KNOBS);
+    let prices = r#"{"models": [{"provider": "mock", "model": "mock-1",
+        "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
+        "search": [{"provider": "brave", "usd_per_call": 5.0, "verified": false}]}"#;
+    // 21 searches in one turn.
+    let mock: Arc<MockTransport> = Arc::new(h.mock("search_cap"));
+    let r = room_e2e::mock_router_priced(&cfg, mock, h.kill_switch(), None, prices);
+    let mut engine = start(&h, &cfg, r, Arc::new(NoSearch));
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+        .await
+        .unwrap();
+    drop(engine);
+    let evs = events(&h);
+    let count = |f: &dyn Fn(&EventKind) -> bool| evs.iter().filter(|e| f(&e.body)).count();
+    assert_eq!(count(&|k| matches!(k, EventKind::BudgetClamped(_))), 1);
+    assert_eq!(count(&|k| matches!(k, EventKind::RoomPaused(_))), 1);
+    let results: Vec<_> = evs
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "web_search" => Some((e.cost.clone(), r.outcome)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 21);
+    assert!(
+        results
+            .iter()
+            .all(|(c, o)| c.is_none() && *o == ToolOutcome::Clamped),
+        "{results:?}"
+    );
+    h.assert_replay_equal();
+}

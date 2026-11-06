@@ -825,8 +825,29 @@ From design §5 (the how):
 | Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
 | Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
-| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Tasks 12, 14 planned |
+| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 planned |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 
 Open from PR #8, to settle after the first real runs (not v0 blockers): parallel rooms need **one shared budget reservation** (two rooms can each see money left and overshoot $75); relationships may need more than one importance number (competence vs liking, two memories of one exchange, grudges a child should not inherit as fact).
+
+### How to run (mock)
+
+No key and no network: `--mock` serves every model call from a fixture and
+turns search off. From the repo root:
+
+```sh
+cargo build --release
+./target/release/room start --config room.toml.example \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1
+./target/release/room --config room.toml.example read transcript
+./target/release/room --config room.toml.example read report --day 1
+```
+
+A day takes at least `min_day_seconds` (60 in the example) of real time.
+The run writes `room.db`, `exports/<room>/reports/` and `room.db.lock` in
+the current directory (all git-ignored); `room export` writes the full
+bundle next to them. Exit codes: 0 done (`--days` reached or collapsed),
+1 refused, 2 usage, 3 budget wall, 4 kill switch. One `room.db` holds one
+room: delete `room.db*` to start a fresh one (a second `room start` is
+refused; `room resume` continues the existing room unless it has ended).

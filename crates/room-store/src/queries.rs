@@ -1266,3 +1266,64 @@ pub struct PauseRow {
     /// A `room.resumed` of the room follows it.
     pub resumed: bool,
 }
+
+// v0 Task 12: the read commands and the export bundle.
+impl Store {
+    /// Every room in this DB (`rooms`), in start order. v0 holds one.
+    pub fn room_ids(&self) -> Result<Vec<RoomId>, StoreError> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT session_id FROM rooms ORDER BY event_seq")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .map(|r| r.map(RoomId::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Rows of a read-only `sql` as JSON objects keyed by column name.
+    /// Columns named in `json_cols` hold JSON text and are parsed (an
+    /// unreadable one is `Corrupt`); integers stay integers, reals stay
+    /// reals, NULL is `null`. Blobs are refused (no projection the export
+    /// reads holds one). The caller's `ORDER BY` fixes the order.
+    pub fn query_json(
+        &self,
+        sql: &str,
+        params: &[&dyn rusqlite::ToSql],
+        json_cols: &[&str],
+    ) -> Result<Vec<serde_json::Map<String, Value>>, StoreError> {
+        use rusqlite::types::ValueRef;
+        let mut stmt = self.conn().prepare(sql)?;
+        let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
+        let mut rows = stmt.query(params)?;
+        let mut out = vec![];
+        while let Some(row) = rows.next()? {
+            let mut obj = serde_json::Map::new();
+            for (i, name) in names.iter().enumerate() {
+                let v = match row.get_ref(i)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(n) => Value::from(n),
+                    ValueRef::Real(x) => serde_json::Number::from_f64(x)
+                        .map(Value::Number)
+                        .ok_or_else(|| StoreError::Corrupt(format!("{name} is not finite")))?,
+                    ValueRef::Text(t) => {
+                        let s = std::str::from_utf8(t)
+                            .map_err(|e| StoreError::Corrupt(format!("{name}: {e}")))?;
+                        if json_cols.contains(&name.as_str()) {
+                            serde_json::from_str(s)
+                                .map_err(|e| StoreError::Corrupt(format!("{name}: {e}")))?
+                        } else {
+                            Value::String(s.to_owned())
+                        }
+                    }
+                    ValueRef::Blob(_) => {
+                        return Err(StoreError::Corrupt(format!("{name} is a blob")));
+                    }
+                };
+                obj.insert(name.clone(), v);
+            }
+            out.push(obj);
+        }
+        Ok(out)
+    }
+}

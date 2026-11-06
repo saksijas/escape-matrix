@@ -874,6 +874,16 @@ name = "room-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "room-core",
+ "room-e2e",
+ "room-engine",
+ "room-llm",
+ "room-store",
+ "room-tools",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

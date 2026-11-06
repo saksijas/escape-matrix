@@ -112,6 +112,12 @@ impl PriceTable {
             .map(|p| p.usd_per_call)
     }
 
+    // v0 Task 12
+    /// `provider`'s search price row (with its `verified` flag), if listed.
+    pub fn search_price(&self, provider: &str) -> Option<&SearchPrice> {
+        self.search.iter().find(|p| p.provider == provider)
+    }
+
     pub fn entries(&self) -> &[Price] {
         &self.entries
     }

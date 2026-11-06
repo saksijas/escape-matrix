@@ -282,6 +282,16 @@ pub(crate) async fn run(
         ));
     };
 
+    // v0 Task 12: a USD clamp earlier in this turn latched the pause; a
+    // later search of the same turn is clamped at once, without a second
+    // `budget.clamped` / `room.paused`.
+    if engine.is_paused() {
+        return Ok(SearchOutcome::plain(
+            ToolOutcome::Clamped,
+            "web_search was not sent: the room is paused by a budget wall.".to_owned(),
+        ));
+    }
+
     // Per-hour cap, from the log (a restart does not reset it).
     let limit = engine.router.caps().search_calls_per_hour;
     let now = engine.store.clock().now();
