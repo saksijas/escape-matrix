@@ -291,3 +291,35 @@ Found in the final fix wave: `room.started.config` records the seeds directory a
 - Option 2: Normalise the path only in the test harness when comparing goldens.
 - Option 3: Don't record the seeds path at all.
 - Why: the log should say what you configured, not where the checkout happens to live; option 2 hides the problem in tests only, option 3 loses what a resumed room needs to find immigrants (D14).
+
+## Appendix — every ruling from the build ledger, in order
+
+Copied from the step-by-step build ledger (`.superpowers/sdd/v0-plan/progress.md`, git-ignored) so none is lost when it is cleaned up. Most are D-entries above; the rest are smaller task-level calls. Each line says what it costs if wrong where the ledger recorded it.
+
+Rulings:
+- Ruling: every task's commit keeps the whole workspace compiling with fmt/clippy/test green; Task 1 makes the minimum edits in room-store/room-llm/room-engine to compile (drop projection arms for removed kinds, project `memory.accessed` into the existing `memory_retrievals` table until Task 2 renames it) and may mark tests that depend on removed kinds `#[ignore = "Task 2"]` — spec Global Constraints bind over the plan's Step 4 note — cost if wrong: some churn redone in Task 2.
+- Ruling: Task 1 moves the legacy `PersonaCore` struct into `room-engine/src/personas.rs` (private to the seed loader) so seeding keeps working until Task 4 deletes it; `persona.versioned` v1 from seeds sets `philosophy` = the seed's role + voice + goals joined as text — keeps the plan's Seed/PersonaVersioned shapes — cost if wrong: one throwaway adapter.
+- Ruling: tasks run sequentially (1→2→3→4); no parallel implementers.
+- Ruling: drop `budget.reserved`/`budget.settled` and amend design §5.8's list — the design's own §5.5 now adopts PR #7's pre-call check with no reservations, so §5.8 is stale — cost if wrong: re-add two kinds.
+- Ruling: `PersonaCore` pub in room-engine until Task 4 is acceptable (prompt builder uses it) — cost: none, Task 4 deletes it.
+- Task 1: ⚠️ envelope field names (session_id vs design room_id; day/round after turn_id) — Ruling: plan name map governs; design text to be aligned in the same fix round — cost: doc only.
+- Task 2: Ruling: plan-mandated Minor (Harness field order drops TempDir before Store) — real; fix in Task 3, which edits the harness — cost if wrong: a Windows-only cleanup error.
+- Ruling: sim clock default min_day_seconds = 60 (README line from PR #5, merged 22:30 CET, is the latest user decision; supersedes the 21:52 ten-second note) — sent to Task 3 implementer mid-task — cost if wrong: one knob default.
+- Ruling: daily soft cap stays a rolling 24 h window (as built for the hard day cap; never looser than a calendar day) — design §5.11 line to be aligned in Task 4's doc edits — cost if wrong: one window definition.
+- Task 3: Ruling (plan-mandated Important 1): mock queues serve in order and the LAST entry is sticky; accept "*" as shorthand for all five parts — spec needs one "*" fixture to answer a whole day — cost if wrong: fixture rewrites.
+- Task 3: Ruling (Important 2): keep rolling 24 h for cost_pressure (stricter than a calendar day), amend design §5.11; add a distinct soft-day scope so the engine can tell "pause and wait" from the hard daily ceiling — cost if wrong: one window rule.
+- Task 3: Ruling: Minor 1 (artifact guard fails open → child could rewrite the committed artifact) promoted into this fix round — data loss of a committed golden — 3-line fix.
+- Task 4: Ruling D4: refuse up front in Engine::start; composite keys → v1. Ruling D5: add tools_allowed to persona.born now. Both logged + pushed.
+- Ruling D6: tools_allowed patch = escape_attempt denied_outer (outer sandbox owns tool allowlist); design §5.11 amended; pushed.
+- Task 5: Ruling: promote Minor 1 (wall names hidden in dotted rule paths or top-level patch keys) into this fix round — same lines, escape-log fidelity — cost: tiny.
+- Rulings D7 (next round; rounds_per_day next day), D8 (whole-value patches + bounds), D9 (moderator_id = chair order only) — logged + pushed.
+- Rulings D10 (votes stay open across day boundary until every living persona had a turn) and D11 (moderator_id must name a living persona, ≤64; cap prompt_table lines) — logged, pushed; into fix round.
+- Ruling D12: force tool_choice on structured calls (reflect now; distill/blend/mutate later), both adapters — logged + pushed. Promote Minor 1 (flatten newlines in single-line prompt fields) into the fix round (prompt-forgery hardening, cheap).
+- Ruling D13: cap 20 episodes per distill call, oldest first — logged, pushed; into fix round with Minor 1 (document memories row as source of truth for distilled notes, not memory.distilled).
+- Rulings D14 (collapse only <2 living; continue below population; refuse resume without seeds path) and D15 (Store::append_all, birth in one transaction) — logged, pushed. Promote Minor 2 (vitality_once index incl. session_id), Minor 3 (one source for stagnation window), Minor 4 (adopt_foreign_value excludes own lineage) — cheap, same files.
+- Ruling D18: process stays up through an intervention pause, waits for operator resume or timeout, honours stop-all — logged, pushed.
+- Rulings D19 (--days N = run limit; room.ended only on collapse) and D20 (room resume clears kill file as recorded operator action) — logged, pushed; to go into the fix round with review findings.
+- Rulings D21 (room run = start-or-continue, never clears kill file; unit RestartPreventExitStatus=4) and D22 (process waits out budget pauses, re-check every minute, honours stop-all) — logged, pushed; go into Task 14 scope.
+- Ruling D23: remove ExecStop; reboots/restarts resume via room run; stop-all stays manual — logged, pushed; into fix round.
+- Rulings D38 (session caps optional, absent by default), D39 (router retry w/ backoff ≤10 min + unit limits), D40 (code-built day summary) — logged, pushed. Fix wave dispatched (FIX_BASE 374980b).
+- Final fix wave: implementer DONE (4a44964, 871a62a, 563923f; 242 green). Ruling D41 (seeds path recorded as configured, relative allowed) — logged, pushed; sent to the same fixer before the scoped re-review (same wave).
