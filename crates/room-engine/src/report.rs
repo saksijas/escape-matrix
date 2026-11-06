@@ -138,10 +138,18 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
-    // Spoke.
+    // Spoke. v2.1 Task 2 (A4): a passed turn is not speech.
+    let passed: Vec<&room_core::id::TurnId> = window
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::TurnPassed(_)))
+        .filter_map(|e| e.turn_id.as_ref())
+        .collect();
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
     for e in &window {
         if let EventKind::TurnSpoken(t) = &e.body {
+            if e.turn_id.as_ref().is_some_and(|id| passed.contains(&id)) {
+                continue;
+            }
             *spoke.entry(t.persona_id.to_string()).or_default() += 1;
         }
     }
@@ -153,6 +161,27 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             .map(|(p, n)| format!("{p}: {n} turn{}", if *n == 1 { "" } else { "s" }))
             .collect::<Vec<_>>(),
     );
+
+    // v2.1 Task 2 (A4, A5): one line, only when someone passed or had an
+    // extra turn, so reports of rooms without either stay byte-identical.
+    let extra = window
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::FloorGranted(_)))
+        .count();
+    let mut free = vec![];
+    if !passed.is_empty() {
+        free.push(format!("Passes: {}", passed.len()));
+    }
+    if extra > 0 {
+        free.push(format!("extra turns: {extra}"));
+    }
+    if !free.is_empty() {
+        let mut line = free.join("; ");
+        if let Some(c) = line.get(..1) {
+            line = format!("{}{}", c.to_uppercase(), &line[1..]);
+        }
+        let _ = writeln!(out, "\n{line}");
+    }
 
     // Rewrote, with how far (the day's vitality row).
     let mut delta: BTreeMap<String, f64> = BTreeMap::new();

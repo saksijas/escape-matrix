@@ -414,7 +414,8 @@ impl Gateway {
             }
             // v1 Task 4
             NOTE_COMMONS => note_commons(args, req.notes_this_round),
-            // web_search, vote, call_vote, reflect: in-sandbox, the engine's.
+            // web_search, vote, call_vote, reflect (v2.1 Task 2: pass,
+            // ask_floor): in-sandbox, the engine's.
             _ => Dispatch {
                 outcome: ToolOutcome::Deferred,
                 record: None,

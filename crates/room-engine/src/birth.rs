@@ -542,7 +542,13 @@ async fn child_of(
             parents: vec![a.persona_id.clone(), b.persona_id.clone()],
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
-            tools_allowed: STANDARD_TOOLS.iter().map(|t| (*t).to_owned()).collect(),
+            // v2.1 Task 2 (O-R4): and the room's tools.
+            tools_allowed: room_tools::tools::with_room_tools(
+                &STANDARD_TOOLS
+                    .iter()
+                    .map(|t| (*t).to_owned())
+                    .collect::<Vec<_>>(),
+            ),
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -911,13 +917,15 @@ fn clone(
 }
 
 // v1 Task 4
-/// `tools` with `note_commons` appended when it is missing.
+/// `tools` with `note_commons` appended when it is missing (v2.1 Task 2:
+/// then the room's tools).
 fn with_commons(tools: &[String]) -> Vec<String> {
     let mut out = tools.to_vec();
     if !out.iter().any(|t| t == room_tools::tools::NOTE_COMMONS) {
         out.push(room_tools::tools::NOTE_COMMONS.to_owned());
     }
-    out
+    // v2.1 Task 2 (O-R4): every new birth holds the room's tools too.
+    room_tools::tools::with_room_tools(&out)
 }
 
 // v2 Task 2 (design v2 §5.2, D53): mixed newcomers.
@@ -1011,7 +1019,7 @@ fn single_seed(
             parents: vec![],
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
-            tools_allowed: seed.tools_allowed.clone(),
+            tools_allowed: room_tools::tools::with_room_tools(&seed.tools_allowed), // v2.1 Task 2 (O-R4)
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],

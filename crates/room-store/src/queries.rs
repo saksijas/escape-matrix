@@ -212,7 +212,55 @@ impl Store {
             .conn()
             .prepare(&format!("{LIVING} ORDER BY p.event_seq"))?;
         let rows = stmt.query_map([room.as_str()], living_row)?;
-        rows.map(|r| living_from(r?)).collect()
+        let living: Vec<LivingPersona> = rows.map(|r| living_from(r?)).collect::<Result<_, _>>()?;
+        self.with_grants(room, living) // v2.1 Task 2 (O-R4)
+    }
+
+    // v2.1 Task 2 (ruling O-R4)
+    /// Every `persona.tools_granted` of the room, oldest first:
+    /// `(persona, tools)`. Events only (no projection), like
+    /// `persona.gene_recorded`.
+    pub fn tools_granted(
+        &self,
+        room: &RoomId,
+    ) -> Result<Vec<(PersonaId, Vec<String>)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(json, '$.payload.persona_id'), \
+                    json_extract(json, '$.payload.tools') FROM events \
+             WHERE session_id = ?1 AND kind = 'persona.tools_granted' ORDER BY seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.map(|r| {
+            let (p, tools) = r?;
+            Ok((PersonaId::new(p), serde_json::from_str(&tools)?))
+        })
+        .collect()
+    }
+
+    // v2.1 Task 2 (O-R4)
+    /// `living` with each persona's granted tools appended to its birth
+    /// `tools_allowed`, in grant order, each name once: the tools it holds.
+    fn with_grants(
+        &self,
+        room: &RoomId,
+        mut living: Vec<LivingPersona>,
+    ) -> Result<Vec<LivingPersona>, StoreError> {
+        let grants = self.tools_granted(room)?;
+        for p in &mut living {
+            for (who, tools) in &grants {
+                if *who != p.persona_id {
+                    continue;
+                }
+                for tool in tools {
+                    if !p.tools_allowed.contains(tool) {
+                        p.tools_allowed.push(tool.clone());
+                    }
+                }
+            }
+        }
+        Ok(living)
     }
 
     /// One living persona of the room, or `None`.
@@ -229,6 +277,9 @@ impl Store {
             )
             .optional()?
             .map(living_from)
+            .transpose()?
+            // v2.1 Task 2 (O-R4): with its granted tools.
+            .map(|p| self.with_grants(room, vec![p]).map(|mut v| v.remove(0)))
             .transpose()
     }
 
@@ -973,6 +1024,8 @@ impl PersonaRow {
 pub struct CompanyChange {
     pub joined: bool,
     pub name: String,
+    /// v2.1 Task 2 (O-R5): who, so same-named personas are told apart.
+    pub persona_id: PersonaId,
 }
 
 // v0 Task 10
@@ -1224,10 +1277,10 @@ impl Store {
                      AND persona_id = ?2), 0), \
                  COALESCE((SELECT MIN(event_seq) FROM turns WHERE session_id = ?1), \
                      9223372036854775807)) AS after) \
-             SELECT p.event_seq, 1, p.name FROM personas p, w \
+             SELECT p.event_seq, 1, p.name, p.persona_id FROM personas p, w \
                  WHERE p.session_id = ?1 AND p.persona_id != ?2 AND p.event_seq > w.after \
              UNION ALL \
-             SELECT s.event_seq, 0, p.name FROM persona_status s, w \
+             SELECT s.event_seq, 0, p.name, p.persona_id FROM persona_status s, w \
                  JOIN personas p ON p.session_id = s.session_id AND p.persona_id = s.persona_id \
                  WHERE s.session_id = ?1 AND s.persona_id != ?2 AND s.event_seq > w.after \
              ORDER BY 1",
@@ -1236,6 +1289,7 @@ impl Store {
             Ok(CompanyChange {
                 joined: r.get::<_, i64>(1)? == 1,
                 name: r.get(2)?,
+                persona_id: PersonaId::new(r.get::<_, String>(3)?), // v2.1 Task 2
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -2280,4 +2334,56 @@ fn gene_from(
     };
     let origin = origin.map(|o| serde_json::from_str(&o)).transpose()?;
     Ok((model, origin))
+}
+
+// v2.1 Task 2 (design v2.1 A5)
+/// One `floor.asked` of a round, in request order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloorAsk {
+    pub event_id: EventId,
+    pub persona_id: PersonaId,
+}
+
+// v2.1 Task 2
+impl Store {
+    /// The `floor.asked` events of `round` on `day` in this room, in
+    /// request order. Events only (no projection).
+    pub fn floor_asks(
+        &self,
+        room: &RoomId,
+        day: u32,
+        round: u32,
+    ) -> Result<Vec<FloorAsk>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, json_extract(json, '$.payload.persona_id') FROM events \
+             WHERE session_id = ?1 AND kind = 'floor.asked' \
+             AND json_extract(json, '$.day') = ?2 AND json_extract(json, '$.payload.round') = ?3 \
+             ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day, round), |r| {
+            Ok(FloorAsk {
+                event_id: EventId::new(r.get::<_, String>(0)?),
+                persona_id: PersonaId::new(r.get::<_, String>(1)?),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The `floor.granted` caused by the ask `asked`, if recorded.
+    pub fn floor_grant(
+        &self,
+        room: &RoomId,
+        asked: &EventId,
+    ) -> Result<Option<EventId>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id FROM events WHERE session_id = ?1 AND kind = 'floor.granted' \
+                 AND caused_by = ?2 ORDER BY seq LIMIT 1",
+                [room.as_str(), asked.as_str()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(EventId::new))
+    }
 }

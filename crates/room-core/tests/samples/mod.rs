@@ -456,5 +456,24 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             reason: "one retirement a day".into(),
         }),
+        // v2.1 Task 2
+        K::TurnPassed(TurnPassed {
+            persona_id: p("skeptic"),
+            round: 2,
+        }),
+        K::FloorAsked(FloorAsked {
+            persona_id: p("skeptic"),
+            round: 2,
+            reason: "I want to answer the innovator.".into(),
+        }),
+        K::FloorGranted(FloorGranted {
+            persona_id: p("skeptic"),
+            round: 2,
+            slot: 4,
+        }),
+        K::PersonaToolsGranted(PersonaToolsGranted {
+            persona_id: p("skeptic"),
+            tools: vec!["pass".into(), "ask_floor".into()],
+        }),
     ]
 }

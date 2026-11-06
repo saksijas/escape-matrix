@@ -853,7 +853,11 @@ async fn immigrant_mix_falls_back_to_one_seed() {
         "{:?}",
         b.mix_fallback
     );
-    assert_eq!(b.tools_allowed, left.tools_allowed);
+    // v2.1 Task 2 (O-R4): plus the room's tools.
+    assert_eq!(
+        b.tools_allowed,
+        room_tools::tools::with_room_tools(&left.tools_allowed)
+    );
     assert_eq!(b.model_origin, Some(ModelOrigin::Immigrant));
     // None left at all: no immigrant.
     let none = birth::one(&mut engine, None).await.unwrap();

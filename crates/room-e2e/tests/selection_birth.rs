@@ -247,7 +247,12 @@ async fn selection_birth() {
             m.text.starts_with("What innovator kept") || m.text.starts_with("What video-desk kept")
         );
     }
-    assert_eq!(child.tools_allowed, STANDARD_TOOLS);
+    // v2.1 Task 2 (O-R4): plus the room's tools.
+    let standard: Vec<String> = STANDARD_TOOLS.iter().map(|t| (*t).to_owned()).collect();
+    assert_eq!(
+        child.tools_allowed,
+        room_tools::tools::with_room_tools(&standard)
+    );
     assert_eq!(child.name, "Kestrel");
     let cv = versions(&ev, child.persona_id.as_str());
     assert_eq!(cv.len(), 2);

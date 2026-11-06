@@ -60,6 +60,10 @@ use crate::retrieval::{Query, score_memories, score_notes};
 use room_core::json::Embedding;
 // v2.1 Task 1
 use crate::prompt::RoomNotice;
+// v2.1 Task 2
+use crate::floor::{self, PASSED_TEXT, TurnKind};
+use room_core::kinds::TurnPassed;
+use room_tools::tools::{ASK_FLOOR, PASS};
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -411,6 +415,21 @@ pub async fn take_turn(
     slot: u32,
     challenge: Option<&PersonaId>,
 ) -> Result<TurnRecord, EngineError> {
+    take_turn_as(engine, persona_id, slot, challenge, &TurnKind::Order).await
+}
+
+// v2.1 Task 2 (design v2.1 A4, A5)
+/// [`take_turn`] for a `kind` of turn: a slot of the chair's order, an
+/// extra turn the chair granted (its `turn.requested` is caused by the
+/// `floor.granted`), or the Moderator's closing slot. Only an order turn
+/// may ask for the floor ([`crate::floor`]).
+pub async fn take_turn_as(
+    engine: &mut Engine,
+    persona_id: &PersonaId,
+    slot: u32,
+    challenge: Option<&PersonaId>,
+    kind: &TurnKind,
+) -> Result<TurnRecord, EngineError> {
     // v0 Task 6: kill switch, then a latched budget pause.
     engine.check_walls()?;
     let speaker = speaker(engine, persona_id)?;
@@ -422,23 +441,28 @@ pub async fn take_turn(
     };
     let turn_id = TurnId::new(engine.ids().next_id(prefix::TURN));
 
-    let reason = match challenge {
-        Some(target) => format!("chair: challenge {target}"),
-        None => "chair: next in order".to_owned(),
+    let reason = match (challenge, kind) {
+        (Some(target), _) => format!("chair: challenge {target}"),
+        // v2.1 Task 2
+        (None, TurnKind::Extra { .. }) => "chair: extra turn, asked for the floor".to_owned(),
+        (None, _) => "chair: next in order".to_owned(),
     };
-    let requested = engine.append(
-        engine
-            .event_now(
-                Actor::system("chair"),
-                EventKind::TurnRequested(TurnRequested {
-                    persona_id: persona_id.clone(),
-                    slot,
-                    challenge: challenge.is_some(),
-                    reason,
-                }),
-            )
-            .turn(turn_id.clone()),
-    )?;
+    let mut requested = engine
+        .event_now(
+            Actor::system("chair"),
+            EventKind::TurnRequested(TurnRequested {
+                persona_id: persona_id.clone(),
+                slot,
+                challenge: challenge.is_some(),
+                reason,
+            }),
+        )
+        .turn(turn_id.clone());
+    // v2.1 Task 2: an extra turn is caused by its grant.
+    if let TurnKind::Extra { granted } = kind {
+        requested = requested.caused_by(granted.clone());
+    }
+    let requested = engine.append(requested)?;
 
     // v0 Task 6: the current rules and open votes.
     let rules = rules::prompt_table(&engine.store.lock(), &engine.room_id)?;
@@ -510,10 +534,17 @@ pub async fn take_turn(
         .company_changes(&engine.room_id, persona_id)?
         .into_iter()
         .map(|c| {
+            // v2.1 Task 2 (O-R5): with the id.
             if c.joined {
-                RoomNotice::Joined(c.name)
+                RoomNotice::Joined {
+                    name: c.name,
+                    id: c.persona_id,
+                }
             } else {
-                RoomNotice::Left(c.name)
+                RoomNotice::Left {
+                    name: c.name,
+                    id: c.persona_id,
+                }
             }
         })
         .collect();
@@ -605,6 +636,7 @@ pub async fn take_turn(
         engine.knobs.social.email_frequency,
     );
     let mut tool_call_ids = vec![];
+    let mut passed_by = None; // v2.1 Task 2: the `pass` call that passed the turn
     for call in &response.tool_calls {
         let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
@@ -715,6 +747,26 @@ pub async fn take_turn(
                 reservation = s.reservation;
                 (s.outcome, s.result)
             }
+            // v2.1 Task 2 (A4, A5): pass and ask for the floor.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == PASS || call.name == ASK_FLOOR =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                let r = floor::handle(engine, &site, &call.name, args, kind)?
+                    .unwrap_or_else(|| (dispatch.outcome.kind(), dispatch.outcome.result()));
+                if call.name == PASS
+                    && r.0 == room_core::kinds::ToolOutcome::Ok
+                    && passed_by.is_none()
+                {
+                    passed_by = Some(called.id.clone());
+                }
+                r
+            }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {
                 let site = CallSite {
@@ -765,6 +817,25 @@ pub async fn take_turn(
         tool_call_ids.push(call_id);
     }
 
+    // v2.1 Task 2 (A4): a pass is recorded, and the room sees "(passed)".
+    let text = match passed_by {
+        Some(cause) => {
+            engine.append(
+                engine
+                    .event_now(
+                        actor.clone(),
+                        EventKind::TurnPassed(TurnPassed {
+                            persona_id: persona_id.clone(),
+                            round: engine.round,
+                        }),
+                    )
+                    .turn(turn_id.clone())
+                    .caused_by(cause),
+            )?;
+            PASSED_TEXT.to_owned()
+        }
+        None => response.text.clone(),
+    };
     engine.append(
         engine
             .event_now(
@@ -773,7 +844,7 @@ pub async fn take_turn(
                     persona_id: persona_id.clone(),
                     version: speaker.version,
                     slot,
-                    text: response.text.clone(),
+                    text: text.clone(),
                     tool_call_ids,
                     injected_memory_ids,
                 }),
@@ -784,7 +855,7 @@ pub async fn take_turn(
     Ok(TurnRecord {
         turn_id,
         persona_id: persona_id.clone(),
-        text: response.text,
+        text, // v2.1 Task 2: "(passed)" for a pass
         tool_calls: response.tool_calls,
     })
 }

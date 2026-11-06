@@ -221,13 +221,18 @@ async fn retirement_and_birth_notices_reach_the_room() {
             EventKind::PersonaRetired(r) if e.seq > first_turn => changes.push((
                 e.seq,
                 r.persona_id.to_string(),
-                format!("{} has left the room.", name_of(r.persona_id.as_str())),
+                // v2.1 Task 2 (O-R5): the id disambiguates same names.
+                format!(
+                    "{} (id: {}) has left the room.",
+                    name_of(r.persona_id.as_str()),
+                    r.persona_id
+                ),
                 Some(r.reason.clone()),
             )),
             EventKind::PersonaBorn(b) if e.seq > first_turn => changes.push((
                 e.seq,
                 b.persona_id.to_string(),
-                format!("{} has joined the room.", b.name),
+                format!("{} (id: {}) has joined the room.", b.name, b.persona_id),
                 None,
             )),
             _ => {}

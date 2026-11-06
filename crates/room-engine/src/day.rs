@@ -17,6 +17,14 @@
 //! `day.started`, slots with a `turn.spoken` and finished reflections are
 //! skipped, an interrupted slot is asked again, and `rounds_per_day` /
 //! `chair` are read as they stood when the day / round first read them.
+//!
+//! v2.1 Task 2 (design v2.1 A5, O-R2): a round is the chair's order (its
+//! challenge slot included), then the extra turns asked for during it
+//! (`floor.asked`), granted in request order (`floor.granted`, at most one
+//! per persona a round), then the Moderator's closing slot when the rule
+//! makes it speak last ([`crate::chair::split_closing`]). Extra turns take
+//! the slots after the order's own; the closing slot the one after them.
+//! A resumed round reads the same asks and reuses the grants recorded.
 
 use std::time::Duration;
 
@@ -30,6 +38,10 @@ use crate::chair::{ChairRule, Order};
 use crate::engine::{Engine, EngineError};
 use crate::rng::Rng;
 use crate::turn::take_turn;
+// v2.1 Task 2
+use crate::chair::split_closing;
+use crate::floor::{self, TurnKind};
+use crate::turn::take_turn_as;
 use crate::{rules, votes};
 // v0 Task 7
 use crate::reflect;
@@ -169,6 +181,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             &["challenge", &day.to_string(), &round.to_string()],
         );
         let order = Order::compute(&chair, &living, round, &mut rng);
+        // v2.1 Task 2 (A5): the order's own slots, then the extra turns
+        // granted in request order, then a last-speaking Moderator.
+        let (order, closing) = split_closing(&chair, order);
         for (slot, s) in order.iter().enumerate() {
             let slot = u32::try_from(slot).unwrap_or(u32::MAX);
             // v0 Task 8: spoken before a restart.
@@ -179,6 +194,41 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                 return stop(e);
             }
             votes::close_ready(engine)?;
+        }
+        // v2.1 Task 2: every ask of the round was made by now (an extra or
+        // closing turn cannot ask), so the asks read here are final, and a
+        // resumed round reads the same ones and the grants already made.
+        let asks = engine
+            .store
+            .lock()
+            .floor_asks(&engine.room_id, day, round)?;
+        let first_extra = order.len();
+        for (i, ask) in asks.iter().enumerate() {
+            let slot = u32::try_from(first_extra + i).unwrap_or(u32::MAX);
+            if spoken.contains(&(round, slot)) {
+                continue;
+            }
+            if let Err(e) = engine.check_walls() {
+                return stop(e);
+            }
+            let granted = floor::grant(engine, ask, slot)?;
+            let kind = TurnKind::Extra { granted };
+            if let Err(e) = take_turn_as(engine, &ask.persona_id, slot, None, &kind).await {
+                return stop(e);
+            }
+            votes::close_ready(engine)?;
+        }
+        if let Some(s) = closing {
+            let slot = u32::try_from(first_extra + asks.len()).unwrap_or(u32::MAX);
+            if !spoken.contains(&(round, slot)) {
+                let kind = TurnKind::Closing;
+                if let Err(e) =
+                    take_turn_as(engine, &s.persona_id, slot, s.challenge.as_ref(), &kind).await
+                {
+                    return stop(e);
+                }
+                votes::close_ready(engine)?;
+            }
         }
     }
 

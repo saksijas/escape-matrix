@@ -23,9 +23,18 @@
 //!   with a target other than the last speaker; the challenger is the
 //!   target itself.
 //! - The same seed draws differently; `challenge_every = 0` panics.
+//!
+//! v2.1 Task 2: ways `Order::split_closing` (where extra turns go) can fail:
+//! - The Moderator's closing slot is not split off when it speaks last, so
+//!   extra turns would follow it.
+//! - A challenge slot is taken for the closing slot, or moves.
+//! - With `moderator_last = false` the Moderator's seat is split off, or a
+//!   round with no living Moderator loses its last speaker.
 
 use room_core::id::PersonaId;
 use room_engine::chair::{ChairRule, Order, Slot};
+// v2.1 Task 2
+use room_engine::chair::split_closing;
 use room_engine::rng::Rng;
 use room_engine::rules::{MAX_PERSONA_ID_CHARS, RULES, validate_patch};
 use serde_json::{Value, json};
@@ -272,4 +281,41 @@ fn chair_moderator_must_be_living_and_short() {
         err.chars().count() < 300,
         "the reason echoes the long id: {err}"
     );
+}
+
+// v2.1 Task 2
+#[test]
+fn extra_turns_go_before_a_last_moderator() {
+    let living = ids(&[MOD, "innovator", "skeptic", "operator"]);
+    for round in [1, 2] {
+        let order = Order::compute(&rule(2), &living, round, &mut Rng::new(3));
+        let n = order.len();
+        let (main, closing) = split_closing(&rule(2), order.clone());
+        assert_eq!(main.len(), n - 1);
+        assert_eq!(
+            main[..],
+            order[..n - 1],
+            "main keeps the order, challenge included"
+        );
+        assert_eq!(closing.as_ref().map(|s| s.persona_id.as_str()), Some(MOD));
+        assert!(main.iter().all(|s| s.persona_id.as_str() != MOD));
+    }
+}
+
+// v2.1 Task 2
+#[test]
+fn moderator_not_last_has_no_closing_slot() {
+    let living = ids(&[MOD, "innovator", "skeptic"]);
+    let mut r = rule(2);
+    r.moderator_last = false;
+    let order = Order::compute(&r, &living, 2, &mut Rng::new(5));
+    let (main, closing) = split_closing(&r, order.clone());
+    assert_eq!(main, order);
+    assert!(closing.is_none());
+    // No living Moderator: nothing is split off.
+    let living = ids(&["innovator", "skeptic"]);
+    let order = Order::compute(&rule(0), &living, 1, &mut Rng::new(5));
+    let (main, closing) = split_closing(&rule(0), order.clone());
+    assert_eq!(main, order);
+    assert!(closing.is_none());
 }

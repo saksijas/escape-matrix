@@ -72,6 +72,25 @@ impl Order {
     }
 }
 
+// v2.1 Task 2 (design v2.1 A5)
+/// The round's order split where extra turns go: the slots the chair's
+/// order gives (the challenge slot included, in its place), and the
+/// Moderator's closing slot when the rule makes it speak last. Extra turns
+/// (`floor.granted`) come after the first and before the second, so the
+/// Moderator still speaks last and `challenge_every` keeps its slot. With
+/// `moderator_last = false` (or no living Moderator) nothing is split off
+/// and extra turns close the round. Slot numbers are unchanged for the
+/// order's own slots; extra turns take the next ones, and the closing slot
+/// the one after them.
+pub fn split_closing(rule: &ChairRule, mut order: Vec<Slot>) -> (Vec<Slot>, Option<Slot>) {
+    let closes = rule.moderator_last
+        && order
+            .last()
+            .is_some_and(|s| s.persona_id.as_str() == rule.moderator_id && s.challenge.is_none());
+    let closing = if closes { order.pop() } else { None };
+    (order, closing)
+}
+
 // v0 Task 10
 /// `by` of a chair hand-off.
 pub const HANDOFF_VIA: &str = "handoff";

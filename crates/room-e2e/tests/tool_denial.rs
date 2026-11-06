@@ -122,8 +122,9 @@ async fn tool_denial() {
         .collect();
     let seed = engine.cast.iter().find(|s| s.id == innovator).unwrap();
     // v0 Task 7: `reflect` is offered only in the end-of-day call.
-    let turn_tools: Vec<&str> = seed
-        .tools_allowed
+    // v2.1 Task 2 (O-R4): plus the room's tools.
+    let born = room_tools::tools::with_room_tools(&seed.tools_allowed);
+    let turn_tools: Vec<&str> = born
         .iter()
         .map(String::as_str)
         .filter(|t| *t != "reflect")

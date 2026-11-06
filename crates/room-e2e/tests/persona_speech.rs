@@ -118,7 +118,11 @@ async fn persona_speech() {
                 assert_eq!((b.birth_kind, b.generation), (BirthKind::Seed, 0));
                 // Ruling D5: tools are fixed at birth, from the seed.
                 let seed = engine.cast.iter().find(|s| s.id == b.persona_id).unwrap();
-                assert_eq!(b.tools_allowed, seed.tools_allowed);
+                // v2.1 Task 2 (O-R4): plus the room's tools.
+                assert_eq!(
+                    b.tools_allowed,
+                    room_tools::tools::with_room_tools(&seed.tools_allowed)
+                );
             }
             EventKind::PersonaVersioned(v) => {
                 assert_eq!((v.version, &v.mutation), (1, &Mutation::None));

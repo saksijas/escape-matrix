@@ -123,6 +123,11 @@ event_kinds! {
     ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
     // v2 final fix wave (C1, ruling V-R14): one stagnation retirement a day.
     StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
+    // v2.1 Task 2 (design v2.1 A4, A5; ruling O-R4)
+    TurnPassed(TurnPassed) = "turn.passed",
+    FloorAsked(FloorAsked) = "floor.asked",
+    FloorGranted(FloorGranted) = "floor.granted",
+    PersonaToolsGranted(PersonaToolsGranted) = "persona.tools_granted",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -561,6 +566,47 @@ payloads! {
     pub struct StagnationDeferred {
         pub persona_id: PersonaId,
         pub reason: String,
+    }
+
+    // v2.1 Task 2 (design v2.1 A4)
+    /// The persona passed its turn with the `pass` tool (actor: the
+    /// persona; `caused_by` = its `pass` tool call). Recorded just before
+    /// the turn's `turn.spoken`, whose text is then "(passed)". Not an
+    /// error and not a failure; an empty reply without `pass` is no pass.
+    pub struct TurnPassed {
+        pub persona_id: PersonaId,
+        pub round: u32,
+    }
+
+    // v2.1 Task 2 (A5, O-R2)
+    /// The persona asked for one extra turn in this round (actor: the
+    /// persona; `caused_by` = its `ask_floor` tool call). At most one per
+    /// persona per round, and only on a turn the chair's order gave it.
+    pub struct FloorAsked {
+        pub persona_id: PersonaId,
+        pub round: u32,
+        pub reason: String,
+    }
+
+    // v2.1 Task 2 (A5)
+    /// The chair grants an asked extra turn, in request order, after every
+    /// turn of the round's order and before a last-speaking Moderator
+    /// (actor `system/chair`; `caused_by` = the `floor.asked`). `slot` is
+    /// the extra turn's slot: after the order's own slots.
+    pub struct FloorGranted {
+        pub persona_id: PersonaId,
+        pub round: u32,
+        pub slot: u32,
+    }
+
+    // v2.1 Task 2 (ruling O-R4)
+    /// Room-mechanics tools a living persona lacked, granted once by the
+    /// system (actor `system/tools`) when a room is taken up. Its
+    /// `persona.born.tools_allowed` is untouched; its tools are the birth
+    /// list plus every grant, in that order.
+    pub struct PersonaToolsGranted {
+        pub persona_id: PersonaId,
+        pub tools: Vec<String>,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

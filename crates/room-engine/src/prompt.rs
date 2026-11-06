@@ -36,7 +36,8 @@ use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
-use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH};
+use room_tools::tools::{ASK_FLOOR, PASS};
+use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -172,12 +173,13 @@ pub struct PromptInput<'a> {
 
 // v2.1 Task 1 (design v2.1 A2)
 /// A change of the room's company since the persona's last turn, shown
-/// once as a plain line with no reason: `<Name> has joined the room.` /
-/// `<Name> has left the room.`
+/// once as a plain line with no reason: `<Name> (id: <id>) has joined the
+/// room.` / `<Name> (id: <id>) has left the room.` (v2.1 Task 2, ruling
+/// O-R5: the id tells same-named personas apart.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomNotice {
-    Joined(String),
-    Left(String),
+    Joined { name: String, id: PersonaId },
+    Left { name: String, id: PersonaId },
 }
 
 // v2.1 Task 1
@@ -185,11 +187,15 @@ impl RoomNotice {
     /// The notice's one line; the name is flattened, capped and
     /// neutralised, so it cannot fake another line.
     pub fn line(&self) -> String {
-        let (name, what) = match self {
-            Self::Joined(n) => (n, "joined"),
-            Self::Left(n) => (n, "left"),
+        let (name, id, what) = match self {
+            Self::Joined { name, id } => (name, id, "joined"),
+            Self::Left { name, id } => (name, id, "left"),
         };
-        format!("{} has {what} the room.", clean(&one_line(&cap(name))))
+        format!(
+            "{} (id: {}) has {what} the room.",
+            clean(&one_line(&cap(name))),
+            clean(&one_line(&cap(id.as_str())))
+        )
     }
 }
 
@@ -341,6 +347,17 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
                 .to_owned(),
         );
     }
+    // v2.1 Task 2 (A4, A5): what the free-speaking tools do, as facts.
+    if has(PASS) {
+        lines.push("pass ends your turn without speaking.".to_owned());
+    }
+    if has(ASK_FLOOR) {
+        lines.push(
+            "ask_floor asks for one extra turn this round; extra turns are given in the \
+             order asked, at most one each a round."
+                .to_owned(),
+        );
+    }
     lines
 }
 
@@ -359,8 +376,9 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     );
     let _ = writeln!(system, "How the room works:");
     for line in [
-        "Each day has rounds. In a round everyone seated speaks once; the Moderator \
-         chairs and speaks last.",
+        // v2.1 Task 2 (A4, A5): a turn, not an obligation to speak.
+        "Each day has rounds. In a round everyone seated has a turn; extra turns come \
+         after everyone has had theirs, and the Moderator chairs and speaks last.",
         "What you say becomes part of the others' memories, as theirs becomes part of yours.",
         // v2.1 Task 1 (A2, A3): no permanence, no fitness line.
         "At the end of each day you reflect, and you may rewrite your philosophy.",

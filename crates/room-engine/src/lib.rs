@@ -46,3 +46,6 @@ pub mod audit;
 pub mod outbox;
 // Chronicler
 pub mod chronicle;
+// v2.1 Task 2
+pub mod floor;
+pub mod grants;

@@ -43,6 +43,45 @@ pub const NOTE_COMMONS: &str = "note_commons";
 /// The most characters one commons note holds.
 pub const NOTE_MAX_CHARS: usize = 500;
 
+// v2.1 Task 2 (design v2.1 A4, A5): free speaking.
+/// Pass the turn: say nothing this turn.
+pub const PASS: &str = "pass";
+/// Ask for one extra turn in the same round.
+pub const ASK_FLOOR: &str = "ask_floor";
+
+// v2.1 Task 2 (ruling O-R4)
+/// The room's basic mechanics as tools: every persona has them, whenever
+/// it was born. A new birth gets them in its `tools_allowed`
+/// ([`with_room_tools`]); a living persona born before a tool was added
+/// here is granted it once by a recorded `persona.tools_granted`. Later
+/// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
+/// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
+pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR];
+
+// v2.1 Task 2 (O-R4)
+/// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
+/// order: the list a new birth records.
+pub fn with_room_tools(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in ROOM_TOOLS {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
+// v2.1 Task 2 (O-R4)
+/// The [`ROOM_TOOLS`] names `tools` lacks, in that order (what a living
+/// persona is granted).
+pub fn missing_room_tools(tools: &[String]) -> Vec<String> {
+    ROOM_TOOLS
+        .iter()
+        .filter(|t| !tools.iter().any(|o| o == *t))
+        .map(|t| (*t).to_owned())
+        .collect()
+}
+
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
     WEB_SEARCH,
@@ -55,6 +94,9 @@ pub const REGISTRY: &[&str] = &[
     DISTILL,
     // v1 Task 4
     NOTE_COMMONS,
+    // v2.1 Task 2
+    PASS,
+    ASK_FLOOR,
 ];
 
 // Chronicler
@@ -324,6 +366,20 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["text"],
             ),
         ),
+        // v2.1 Task 2 (A4)
+        PASS => (
+            PASS,
+            "Pass your turn: you say nothing this turn.",
+            object(json!({}), &[]),
+        ),
+        // v2.1 Task 2 (A5, O-R2)
+        ASK_FLOOR => (
+            ASK_FLOOR,
+            "Ask for one extra turn this round. Extra turns come after everyone has had a \
+             turn, in the order asked, at most one per persona a round; the Moderator still \
+             speaks last.",
+            object(json!({"reason": {"type": "string"}}), &["reason"]),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -360,6 +416,9 @@ pub fn example(name: &str) -> &'static str {
         JUDGE => r#"{"verdict": "evolving", "reason": "…"}"#,
         // v1 Task 4
         NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
+        // v2.1 Task 2
+        PASS => "{}",
+        ASK_FLOOR => r#"{"reason": "…"}"#,
         _ => "{}",
     }
 }

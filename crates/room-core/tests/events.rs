@@ -96,6 +96,10 @@ const DESIGN_KINDS: &[&str] = &[
     "child.wished",           // v2 Task 5
     "child.wish_lapsed",      // v2 Task 5
     "stagnation.deferred",    // v2 final fix wave (C1)
+    "turn.passed",            // v2.1 Task 2
+    "floor.asked",
+    "floor.granted",
+    "persona.tools_granted",
 ];
 
 fn clock() -> FakeClock {

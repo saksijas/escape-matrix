@@ -514,7 +514,14 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         // `Store::model_switch` read them from the log.
         | K::PersonaGeneRecorded(_)
         | K::PersonaModelFallback(_)
-        | K::PersonaModelRestored(_) => vec![],
+        | K::PersonaModelRestored(_)
+        // v2.1 Task 2: events only; `Store::tools_granted`,
+        // `Store::floor_asks` and `Store::floor_grant` read them from the
+        // log. A pass's turn is the `turns` row of its `turn.spoken`.
+        | K::TurnPassed(_)
+        | K::FloorAsked(_)
+        | K::FloorGranted(_)
+        | K::PersonaToolsGranted(_) => vec![],
     };
     Ok(rows)
 }

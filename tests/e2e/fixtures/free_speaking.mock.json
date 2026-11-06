@@ -1,0 +1,256 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I have more to say once the others have spoken.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "I want to answer whoever speaks after me."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 1,
+   "slot": 1,
+   "kind": "turn",
+   "text": "I would rather listen this round.",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    },
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "I may want to answer later."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 2,
+   "kind": "turn",
+   "text": "Now that I have heard you, here is my answer.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "One more, please."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 1,
+   "slot": 3,
+   "kind": "turn",
+   "text": "Now I will speak: I listened, and I disagree.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": 4,
+   "kind": "turn",
+   "text": "I close the round.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "I want the last word twice."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I hear you.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Twice, to be sure.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "first"
+     }
+    },
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "second"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 2,
+   "slot": 1,
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": 2,
+   "kind": "challenge",
+   "text": "I challenge that silence.",
+   "tool_calls": [
+    {
+     "name": "ask_floor",
+     "arguments": {
+      "reason": "again, in my challenge"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": 3,
+   "kind": "turn",
+   "text": "My extra turn of round two.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 2,
+   "slot": 4,
+   "kind": "turn",
+   "text": "Round two is closed.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I spoke today.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone passed and someone asked for the floor.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Silence is a choice here.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "key": "*",
+   "text": "I am listening.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}
