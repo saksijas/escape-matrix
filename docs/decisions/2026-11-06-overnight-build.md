@@ -229,3 +229,35 @@ As built from the plan, the unit's `ExecStop` ran `room stop-all`, so every rebo
 - Option 2: One trust number per pair.
 - Option 3: A shared, symmetric relationship table.
 - Why: "I trust your judgement but dislike you" needs two axes; asymmetry is natural when each side writes its own; no inherited grudges as fact.
+
+### D33 — Moving an existing v0 database to v1's room-keyed schema
+(Builder check: there is no live `room.db` yet, but your first v0 run may happen before v1 lands.)
+- Option 1: **Migration by replay: build a new `room.db` with the v1 schema from the old one's events, verify every room's projections match, keep the old file untouched; the v0 room becomes room 1; old memories get no paid embedding backfill (they use word-overlap retrieval until they're retrieved under v1)** — selected (recommended).
+- Option 2: In-place SQLite table rebuild.
+- Option 3: Require a fresh database for v1.
+- Why: append-only triggers forbid in-place edits anyway; replay is the code path the acceptance test already proves; the old file is the rollback; no surprise spend.
+
+### D34 — Which caps are shared, which per room, and one room hitting a wall
+- Option 1: **Shared across rooms: weekly $75 and the daily hard cap (default raised to $12 ≥ 3 × $3.50); per room: the daily soft cap ($3.50) and a per-room-per-real-day hard cap replacing the old per-session cap ($5); config check `room_cap × soft ≤ daily hard`. A wall no wait can free parks only that room; the process exits only when every room is parked, collapsed or stopped** — selected (recommended).
+- Option 2: All caps shared.
+- Option 3: All caps per room.
+- Why: the $75 week is your real money and must be one number; per-room soft caps stop one chatty room starving the others; parking keeps the rest of the society alive.
+
+### D35 — What "a day" means for real-world schedules
+One sim day ≈ one real minute, so anything that touches you must run on the real clock.
+- Option 1: **Real calendar day/week, Europe/Sarajevo: one daily-report email per real day (a digest of that day's sim days, if enabled), the drift auditor once per real week per room, and `email_frequency` per persona per real day** — selected (recommended).
+- Option 2: Sim days for everything.
+- Option 3: Real days for email, sim weeks for the auditor.
+- Why: sim-day schedules would send you hundreds of emails a day and run the auditor every few minutes. v0 note: in v0 `email_frequency` counts per sim day, so a v0 room can queue up to ~1,440 email requests per persona per real day (nothing is sent; your queue would just be long) — v1 fixes the unit.
+
+### D36 — Who sends an approved email, and crash behaviour
+- Option 1: **The running `room` service sends it (credentials live only in `/etc/room/room.env`): `room approve` records the decision, the service picks it up, records `action.send_started`, sends, records `action.sent` or `action.send_failed`. At most once: after a crash between started and sent it is never resent automatically — the report lists it as "unknown"; failures are not retried automatically. Emails approved under v0 are not sent by v1** — selected (recommended).
+- Option 2: `room approve` sends from your shell.
+- Option 3: At-least-once with automatic retries.
+- Why: secrets stay in one 0600 file owned by the service; the service stays the single database writer; a duplicate email to you is worse than one you have to resend; old approvals predate your knowing they'd be sent.
+
+### D37 — Quarantine and inherited copies of a note
+- Option 1: **A child's or clone's copy of a note is judged through its original; quarantining an original also quarantines every copy (via `links`); the author learns of it as one plain line in its next reflection prompt ("your note … misstated its sources")** — selected (recommended; the "author learns" part is persona taste — flagged for you).
+- Option 2: Audit copies independently; author not told.
+- Option 3: Quarantine only the original.
+- Why: a copy has no sources of its own; a corrupted fact shouldn't survive by being inherited; telling the author turns a correction into experience it can evolve from — but you may prefer silence.

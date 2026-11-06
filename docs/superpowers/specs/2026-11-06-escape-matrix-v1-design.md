@@ -181,6 +181,15 @@ no email is sent without an approve; the web view has no write route (test enume
 - Which address receives email, and whether the daily report should be mailed (default off).
 - Whether the web view should ever be reachable without an SSH tunnel (v1 says no).
 
+## 9. Builder-check answers (D33–D37, my calls)
+
+- **Existing v0 database (D33):** migration by replay into a new `room.db` (v1 schema), verified per room, old file kept as rollback; the v0 room becomes room 1; no paid embedding backfill — old memories use word-overlap until re-embedded on first v1 retrieval.
+- **Caps (D34):** shared — weekly $75, daily hard (default $12); per room — daily soft $3.50 and a per-room-per-real-day hard cap $5 (replaces `usd_per_session`); validation `room_cap × soft ≤ daily hard`. A permanent wall parks only that room; `room run` exits when all rooms are parked, collapsed or stopped.
+- **Real-clock schedules (D35):** daily-report email = one digest per real day (Europe/Sarajevo); auditor = once per real week per room; `email_frequency` = per persona per real day.
+- **Sending (D36):** the service sends approved emails (credentials only in `/etc/room/room.env`); `action.send_started` → `action.sent` | `action.send_failed`; at most once, no automatic retry; v0-era approvals are not sent.
+- **Quarantine (D37):** copies judged through their original; quarantine propagates to copies via `links`; the author is told in its next reflection prompt (taste — Mustafa may prefer silence).
+- These replace the corresponding lines in §5.1, §5.4 and §5.5 where they differ.
+
 ## 8. Left to the builder
 
 Crate layout for the web view (`room-web`), exact HTML, SSE framing, embedding batch sizes, SMTP TLS
