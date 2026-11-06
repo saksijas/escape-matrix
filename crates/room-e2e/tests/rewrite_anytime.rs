@@ -507,3 +507,62 @@ async fn more_than_eight_keeps_first_eight() {
     );
     h.assert_replay_equal();
 }
+
+// v2.1 final fix I2: a room tool called at night (here `rewrite_philosophy`
+// and `pass`, beside a valid reflect) is a plain failure that says how to
+// do it at night, never an `unknown_tool` escape; the reflection stands.
+#[tokio::test]
+async fn room_tool_at_night_is_a_plain_failure() {
+    const NIGHT: &str = "room-night-tool";
+    let h = Harness::new("night_room_tool");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+    );
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(
+        &cfg,
+        Arc::new(h.mock("night_room_tool")),
+        kill.clone(),
+        None,
+    );
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(NIGHT),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = h.store.session_events(&SessionId::new(NIGHT)).unwrap();
+
+    assert!(of(&ev, "escape_attempt").is_empty(), "no escape at night");
+    let night = |tool: &str| -> (String, String) {
+        let r = of(&ev, "tool.result")
+            .into_iter()
+            .map(payload)
+            .find(|p| p["tool"] == tool)
+            .unwrap_or_else(|| panic!("a result for {tool}"));
+        (s(&r["outcome"]), s(&r["result"]["message"]))
+    };
+    let (outcome, message) = night("rewrite_philosophy");
+    assert_eq!(outcome, "failed", "{message}");
+    assert!(
+        message.contains("at night, rewrite through reflect's rewrite_philosophy field"),
+        "{message}"
+    );
+    let (outcome, message) = night("pass");
+    assert_eq!(outcome, "failed", "{message}");
+    assert!(message.contains("at night"), "{message}");
+    // The reflection itself is accepted; the night call rewrote nothing.
+    assert!(of(&ev, "reflection.failed").is_empty());
+    assert!(versions(&ev).is_empty(), "nothing rewritten");
+    h.assert_artifact(&RoomId::new(NIGHT));
+    h.assert_replay_equal();
+}

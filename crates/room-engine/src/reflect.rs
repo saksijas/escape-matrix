@@ -56,6 +56,7 @@ use room_core::kinds::{
 use room_llm::{CallContext, CallKind, ChatRequest, ChatResponse, Message, Role};
 use room_store::LivingPersona;
 use room_tools::gateway::{Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
+use room_tools::tools::{ASK_FLOOR, PASS, REWRITE_PHILOSOPHY, ROOM_TOOLS}; // v2.1 final fix I2
 use room_tools::tools::{REFLECT, REFLECT_KINDS, REFLECT_MAX, REFLECT_MIN};
 use serde_json::{Map, Value, json};
 
@@ -530,6 +531,29 @@ fn handle(
                 )
                 .caused_by(response_event.clone()),
         )?;
+        // v2.1 final fix I2: a room (turn) tool called at night is a plain
+        // failure that says how to do it at night, never an `unknown_tool`
+        // escape (mirrors a turn calling `reflect`, turn.rs).
+        if ROOM_TOOLS.contains(&call.name.as_str()) {
+            // Not the reflection's failure reason: that stays reflect's own.
+            let message = night_message(&call.name);
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(GATEWAY_ACTOR),
+                        EventKind::ToolResult(ToolResult {
+                            call_id,
+                            tool: call.name.clone(),
+                            outcome: ToolOutcome::Failed,
+                            result: json!({ "message": message }),
+                            untrusted: false,
+                            error: None,
+                        }),
+                    )
+                    .caused_by(called.id),
+            )?;
+            continue;
+        }
         let dispatch = gateway.dispatch(
             &**engine.ids(),
             &ToolRequest {
@@ -601,6 +625,17 @@ fn handle(
     Ok(Some(failure.unwrap_or_else(|| {
         "you did not call reflect; the reflection is a reflect call".to_owned()
     })))
+}
+
+// v2.1 final fix I2
+/// Why a room tool does nothing at night, and what to do instead.
+fn night_message(tool: &str) -> String {
+    let instead = match tool {
+        REWRITE_PHILOSOPHY => "at night, rewrite through reflect's rewrite_philosophy field",
+        PASS | ASK_FLOOR => "turns are over for today, so there is nothing to pass or ask for",
+        _ => "call it in a turn tomorrow",
+    };
+    format!("{tool} is a turn tool and does nothing at night; {instead}.")
 }
 
 /// Writes every memory of an accepted reflection; returns its `tool.result`.
