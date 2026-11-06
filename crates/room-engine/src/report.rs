@@ -120,10 +120,21 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     let (last_seq, as_of) = events
         .last()
         .map_or((0, String::new()), |e| (e.seq, e.ts.to_rfc3339()));
-    let _ = writeln!(
-        out,
-        "\nWritten by code from the event log up to seq {last_seq} ({as_of}); no model was called."
-    );
+    // Chronicler: the story first, when the window has one (or a failed
+    // one); a report without any stays byte-identical to before.
+    if let Some(story) = plain_words(events, &window, from != day) {
+        out.push_str(&story);
+        let _ = writeln!(
+            out,
+            "\nThe sections below are written by code from the event log up to seq {last_seq} \
+             ({as_of}); only the story above came from a model."
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "\nWritten by code from the event log up to seq {last_seq} ({as_of}); no model was called."
+        );
+    }
 
     // Spoke.
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
@@ -584,6 +595,136 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
     Ok(out)
+}
+
+// Chronicler
+/// `## The day in plain words`, from the window's `chronicle.written`
+/// (rendered as readable Markdown) or `chronicle.failed` (one line), in
+/// day order; `None` when the window has neither (the chronicler was off).
+/// `days` labels each day's story (a window of several days).
+fn plain_words(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        if let EventKind::PersonaBorn(b) = &e.body {
+            names.insert(b.persona_id.to_string(), flat(&b.name));
+        }
+    }
+    let name = |v: &Value| -> String {
+        let id = v.as_str().unwrap_or("?");
+        names.get(id).cloned().unwrap_or_else(|| flat(id))
+    };
+    let s = |v: &Value| flat(v.as_str().unwrap_or(""));
+    let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut out = String::new();
+    let mut any = false;
+    for e in window {
+        let (day, body) = match &e.body {
+            EventKind::ChronicleWritten(c) => (c.day, Some(&c.chronicle)),
+            EventKind::ChronicleFailed(f) => {
+                if !any {
+                    out.push_str("\n## The day in plain words\n\n");
+                }
+                any = true;
+                let label = if days {
+                    format!("Day {}: t", f.day)
+                } else {
+                    "T".to_owned()
+                };
+                let _ = writeln!(
+                    out,
+                    "{label}he chronicler could not write this day's story ({}); the counts \
+                     below are complete.",
+                    flat(&f.reason)
+                );
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(c) = body else { continue };
+        if !any {
+            out.push_str("\n## The day in plain words\n\n");
+            out.push_str(
+                "Told by the chronicler, one model call over the day's transcript. Quotes are \
+                 checked word for word against what was said.\n\n",
+            );
+        }
+        any = true;
+        if days {
+            let _ = writeln!(out, "### Day {day}\n");
+        }
+        let _ = writeln!(out, "**{}**\n", s(&c["headline"]));
+        let mut part = |title: &str, lines: Vec<String>| {
+            let _ = writeln!(out, "{title}\n");
+            list(&mut out, &lines);
+            out.push('\n');
+        };
+        part(
+            "What they talked about:",
+            items(&c["topics"])
+                .iter()
+                .map(|t| format!("**{}**: {}", s(&t["topic"]), s(&t["summary"])))
+                .collect(),
+        );
+        part(
+            "Who stood where:",
+            items(&c["positions"])
+                .iter()
+                .map(|p| {
+                    let who = format!("{} ({})", name(&p["persona_id"]), s(&p["persona_id"]));
+                    let mut l = format!("{who}: {}", s(&p["stance"]));
+                    if p["changed_mind"] == Value::Bool(true) {
+                        let from_to = match (p.get("from"), p.get("to")) {
+                            (Some(f), Some(t)) => format!(": from \"{}\" to \"{}\"", s(f), s(t)),
+                            (None, Some(t)) => format!(": now \"{}\"", s(t)),
+                            (Some(f), None) => format!(": no longer \"{}\"", s(f)),
+                            (None, None) => String::new(),
+                        };
+                        let _ = write!(l, " (changed their mind{from_to})");
+                    }
+                    l
+                })
+                .collect(),
+        );
+        part(
+            "How they behaved:",
+            items(&c["behaviours"])
+                .iter()
+                .map(|b| format!("{}: {}", name(&b["persona_id"]), s(&b["role_played"])))
+                .collect(),
+        );
+        part(
+            "Turning points:",
+            items(&c["turning_points"])
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{} {} said: \"{}\"",
+                        s(&t["what"]),
+                        name(&t["persona_id"]),
+                        s(&t["quote"])
+                    )
+                })
+                .collect(),
+        );
+        part(
+            "What the room invented:",
+            items(&c["inventions"]).iter().map(s).collect(),
+        );
+        part(
+            "Identity drift:",
+            items(&c["identity_drift"])
+                .iter()
+                .map(|d| format!("{}: {}", name(&d["persona_id"]), s(&d["direction"])))
+                .collect(),
+        );
+        part(
+            "What to watch next:",
+            items(&c["watch_next"]).iter().map(s).collect(),
+        );
+        // Trailing blank line of the last part is the section's end.
+        out.pop();
+    }
+    any.then_some(out)
 }
 
 // Token budget

@@ -42,3 +42,5 @@ pub mod commons;
 pub mod audit;
 // v1 Task 8
 pub mod outbox;
+// Chronicler
+pub mod chronicle;

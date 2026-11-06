@@ -32,7 +32,7 @@ pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation
 // Final review I1
 pub use router::RETRY_TRUNCATED; // token budget
 pub use router::scrub; // v1 Task 8
-pub use router::{AUDITOR_ACTOR, HaltSignal}; // final whole-branch review C1, M4
+pub use router::{AUDITOR_ACTOR, CHRONICLER_ACTOR, HaltSignal}; // final whole-branch review C1, M4; chronicler
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,
@@ -52,7 +52,7 @@ use room_tools::KillSwitch;
 
 /// A `base_url` with this scheme names a mock fixture file instead of a
 /// host: `mock://tests/e2e/fixtures/day.mock.json`.
-pub const MOCK_SCHEME: &str = "mock://";
+pub const MOCK_SCHEME: &str = room_core::config::MOCK_SCHEME; // chronicler: one definition
 /// The backend name embeddings are routed and priced under
 /// (`seeds/prices.json` has `openai/text-embedding-3-small`).
 pub const EMBEDDINGS_PROVIDER: &str = "openai";

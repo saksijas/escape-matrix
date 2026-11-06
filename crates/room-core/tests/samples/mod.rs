@@ -367,5 +367,16 @@ pub fn all() -> Vec<EventKind> {
             date: "2026-11-06".into(),
             error: "421 try again later".into(),
         }),
+        // Chronicler
+        K::ChronicleWritten(ChronicleWritten {
+            day: 3,
+            chronicle: json!({"headline": "The room argued about doors.", "watch_next": ["the vote"]}),
+            dropped: vec!["turning point by ghost: no such persona".into()],
+            compacted: None,
+        }),
+        K::ChronicleFailed(ChronicleFailed {
+            day: 3,
+            reason: "no chronicle call".into(),
+        }),
     ]
 }

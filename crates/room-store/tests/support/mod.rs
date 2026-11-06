@@ -20,6 +20,7 @@ pub const TABLES: &[&str] = &[
     "budget_reservations", // v1 Task 2
     "budget_settlements",  // v1 Task 2
     "budgets",
+    "chronicles",         // chronicler
     "commons",            // v1 Task 4
     "commons_embeddings", // v1 Task 5
     "days",
@@ -442,6 +443,17 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             memory_id: MemoryId::new("mem_0001"),
             reason: "says what its sources never did".into(),
             via: None,
+        }),
+    ));
+    // Chronicler: the day's story.
+    out.push(put(
+        store,
+        Actor::system("chronicler"),
+        EventKind::ChronicleWritten(room_core::kinds::ChronicleWritten {
+            day: 1,
+            chronicle: json!({"headline": "The skeptic asked what to drop first."}),
+            dropped: vec![],
+            compacted: None,
         }),
     ));
     // v1 Task 2: a reservation and its settle.

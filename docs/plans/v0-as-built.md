@@ -2560,3 +2560,61 @@ keep the old behaviour: one correction retry, then `reflection.failed`.
 **Tests:** E2E `room-e2e/tests/reflect_repair.rs` (fixture
 `reflect_repair.mock.json`, golden `reflect_repair.e2e.jsonl`, replay
 equal). No existing golden changed.
+
+## Chronicler (the daily report's plain-language story)
+
+**Where.** `room_engine::chronicle::run`, end-of-day step 3a in `day.rs`:
+after the evolution tick (so the day's births and retirements are in it),
+before `report::write_day`. Skipped when `Engine::chronicler` is off, when
+the day already has `chronicle.written`/`chronicle.failed` (a resume), or
+when the day has no turns.
+
+**Config.** `[oversight] chronicler = "on" | "off"` (`room_core::config::
+Switch`). Absent: `OuterConfig::chronicler_on()` is on exactly when the
+moderator role's provider `base_url` is not `mock://`
+(`room_core::config::MOCK_SCHEME`, which `room_llm::MOCK_SCHEME` now
+re-exports). Read from the live `room.toml` (`Engine::chronicler`, set in
+`start_with_gate` and `resume_with_gate`), like `exports`. Serialised in
+the snapshot only when set, so every older golden is byte-identical.
+
+**Call.** One forced `chronicle` tool call (`room_tools::tools::CHRONICLE`,
+not in `REGISTRY`), actor `system/chronicler`
+(`room_llm::CHRONICLER_ACTOR`), role `moderator`,
+`CallKind::Chronicle` (mock key `kind = "chronicle"`, persona `<none>`,
+slot 0, the day's last round), `max_tokens` 2048, through the gate. Input:
+personas (id, name, born/retired today), the transcript (`[round r] id:
+text`, cut by `compact` to one shared per-turn length, at least 160
+characters, when over 48 000 characters; every turn kept), then the day's
+rewrites (sentence-level dropped/added summary), relationship memories
+(respect/warmth before → after), rule proposals/votes/changes (the
+day-1 seeds carry no day, so never), births/retirements, escape attempts (no `detail`),
+commons notes and quarantines. Malformed → one retry with the reason →
+`chronicle.failed`. A clamp (`budget.clamped` by the gate, then
+`chronicle.failed`) or a provider failure records `chronicle.failed`; the
+room is not paused and the call is outside the failure streak
+(`router::SOFT_ACTORS`; `Store::failure_streak` now takes a list).
+
+**Check.** Shape and caps whole (headline 200, topic 80, summary/stance/
+what/direction 300, role 80, from/to/inventions/watch_next 200, quote 200;
+topics 2–6, turning points 1–3, watch_next 1–3, inventions ≤ 6, per-persona
+lists ≤ 12). Item by item: an unknown `persona_id` drops the item; a quote
+(wrapping quotes and ellipses trimmed, whitespace squashed) must occur in
+that persona's turns of the day, else the turning point is dropped. Drops
+go to `chronicle.written.dropped`.
+
+**Record.** `chronicle.written {day, chronicle, dropped, compacted}`
+(caused by the accepted `tool.called`) → migration 9 table `chronicles`
+(append-only, `UNIQUE (session_id, day)`); `chronicle.failed {day,
+reason}` is an event only. `SCHEMA_VERSION` = 9.
+
+**Report.** `report::render` puts `## The day in plain words` right after
+the title when the window has a chronicle event (a failed one is one
+line), then "The sections below are written by code …; only the story
+above came from a model." With none, the report is byte-identical to
+before. The web report page, `room read report`, the export bundle and the
+daily digest all render through `report::render`.
+
+Tests: `room-e2e/tests/chronicler.rs` (goldens `chronicle.e2e.jsonl`,
+`chronicle_outage.e2e.jsonl`, `chronicle_clamp.e2e.jsonl`,
+`chronicle.day-1.md`), `room-web/tests/web.rs`
+(`report_page_opens_with_the_escaped_story`).

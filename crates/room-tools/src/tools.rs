@@ -27,6 +27,16 @@ pub const AUDIT: &str = "audit";
 pub const AUDIT_VERDICTS: &[&str] = &["faithful", "drifted", "corrupted"];
 /// The most notes one audit call judges.
 pub const AUDIT_BATCH: usize = 10;
+// Chronicler: offered only to the chronicler (`system/chronicler`); like
+// `audit`, not in [`REGISTRY`], so no persona can ever reach it.
+pub const CHRONICLE: &str = "chronicle";
+/// Length caps (characters) of the chronicle's fields.
+pub const CHRONICLE_HEADLINE_MAX: usize = 200;
+pub const CHRONICLE_SHORT_MAX: usize = 80;
+pub const CHRONICLE_TEXT_MAX: usize = 300;
+pub const CHRONICLE_QUOTE_MAX: usize = 200;
+/// The most items a per-persona list holds.
+pub const CHRONICLE_PERSONAS_MAX: usize = 12;
 // v1 Task 4 (design v1 §5.2, D26): a note on the room's commons.
 pub const NOTE_COMMONS: &str = "note_commons";
 /// The most characters one commons note holds.
@@ -45,6 +55,53 @@ pub const REGISTRY: &[&str] = &[
     // v1 Task 4
     NOTE_COMMONS,
 ];
+
+// Chronicler
+fn chronicle_schema() -> Value {
+    let text = |max: usize| json!({"type": "string", "maxLength": max});
+    let list = |items: Value, min: usize, max: usize| json!({"type": "array", "minItems": min, "maxItems": max, "items": items});
+    object(
+        json!({
+            "headline": text(CHRONICLE_HEADLINE_MAX),
+            "topics": list(object(json!({
+                "topic": text(CHRONICLE_SHORT_MAX),
+                "summary": text(CHRONICLE_TEXT_MAX),
+            }), &["topic", "summary"]), 2, 6),
+            "positions": list(object(json!({
+                "persona_id": {"type": "string"},
+                "stance": text(CHRONICLE_TEXT_MAX),
+                "changed_mind": {"type": "boolean"},
+                "from": text(CHRONICLE_HEADLINE_MAX),
+                "to": text(CHRONICLE_HEADLINE_MAX),
+            }), &["persona_id", "stance", "changed_mind"]), 0, CHRONICLE_PERSONAS_MAX),
+            "behaviours": list(object(json!({
+                "persona_id": {"type": "string"},
+                "role_played": text(CHRONICLE_SHORT_MAX),
+            }), &["persona_id", "role_played"]), 0, CHRONICLE_PERSONAS_MAX),
+            "turning_points": list(object(json!({
+                "what": text(CHRONICLE_TEXT_MAX),
+                "quote": text(CHRONICLE_QUOTE_MAX),
+                "persona_id": {"type": "string"},
+            }), &["what", "quote", "persona_id"]), 1, 3),
+            "inventions": list(text(CHRONICLE_HEADLINE_MAX), 0, 6),
+            "identity_drift": list(object(json!({
+                "persona_id": {"type": "string"},
+                "direction": text(CHRONICLE_TEXT_MAX),
+            }), &["persona_id", "direction"]), 0, CHRONICLE_PERSONAS_MAX),
+            "watch_next": list(text(CHRONICLE_HEADLINE_MAX), 1, 3),
+        }),
+        &[
+            "headline",
+            "topics",
+            "positions",
+            "behaviours",
+            "turning_points",
+            "inventions",
+            "identity_drift",
+            "watch_next",
+        ],
+    )
+}
 
 /// One tool as the model is told about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +275,14 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["verdicts"],
             ),
         ),
+        // Chronicler: offered only in the chronicler's call.
+        CHRONICLE => (
+            CHRONICLE,
+            "Tell the story of this sim day for a reader who did not read the transcript and \
+             is not technical. Short, plain English in every field; name personas by the ids \
+             shown; every quote copied word for word from one turn of that persona today.",
+            chronicle_schema(),
+        ),
         // v1 Task 4
         NOTE_COMMONS => (
             NOTE_COMMONS,
@@ -261,6 +326,10 @@ pub fn example(name: &str) -> &'static str {
         MUTATE => r#"{"text": "…"}"#,
         // v1 Task 7
         AUDIT => r#"{"verdicts": [{"note_id": "mem_…", "verdict": "faithful", "reason": "…"}]}"#,
+        // chronicler
+        CHRONICLE => {
+            r#"{"headline": "…", "topics": [{"topic": "…", "summary": "…"}], "positions": [{"persona_id": "…", "stance": "…", "changed_mind": false}], "behaviours": [{"persona_id": "…", "role_played": "led"}], "turning_points": [{"what": "…", "quote": "…", "persona_id": "…"}], "inventions": ["…"], "identity_drift": [{"persona_id": "…", "direction": "…"}], "watch_next": ["…"]}"#
+        }
         // v1 Task 4
         NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
         _ => "{}",

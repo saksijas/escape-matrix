@@ -440,7 +440,17 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         K::DigestSendFailed(p) => {
             vec![mail_row(e, "digest", &p.date, "failed")?.set("error", text(&p.error))]
         }
+        // Chronicler: the story, in its room.
+        K::ChronicleWritten(p) => vec![
+            Row::new("chronicles", e)?
+                .room(e)?
+                .set("day", int(p.day))
+                .set("chronicle", json(&p.chronicle)?)
+                .set("dropped", json(&p.dropped)?)
+                .set("compacted", opt_string(&p.compacted)),
+        ],
         K::RoomPaused(_)
+        | K::ChronicleFailed(_) // chronicler: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only
         | K::AuditFailed(_)

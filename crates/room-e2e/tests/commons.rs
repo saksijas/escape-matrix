@@ -395,8 +395,9 @@ async fn commons_starts_empty() {
     assert_eq!(
         builders,
         [
-            "room-engine/src/commons.rs", // the note_commons tool, the only writer
-            "room-store/src/project.rs",  // the projection (reads)
+            "room-engine/src/chronicle.rs", // chronicler: reads, for the operator's story
+            "room-engine/src/commons.rs",   // the note_commons tool, the only writer
+            "room-store/src/project.rs",    // the projection (reads)
         ],
     );
     h.assert_replay_equal();

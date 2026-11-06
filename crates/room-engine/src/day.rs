@@ -223,6 +223,12 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if let Err(e) = evolution::tick(engine).await {
         return stop(e);
     }
+    // Chronicler: 3a. the day's plain-language story, after the tick (so
+    // its births and retirements are in it) and before the report that
+    // opens with it. A clamp or a failed call never stops the day.
+    if let Err(e) = crate::chronicle::run(engine).await {
+        return stop(e);
+    }
     // v0 Task 11: 4. the report (design §5.2, §5.6), code only.
     let report_path = report::write_day(engine, day)?;
     // v0 Task 7: `day.ended` carries the last round in its envelope.
