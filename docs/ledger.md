@@ -8,7 +8,7 @@ line under it. Actuals come from git timestamps, not memory.
 | Milestone | Tasks | Done | Status |
 |---|---|---|---|
 | v0 — one room evolves (evolution room) | 14 | 0 | in progress (PR #7 base landed; retarget next) |
-| v1 — reflection, trials, escape log, replay | (not planned yet, ~8) | 0 | — |
+| v1 — rooms and contact | 10 | 0 | planned (design awaiting approval) |
 | v2 — clone/spawn, split/merge, fitness, first UI | (not planned yet, ~12) | 0 | — |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
 
@@ -73,6 +73,18 @@ not visible in git and is not counted.
 
 Actual: —
 Gap / cause: —
+
+## v1
+
+**Estimate — 2026-11-06 04:25 CET** (plan `docs/plans/v1-plan.md`, design
+`docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`; written
+overnight, waits on Mustafa's approval of the design). 10 tasks, 7 waves
+([1] [2] [3] [4 5 6] [7] [8 9] [10]). Rates from v0's measured pace
+(overnight 2026-11-05/06): ~20 min per task including its review and one fix
+round, large tasks (1, 2, 3, 8, 9) ~30–40 min → ~4–5.5 h agent time + final
+review and fix wave ~1 h ≈ 5–6.5 h; with a 20–30% stall buffer ≈ 6–8.5 h.
+Calendar gated by recorded runs: v1 is worth starting after the first paid v0
+day (Task 13) shows the loop works with a real model.
 
 ## v1–v3
 
