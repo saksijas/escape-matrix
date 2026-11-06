@@ -205,6 +205,7 @@
         "cached": 0,
         "output": 4
       }
-    }
+    },
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "", "tool_calls": [{"name": "judge", "arguments": {"verdict": "evolving", "reason": "It still moves."}}], "usage": {"input": 900, "cached": 0, "output": 20}}
   ]
 }

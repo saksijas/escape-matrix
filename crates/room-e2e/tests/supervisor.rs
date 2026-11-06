@@ -479,3 +479,70 @@ async fn no_retirement_without_nomination() {
     assert!(!report(&h, 2).contains("Supervisor:"));
     h.assert_replay_equal();
 }
+
+// v2 Task 7 (T4 m1)
+/// A process that died after `supervisor.judged {stagnant}` and before
+/// `persona.retired`: the resumed tick reads the recorded verdict instead
+/// of asking again, and retires exactly once, caused by that verdict.
+#[tokio::test]
+async fn resume_mid_judgement_retires_once() {
+    // The whole two days, in a first room.
+    let full = Harness::new("supervisor_mid_judgement_full");
+    let cfg = cfg();
+    let mut engine = start(&full, &cfg, Arc::new(full.mock("supervisor_stagnant")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let all = full.store.events(None).unwrap();
+    let judged = kinds(&all, "supervisor.judged");
+    assert_eq!(judged.len(), 1);
+    let cut = judged[0].seq;
+    assert!(
+        all.iter()
+            .any(|e| e.seq > cut && matches!(e.body, EventKind::PersonaRetired(_))),
+        "the retirement comes after the verdict"
+    );
+
+    // The same log, cut right after the verdict: the process died there.
+    let prefix: Vec<Event> = all.into_iter().filter(|e| e.seq <= cut).collect();
+    let h = Harness::crashed("supervisor_mid_judgement", &prefix);
+    let cfg = room_e2e::with_seeds(cfg);
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(
+        &cfg,
+        Arc::new(h.mock("supervisor_stagnant")),
+        kill.clone(),
+        None,
+        PRICES,
+    );
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap();
+    assert_eq!(engine.day, 2);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    let ev = events(&h);
+    assert_eq!(
+        judge_requests(&ev).len(),
+        1,
+        "the judge was not asked again"
+    );
+    assert_eq!(
+        verdicts(&ev),
+        [(2, "translator".into(), SupervisorVerdict::Stagnant)]
+    );
+    let ret = retired(&ev);
+    assert_eq!(ret.len(), 1, "retired exactly once");
+    assert_eq!(ret[0].1, "translator");
+    assert_eq!(ret[0].0.caused_by.as_ref(), Some(&judged[0].id));
+    assert_eq!(living(&h).len(), 4, "and replaced");
+    assert_eq!(kinds(&ev, "day.ended").len(), 2);
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}

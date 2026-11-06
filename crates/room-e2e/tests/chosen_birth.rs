@@ -804,3 +804,94 @@ async fn kin_wish_is_refused() {
     assert!(l[0].reason.starts_with(birth::LAPSE_KIN), "{}", l[0].reason);
     h.assert_replay_equal();
 }
+
+// v2 Task 7 (T5 m3)
+/// A process that died after the chosen child was committed (born,
+/// versioned, seated, its memories written) and before its random
+/// mutation started: the resumed tick finishes that mutation and gives no
+/// second child.
+#[tokio::test]
+async fn resume_after_chosen_commit_gives_no_second_child() {
+    // The whole day, in a first room.
+    let full = Harness::new("chosen_commit_full");
+    let cfg = room_e2e::with_seeds(cfg(POOL));
+    run(&full, &cfg, "chosen_birth", 1).await;
+    let all = full.store.events(None).unwrap();
+    let born = chosen_births(&all);
+    assert_eq!(born.len(), 1);
+    let child = born[0].1.persona_id.clone();
+    let mutate_req = all
+        .iter()
+        .find(|e| {
+            e.seq > born[0].0.seq
+                && matches!(&e.body, EventKind::ModelRequest(r)
+                    if r.body["tool_choice"]["function"]["name"] == "mutate")
+        })
+        .expect("the child's mutation call")
+        .seq;
+
+    // The same log, cut before that call (and its reservation).
+    let mut prefix: Vec<Event> = all.into_iter().filter(|e| e.seq < mutate_req).collect();
+    if prefix
+        .last()
+        .is_some_and(|e| matches!(e.body, EventKind::BudgetReserved(_)))
+    {
+        prefix.pop();
+    }
+    assert!(
+        matches!(&prefix.last().unwrap().body, EventKind::MemoryWritten(m) if m.persona_id == child),
+        "cut after the child's commit"
+    );
+    let h = Harness::crashed("chosen_commit_resume", &prefix);
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(
+        &cfg,
+        Arc::new(h.mock("chosen_birth")),
+        kill.clone(),
+        None,
+        PRICES,
+    );
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap();
+    assert_eq!(engine.day, 1);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    let ev = events(&h);
+    assert_eq!(chosen_births(&ev).len(), 1, "no second child");
+    assert_eq!(births(&ev).len(), 1, "no other birth");
+    assert!(lapsed(&ev).is_empty());
+    let versions: Vec<Mutation> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaVersioned(v) if v.persona_id == child => Some(v.mutation.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        versions.len(),
+        2,
+        "the blend, then the mutation: {versions:?}"
+    );
+    assert_eq!(versions[0], Mutation::Blend);
+    assert!(matches!(versions[1], Mutation::Random { .. }));
+    let blends = ev
+        .iter()
+        .filter(|e| {
+            matches!(&e.body, EventKind::ModelRequest(r)
+            if r.body["tool_choice"]["function"]["name"] == "blend")
+        })
+        .count();
+    assert_eq!(blends, 1, "the blend was not asked again");
+    assert_eq!(living(&h, ROOM).len(), 5);
+    assert_eq!(retirements(&ev), 0);
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}

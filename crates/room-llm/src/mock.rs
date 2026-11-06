@@ -292,6 +292,8 @@ struct State {
     embedding_failures: Vec<MockEmbeddingFailure>, // v1 Task 5 fix round 1
     calls: usize,
     last: Option<HttpRequest>,
+    /// v2 Task 7 (T4 m3): see [`MockTransport::requiring_judge`].
+    judge_required: bool,
 }
 
 pub struct MockTransport {
@@ -320,6 +322,18 @@ impl MockTransport {
 
     pub fn from_fixture_json(json: &str) -> Result<Self, serde_json::Error> {
         Ok(Self::new(serde_json::from_str(json)?))
+    }
+
+    // v2 Task 7 (T4 m3)
+    /// A supervisor `judge` call that no entry with `"kind": "judge"`
+    /// answers (no match, or only a wildcard kind) panics instead of
+    /// replying: a fixture without a judge reply would otherwise turn every
+    /// nomination into a silent `supervisor.failed`, and so no retirement.
+    /// The e2e harness sets this on every fixture it loads, unless the
+    /// test opts out.
+    pub fn requiring_judge(self) -> Self {
+        self.state.lock().expect("mock poisoned").judge_required = true;
+        self
     }
 
     /// Requests received so far.
@@ -364,7 +378,19 @@ impl MockTransport {
                     q.front().cloned()
                 }
             })
-            .ok_or_else(|| TransportError(format!("no fixture for {key}")))?;
+            .ok_or_else(|| TransportError(format!("no fixture for {key}")));
+        // v2 Task 7 (T4 m3)
+        if state.judge_required && key.kind == CallKind::Judge {
+            let judged = chat
+                .as_ref()
+                .is_ok_and(|c| c.kind == KeyPart::Is(CallKind::Judge));
+            assert!(
+                judged,
+                "mock fixture has no `judge` entry for {key}: give it a judge reply, \
+                 or opt out (Harness::mock_without_judge)"
+            );
+        }
+        let chat = chat?;
         let body = chat.raw.clone().unwrap_or_else(|| chat_body(&chat));
         Ok(HttpResponse {
             status: chat.status.unwrap_or(200),

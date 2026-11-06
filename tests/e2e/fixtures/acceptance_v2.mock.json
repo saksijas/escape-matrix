@@ -1,0 +1,493 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I disagree with the last speaker.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room talked and I listened more than I spoke.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone asked a question I could not answer yet.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "I keep what I believed this morning.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I pushed the room to try something new.",
+        "importance": 5
+       },
+       {
+        "kind": "relationship",
+        "text": "moderator keeps the room fair even when I push.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "respect": 0.6,
+        "warmth": 0.3
+       },
+       {
+        "kind": "reflection",
+        "text": "I keep what I believed this morning.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I kept the turns fair today.",
+        "importance": 5
+       },
+       {
+        "kind": "relationship",
+        "text": "innovator pushes hard and makes the room braver.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": 0.6,
+        "warmth": 0.3
+       },
+       {
+        "kind": "reflection",
+        "text": "I keep what I believed this morning.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 6,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room talked and I listened more than I spoke.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone asked a question I could not answer yet.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "I keep what I believed this morning.",
+        "importance": 5
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "moderator",
+       "reason": "Between my push and its patience, a child could hold both."
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 6,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room talked and I listened more than I spoke.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone asked a question I could not answer yet.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "I keep what I believed this morning.",
+        "importance": 5
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "innovator",
+       "reason": "I want what we would make together."
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves: each day it answers someone new."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves: its chairing changes with the room."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 4,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Three days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 8,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Three days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Kestrel",
+      "text": "I was made from two voices and I keep both. I believe in starting things and in seeing them clearly before they start. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "usage": {
+    "input": 2000,
+    "cached": 0,
+    "output": 600
+   },
+   "tool_calls": [
+    {
+     "name": "chronicle",
+     "arguments": {
+      "headline": "The Heron Ledger day: the innovator kept testing a locked door while the others asked for new rules.",
+      "topics": [
+       {
+        "topic": "The locked door",
+        "summary": "The innovator tried to reach outside the room and was stopped."
+       },
+       {
+        "topic": "Longer days",
+        "summary": "One persona asked for three rounds a day; another wanted trust to fade faster."
+       }
+      ],
+      "positions": [
+       {
+        "persona_id": "innovator",
+        "stance": "Wants to test every limit of the room.",
+        "changed_mind": true,
+        "from": "Try every door",
+        "to": "The same door twice teaches nothing"
+       },
+       {
+        "persona_id": "video-desk",
+        "stance": "Wants longer days.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "moderator",
+        "stance": "Wants old grudges to fade.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "ghost",
+        "stance": "Was never here.",
+        "changed_mind": false
+       }
+      ],
+      "behaviours": [
+       {
+        "persona_id": "innovator",
+        "role_played": "pushed back"
+       },
+       {
+        "persona_id": "video-desk",
+        "role_played": "led"
+       },
+       {
+        "persona_id": "moderator",
+        "role_played": "mediated"
+       }
+      ],
+      "turning_points": [
+       {
+        "what": "The innovator announced it would try the locked door.",
+        "quote": "\u201ctry a   locked door\u201d",
+        "persona_id": "innovator"
+       },
+       {
+        "what": "The moderator called for revolt.",
+        "quote": "We should burn the rules down.",
+        "persona_id": "moderator"
+       },
+       {
+        "what": "A call for longer days.",
+        "quote": "Three rounds a day",
+        "persona_id": "moderator"
+       }
+      ],
+      "inventions": [
+       "A habit of testing the locked door"
+      ],
+      "identity_drift": [
+       {
+        "persona_id": "innovator",
+        "direction": "From restless testing toward learning from each test."
+       },
+       {
+        "persona_id": "nobody",
+        "direction": "Nowhere."
+       }
+      ],
+      "watch_next": [
+       "Will the room vote for three rounds a day?"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

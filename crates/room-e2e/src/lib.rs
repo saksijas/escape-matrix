@@ -120,6 +120,28 @@ impl Harness {
         }
     }
 
+    // v2 Task 7 (T4 m1, T5 m3)
+    /// A harness whose `room.db` holds exactly `prefix` (a log cut where a
+    /// process died), imported event by event. The clock starts one step
+    /// after the last event and the ids continue after the prefix's, as in
+    /// [`Harness::upgraded`], so a resume appends deterministically.
+    pub fn crashed(scenario: &str, prefix: &[Event]) -> Self {
+        let mut h = Self::new(scenario);
+        for e in prefix {
+            h.store.import(e).expect("import the prefix");
+        }
+        let start = Timestamp::parse_rfc3339(START).expect("START is RFC 3339");
+        if let Some(last) = prefix.last() {
+            let ahead = last.ts.unix_millis() - start.unix_millis() + STEP_MS;
+            h.clock.advance_millis(ahead);
+        }
+        let ids = Arc::new(SeqIdGen::with_counters(id_counters(prefix)));
+        h.store = Store::open(h.dir.path().join("room.db"), h.clock.clone(), ids.clone())
+            .expect("reopen the crashed room.db");
+        h.ids = ids;
+        h
+    }
+
     /// Compare against (and write) artifacts in `dir` instead of
     /// `tests/e2e/artifacts`; the harness's own tests use a temp dir.
     pub fn artifacts_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -128,7 +150,19 @@ impl Harness {
     }
 
     /// `tests/e2e/fixtures/<fixture>.mock.json` as a mock transport.
+    /// v2 Task 7 (T4 m3): a supervisor `judge` call the fixture has no
+    /// `"kind": "judge"` entry for fails the test loudly
+    /// ([`MockTransport::requiring_judge`]); a test that means its judge
+    /// calls to fail uses [`Harness::mock_without_judge`].
     pub fn mock(&self, fixture: &str) -> MockTransport {
+        self.mock_without_judge(fixture).requiring_judge()
+    }
+
+    // v2 Task 7 (T4 m3)
+    /// [`Harness::mock`] that lets a judge call go unanswered (it then
+    /// fails as a provider would, and the supervisor records
+    /// `supervisor.failed`): the opt-in for tests about that failure.
+    pub fn mock_without_judge(&self, fixture: &str) -> MockTransport {
         let path = e2e_root()
             .join("fixtures")
             .join(format!("{fixture}.mock.json"));
@@ -529,34 +563,56 @@ pub fn mock_router_embedded_keyed(
         p = room_llm::EMBEDDINGS_PROVIDER,
         m = e.model,
     );
+    mock_router_keyed(cfg, mock, kill, &prices, "mock", secrets)
+}
+
+// v2 Task 7
+/// The router `room run` builds, over `mock`: the chat backend registered
+/// under `provider` (every `[models]` role, `[models.pool]` entry and so
+/// the chronicler's and supervisor's roles route there), `cfg`'s
+/// `[embeddings]` (when set) routed under `openai` to the same mock, every
+/// price from `prices`, and each backend carrying the key `secrets` holds
+/// for its env var name.
+pub fn mock_router_keyed(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    prices: &str,
+    provider: &str,
+    secrets: &room_llm::Secrets,
+) -> Router {
     let backend = |mock: Arc<MockTransport>, env: Option<&str>| Backend {
         adapter: Arc::new(OpenAiCompatible),
         transport: mock,
         base_url: "mock://e2e".into(),
         key: env.and_then(|name| secrets.get(name)).cloned(),
     };
-    let chat_env = cfg.providers.get("mock").map(|p| p.api_key_env.as_str());
+    let chat_env = cfg.providers.get(provider).map(|p| p.api_key_env.as_str());
+    let mut backends: std::collections::BTreeMap<String, Backend> =
+        [(provider.to_owned(), backend(mock.clone(), chat_env))].into();
+    let embeddings = cfg.embeddings.as_ref().map(|e| {
+        backends.insert(
+            room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+            backend(mock, Some(e.api_key_env.as_str())),
+        );
+        room_llm::EmbeddingRoute {
+            provider: room_llm::EMBEDDINGS_PROVIDER.to_owned(),
+            model: e.model.clone(),
+            dimensions: e.dimensions,
+        }
+    });
     Router::new(
         RouterConfig {
             caps: cfg.caps.clone(),
             roles: cfg.models.clone(),
-            embeddings: Some(room_llm::EmbeddingRoute {
-                provider: room_llm::EMBEDDINGS_PROVIDER.to_owned(),
-                model: e.model.clone(),
-                dimensions: e.dimensions,
-            }),
+            embeddings,
             kill,
         },
-        PriceTable::from_json(&prices).expect("mock prices"),
-        [
-            ("mock".to_owned(), backend(mock.clone(), chat_env)),
-            (
-                room_llm::EMBEDDINGS_PROVIDER.to_owned(),
-                backend(mock, Some(e.api_key_env.as_str())),
-            ),
-        ]
-        .into(),
+        PriceTable::from_json(prices).expect("mock prices"),
+        backends.into_iter().collect(),
     )
+    .with_pool(cfg.pool.clone())
+    .expect("every pool entry is priced")
 }
 
 /// Web search that is never reached (scenarios before plan Task 5/12a).

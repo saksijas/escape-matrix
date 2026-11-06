@@ -29,6 +29,8 @@
 //!   `stagnation_switch_never_repeats`, `voted_stagnation_is_untouched`).
 //! - Live projections differ from their replay.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -234,32 +236,8 @@ async fn no_model_id_in_any_prompt() {
 
     // D46: no model id and no provider name in any request body but its
     // own top-level routing field. Case-insensitive.
-    let needles = [PROVIDER, ROLE_MODEL, POOL_A, POOL_B];
-    let mut scanned = 0;
-    let mut models_seen = std::collections::BTreeSet::new();
-    for e in &ev {
-        let EventKind::ModelRequest(r) = &e.body else {
-            continue;
-        };
-        let mut body = r.body.clone();
-        let routed = body
-            .as_object_mut()
-            .and_then(|o| o.remove("model"))
-            .unwrap_or(Value::Null);
-        models_seen.insert(routed.as_str().unwrap_or("").to_owned());
-        let text = body.to_string().to_lowercase();
-        for n in needles {
-            assert!(
-                !text.contains(&n.to_lowercase()),
-                "`{n}` in the {:?} request of {} (seq {}): {}",
-                r.purpose,
-                e.actor.id,
-                e.seq,
-                text
-            );
-        }
-        scanned += 1;
-    }
+    let (scanned, models_seen) =
+        common::no_model_in_requests(&ev, &[PROVIDER, ROLE_MODEL, POOL_A, POOL_B]);
     assert!(scanned >= 30, "only {scanned} requests");
     assert_eq!(
         models_seen.into_iter().collect::<Vec<_>>(),
