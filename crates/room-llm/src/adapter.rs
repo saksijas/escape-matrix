@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use room_core::config::Reasoning;
+
 use crate::http::HttpRequest;
 use crate::secrets::ApiKey;
 use crate::types::{ChatRequest, ChatResponse, Role, ToolCall, Usage};
@@ -26,6 +28,11 @@ pub trait Adapter: Send + Sync {
     ) -> Result<HttpRequest, AdapterError>;
 
     fn parse_chat(&self, body: &str) -> Result<ChatResponse, AdapterError>;
+
+    // Token budget
+    /// Adds the model's reasoning level to a chat request body. The
+    /// default ignores it (a provider with no such parameter).
+    fn apply_reasoning(&self, _body: &mut Value, _level: Reasoning) {}
 
     fn embed_request(
         &self,
@@ -165,6 +172,10 @@ impl Adapter for OpenAiCompatible {
             })
             .transpose()?
             .unwrap_or_default();
+        let stop_reason = choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         Ok(ChatResponse {
             text,
             tool_calls,
@@ -173,11 +184,19 @@ impl Adapter for OpenAiCompatible {
                 cached_tokens: u64_at(&v, &["usage", "prompt_tokens_details", "cached_tokens"]),
                 output_tokens: u64_at(&v, &["usage", "completion_tokens"]),
             },
-            stop_reason: choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            truncated: stop_reason.as_deref() == Some("length"), // token budget
+            stop_reason,
         })
+    }
+
+    // Token budget: OpenRouter's unified `reasoning` parameter.
+    fn apply_reasoning(&self, body: &mut Value, level: Reasoning) {
+        body["reasoning"] = match level {
+            Reasoning::Off => json!({"enabled": false}),
+            Reasoning::Low => json!({"effort": "low"}),
+            Reasoning::Medium => json!({"effort": "medium"}),
+            Reasoning::High => json!({"effort": "high"}),
+        };
     }
 
     fn embed_request(
@@ -325,6 +344,7 @@ impl Adapter for Anthropic {
                 cached_tokens: cached,
                 output_tokens: u64_at(&v, &["usage", "output_tokens"]),
             },
+            truncated: v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens"), // token budget
             stop_reason: v
                 .get("stop_reason")
                 .and_then(Value::as_str)

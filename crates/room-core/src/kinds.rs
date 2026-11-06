@@ -285,6 +285,13 @@ payloads! {
         pub url: String,
         pub headers: BTreeMap<String, String>,
         pub body: Value,
+        // Token budget
+        /// Why this request is a retry the router chose: `"truncated"` when
+        /// the reply it is `caused_by` was cut off at its `max_tokens` and
+        /// this one asks for more. Absent on every other request and in
+        /// older logs, and never serialised when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub retry_reason: Option<String>,
     }
 
     /// Tokens and USD are in the envelope's `cost`; `caused_by` is the

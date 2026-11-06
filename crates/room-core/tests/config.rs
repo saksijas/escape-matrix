@@ -15,9 +15,11 @@
 //!   rooms at their soft cap together exceed the shared daily cap; a
 //!   dropped lifetime cap (`usd_per_session`) is silently ignored.
 //! - The sandbox rule seeds miss a rule or carry a value other than the knob.
+//! - (token budget) A model's `reasoning` setting is lost, an unknown
+//!   level is accepted, or a role without it gains one.
 
 use room_core::config::{
-    ConfigError, OuterConfig, ProviderKind, RoomKnobs, SearchKind, SeedMemories,
+    ConfigError, OuterConfig, ProviderKind, Reasoning, RoomKnobs, SearchKind, SeedMemories,
 };
 use serde_json::json;
 
@@ -477,4 +479,33 @@ fn seeds_path_is_recorded_as_written_and_resolved_against_the_config_dir() {
     );
     cfg.paths.seeds = None;
     assert_eq!(cfg.seeds_dir(), None);
+}
+
+// Token budget: per-model reasoning control.
+#[test]
+fn a_model_may_set_its_reasoning_level() {
+    let line = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("persona ="))
+        .unwrap();
+    let cfg = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    assert_eq!(cfg.models["persona"].reasoning, None, "absent by default");
+    for (word, level) in [
+        ("off", Reasoning::Off),
+        ("low", Reasoning::Low),
+        ("medium", Reasoning::Medium),
+        ("high", Reasoning::High),
+    ] {
+        let set = line.replacen(" }", &format!(", reasoning = \"{word}\" }}"), 1);
+        assert_ne!(line, set);
+        let cfg = OuterConfig::from_toml_str(&with(line, &set)).unwrap();
+        assert_eq!(cfg.models["persona"].reasoning, Some(level), "{set}");
+        assert_eq!(cfg.models["moderator"].reasoning, None);
+    }
+    let bad = line.replacen(" }", ", reasoning = \"max\" }", 1);
+    assert!(OuterConfig::from_toml_str(&with(line, &bad)).is_err());
+    // Absent is never serialised (old room.started snapshots stay
+    // byte-identical).
+    let snapshot = serde_json::to_value(&cfg.models["persona"]).unwrap();
+    assert!(snapshot.get("reasoning").is_none(), "{snapshot}");
 }

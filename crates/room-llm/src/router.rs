@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use room_core::config::{Caps, ModelRef};
+use room_core::config::{Caps, ModelRef, Reasoning};
 use room_core::event::{Actor, Cost};
 use room_core::id::{EventId, GroupId, PersonaId, RoomId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
@@ -45,6 +45,11 @@ pub const AUDITOR_ACTOR: &str = "auditor";
 /// engine's `Halt` is this type; [`Router::watch_halt`] makes retry waits
 /// observe it.
 pub type HaltSignal = Arc<OnceLock<RoomId>>;
+
+// Token budget
+/// The `retry_reason` of a request re-sent at a larger `max_tokens`
+/// because the reply it is `caused_by` was cut off.
+pub const RETRY_TRUNCATED: &str = "truncated";
 
 /// Conservative bytes-per-token for the pre-call estimate.
 const BYTES_PER_TOKEN: u64 = 3;
@@ -266,13 +271,54 @@ impl Router {
             .get(role)
             .ok_or_else(|| RouterError::UnknownRole(role.to_owned()))?;
         let route = self.route(&m.provider, &m.model)?;
-        req.max_tokens = req.max_tokens.min(self.cfg.caps.max_tokens_per_call);
-        let http = route.backend.adapter.chat_request(
+        let cap = self.cfg.caps.max_tokens_per_call;
+        req.max_tokens = req.max_tokens.min(cap);
+        let first = self
+            .chat_once(gate, ctx, &route, m.reasoning, &req, None)
+            .await?;
+        // Token budget: a reply cut off at its budget is sent once more at
+        // double the budget (at most the per-call cap), as its own gated
+        // and recorded attempt caused by the cut-off reply. Once per call.
+        let Some(larger) = escalation(&req, &first.response, cap) else {
+            return Ok(first);
+        };
+        req.max_tokens = larger;
+        let retry_ctx = CallContext {
+            caused_by: Some(first.response_event.clone()),
+            ..ctx.clone()
+        };
+        self.chat_once(
+            gate,
+            &retry_ctx,
+            &route,
+            m.reasoning,
+            &req,
+            Some(RETRY_TRUNCATED),
+        )
+        .await
+    }
+
+    /// One chat request through [`Router::run`]: built by the adapter (with
+    /// the model's reasoning level, when set), estimated at its
+    /// `max_tokens`, reserved, sent and recorded.
+    async fn chat_once(
+        &self,
+        gate: &BudgetGate,
+        ctx: &CallContext,
+        route: &Route<'_>,
+        reasoning: Option<Reasoning>,
+        req: &ChatRequest,
+        retry_reason: Option<&str>,
+    ) -> Result<ChatOutcome, RouterError> {
+        let mut http = route.backend.adapter.chat_request(
             &route.backend.base_url,
             route.backend.key.as_ref(),
             route.model,
-            &req,
+            req,
         )?;
+        if let Some(level) = reasoning {
+            route.backend.adapter.apply_reasoning(&mut http.body, level); // token budget
+        }
         let estimate = Usage {
             input_tokens: body_tokens(&http),
             cached_tokens: 0,
@@ -284,9 +330,10 @@ impl Router {
                 gate,
                 ctx,
                 ModelPurpose::Chat,
-                &route,
+                route,
                 http,
                 estimate,
+                retry_reason,
                 |body| {
                     let r = adapter.parse_chat(body)?;
                     let usage = r.usage;
@@ -336,6 +383,7 @@ impl Router {
                 &route,
                 http,
                 estimate,
+                None,
                 |body| {
                     let (vectors, usage) = adapter.parse_embeddings(body)?;
                     if vectors.len() != expected {
@@ -394,6 +442,7 @@ impl Router {
         route: &Route<'_>,
         http: HttpRequest,
         estimate: Usage,
+        retry_reason: Option<&str>,
         parse: impl Fn(&str) -> Result<(T, Usage), AdapterError>,
     ) -> Result<(T, EventId, EventId), RouterError> {
         let secrets: Vec<&str> = route.backend.key.iter().map(ApiKey::expose).collect();
@@ -451,6 +500,7 @@ impl Router {
                         url: http.url.clone(),
                         headers: headers.clone(),
                         body: http.body.clone(),
+                        retry_reason: retry_reason.map(str::to_owned), // token budget
                     }),
                     ctx.caused_by.clone(),
                 );
@@ -710,6 +760,28 @@ impl Router {
         })?;
         Err(RouterError::Killed)
     }
+}
+
+// Token budget
+/// The larger `max_tokens` to resend `req` at, when `resp` was cut off at
+/// its budget and is unusable: a forced tool call that is missing or whose
+/// arguments do not parse, or (no forced tool) anything cut off. Double
+/// the budget, at most `cap`; `None` at the cap.
+fn escalation(req: &ChatRequest, resp: &ChatResponse, cap: u32) -> Option<u32> {
+    if !resp.truncated {
+        return None;
+    }
+    if let Some(tool) = &req.tool_choice {
+        let whole = resp
+            .tool_calls
+            .iter()
+            .any(|c| &c.name == tool && c.arguments.is_some());
+        if whole {
+            return None;
+        }
+    }
+    let larger = req.max_tokens.saturating_mul(2).min(cap);
+    (larger > req.max_tokens).then_some(larger)
 }
 
 // v1 Task 2

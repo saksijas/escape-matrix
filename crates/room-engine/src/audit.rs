@@ -228,6 +228,13 @@ async fn judge(engine: &mut Engine, batch: &[Memory], slot: u32) -> Result<bool,
         }
         Err(reason) => reason,
     };
+    // Token budget: still cut off after the router's escalation; a
+    // correction at the base budget would be cut off again.
+    if first.response.truncated {
+        let reason = format!("{reason} (the reply was cut off at its token budget)");
+        failed(engine, &ids, &reason, Some(first.response_event))?;
+        return Ok(true);
+    }
     req.messages.push(Message {
         role: Role::Assistant,
         content: echo(&first.response),

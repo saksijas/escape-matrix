@@ -30,6 +30,7 @@ pub use router::CapRoom; // v0 Task 14
 // v1 Task 2
 pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation};
 // Final review I1
+pub use router::RETRY_TRUNCATED; // token budget
 pub use router::scrub; // v1 Task 8
 pub use router::{AUDITOR_ACTOR, HaltSignal}; // final whole-branch review C1, M4
 pub use router::{

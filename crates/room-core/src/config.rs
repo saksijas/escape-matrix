@@ -428,6 +428,24 @@ pub struct ProviderConfig {
 pub struct ModelRef {
     pub provider: String,
     pub model: String,
+    // Token budget: per-model reasoning control.
+    /// How much hidden reasoning a reasoning model may do. Reasoning spends
+    /// output tokens, so `off` or `low` leave the call's `max_tokens` for
+    /// the answer. Absent: nothing is sent (the provider's default), and
+    /// never serialised (old `room.started` snapshots stay byte-identical).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
+}
+
+// Token budget
+/// A model's reasoning level (`[models] <role> = { …, reasoning = "low" }`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reasoning {
+    Off,
+    Low,
+    Medium,
+    High,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

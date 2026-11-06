@@ -298,6 +298,12 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             let _ = writeln!(out, "- {r}: {} ({})", who.len(), who.join(", "));
         }
     }
+    // Token budget: replies cut off at their `max_tokens` and re-sent at a
+    // larger budget, by model, and how many were still cut off. Only when
+    // there were any (older reports stay byte-identical).
+    if let Some(line) = escalations(&window) {
+        out.push_str(&line);
+    }
 
     // v1 Task 7 (design v1 §5.4 D29): the auditor's verdicts, quarantines
     // and failed calls of the window, in event order.
@@ -551,4 +557,60 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
     Ok(out)
+}
+
+// Token budget
+/// `- token budget escalations: N (<provider>/<model> n, …, still cut off
+/// M)` for the window's escalated calls (`model.request` with
+/// `retry_reason = "truncated"`, one per cut-off reply they are
+/// `caused_by`), or `None` when there were none. "Still cut off": the
+/// escalated attempt's reply was cut off too (OpenAI-compatible
+/// `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`).
+fn escalations(window: &[&Event]) -> Option<String> {
+    let mut raw_of: BTreeMap<&str, &str> = BTreeMap::new();
+    for e in window {
+        if let (EventKind::ModelResponse(r), Some(c)) = (&e.body, &e.caused_by) {
+            raw_of.insert(c.as_str(), r.raw.as_str());
+        }
+    }
+    // Cut-off reply → (model, whether its escalation was cut off too).
+    let mut calls: BTreeMap<&str, (String, bool)> = BTreeMap::new();
+    for e in window {
+        let EventKind::ModelRequest(r) = &e.body else {
+            continue;
+        };
+        if r.retry_reason.as_deref() != Some(room_llm::RETRY_TRUNCATED) {
+            continue;
+        }
+        let Some(cause) = &e.caused_by else {
+            continue;
+        };
+        let cut = raw_of.get(e.id.as_str()).is_some_and(|raw| cut_off(raw));
+        calls.insert(cause.as_str(), (format!("{}/{}", r.provider, r.model), cut));
+    }
+    if calls.is_empty() {
+        return None;
+    }
+    let mut by_model: BTreeMap<&str, u32> = BTreeMap::new();
+    for (model, _) in calls.values() {
+        *by_model.entry(model.as_str()).or_default() += 1;
+    }
+    let models: Vec<String> = by_model.iter().map(|(m, n)| format!("{m} {n}")).collect();
+    let still = calls.values().filter(|(_, cut)| *cut).count();
+    Some(format!(
+        "- token budget escalations: {} ({}, still cut off {still})\n",
+        calls.len(),
+        models.join(", ")
+    ))
+}
+
+/// Whether a recorded response body says the reply was cut off.
+fn cut_off(raw: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    v.pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        == Some("length")
+        || v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens")
 }

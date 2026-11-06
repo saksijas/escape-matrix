@@ -39,6 +39,7 @@ fn router(h: &Harness, mock: Arc<MockTransport>) -> Router {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),

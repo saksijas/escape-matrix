@@ -422,6 +422,7 @@ async fn prompt_text_is_what_model_request_records() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),
