@@ -56,6 +56,7 @@ with real models, which is the known risk from v0's handover.
 | D45 | Supervisor authority | **Judge and numbers must agree.** Neither retires a persona alone |
 | D46 | Does a persona know its model? | **No.** It is a hidden trait. It is never in its own prompt or in others' blurbs |
 | D53 | Newcomers | **Mixed newcomers** (Mustafa, after the first paid run): an immigrant is a blend of two library seeds never seated in this room, plus a random mutation, not one seed as-is |
+| D54 | Chosen parenthood | **Two personas can choose to have a child** (Mustafa): when both name each other on the same day, a child is born from the two of them, with no retirement needed |
 
 ## 4. Builder calls (mine, each open to Mustafa's veto in §8)
 
@@ -143,6 +144,20 @@ with real models, which is the known risk from v0's handover.
   each living persona that has none.
 - **Replay:** stays byte-equal, and the v1 acceptance test still passes.
 
+### 5.7 Chosen parenthood (D54)
+- **How a persona asks.** In its end-of-day reflection, a persona may name one living persona it wants a child with. This is an optional `want_child_with {persona_id, reason}` field on the reflect schema.
+  - It lives in reflection, not in a new tool, so every living persona can use it, including those born before v2 (D5 fixes tools at birth, not reflection fields).
+  - The prompt states the option plainly, the same way voting is stated. It is a capability, not a topic hint.
+- **Mutual consent.** If A names B and B names A on the same sim day, and both are still living, a **chosen birth** happens at the end of that day.
+  - The child is a blend of the two (the existing `blend` call plus mutation). It takes its gene from one of them (D44), and its lineage records `origin: chosen` with both parents.
+  - No one is retired.
+  - A one-sided wish is recorded and has no effect. It is still the relationship's business: the other persona may read it in the commons only if the wisher posts it there.
+- **Limits.**
+  - At most one chosen birth per room per day.
+  - Only when the living population is below the sandbox rule `population_max`: a new knob, default `population + 2`, votable, and always inside D8's 2–32 wall.
+  - Every call goes through the gate. If the blend fails or is clamped, no birth happens, and the wish lapses with a recorded reason.
+- **Children of chosen births** are ordinary personas: subject to stagnation, the supervisor and further births.
+
 ## 6. New and changed events
 
 - `persona.born` gains `model {provider, model}` and `model_origin: drawn | inherited(<parent>) |
@@ -152,6 +167,8 @@ with real models, which is the known risk from v0's handover.
 - `stagnation.nominated {persona_id, signal}`
 - `supervisor.judged {persona_id, verdict, reason}`
 - `supervisor.failed {persona_id, reason}`
+- `child.wished {persona_id, with, reason}` (from reflection) and `persona.born` with `origin: chosen, parents: [a, b]`
+- `child.wish_lapsed {a, b, reason}` (population full, already one chosen birth today, blend failed)
 
 ## 7. Testing and acceptance
 - **E2E with model-keyed mocks:**

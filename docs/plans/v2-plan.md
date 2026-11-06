@@ -51,7 +51,7 @@
 
 ## Dependency graph
 
-1 → 2 → 3 → 4 → 5 → 6. The tasks run strictly in sequence; fence shared-file edits with `// v2 Task <n>`.
+1 → 2 → 3 → 4 → 5 → 6 → 7. The tasks run strictly in sequence; fence shared-file edits with `// v2 Task <n>`.
 
 ---
 
@@ -146,7 +146,28 @@
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5: Commit** `feat(engine): model-backed supervisor gating retirement`.
 
-### Task 5: What Mustafa sees; models never in prompts
+### Task 5: Chosen parenthood (D54)
+
+**Files:**
+- Modify:
+  - `crates/room-engine/src/reflect.rs`: the optional `want_child_with {persona_id, reason}` in the reflect schema and prompt. The prompt states the option plainly, as voting is stated.
+  - `crates/room-core/src/kinds.rs`: `child.wished`, `child.wish_lapsed`, and `persona.born` with `origin: chosen` and `parents`.
+  - `crates/room-engine/src/birth.rs` + `evolution.rs`: at end of day, mutual wishes (A→B and B→A, same sim day, both living) give one chosen birth. It uses the existing blend plus mutation, the gene comes from one parent, and there is no retirement.
+  - The rules seed: the sandbox knob `population_max`, default `population + 2`, votable, and always inside D8's 2–32.
+- Test: `crates/room-e2e/tests/chosen_birth.rs`.
+
+- [ ] **Step 1: Failing tests:**
+  - `mutual_wish_gives_a_child`
+  - `one_sided_wish_is_recorded_only`
+  - `one_chosen_birth_per_day`
+  - `full_population_lapses_the_wish`
+  - `blend_failure_lapses_the_wish`
+  - `pre_v2_personas_can_wish`: a persona born under v1 can still wish, because the option is a reflection field, not a tool.
+  - `chosen_child_is_an_ordinary_persona`
+- [ ] **Step 2–4:** FAIL → implement → PASS.
+- [ ] **Step 5: Commit** `feat(engine): chosen parenthood`.
+
+### Task 6: What Mustafa sees; models never in prompts
 
 **Files:**
 - Modify:
@@ -163,14 +184,14 @@
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5: Commit** `feat(report,web): show minds to the operator only`.
 
-### Task 6: v2 acceptance and docs
+### Task 7: v2 acceptance and docs
 
 **Files:**
 - Create: `crates/room-e2e/tests/acceptance_v2.rs`.
 - Modify: `README.md` (build status, the v2 pool how-to), `docs/deploy.md` (pool config, supervisor role, price checks for every pool model), `docs/plans/v0-as-built.md` (append v2 sections) and `docs/HANDOVER.md`.
 
 - [ ] **Step 1: Failing test** `acceptance_v2`: 3 rooms × 10 sim days with a 2-model pool. Requirements:
-  - at least one mutated birth;
+  - at least one mutated birth, one mixed newcomer and one chosen birth;
   - at least one `evolving` verdict and one supervised retirement;
   - one fallback and one restore;
   - per-room replay byte-equal;
@@ -183,8 +204,8 @@
 ## Estimate (dated 2026-11-06)
 
 From v1's measured rate (~30–40 min per task including review and about one fix round in two):
-- 6 tasks: about 3–4 h.
+- 7 tasks: about 3.5–4.5 h.
 - Final review and fix wave: about 0.75 h.
-- **Total: about 4–5 h**, plus a 20% stall buffer, giving **about 5–6 h**.
+- **Total: about 4.5–5.5 h**, plus a 20% stall buffer, giving **about 5.5–6.5 h**.
 
 Task 4's threshold defaults are set after the first paid run; that adds no build time.
