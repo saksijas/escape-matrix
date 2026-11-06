@@ -606,3 +606,120 @@ async fn upgraded_child_inherits_recorded_gene() {
     }
     h.assert_replay_equal();
 }
+
+// ---------------------------------------------------------------------------
+// Rebase onto main (V-R8): a DB from current main, at main's schema 9
+// (`chronicles`, no gene columns), opened by v2. Fixture
+// `tests/e2e/fixtures/main_day_one/`, written by origin/main afb9b1c with
+// the ignored `crates/room-e2e/tests/main_fixture.rs`: room `room-main`,
+// chronicler on, day 1 ended with its chronicle, then `video-desk` retired.
+//
+// Ways it can fail: v2 takes main's 9 for its own and skips the gene
+// columns (the open or the first gene read fails); the chronicle is lost
+// or changed; genes are not recorded, or recorded twice; the chronicler's
+// call is routed by a gene instead of its `moderator` role.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn main_db_records_genes_once() {
+    const ROOM_MAIN: &str = "room-main";
+    let dir = room_e2e::fixture_path("main_day_one");
+    let src = tempfile::tempdir().unwrap();
+    let db = src.path().join("main.db");
+    std::fs::copy(dir.join("room.db"), &db).unwrap();
+    let events: Vec<Event> = read_jsonl(&std::fs::read(dir.join("events.jsonl")).unwrap()).unwrap();
+    let n = events.len();
+    let (clock, ids) = test_clock_ids();
+    let err = Store::open_read_only(&db, clock, ids)
+        .err()
+        .expect("a main DB is not current");
+    assert!(err.to_string().contains("schema version 9"), "{err}");
+
+    let h = Harness::migrated("main_db_records_genes_once", &db, &events);
+    let user_version: i64 = h
+        .store
+        .conn()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(i64::from(room_store::SCHEMA_VERSION), user_version);
+    let chronicles = |h: &Harness| -> i64 {
+        h.store
+            .conn()
+            .query_row("SELECT count(*) FROM chronicles", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(chronicles(&h), 1, "main's day-1 chronicle survives");
+    assert!(gene_cols(&h).iter().all(|(_, p, _)| p.is_none()));
+    h.assert_replay_equal();
+
+    // First pooled start, a day (the chronicler runs), two more resumes.
+    // The live room.toml turns the chronicler on (a `mock://` moderator
+    // leaves it off by default).
+    let mut cfg = room_e2e::with_seeds(room_e2e::mock_config(
+        "[oversight]\nchronicler = \"on\"\n\
+         [models.pool]\nentries = [\n  { provider = \"mock\", model = \"mock-1\", weight = 1 },\n  \
+         { provider = \"mock\", model = \"mock-a\", weight = 1 },\n]\n",
+    ));
+    cfg.models.insert("moderator".into(), mock_model("mock-m"));
+    let resume = |h: &Harness| {
+        let kill = h.kill_switch();
+        let router = room_e2e::mock_router_priced(
+            &cfg,
+            Arc::new(h.mock("upgrade_main")),
+            kill.clone(),
+            None,
+            V1_PRICES,
+        );
+        Engine::resume(
+            h.open_store(),
+            &cfg,
+            router,
+            Arc::new(NoSearch),
+            kill,
+            RoomId::new(ROOM_MAIN),
+        )
+        .unwrap()
+    };
+    let mut engine = resume(&h);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    drop(resume(&h));
+    drop(resume(&h));
+    let ev = h.store.session_events(&SessionId::new(ROOM_MAIN)).unwrap();
+    let got: Vec<(String, String)> = recorded(&ev)
+        .into_iter()
+        .map(|r| (r.persona_id.to_string(), r.model.model))
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("innovator", "mock-1"),
+        ("moderator", "mock-m"),
+        ("translator", "mock-1"),
+    ]
+    .iter()
+    .map(|(p, m)| ((*p).to_owned(), (*m).to_owned()))
+    .collect();
+    assert_eq!(got, want, "once per living persona");
+    assert_eq!(fallbacks(&ev).len(), 1, "the Moderator's, once");
+    // The chronicler kept its role: its request went to `mock-m`.
+    let chronicle_calls: Vec<&str> = ev
+        .iter()
+        .filter(|e| e.actor.id == "chronicler" && e.day == Some(2))
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) => Some(r.model.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!chronicle_calls.is_empty(), "no chronicle call on day 2");
+    assert!(
+        chronicle_calls.iter().all(|m| *m == "mock-m"),
+        "{chronicle_calls:?}"
+    );
+    assert_eq!(chronicles(&h), 2);
+    let all = h.store.events(None).unwrap();
+    assert_eq!(
+        write_jsonl(&all[..n]).unwrap(),
+        std::fs::read(dir.join("events.jsonl")).unwrap()
+    );
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM_MAIN));
+}
