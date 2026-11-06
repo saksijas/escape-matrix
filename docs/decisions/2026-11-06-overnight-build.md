@@ -91,3 +91,10 @@ Found in the Task 6 review: votes closed at day end with everyone who hadn't spo
 - Option 2: Any string, capped only in the prompt.
 - Option 3: Forbid changing `moderator_id`.
 - Why: an unknown id silently dropped the real Moderator into the round-robin with nobody last, and an uncapped string reached every later prompt; option 1 closes both while keeping the chair re-electable (D9).
+
+### D12 — Forcing the tool on structured calls (reflection, and later distillation/birth/mutation)
+Found in the Task 7 review: the end-of-day reflection call offered the `reflect` tool but didn't require it, so a model that answers in prose costs a retry every time and may fail whole days.
+- Option 1: **Force the tool (`tool_choice` = that tool) on every structured call — reflect now; distill, blend and mutate when they land — for both the OpenAI-compatible and Anthropic adapters** — selected (recommended).
+- Option 2: Leave it optional; rely on the one retry and report `reflection.failed` counts.
+- Option 3: Parse a JSON block out of a prose reply as a fallback.
+- Why: it halves the expected cost of reflection on prose-prone models and keeps the 3–5 schema the only path to memories; ordinary turns stay free (no forced tool), so personas still choose whether to act.
