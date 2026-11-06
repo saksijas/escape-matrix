@@ -130,9 +130,25 @@ impl SmtpSettings {
     }
 
     /// What an error must be scrubbed of before it is recorded: the
-    /// password and the user name.
+    /// password and the user name, and (final whole-branch review I1) the
+    /// forms lettre puts on the wire, which a server's reply (quoted in
+    /// lettre's error text) may echo: `AUTH PLAIN`'s base64 of
+    /// `"\0user\0pass"` and `AUTH LOGIN`'s base64 of each, standard
+    /// alphabet, padded and unpadded. Longest first, so a shorter value
+    /// never splits a longer one before it is replaced.
     pub fn secrets(&self) -> Vec<String> {
-        vec![self.pass.0.clone(), self.user.clone()]
+        use base64::Engine as _;
+        use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+        let (user, pass) = (self.user.as_str(), self.pass.0.as_str());
+        let plain = format!("\0{user}\0{pass}");
+        let mut out = vec![pass.to_owned(), user.to_owned()];
+        for raw in [plain.as_str(), user, pass] {
+            out.push(STANDARD.encode(raw));
+            out.push(STANDARD_NO_PAD.encode(raw));
+        }
+        out.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        out.dedup();
+        out
     }
 }
 

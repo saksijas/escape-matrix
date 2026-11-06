@@ -30,8 +30,9 @@
 //! once per date. A day without reports sends nothing.
 //!
 //! **Brakes.** Nothing is sent while the kill switch is pulled. Every error
-//! is scrubbed of the SMTP credentials ([`Outbox::scrubbing`]) and recorded
-//! as one line.
+//! is scrubbed of the SMTP credentials ([`Outbox::scrubbing`]) and, final
+//! whole-branch review I1, of the recipient (`[contact] to`, which a
+//! server's `RCPT TO` rejection echoes), and recorded as one line.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -99,7 +100,9 @@ impl Outbox {
         self
     }
 
-    /// Values no recorded error may contain (the SMTP password and user).
+    /// Values no recorded error may contain ([`room_mail::SmtpSettings::secrets`]:
+    /// the SMTP password and user, raw and base64). The recipient is always
+    /// scrubbed too.
     pub fn scrubbing(mut self, secrets: Vec<String>) -> Self {
         self.scrub = secrets;
         self
@@ -230,9 +233,12 @@ impl Outbox {
         Ok(Some(date))
     }
 
-    /// An error as recorded: scrubbed, one line, capped.
+    /// An error as recorded: scrubbed (I1: the recipient too; longest
+    /// value first), one line, capped.
     fn error_line(&self, text: &str) -> String {
-        let secrets: Vec<&str> = self.scrub.iter().map(String::as_str).collect();
+        let mut secrets: Vec<&str> = self.scrub.iter().map(String::as_str).collect();
+        secrets.push(self.to.as_str());
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
         let line = clean_line(&room_llm::scrub(text, &secrets));
         cap(&line, ERROR_MAX_CHARS)
     }

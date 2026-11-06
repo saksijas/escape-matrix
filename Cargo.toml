@@ -47,6 +47,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # certificates), no OpenSSL; async on tokio. Europe/Sarajevo from the tz
 # database for the real-day schedules (D35).
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls", "ring", "rustls-native-certs"] }
+# Final whole-branch review I1: lettre's own base64, for the SMTP scrub.
+base64 = "0.23"
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 room-mail = { path = "crates/room-mail" }
 # v1 Task 9 (D31): the read-only web view. axum over hyper/HTTP 1 only, no

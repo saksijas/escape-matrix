@@ -386,6 +386,7 @@ async fn v0_era_approvals_are_not_sent() {
     assert!(h.open_store().append(forged).is_err());
     drop(engine);
     h.assert_replay_equal();
+
 }
 
 fn smtp_config() -> OuterConfig {
@@ -458,6 +459,119 @@ async fn smtp_password_never_recorded() {
         assert!(!text.contains(TO), "the recipient was recorded");
     }
     h.assert_replay_equal();
+}
+
+// Final whole-branch review I1: lettre authenticates with `AUTH PLAIN`
+// (base64 of "\0user\0pass") or `AUTH LOGIN` (base64 of each), and its
+// error text quotes the server's reply, which may echo any of them, or the
+// recipient a `RCPT TO` rejection names. Computed outside the code under
+// test (standard alphabet, padded; then unpadded).
+const PLAIN_B64: &str = "AHJvb20tYm90QGV4YW1wbGUuaW52YWxpZABwdy1TM0NSRVQtaHVudGVyMg==";
+const LOGIN_USER_B64: &str = "cm9vbS1ib3RAZXhhbXBsZS5pbnZhbGlk";
+const LOGIN_PASS_B64: &str = "cHctUzNDUkVULWh1bnRlcjI=";
+const PLAIN_B64_NOPAD: &str = "AHJvb20tYm90QGV4YW1wbGUuaW52YWxpZABwdy1TM0NSRVQtaHVudGVyMg";
+const LOGIN_PASS_B64_NOPAD: &str = "cHctUzNDUkVULWh1bnRlcjI";
+
+#[tokio::test]
+async fn smtp_errors_echoing_encoded_credentials_or_the_recipient_are_scrubbed() {
+    let h = Harness::new("outbox_scrub_forms");
+    let cfg = smtp_config();
+    let settings = SmtpSettings::from_lookup(cfg.smtp.as_ref().unwrap(), smtp_env).unwrap();
+    let secrets = settings.secrets();
+    for form in [
+        PASSWORD,
+        SMTP_USER,
+        PLAIN_B64,
+        LOGIN_USER_B64,
+        LOGIN_PASS_B64,
+        PLAIN_B64_NOPAD,
+        LOGIN_PASS_B64_NOPAD,
+    ] {
+        assert!(secrets.iter().any(|s| s == form), "{form} is not scrubbed");
+    }
+
+    let mut engine = start(&h, &cfg, "action_queue");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let letter = requested(&h)[0].clone();
+    actions::approve(&mut h.open_store(), &letter, None).unwrap();
+    let mailer = Arc::new(FakeMailer::new());
+    mailer.script(FakeReply::Fail(format!(
+        "smtp: permanent error (535): 5.7.8 rejected AUTH PLAIN {PLAIN_B64} \
+         (LOGIN {LOGIN_USER_B64} / {LOGIN_PASS_B64}, {PLAIN_B64_NOPAD}, \
+         {LOGIN_PASS_B64_NOPAD}) for {SMTP_USER}:{PASSWORD}; \
+         550 5.1.1 <{TO}>: recipient address rejected"
+    )));
+    let ob = outbox(&h, &mailer).scrubbing(secrets);
+    let store = h.shared_store();
+    assert_eq!(ob.poll(&store).await.unwrap().failed, vec![letter.clone()]);
+    drop(store);
+    let failed = kinds(&h, "action.send_failed");
+    let EventKind::ActionSendFailed(f) = &failed[0].body else {
+        unreachable!()
+    };
+    assert!(f.error.contains("[redacted]"), "{}", f.error);
+    assert!(
+        f.error.contains("recipient address rejected"),
+        "{}",
+        f.error
+    );
+    drop(engine);
+
+    // The log, every table, `room read actions`, the export bundle and the
+    // web view's actions page.
+    let mut texts = vec![
+        h.store.dump().unwrap(),
+        String::from_utf8(room_core::event::write_jsonl(&h.store.events(None).unwrap()).unwrap())
+            .unwrap(),
+        serde_json::to_string_pretty(
+            &room_engine::export::actions_json(&h.store, &RoomId::new(ROOM)).unwrap(),
+        )
+        .unwrap(),
+    ];
+    let out = h.dir.path().join("export");
+    room_engine::export::write_bundle(&h.store, &RoomId::new(ROOM), &out).unwrap();
+    for entry in walk(&out) {
+        texts.push(String::from_utf8_lossy(&std::fs::read(entry).unwrap()).into_owned());
+    }
+    texts.push(web_page(&h, &format!("/rooms/{ROOM}/actions")).await);
+    assert!(
+        texts.last().unwrap().contains("[redacted]"),
+        "the page shows the error"
+    );
+    for text in &texts {
+        for form in [
+            PASSWORD,
+            SMTP_USER,
+            PLAIN_B64_NOPAD,
+            LOGIN_USER_B64,
+            LOGIN_PASS_B64_NOPAD,
+            TO,
+        ] {
+            assert!(!text.contains(form), "{form} was recorded");
+        }
+    }
+    h.assert_replay_equal();
+}
+
+/// The web view's page at `path`, as a browser would GET it.
+async fn web_page(h: &Harness, path: &str) -> String {
+    use tower::ServiceExt as _;
+    let app = room_web::router(
+        room_web::Web::open(&h.dir.path().join("room.db"), Duration::from_millis(10)).unwrap(),
+    );
+    let res = app
+        .oneshot(
+            axum::http::Request::get(path)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), axum::http::StatusCode::OK, "GET {path}");
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 24)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
