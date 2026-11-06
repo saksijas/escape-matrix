@@ -9,7 +9,12 @@
 //! `episodic | relationship | reflection` with text and importance 1–10;
 //! a `relationship` memory names another persona of the room (v1 Task 6:
 //! and may carry `respect` and `warmth`, each a finite number in −1..1;
-//! either on any other kind is invalid). Evidence ids
+//! either on any other kind is invalid). Reflect repair: a `relationship`
+//! memory with no `about_persona_id`, or one no persona of the room has, is
+//! repaired on the reply it came in (no retry): it is about the one other
+//! living persona its text names (name or id, any case, whole words), or,
+//! naming none or several, it becomes `episodic` without respect/warmth;
+//! each repair is listed in the `tool.result` as `repaired`. Evidence ids
 //! that are neither a memory nor an event of this room are dropped (and
 //! listed in the `tool.result`). Valid → one `memory.written` per memory
 //! (by the persona, day = the engine's day) and `tool.result` `ok`. A
@@ -79,7 +84,35 @@ struct Checked {
     // v1 Task 6
     respect: Option<Finite>,
     warmth: Option<Finite>,
+    // Reflect repair: how a relationship memory without a known
+    // `about_persona_id` was repaired, if it was.
+    repair: Option<Repair>,
 }
+
+// Reflect repair
+/// A deterministic repair of a `relationship` memory whose
+/// `about_persona_id` is missing or names nobody of the room: the one other
+/// living persona its text names, or (none or several) kind `episodic`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Repair {
+    Named,
+    Downgraded,
+}
+
+impl Repair {
+    fn action(self) -> &'static str {
+        match self {
+            Self::Named => REPAIR_NAMED,
+            Self::Downgraded => REPAIR_DOWNGRADED,
+        }
+    }
+}
+
+/// `tool.result.repaired[].action` of a memory given the one persona its
+/// text names.
+pub const REPAIR_NAMED: &str = "named";
+/// `tool.result.repaired[].action` of a memory turned `episodic`.
+pub const REPAIR_DOWNGRADED: &str = "downgraded";
 
 /// A reflection that passed the checks.
 struct Accepted {
@@ -447,7 +480,9 @@ fn write_all(
 ) -> Result<(ToolOutcome, Value), EngineError> {
     let n = reflection.memories.len();
     let mut ids = vec![];
-    for m in reflection.memories {
+    let mut repaired = vec![]; // Reflect repair
+    for (i, m) in reflection.memories.into_iter().enumerate() {
+        let (repair, about) = (m.repair, m.about.clone());
         let memory = memory::write(
             engine,
             actor.clone(),
@@ -465,6 +500,17 @@ fn write_all(
                 warmth: m.warmth,
             },
         )?;
+        if let Some(r) = repair {
+            let mut entry = json!({
+                "memory_index": i + 1,
+                "action": r.action(),
+                "memory_id": memory.memory_id.to_string(),
+            });
+            if let Some(a) = about {
+                entry["about_persona_id"] = json!(a.as_str());
+            }
+            repaired.push(entry);
+        }
         ids.push(memory.memory_id.to_string());
     }
     // v0 Task 8: the rewrite is a new version, permanent.
@@ -514,6 +560,11 @@ fn write_all(
     }
     if let Some(why) = reflection.rewrite_refused {
         result["rewrite_refused"] = json!(why);
+    }
+    // Reflect repair: only when something was repaired (older results stay
+    // byte-identical).
+    if !repaired.is_empty() {
+        result["repaired"] = Value::Array(repaired);
     }
     Ok((ToolOutcome::Ok, result))
 }
@@ -651,6 +702,14 @@ fn check(
     }
     let mut memories = vec![];
     let mut dropped_evidence = vec![];
+    // Reflect repair: the other living personas, in seating order.
+    let others: Vec<LivingPersona> = engine
+        .store
+        .lock()
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .filter(|o| &o.persona_id != persona)
+        .collect();
     // v0 Task 8
     // Final review minor: a refused rewrite no longer discards the
     // reflection's valid memories.
@@ -677,7 +736,7 @@ fn check(
         if let Some(r) = unknown_key(m, MEMORY_KEYS, &what) {
             return Ok(Err(r));
         }
-        let kind = match m.get("kind").and_then(Value::as_str) {
+        let mut kind = match m.get("kind").and_then(Value::as_str) {
             Some(k) if REFLECT_KINDS.contains(&k) => {
                 match serde_json::from_value::<MemoryKind>(Value::String(k.to_owned())) {
                     Ok(kind) => kind,
@@ -707,8 +766,17 @@ fn check(
                 )));
             }
         };
-        let about = match m.get("about_persona_id") {
+        let mut about = match m.get("about_persona_id") {
             None | Some(Value::Null) => None,
+            // Reflect repair: a relationship memory about an id nobody of
+            // the room has is repaired below, like one with no id.
+            Some(Value::String(a))
+                if kind == MemoryKind::Relationship
+                    && a != persona.as_str()
+                    && !engine.store.lock().persona_in_room(&engine.room_id, a)? =>
+            {
+                None
+            }
             Some(Value::String(a)) => {
                 if a == persona.as_str()
                     || !engine.store.lock().persona_in_room(&engine.room_id, a)?
@@ -726,17 +794,12 @@ fn check(
                 )));
             }
         };
-        if kind == MemoryKind::Relationship && about.is_none() {
-            return Ok(Err(format!(
-                "{what} is a relationship memory; set about_persona_id"
-            )));
-        }
         // v1 Task 6 (design v1 §5.7, D32)
-        let respect = match feeling(m, "respect", &what) {
+        let mut respect = match feeling(m, "respect", &what) {
             Ok(x) => x,
             Err(r) => return Ok(Err(r)),
         };
-        let warmth = match feeling(m, "warmth", &what) {
+        let mut warmth = match feeling(m, "warmth", &what) {
             Ok(x) => x,
             Err(r) => return Ok(Err(r)),
         };
@@ -744,6 +807,21 @@ fn check(
             return Ok(Err(format!(
                 "{what} has respect or warmth, but only a relationship memory carries them"
             )));
+        }
+        // Reflect repair (first paid run): instead of failing the whole
+        // reflection, a relationship memory about nobody known is given the
+        // one other living persona its text names, or becomes episodic (and
+        // loses respect and warmth, which only a relationship carries).
+        let mut repair = None;
+        if kind == MemoryKind::Relationship && about.is_none() {
+            if let Some(p) = named_in(&text, &others) {
+                about = Some(p);
+                repair = Some(Repair::Named);
+            } else {
+                kind = MemoryKind::Episodic;
+                (respect, warmth) = (None, None);
+                repair = Some(Repair::Downgraded);
+            }
         }
         let mut evidence = vec![];
         match m.get("evidence") {
@@ -772,6 +850,7 @@ fn check(
             evidence,
             respect, // v1 Task 6
             warmth,
+            repair, // Reflect repair
         });
     }
     Ok(Ok(Accepted {
@@ -780,4 +859,32 @@ fn check(
         rewrite,
         rewrite_refused,
     }))
+}
+
+// Reflect repair
+/// The one persona of `others` that `text` names by display name or id,
+/// ignoring case, as whole words; `None` when it names none or several.
+fn named_in(text: &str, others: &[LivingPersona]) -> Option<PersonaId> {
+    let text = text.to_lowercase();
+    let mut found = others.iter().filter(|o| {
+        mentions(&text, &o.name.to_lowercase())
+            || mentions(&text, &o.persona_id.as_str().to_lowercase())
+    });
+    let first = found.next()?;
+    found.next().is_none().then(|| first.persona_id.clone())
+}
+
+/// `needle` occurs in `haystack` with no letter, digit or `_` right before
+/// or after it. Both are already lowercase.
+fn mentions(haystack: &str, needle: &str) -> bool {
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    haystack.match_indices(needle).any(|(at, _)| {
+        let before = haystack[..at].chars().next_back();
+        let after = haystack[at + needle.len()..].chars().next();
+        !before.is_some_and(word) && !after.is_some_and(word)
+    })
 }

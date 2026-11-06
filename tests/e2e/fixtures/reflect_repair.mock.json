@@ -1,0 +1,158 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I doubt that."
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Video Desk taught me that silence can be generative.",
+        "importance": 8,
+        "warmth": 0.4
+       },
+       {
+        "kind": "relationship",
+        "text": "I, the Innovator, still trust the MODERATOR to hold the frame.",
+        "importance": 6
+       },
+       {
+        "kind": "episodic",
+        "text": "I spoke first today.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Quiet is not empty.",
+        "importance": 7
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator and video-desk argued all day.",
+        "importance": 6,
+        "about_persona_id": "ghost"
+       },
+       {
+        "kind": "relationship",
+        "text": "The innovators of old were quiet; so was the Moderator.",
+        "importance": 4,
+        "respect": 0.5
+       },
+       {
+        "kind": "relationship",
+        "text": "innovator pushed hard and I let it.",
+        "importance": 7,
+        "about_persona_id": "ghost",
+        "respect": -0.2
+       },
+       {
+        "kind": "episodic",
+        "text": "I closed the round.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator listened to me today.",
+        "importance": 0
+       },
+       {
+        "kind": "episodic",
+        "text": "I kept quiet.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Silence carries.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "relationship",
+        "text": "Innovator listened to me today.",
+        "importance": 6
+       },
+       {
+        "kind": "episodic",
+        "text": "I kept quiet.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
