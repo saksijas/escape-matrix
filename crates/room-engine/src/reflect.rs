@@ -258,6 +258,30 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
             );
         }
     }
+    // v2.1 Task 4 (design v2.1 A8): its own whispers today, so it
+    // remembers what it said. Only the sender's reflection shows them; the
+    // recipient keeps its own memory of each.
+    let mine = engine
+        .store
+        .lock()
+        .whispers_from(&engine.room_id, &p.persona_id, engine.day)?;
+    if !mine.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nWhat you whispered today (only the one you whispered to saw each):"
+        );
+        for w in mine {
+            let _ = writeln!(
+                s,
+                "- [{}] round {}, you whispered to {} ({}): {}",
+                clean(w.event_id.as_str()),
+                w.round,
+                clean(&one_line(&cap(w.to_name.as_deref().unwrap_or("?")))),
+                clean(w.to.as_str()),
+                clean(&one_line(&w.text))
+            );
+        }
+    }
     // v1 Task 7 (D37): told once, in the first reflection after the
     // auditor quarantined one of its notes (the day after).
     let notices =

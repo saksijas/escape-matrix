@@ -499,5 +499,12 @@ pub fn all() -> Vec<EventKind> {
             proposal_id: VoteId::new("vote_0009"),
             reason: "the vote failed: yes 1, no 2, abstain 0 of 3 living".into(),
         }),
+        // v2.1 Task 4
+        K::WhisperSent(WhisperSent {
+            from: p("skeptic"),
+            to: p("moderator"),
+            round: 2,
+            text: "Between us: I will vote no.".into(),
+        }),
     ]
 }

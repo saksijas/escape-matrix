@@ -143,9 +143,11 @@ pub fn room_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     Ok(Value::Object(out))
 }
 
-/// `transcript.json`: every spoken turn, in order.
+/// `transcript.json`: every spoken turn, in order. v2.1 Task 4 (design
+/// v2.1 A8): and every whisper, in log order among the turns, as a
+/// [`whisper_row`] (`"whisper": true`); turn rows are unchanged.
 pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
-    Ok(arr(rows(
+    let turns = rows(
         store,
         "SELECT t.event_seq AS seq, t.ts, t.turn_id, t.day, t.round, t.slot, t.persona_id, \
          p.name, t.version, t.text, t.tool_call_ids, t.injected_memory_ids \
@@ -154,7 +156,71 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
          WHERE t.session_id = ?1 AND t.phase = 'spoken' ORDER BY t.event_seq",
         room,
         &["tool_call_ids", "injected_memory_ids"],
-    )?))
+    )?;
+    // v2.1 Task 4
+    let whispers = rows(
+        store,
+        "SELECT w.event_seq AS seq, w.ts, w.day, w.round, w.from_id, f.name AS from_name, \
+         w.to_id, t.name AS to_name, w.text FROM whispers w \
+         LEFT JOIN personas f ON f.session_id = w.session_id AND f.persona_id = w.from_id \
+         LEFT JOIN personas t ON t.session_id = w.session_id AND t.persona_id = w.to_id \
+         WHERE w.session_id = ?1 ORDER BY w.event_seq",
+        room,
+        &[],
+    )?;
+    if whispers.is_empty() {
+        return Ok(arr(turns));
+    }
+    let mut all: Vec<Value> = turns.into_iter().map(Value::Object).collect();
+    all.extend(whispers.into_iter().map(|w| {
+        whisper_row(&WhisperRow {
+            seq: w.get("seq").cloned().unwrap_or(Value::Null),
+            ts: w.get("ts").cloned().unwrap_or(Value::Null),
+            day: w.get("day").cloned().unwrap_or(Value::Null),
+            round: w.get("round").cloned().unwrap_or(Value::Null),
+            from: w.get("from_id").cloned().unwrap_or(Value::Null),
+            from_name: w.get("from_name").cloned().unwrap_or(Value::Null),
+            to: w.get("to_id").cloned().unwrap_or(Value::Null),
+            to_name: w.get("to_name").cloned().unwrap_or(Value::Null),
+            text: w.get("text").cloned().unwrap_or(Value::Null),
+        })
+    }));
+    all.sort_by_key(|r| r["seq"].as_u64().unwrap_or(0));
+    Ok(Value::Array(all))
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One whisper as the operator's transcripts show it.
+struct WhisperRow {
+    seq: Value,
+    ts: Value,
+    day: Value,
+    round: Value,
+    from: Value,
+    from_name: Value,
+    to: Value,
+    to_name: Value,
+    text: Value,
+}
+
+// v2.1 Task 4
+/// A whisper's transcript row: `{"whisper": true, seq, ts, day, round,
+/// from, from_name, to, to_name, text}`. Shared by [`transcript_json`] and
+/// [`transcript_after`], so a follower prints what the whole transcript
+/// gives.
+fn whisper_row(w: &WhisperRow) -> Value {
+    json!({
+        "whisper": true,
+        "seq": w.seq,
+        "ts": w.ts,
+        "day": w.day,
+        "round": w.round,
+        "from": w.from,
+        "from_name": w.from_name,
+        "to": w.to,
+        "to_name": w.to_name,
+        "text": w.text,
+    })
 }
 
 /// `transcript.md`: the same turns as Markdown, by day and round.
@@ -198,6 +264,19 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
         at.round = r;
     }
+    // v2.1 Task 4 (A8): a whisper, marked, on one line.
+    if t["whisper"] == true {
+        let _ = write!(
+            out,
+            "\n🔒 whisper {} ({}) → {} ({}): {}\n",
+            t["from_name"].as_str().unwrap_or("?"),
+            t["from"].as_str().unwrap_or("?"),
+            t["to_name"].as_str().unwrap_or("?"),
+            t["to"].as_str().unwrap_or("?"),
+            crate::prompt::one_line(t["text"].as_str().unwrap_or("")).trim_end(),
+        );
+        return;
+    }
     let _ = write!(
         out,
         "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
@@ -231,7 +310,11 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
             _ => None,
         })
         .collect();
-    let names: BTreeMap<String, Value> = if spoken.is_empty() {
+    // v2.1 Task 4 (A8): whispers, in log order among the turns.
+    let whispered = events
+        .iter()
+        .any(|e| matches!(e.body, EventKind::WhisperSent(_)));
+    let names: BTreeMap<String, Value> = if spoken.is_empty() && !whispered {
         BTreeMap::new()
     } else {
         rows(
@@ -266,6 +349,30 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
             })
         })
         .collect();
+    // v2.1 Task 4
+    let turns = if whispered {
+        let name = |p: &PersonaId| names.get(p.as_str()).cloned().unwrap_or(Value::Null);
+        let mut all: Vec<Value> = turns;
+        for e in &events {
+            if let EventKind::WhisperSent(w) = &e.body {
+                all.push(whisper_row(&WhisperRow {
+                    seq: json!(e.seq),
+                    ts: json!(e.ts.to_rfc3339()),
+                    day: json!(e.day),
+                    round: json!(w.round),
+                    from: json!(w.from.as_str()),
+                    from_name: name(&w.from),
+                    to: json!(w.to.as_str()),
+                    to_name: name(&w.to),
+                    text: json!(w.text),
+                }));
+            }
+        }
+        all.sort_by_key(|r| r["seq"].as_u64().unwrap_or(0));
+        all
+    } else {
+        turns
+    };
     Ok(Tail { turns, last_seq })
 }
 

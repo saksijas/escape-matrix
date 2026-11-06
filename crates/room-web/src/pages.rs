@@ -60,7 +60,7 @@ pub const TAIL_JS: &str = r#"(function () {
     if (!d) { tail.insertAdjacentHTML("beforeend", e.data); return; }
     d.insertAdjacentHTML("beforeend", e.data);
     var c = d.querySelector(".day-count");
-    if (!c) { return; }
+    if (!c || e.data.indexOf("class=\"turn whisper\"") >= 0) { return; }
     var n = (parseInt(c.getAttribute("data-n"), 10) || 0) + 1;
     c.setAttribute("data-n", String(n));
     c.textContent = "\u00b7 " + n + (n === 1 ? " turn" : " turns");
@@ -211,6 +211,15 @@ pub fn rooms(s: &Store, _: &Params) -> Result<Html, WebError> {
 /// One spoken turn as the transcript page and the SSE tail show it.
 pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
     let mut h = Html::new();
+    // v2.1 Task 4 (design v2.1 A8): a whisper, marked, escaped.
+    if t["whisper"] == true {
+        w!(h; "<div class=\"turn whisper\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
+           val(&t["day"]), " · round ", val(&t["round"]), " · seq ", val(&t["seq"]),
+           "</div>🔒 whisper <strong>", val(&t["from_name"]), "</strong> (", val(&t["from"]),
+           ") → <strong>", val(&t["to_name"]), "</strong> (", val(&t["to"]), ")<pre>",
+           val(&t["text"]).trim_end(), "</pre></div>");
+        return h;
+    }
     w!(h; "<div class=\"turn\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
        val(&t["day"]), " · round ", val(&t["round"]), " · slot ", val(&t["slot"]),
        " · seq ", val(&t["seq"]), "</div><strong>", val(&t["name"]),
@@ -274,7 +283,9 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     }
     let latest = days.len().saturating_sub(1);
     for (i, (day, ts)) in days.iter().enumerate() {
-        day_open(&mut h, day, ts.len(), i == latest);
+        // v2.1 Task 4: the count is of turns; whispers are shown, not counted.
+        let spoken = ts.iter().filter(|t| t["whisper"] != true).count();
+        day_open(&mut h, day, spoken, i == latest);
         for t in ts {
             h.html(turn_html(&room, t));
         }

@@ -433,6 +433,12 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     if !norms.is_empty() {
         let _ = writeln!(out, "\nNorms {}", norms.join("; "));
     }
+    // v2.1 Task 4 (A8): how many whispers, a count only (the operator
+    // reads them in the transcript); none, no line.
+    let whispers = count(|k| matches!(k, EventKind::WhisperSent(_)));
+    if whispers > 0 {
+        let _ = writeln!(out, "\nWhispers: {whispers}");
+    }
 
     // Reflection failures by reason, always all four. Distillation, blend
     // and mutation record their name as the reason; a failed reflection

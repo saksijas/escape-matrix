@@ -67,6 +67,9 @@ use room_tools::tools::{ASK_FLOOR, PASS};
 // v2.1 Task 3
 use crate::norms;
 use room_tools::tools::PROPOSE_NORM;
+// v2.1 Task 4
+use crate::whispers;
+use room_tools::tools::WHISPER;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -218,12 +221,13 @@ fn inject(
     query: &str,
     query_vec: Option<&Embedding>,
     shown: &[String],
+    exclude: &[MemoryId], // v2.1 Task 4: memories of whispers shown this turn
 ) -> Result<Injected, StoreError> {
     let query = Query {
         text: query,
         vector: query_vec,
     };
-    let (all, notes) = {
+    let (mut all, notes) = {
         let store = engine.store.lock();
         (
             score_memories(
@@ -237,6 +241,8 @@ fn inject(
             score_notes(&store, &engine.room_id, &query, engine.day, shown)?,
         )
     };
+    // v2.1 Task 4: a whisper shown in its own block is not recalled too.
+    all.retain(|m| !exclude.contains(&m.memory.memory_id));
     let mut accessed: Vec<(MemoryId, f64)> = vec![];
     let mut memories = vec![];
     let mut recalled = vec![];
@@ -509,7 +515,20 @@ pub async fn take_turn_as(
     let query_vec = memory::query_vector(engine, &embed_ctx, persona_id, &query).await?;
     let commons_lines = commons::prompt_lines(engine)?;
     let shown: Vec<String> = commons_lines.iter().map(|n| n.note_id.clone()).collect();
-    let injected = inject(engine, persona_id, &query, query_vec.as_ref(), &shown)?;
+    // v2.1 Task 4 (A8): whispers to this persona not yet shown.
+    let whisper_lines = whispers::prompt_lines(engine, persona_id)?;
+    let whisper_memories: Vec<MemoryId> = whisper_lines
+        .iter()
+        .filter_map(|w| w.memory_id.clone())
+        .collect();
+    let injected = inject(
+        engine,
+        persona_id,
+        &query,
+        query_vec.as_ref(),
+        &shown,
+        &whisper_memories,
+    )?;
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)
             .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
@@ -577,6 +596,7 @@ pub async fn take_turn_as(
         recalled: &injected.recalled, // v1 Task 5
         notices: &notices,            // v2.1 Task 1
         norms: &norm_lines,           // v2.1 Task 3
+        whispers: &whisper_lines,     // v2.1 Task 4
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -782,6 +802,16 @@ pub async fn take_turn_as(
                     called: &called.id,
                 };
                 norms::propose(engine, &site, args)?
+            }
+            // v2.1 Task 4 (A8): a whisper is sent here.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == WHISPER => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                whispers::send(engine, &site, args)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

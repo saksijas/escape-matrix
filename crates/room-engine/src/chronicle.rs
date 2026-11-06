@@ -329,6 +329,11 @@ fn feeling(before: Option<f64>, now: Option<f64>, what: &str) -> Option<String> 
 // v2.1 Task 3
 /// The chronicler's section of the day's norm outcomes.
 pub const NORMS_SECTION: &str = "Room norms passed, amended or repealed today";
+// v2.1 Task 4 (design v2.1 A8; ruling O-R3)
+/// The chronicler's section of the day's whispers: private, so the story
+/// can say who is allied in private.
+pub const WHISPERS_SECTION: &str =
+    "Private whispers today (only the one whispered to saw each; the rest of the room did not)";
 
 /// The day's turns, personas and acts, from the room's log.
 fn read_day(events: &[Event], day: u32) -> Day {
@@ -341,6 +346,7 @@ fn read_day(events: &[Event], day: u32) -> Day {
     let (mut rewrites, mut relations, mut rules, mut lives) = (vec![], vec![], vec![], vec![]);
     let (mut escapes, mut commons, mut quarantines) = (vec![], vec![], vec![]);
     let mut norms = vec![]; // v2.1 Task 3
+    let mut whispers = vec![]; // v2.1 Task 4
     for e in events {
         match &e.body {
             EventKind::PersonaBorn(b) => {
@@ -513,6 +519,13 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 n.proposal_id,
                 line(&n.reason)
             )),
+            // v2.1 Task 4 (O-R3): the chronicler sees whispers, marked private.
+            EventKind::WhisperSent(w) if today(e) => whispers.push(format!(
+                "{} whispered privately to {}: \"{}\"",
+                w.from,
+                w.to,
+                line(&w.text)
+            )),
             EventKind::RuleRejected(r) if today(e) => rules.push(format!(
                 "rule change to {} refused: {}",
                 line(&r.rule),
@@ -549,6 +562,10 @@ fn read_day(events: &[Event], day: u32) -> Day {
     // so the input of a day without norm outcomes is unchanged.
     if !norms.is_empty() {
         sections.push((NORMS_SECTION, norms));
+    }
+    // v2.1 Task 4: only on a day with whispers.
+    if !whispers.is_empty() {
+        sections.push((WHISPERS_SECTION, whispers));
     }
     Day {
         turns,

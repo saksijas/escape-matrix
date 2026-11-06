@@ -924,6 +924,27 @@ END;
 CREATE INDEX norms_norm ON norms(session_id, norm_id, event_seq);
 "#;
 
+// v2.1 Task 4
+/// Migration 13 (design v2.1 A8): private whispers, one append-only row per
+/// `whisper.sent`. `from_id` whispers `text` to `to_id` (never itself) in
+/// round `round` of sim day `day`; at most one per sender per round.
+/// A pure addition, so it runs in place; the append-only triggers come
+/// from the migrate loop.
+pub const V13: &str = r#"
+CREATE TABLE whispers (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    round INTEGER NOT NULL,
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL CHECK (to_id <> from_id),
+    text TEXT NOT NULL,
+    UNIQUE (session_id, day, round, from_id)
+);
+CREATE INDEX whispers_to ON whispers(session_id, to_id, event_seq);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

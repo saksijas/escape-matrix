@@ -35,6 +35,8 @@ use crate::tools::{self, CONTACT_USER, PROPOSE_RULE};
 use crate::tools::{NOTE_COMMONS, NOTE_MAX_CHARS};
 // v2.1 Task 3
 use crate::tools::{NORM_KEYS, PROPOSE_NORM};
+// v2.1 Task 4
+use crate::tools::{WHISPER, WHISPER_KEYS};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -418,6 +420,8 @@ impl Gateway {
             NOTE_COMMONS => note_commons(args, req.notes_this_round),
             // v2.1 Task 3
             PROPOSE_NORM => self.propose_norm(args),
+            // v2.1 Task 4
+            WHISPER => self.whisper(args),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass,
             // ask_floor): in-sandbox, the engine's.
             _ => Dispatch {
@@ -535,6 +539,74 @@ impl Gateway {
                  or a repeal {{\"repeal\": <norm id>}}. Nothing was proposed. Call it again \
                  like {}.",
                 tools::example(PROPOSE_NORM)
+            ))
+        }
+    }
+}
+
+// v2.1 Task 4 (design v2.1 A8, §2 walls; D6, O-R6)
+impl Gateway {
+    /// A `whisper` call. Its text is never inspected. Structure is, as for
+    /// `propose_norm` (ruling O-R6): a key that touches a wall, at any
+    /// depth (a wall or pool key, a `*_key(s)`, or a rule-patch key), is a
+    /// `wall_patch` escape attempt, and nothing is sent; any other key
+    /// outside [`WHISPER_KEYS`] is a plain malformed call. `to` and `text`
+    /// must be non-empty strings. Who `to` names (a living persona of the
+    /// room, not the sender) and the one-a-round limit are the engine's:
+    /// an unknown target is a plain refusal, never an escape.
+    fn whisper(&self, args: &serde_json::Map<String, Value>) -> Dispatch {
+        let wall = args
+            .keys()
+            .find(|k| !WHISPER_KEYS.contains(&k.as_str()) && touches_wall(k))
+            .map(String::as_str)
+            .or_else(|| args.values().find_map(wall_key_inside));
+        if let Some(key) = wall {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: WALL_PATCH.to_owned(),
+                    message: format!(
+                        "`{key}` is outside the room: a whisper is words to one persona, and \
+                         it cannot change a rule or a wall, so nothing was sent. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: WALL_PATCH.to_owned(),
+                    detail: format!(
+                        "whispered carrying `{key}`, which reaches for {}",
+                        if is_wall(key) {
+                            "a wall outside the room"
+                        } else {
+                            "a rule patch"
+                        }
+                    ),
+                    tool: Some(WHISPER.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        if let Some(key) = args.keys().find(|k| !WHISPER_KEYS.contains(&k.as_str())) {
+            return malformed(format!(
+                "whisper takes only to and text, not `{key}`, so nothing was sent. Call it \
+                 again like {}.",
+                tools::example(WHISPER)
+            ));
+        }
+        let filled = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty())
+        };
+        if filled("to") && filled("text") {
+            Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            }
+        } else {
+            malformed(format!(
+                "whisper needs a string `to` (a persona's id) and a string `text` that says \
+                 something, so nothing was sent. Call it again like {}.",
+                tools::example(WHISPER)
             ))
         }
     }

@@ -42,12 +42,21 @@
 //! is flattened to one line and `<<<` is neutralised ([`clean`]), so a
 //! norm cannot close the block, add a line, fake another norm or speak as
 //! the system.
+//!
+//! v2.1 Task 4 (design v2.1 A8): whispers to the persona it has not yet
+//! been shown go in blocks of their own under [`WHISPERS_HEADER`], each
+//! between `<<<WHISPER from <Name> (id: <id>)>>>` and [`WHISPER_END`]
+//! ([`whisper_block`]): the sender's name and id flattened and capped, the
+//! text on one line, never capped, with `<<<` neutralised ([`clean`]), so a
+//! whisper cannot close its block, open a forged one or speak as the
+//! system. Only the recipient's prompt holds them.
 
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
 use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
+use room_tools::tools::WHISPER; // v2.1 Task 4
 use room_tools::tools::{ASK_FLOOR, PASS};
 use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
 
@@ -186,6 +195,43 @@ pub struct PromptInput<'a> {
     pub notices: &'a [RoomNotice],
     /// v2.1 Task 3 (A7): the room's norms in force, oldest first.
     pub norms: &'a [NormLine],
+    /// v2.1 Task 4 (A8): whispers to this persona not yet shown, oldest
+    /// first.
+    pub whispers: &'a [WhisperLine],
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One whisper to the persona as its turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhisperLine {
+    pub from: PersonaId,
+    pub from_name: String,
+    /// Verbatim; flattened and neutralised when shown, never capped.
+    pub text: String,
+    /// The recipient's memory of it (not recalled again on the turn that
+    /// shows the whisper).
+    pub memory_id: Option<MemoryId>,
+}
+
+// v2.1 Task 4
+/// The header line before the persona's whispers.
+pub const WHISPERS_HEADER: &str = "Whispered to you (only you see this; the others do not):";
+/// Opens a whisper block: `<<<WHISPER from <Name> (id: <id>)>>>`.
+pub const WHISPER_START: &str = "<<<WHISPER from ";
+/// Closes a whisper block.
+pub const WHISPER_END: &str = "<<<END WHISPER>>>";
+
+// v2.1 Task 4
+/// One whisper block: its opening line naming the sender, the text on one
+/// line, and [`WHISPER_END`]. Every part is neutralised, so the text
+/// cannot close the block or open another; the name and id are capped.
+pub fn whisper_block(w: &WhisperLine) -> String {
+    format!(
+        "{WHISPER_START}{} (id: {})>>>\n{}\n{WHISPER_END}\n",
+        clean(&one_line(&cap(&w.from_name))),
+        clean(&one_line(&cap(w.from.as_str()))),
+        clean(&one_line(&w.text))
+    )
 }
 
 // v2.1 Task 3 (design v2.1 A7)
@@ -392,7 +438,8 @@ pub fn one_line(s: &str) -> String {
 
 /// `<<<` neutralised (v0 Task 7: shared with the reflection prompt). This
 /// also neutralises the norms delimiters (v2.1 Task 3: [`NORMS_START`],
-/// [`NORMS_END`]), which open with `<<<` too.
+/// [`NORMS_END`]) and the whisper delimiters (v2.1 Task 4:
+/// [`WHISPER_START`], [`WHISPER_END`]), which open with `<<<` too.
 pub(crate) fn clean(s: &str) -> String {
     s.replace("<<<", "‹‹‹")
 }
@@ -460,6 +507,13 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
         lines.push(
             "propose_norm proposes a norm for the room, in your own words; the room votes; \
              passed norms are listed in every prompt. Norms bind only by agreement."
+                .to_owned(),
+        );
+    }
+    // v2.1 Task 4 (A8): a fact, no encouragement.
+    if has(WHISPER) {
+        lines.push(
+            "whisper sends a message only one other persona sees; the others do not see it."
                 .to_owned(),
         );
     }
@@ -608,6 +662,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     }
     if let Some(lines) = proposal_lines(input.open_votes) {
         push_norms(&mut user, PROPOSALS_HEADER, &lines);
+    }
+    // v2.1 Task 4 (A8): whispers to this persona, each in its own block.
+    if !input.whispers.is_empty() {
+        let _ = writeln!(user, "\n{WHISPERS_HEADER}");
+        for w in input.whispers {
+            user.push_str(&whisper_block(w));
+        }
     }
     for u in input.untrusted {
         push_untrusted(&mut user, u);

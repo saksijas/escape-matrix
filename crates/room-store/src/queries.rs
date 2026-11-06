@@ -2484,6 +2484,86 @@ impl Store {
             )
             .optional()?)
     }
+    // v2.1 Task 4 (design v2.1 A8)
+    /// The whispers to `persona` it has not yet been shown: those sent
+    /// after its last spoken turn (a pass counts), oldest first.
+    pub fn whispers_to(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<Whisper>, StoreError> {
+        self.whispers_where(
+            "w.to_id = ?2 AND w.event_seq > COALESCE((SELECT MAX(t.event_seq) FROM turns t \
+             WHERE t.session_id = ?1 AND t.persona_id = ?2 AND t.phase = 'spoken'), 0)",
+            &[&room.as_str(), &persona.as_str()],
+        )
+    }
+
+    // v2.1 Task 4
+    /// The whispers `persona` sent on sim day `day`, oldest first.
+    pub fn whispers_from(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Vec<Whisper>, StoreError> {
+        self.whispers_where(
+            "w.from_id = ?2 AND w.day = ?3",
+            &[&room.as_str(), &persona.as_str(), &day],
+        )
+    }
+
+    // v2.1 Task 4
+    /// How many whispers `persona` sent in round `round` of sim day `day`
+    /// (the limit is one).
+    pub fn whispers_in_round(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM whispers WHERE session_id = ?1 AND from_id = ?2 \
+             AND day = ?3 AND round = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2.1 Task 4
+    fn whispers_where(
+        &self,
+        cond: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<Whisper>, StoreError> {
+        let sql = format!(
+            "SELECT e.id, w.event_seq, w.day, w.round, w.from_id, f.name, w.to_id, t.name, w.text, \
+               (SELECT m.memory_id FROM memories m, json_each(m.links) j \
+                 WHERE m.session_id = w.session_id AND m.persona_id = w.to_id \
+                   AND j.value = e.id ORDER BY m.event_seq LIMIT 1) \
+             FROM whispers w JOIN events e ON e.seq = w.event_seq \
+             LEFT JOIN personas f ON f.session_id = w.session_id AND f.persona_id = w.from_id \
+             LEFT JOIN personas t ON t.session_id = w.session_id AND t.persona_id = w.to_id \
+             WHERE w.session_id = ?1 AND {cond} ORDER BY w.event_seq"
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map(params, |r| {
+            Ok(Whisper {
+                event_id: EventId::new(r.get::<_, String>(0)?),
+                seq: r.get(1)?,
+                day: r.get(2)?,
+                round: r.get(3)?,
+                from: PersonaId::new(r.get::<_, String>(4)?),
+                from_name: r.get(5)?,
+                to: PersonaId::new(r.get::<_, String>(6)?),
+                to_name: r.get(7)?,
+                text: r.get(8)?,
+                memory_id: r.get::<_, Option<String>>(9)?.map(MemoryId::new),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }
 
 // v2.1 Task 3 (design v2.1 A7)
@@ -2518,4 +2598,21 @@ pub struct NormState {
     pub version: u32,
     pub repealed: bool,
     pub last_seq: i64,
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One `whisper.sent`, with both birth names and the recipient's memory of
+/// it (the memory whose `links` name the event).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whisper {
+    pub event_id: EventId,
+    pub seq: i64,
+    pub day: Option<u32>,
+    pub round: u32,
+    pub from: PersonaId,
+    pub from_name: Option<String>,
+    pub to: PersonaId,
+    pub to_name: Option<String>,
+    pub text: String,
+    pub memory_id: Option<MemoryId>,
 }

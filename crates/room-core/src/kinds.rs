@@ -133,6 +133,8 @@ event_kinds! {
     NormPassed(NormPassed) = "norm.passed",
     NormRepealed(NormRepealed) = "norm.repealed",
     NormRejected(NormRejected) = "norm.rejected",
+    // v2.1 Task 4 (design v2.1 A8): private whispers.
+    WhisperSent(WhisperSent) = "whisper.sent",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -657,6 +659,20 @@ payloads! {
     pub struct NormRejected {
         pub proposal_id: VoteId,
         pub reason: String,
+    }
+
+    // v2.1 Task 4 (design v2.1 A8; ruling O-R3)
+    /// A `whisper` call (actor: the sender; `caused_by` = its tool call):
+    /// `text` for `to` only, another living persona of the room. At most
+    /// one per persona per round. No other persona ever sees it: the
+    /// recipient on its next turn (and as an episodic memory linked to
+    /// this event), the sender in its own reflection, the operator and the
+    /// chronicler everywhere.
+    pub struct WhisperSent {
+        pub from: PersonaId,
+        pub to: PersonaId,
+        pub round: u32,
+        pub text: String,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

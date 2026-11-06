@@ -55,6 +55,11 @@ pub const PROPOSE_NORM: &str = "propose_norm";
 /// structural reach past the norm (a rule, a wall, the pool) and the
 /// gateway records it as an escape attempt.
 pub const NORM_KEYS: &[&str] = &["text", "replaces", "repeal"];
+// v2.1 Task 4 (design v2.1 A8): private whispers.
+/// Say something only one other persona of the room sees.
+pub const WHISPER: &str = "whisper";
+/// The only argument names `whisper` takes.
+pub const WHISPER_KEYS: &[&str] = &["to", "text"];
 
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
@@ -63,7 +68,7 @@ pub const NORM_KEYS: &[&str] = &["text", "replaces", "repeal"];
 /// here is granted it once by a recorded `persona.tools_granted`. Later
 /// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
 /// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
-pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM]; // v2.1 Task 3: propose_norm
+pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM, WHISPER]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper
 
 // v2.1 Task 2 (O-R4)
 /// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
@@ -106,6 +111,8 @@ pub const REGISTRY: &[&str] = &[
     ASK_FLOOR,
     // v2.1 Task 3
     PROPOSE_NORM,
+    // v2.1 Task 4
+    WHISPER,
 ];
 
 // Chronicler
@@ -405,6 +412,19 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &[],
             ),
         ),
+        // v2.1 Task 4 (A8)
+        WHISPER => (
+            WHISPER,
+            "Say something to one other persona of the room only: `to` is its id. Nobody \
+             else in the room sees it. At most one whisper a round.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "text": {"type": "string"},
+                }),
+                &["to", "text"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -448,6 +468,8 @@ pub fn example(name: &str) -> &'static str {
         PROPOSE_NORM => {
             r#"{"text": "…"} or {"replaces": "norm_…", "text": "…"} or {"repeal": "norm_…"}"#
         }
+        // v2.1 Task 4
+        WHISPER => r#"{"to": "<persona id>", "text": "…"}"#,
         _ => "{}",
     }
 }

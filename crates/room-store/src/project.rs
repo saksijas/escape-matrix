@@ -508,6 +508,16 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         K::NormRejected(p) => vec![
             norm_row(e, "rejected", p.proposal_id.as_str())?.set("reason", text(&p.reason)),
         ],
+        // v2.1 Task 4 (design v2.1 A8): the whispers table.
+        K::WhisperSent(p) => vec![
+            Row::new("whispers", e)?
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("round", int(p.round))
+                .set("from_id", text(p.from.as_str()))
+                .set("to_id", text(p.to.as_str()))
+                .set("text", text(&p.text)),
+        ],
         K::RoomPaused(_)
         | K::StagnationNominated(_) // v2 Task 4: events only
         | K::StagnationDeferred(_) // v2 final fix wave (C1): events only

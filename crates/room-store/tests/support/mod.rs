@@ -46,6 +46,7 @@ pub const TABLES: &[&str] = &[
     "turns",
     "vitality",
     "votes",
+    "whispers", // v2.1 Task 4
 ];
 
 pub const ROOM: &str = "room-2026-11-05-a";
@@ -311,6 +312,17 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             text: "We name the one we answer.".into(),
             by: p("skeptic"),
             proposal_id: VoteId::new("vote_0002"),
+        }),
+    ));
+    // v2.1 Task 4: a whisper.
+    out.push(put(
+        store,
+        persona_actor(),
+        EventKind::WhisperSent(WhisperSent {
+            from: p("skeptic"),
+            to: p("moderator"),
+            round: 1,
+            text: "Between us.".into(),
         }),
     ));
     out.push(put(
