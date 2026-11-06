@@ -9,3 +9,4 @@ pub mod kinds;
 pub mod search;
 pub mod seed; // retarget Task 4
 pub mod time;
+pub mod traits; // v2.2 Task 1
