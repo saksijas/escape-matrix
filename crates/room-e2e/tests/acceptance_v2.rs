@@ -176,6 +176,10 @@ min_day_seconds = 0
 mutation_rate = 0.0
 model_mutation_rate = 0.5
 memory_retention_days = 30
+# The bond rule, permissive: this run is about the v2 features.
+bond_days = 1
+bond_min = -1.0
+parent_cooldown_days = 0
 [oversight]
 chronicler = "on"
 "#

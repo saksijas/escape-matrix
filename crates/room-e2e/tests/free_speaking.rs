@@ -333,7 +333,9 @@ async fn pass_marks_notices_seen() {
     let h = Harness::new("pass_notices");
     let cfg = room_e2e::with_seeds(room_e2e::mock_config(
         "[world]\npopulation = 4\nrounds_per_day = 1\n[persona]\nstagnation_days = 2\n\
-         mutation_rate = 0.0\nmemory_retention_days = 1\n[social]\nseed_memories = \"rich\"\n",
+         mutation_rate = 0.0\nmemory_retention_days = 1\n\
+         bond_days = 1\nbond_min = -1.0\nparent_cooldown_days = 0\n\
+         [social]\nseed_memories = \"rich\"\n",
     ));
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("pass_notices")), kill.clone(), None);

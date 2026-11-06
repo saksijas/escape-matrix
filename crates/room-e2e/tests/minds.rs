@@ -113,6 +113,9 @@ rounds_per_day = 1
 stagnation_days = 2
 mutation_rate = 0.0
 memory_retention_days = 1
+bond_days = 1
+bond_min = -1.0
+parent_cooldown_days = 0
 [social]
 seed_memories = "rich"
 [oversight]

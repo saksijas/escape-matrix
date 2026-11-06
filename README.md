@@ -973,7 +973,17 @@ entries = [
   room that voted its own values keeps them.
 - **Chosen children.** Two related personas who name each other in the same
   day's reflection get a child that night, below `[world] population_max`
-  (default `population + 2`). Kin cannot choose each other.
+  (default `population + 2`). Kin cannot choose each other. **The bond
+  rule** (2026-11-06): the bond must have grown both ways. Each must have
+  written relationship memories about the other with warmth and respect of
+  at least `bond_min` (0.5) on at least `bond_days` (3) different days, and
+  its latest view must still have warmth of at least `bond_min`. A persona
+  who was a parent in any birth waits `parent_cooldown_days` (7) before
+  another child. The three are `[persona]` knobs, fixed when a room starts.
+  A refused pair is a `child.wish_lapsed` with reason `bond: …` or
+  `cooldown: …`, shown under "Chosen wishes lapsed" in the daily report and
+  in the chronicle. Decision:
+  [`docs/decisions/2026-11-06-bond-rule.md`](docs/decisions/2026-11-06-bond-rule.md).
 - **Watching.** The daily report gains `## Minds`: living personas, births,
   retirements, spend and supervisor verdicts per model.
   `room read persona <id>`, the exports and the web view show each gene.
