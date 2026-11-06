@@ -14,14 +14,57 @@ use crate::{Params, WebError, w};
 
 pub const TAIL_JS: &str = r#"(function () {
   "use strict";
+  // The transcript: one <details class="day"> per day inside #tail.
+  // Without this script the page still works: days toggle natively and
+  // the expand/collapse controls stay hidden.
   var tail = document.getElementById("tail");
-  if (!tail || !window.EventSource) { return; }
+  if (!tail) { return; }
+  function days() { return tail.querySelectorAll("details.day"); }
+  var controls = document.getElementById("day-controls");
+  if (controls) {
+    controls.hidden = false;
+    controls.addEventListener("click", function (e) {
+      var want = e.target.getAttribute && e.target.getAttribute("data-days");
+      if (!want) { return; }
+      var all = days();
+      for (var i = 0; i < all.length; i++) { all[i].open = want === "open"; }
+    });
+  }
+  // A link to a turn inside a collapsed day opens that day.
+  function reveal() {
+    var el = location.hash ? document.getElementById(location.hash.slice(1)) : null;
+    var d = el && el.closest ? el.closest("details.day") : null;
+    if (d && !d.open) { d.open = true; el.scrollIntoView(); }
+  }
+  window.addEventListener("hashchange", reveal);
+  reveal();
+  if (!window.EventSource) { return; }
   var es = new EventSource(tail.getAttribute("data-src"));
   var state = document.getElementById("tail-state");
   es.addEventListener("open", function () { if (state) { state.textContent = "live"; } });
   es.addEventListener("error", function () { if (state) { state.textContent = "reconnecting"; } });
-  // Fragments are rendered and HTML-escaped by the server.
-  es.addEventListener("turn", function (e) { tail.insertAdjacentHTML("beforeend", e.data); });
+  // Fragments are rendered and HTML-escaped by the server. A `day` frame
+  // precedes the first turn of each stream and of each new day.
+  es.addEventListener("day", function (e) {
+    var t = document.createElement("template");
+    t.innerHTML = e.data;
+    var d = t.content.firstElementChild;
+    if (!d || document.getElementById(d.id)) { return; }
+    var empty = document.getElementById("no-turns");
+    if (empty) { empty.parentNode.removeChild(empty); }
+    tail.appendChild(d);
+  });
+  es.addEventListener("turn", function (e) {
+    var all = days();
+    var d = all[all.length - 1];
+    if (!d) { tail.insertAdjacentHTML("beforeend", e.data); return; }
+    d.insertAdjacentHTML("beforeend", e.data);
+    var c = d.querySelector(".day-count");
+    if (!c) { return; }
+    var n = (parseInt(c.getAttribute("data-n"), 10) || 0) + 1;
+    c.setAttribute("data-n", String(n));
+    c.textContent = "\u00b7 " + n + (n === 1 ? " turn" : " turns");
+  });
 })();
 "#;
 
@@ -34,7 +77,15 @@ white-space:pre-wrap}pre{white-space:pre-wrap;background:#f6f6f6;padding:.5rem}\
 .quarantined{background:#fde2e2}.note{background:#fff7d6;padding:.5rem}\
 @media (prefers-color-scheme: dark){body{color:#eee;background:#151515}\
 pre{background:#222}td,th{border-color:#444}.quarantined{background:#4a1f1f}\
-.note{background:#3a3415}a{color:#8ab4f8}}";
+.note{background:#3a3415}a{color:#8ab4f8}}\
+details.day{border-top:1px solid #ccc;margin:.4rem 0}\
+details.day>summary{cursor:pointer;font-size:1.25rem;font-weight:600;padding:.4rem 0}\
+.day-count{font-weight:400;font-size:.9rem;color:#555}.day-controls button{margin-right:.4rem}\
+html{scroll-behavior:smooth}@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}\
+.to-top{position:fixed;right:1rem;bottom:1rem;padding:.4rem .8rem;border:1px solid #ccc;\
+border-radius:1rem;background:#fff;text-decoration:none;box-shadow:0 1px 4px rgba(0,0,0,.2)}\
+@media (prefers-color-scheme: dark){details.day{border-color:#444}.day-count{color:#aaa}\
+.to-top{background:#222;border-color:#444}}";
 
 fn param<'a>(p: &'a Params, k: &str) -> &'a str {
     p.get(k).map_or("", String::as_str)
@@ -94,7 +145,7 @@ pub(crate) fn layout(title: &str, room: Option<&RoomId>, body: Html) -> Html {
     w!(h; "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
            <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
            <link rel=\"stylesheet\" href=\"/static/style.css\"><title>",
-       title, " · room</title></head><body><nav><a href=\"/\">rooms</a><a href=\"/spend\">spend</a>");
+       title, " · room</title></head><body><nav id=\"top\"><a href=\"/\">rooms</a><a href=\"/spend\">spend</a>");
     if let Some(r) = room {
         w!(h; "| <strong>", r, "</strong> ");
         for (path, label) in [
@@ -113,7 +164,8 @@ pub(crate) fn layout(title: &str, room: Option<&RoomId>, body: Html) -> Html {
     w!(h; "</nav><p class=\"meta\">Read-only view of room.db. Nothing here can change the room; \
            approval stays in the CLI.</p><h1>", title, "</h1>");
     h.html(body);
-    h.raw("</body></html>");
+    // Back to the nav from anywhere; a plain anchor, so it needs no script.
+    h.raw("<a class=\"to-top\" href=\"#top\" aria-label=\"Back to top\">\u{2191} Top</a></body></html>");
     h
 }
 
@@ -168,28 +220,67 @@ pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
     h
 }
 
-/// `/rooms/{room}`: the transcript, then the live tail.
+/// The day a turn was spoken on, as the transcript groups it.
+pub(crate) fn day_of(t: &Value) -> String {
+    val(&t["day"])
+}
+
+/// The opening of a day's collapsible section: `<details>` and its
+/// summary ("Day N · k turns"). The caller writes the turns and closes it.
+fn day_open(h: &mut Html, day: &str, turns: usize, open: bool) {
+    w!(h; "<details class=\"day\" id=\"day-", day, "\" data-day=\"", day, "\"");
+    if open {
+        h.raw(" open");
+    }
+    let unit = if turns == 1 { "turn" } else { "turns" };
+    w!(h; "><summary>Day ", day, " <span class=\"day-count\" data-n=\"", turns, "\">· ",
+       turns, " ", unit, "</span></summary>");
+}
+
+/// The SSE tail's `day` frame: an empty, open section for a day the
+/// page may not have yet; the tail script adds it only when missing.
+pub(crate) fn day_section(day: &str) -> Html {
+    let mut h = Html::new();
+    day_open(&mut h, day, 0, true);
+    h.raw("</details>");
+    h
+}
+
+/// `/rooms/{room}`: the transcript, one collapsible section per day (only
+/// the latest open), then the live tail, which keeps adding to it.
 pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     let room = room_of(s, p)?;
     let turns = export::transcript_json(s, &room)?;
-    let mut h = Html::new();
-    let mut day = None;
+    let mut days: Vec<(String, Vec<&Value>)> = vec![];
     let mut last = 0;
     for t in arr(&turns) {
-        if day != Some(&t["day"]) {
-            w!(h; "<h2>Day ", val(&t["day"]), "</h2>");
-            day = Some(&t["day"]);
+        let day = day_of(t);
+        match days.last_mut() {
+            Some((d, ts)) if *d == day => ts.push(t),
+            _ => days.push((day, vec![t])),
         }
-        h.html(turn_html(&room, t));
         last = last.max(t["seq"].as_u64().unwrap_or(0));
     }
-    if arr(&turns).is_empty() {
-        h.raw("<p><em>No turn spoken yet.</em></p>");
+    let mut h = Html::new();
+    h.raw(
+        "<p class=\"meta\">Live tail: <span id=\"tail-state\">connecting</span>. \
+         New turns join the latest day.</p><p class=\"day-controls\" id=\"day-controls\" hidden>\
+         <button type=\"button\" data-days=\"open\">Expand all</button>\
+         <button type=\"button\" data-days=\"close\">Collapse all</button></p>",
+    );
+    w!(h; "<div id=\"tail\" data-src=\"", format!("/rooms/{room}/events?after={last}"), "\">");
+    if days.is_empty() {
+        h.raw("<p id=\"no-turns\"><em>No turn spoken yet.</em></p>");
     }
-    w!(h; "<h2>Live</h2><p class=\"meta\">New turns appear below (<span id=\"tail-state\">\
-           connecting</span>).</p><div id=\"tail\" data-src=\"",
-       format!("/rooms/{room}/events?after={last}"),
-       "\"></div><script src=\"/static/tail.js\"></script>");
+    let latest = days.len().saturating_sub(1);
+    for (i, (day, ts)) in days.iter().enumerate() {
+        day_open(&mut h, day, ts.len(), i == latest);
+        for t in ts {
+            h.html(turn_html(&room, t));
+        }
+        h.raw("</details>");
+    }
+    h.raw("</div><script src=\"/static/tail.js\"></script>");
     Ok(layout(&format!("Transcript: {room}"), Some(&room), h))
 }
 

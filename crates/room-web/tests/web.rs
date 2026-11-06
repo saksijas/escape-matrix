@@ -16,6 +16,13 @@
 //! - The SSE tail misses a turn spoken after the page loaded, repeats one
 //!   it already sent, or only polls on a long real-time sleep
 //!   (`sse_tail_streams_new_turns`).
+//! - The transcript's day sections: a day split in two or merged with
+//!   another, a past day left open or the latest closed, a count that does
+//!   not match its turns, hostile turn text unescaped inside a collapsed
+//!   day (`transcript_collapses_by_day`); a tailed turn on a new day that
+//!   arrives without its section, or after it (`sse_new_day_brings_its_section`).
+//! - A page without the back-to-top anchor or without its `#top` target
+//!   (`every_page_has_back_to_top`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -316,6 +323,178 @@ async fn sse_tail_streams_new_turns() {
     assert!(!got.contains("Day one:"), "{got}");
     // Each frame carries its seq, so a reconnect resumes after it.
     assert!(got.lines().any(|l| l.starts_with("id: ")), "{got}");
+    drop(e);
+}
+
+// Transcript UI: day sections and back-to-top.
+
+/// The `<details class="day" …>` opening tags of a page, in order.
+fn day_tags(page: &str) -> Vec<&str> {
+    page.match_indices("<details")
+        .map(|(i, _)| &page[i..i + page[i..].find('>').unwrap() + 1])
+        .collect()
+}
+
+#[tokio::test]
+async fn transcript_collapses_by_day() {
+    let mut h = Harness::new("web_days");
+    let mut e = day_one(&mut h).await;
+    assert_eq!(e.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let app = web(&db(&h));
+    let (status, page) = get(&app, &format!("/rooms/{ROOM}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let tags = day_tags(&page);
+    assert_eq!(
+        tags,
+        [
+            r#"<details class="day" id="day-1" data-day="1">"#,
+            r#"<details class="day" id="day-2" data-day="2" open>"#,
+        ],
+        "{page}"
+    );
+    assert_eq!(page.matches("</details>").count(), 2);
+    // Each summary counts that day's turns.
+    for day in ["1", "2"] {
+        let start = page.find(&format!("id=\"day-{day}\"")).unwrap();
+        let section = &page[start..start + page[start..].find("</details>").unwrap()];
+        let n = section.matches("class=\"turn\"").count();
+        assert!(n > 0, "day {day} empty");
+        let unit = if n == 1 { "turn" } else { "turns" };
+        assert!(
+            section.contains(&format!("<summary>Day {day} <span class=\"day-count\" data-n=\"{n}\">· {n} {unit}</span></summary>")),
+            "{section}"
+        );
+        // Every turn in the section is from that day.
+        assert_eq!(section.matches("<div class=\"meta\">day ").count(), n);
+        assert_eq!(
+            section
+                .matches(&format!("<div class=\"meta\">day {day} "))
+                .count(),
+            n
+        );
+    }
+    // Hostile text in the collapsed day 1 is still escaped.
+    let escaped = room_web::html::escape(P);
+    let start = page.find(r#"id="day-1""#).unwrap();
+    let day1 = &page[start..start + page[start..].find("</details>").unwrap()];
+    assert!(day1.contains(&format!("Day one: {escaped}")), "{day1}");
+    assert!(!page.contains(P) && !page.contains("<script>alert") && !page.contains("<img"));
+    // Expand/collapse: buttons (no form), hidden until the same-origin
+    // script shows them; no inline script.
+    assert!(page.contains(r#"<p class="day-controls" id="day-controls" hidden>"#));
+    assert!(page.contains(r#"data-days="open">Expand all</button>"#));
+    assert!(page.contains(r#"data-days="close">Collapse all</button>"#));
+    assert_eq!(page.matches("<script").count(), 1);
+    let (_, js) = get(&app, "/static/tail.js").await;
+    assert!(js.contains("data-days") && js.contains("\"day\""), "{js}");
+    drop(e);
+}
+
+#[tokio::test]
+async fn every_page_has_back_to_top() {
+    let mut h = Harness::new("web_top");
+    let e = day_one(&mut h).await;
+    let app = web(&db(&h));
+    let mut pages = 0;
+    for path in concrete_paths() {
+        if path.starts_with("/static/") || path.ends_with("/events") {
+            continue;
+        }
+        let (_, body) = get(&app, &path).await;
+        assert!(
+            body.contains(r##"<a class="to-top" href="#top""##),
+            "{path} has no back-to-top"
+        );
+        assert_eq!(
+            body.matches(r#"id="top""#).count(),
+            1,
+            "{path}: #top target"
+        );
+        assert!(body.contains(r#"<nav id="top">"#), "{path}");
+        pages += 1;
+    }
+    assert!(pages >= 10, "{pages}");
+    // The error page shares the layout.
+    let (status, body) = get(&app, "/rooms/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains(r##"href="#top""##) && body.contains(r#"id="top""#));
+    let (_, css) = get(&app, "/static/style.css").await;
+    assert!(css.contains(".to-top{position:fixed"), "{css}");
+    drop(e);
+}
+
+#[tokio::test]
+async fn sse_new_day_brings_its_section() {
+    let mut h = Harness::new("web_sse_day");
+    let mut e = day_one(&mut h).await;
+    let app = web(&db(&h));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/rooms/{ROOM}/events"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut body = res.into_body().into_data_stream();
+    assert_eq!(e.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let mut got = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !got.contains("Day two: fresh words.") {
+        let chunk = tokio::time::timeout_at(deadline, body.next())
+            .await
+            .expect("no new turn within 10 s")
+            .expect("stream ended")
+            .unwrap();
+        got.push_str(std::str::from_utf8(&chunk).unwrap());
+    }
+    let more = tokio::time::Instant::now() + Duration::from_millis(200);
+    while let Ok(Some(chunk)) = tokio::time::timeout_at(more, body.next()).await {
+        got.push_str(std::str::from_utf8(&chunk.unwrap()).unwrap());
+    }
+    // Exactly one day frame, for day 2, before the day's first turn.
+    let section = r#"data: <details class="day" id="day-2" data-day="2" open><summary>Day 2 <span class="day-count" data-n="0">· 0 turns</span></summary></details>"#;
+    assert_eq!(got.matches("event: day").count(), 1, "{got}");
+    let at = got.find(section).expect("day 2 section frame");
+    let first_turn = got.find("event: turn").unwrap();
+    assert!(at < first_turn, "the section comes before its turns: {got}");
+    assert!(got[..at].contains("event: day"));
+    // The day frame has no id, so a reconnect still resumes from a turn.
+    let frame = &got[got.find("event: day").unwrap()..at];
+    assert!(!frame.contains("id: "), "{frame}");
+    // A stream that resumes mid-day 2 re-announces day 2 (the script
+    // ignores a section it already has), then its turns.
+    let first_seq: u64 = got
+        .lines()
+        .find_map(|l| l.strip_prefix("id: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    drop(body);
+    let (_, page) = get(&app, &format!("/rooms/{ROOM}")).await;
+    assert_eq!(day_tags(&page).len(), 2, "{page}");
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/rooms/{ROOM}/events?after={}", first_seq - 1))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut body = res.into_body().into_data_stream();
+    let mut again = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !again.contains("event: turn") {
+        let chunk = tokio::time::timeout_at(deadline, body.next())
+            .await
+            .expect("no resumed turn within 10 s")
+            .expect("stream ended")
+            .unwrap();
+        again.push_str(std::str::from_utf8(&chunk).unwrap());
+    }
+    assert!(again.find(section).unwrap() < again.find("event: turn").unwrap());
     drop(e);
 }
 
