@@ -451,11 +451,13 @@ fn sandbox_rule_seeds_follow_knobs_and_design() {
             "chair",
             "stagnation",
             "birth",
-            "mutation_operators"
+            "mutation_operators",
+            "population_max", // v2 Task 5
         ]
     );
     let get = |n: &str| seeds.iter().find(|(name, _)| name == n).unwrap().1.clone();
     assert_eq!(get("population"), json!(4));
+    assert_eq!(get("population_max"), json!(6)); // v2 Task 5: population + 2
     assert_eq!(get("rounds_per_day"), json!(10));
     assert_eq!(get("mutation_rate"), json!(0.05));
     assert_eq!(get("stagnation_days"), json!(2));

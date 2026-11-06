@@ -1055,7 +1055,8 @@ impl Engine {
                 model_origin: gene.as_ref().map(|_| room_core::kinds::ModelOrigin::Drawn),
                 seeds: vec![], // v2 Task 2
                 mix_fallback: None,
-                model: gene, // v2 Task 1
+                origin: None, // v2 Task 5
+                model: gene,  // v2 Task 1
             }),
         ))?;
         let versioned = self.append(

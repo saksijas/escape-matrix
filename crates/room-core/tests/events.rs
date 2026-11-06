@@ -93,6 +93,8 @@ const DESIGN_KINDS: &[&str] = &[
     "stagnation.nominated",   // v2 Task 4
     "supervisor.judged",      // v2 Task 4
     "supervisor.failed",      // v2 Task 4
+    "child.wished",           // v2 Task 5
+    "child.wish_lapsed",      // v2 Task 5
 ];
 
 fn clock() -> FakeClock {

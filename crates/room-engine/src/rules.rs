@@ -33,6 +33,7 @@ pub const RULES: &[&str] = &[
     "stagnation",
     "birth",
     "mutation_operators",
+    "population_max", // v2 Task 5 (D54)
 ];
 
 // v2 Task 2 (design v2 §5.2, D49)
@@ -123,6 +124,32 @@ pub fn get_before<T: DeserializeOwned>(
         .ok_or_else(|| EngineError::Rules(format!("rule `{name}` was never applied")))?;
     serde_json::from_value(value)
         .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
+}
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// The room's `population_max` rule: chosen births happen only while the
+/// living population is below it. A room seeded before v2 Task 5 has no
+/// such rule until a vote applies one; it reads the knob's default
+/// (`population + 2` from the current `population` rule, or the knob when
+/// set), always inside D8's 2–32.
+pub fn population_max(engine: &Engine) -> Result<u32, EngineError> {
+    let room = &engine.room_id;
+    if engine
+        .store
+        .lock()
+        .current_rule(room, "population_max")?
+        .is_some()
+    {
+        return get(&engine.store.lock(), room, "population_max");
+    }
+    let (lo, hi) = room_core::config::POPULATION_WALL;
+    let population: u32 = get(&engine.store.lock(), room, "population")?;
+    Ok(engine
+        .knobs
+        .world
+        .population_max
+        .unwrap_or_else(|| population.saturating_add(2))
+        .clamp(lo, hi))
 }
 
 // v0 Task 10 fix round 1
@@ -223,6 +250,7 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
     };
     let ok = match name {
         "population" => whole(name, value, POPULATION_RANGE),
+        "population_max" => whole(name, value, POPULATION_RANGE), // v2 Task 5 (D8)
         "rounds_per_day" => whole(name, value, ROUNDS_PER_DAY_RANGE),
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),

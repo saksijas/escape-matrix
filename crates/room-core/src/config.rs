@@ -280,6 +280,13 @@ pub struct World {
     pub population: u32,
     /// *sandbox*.
     pub rounds_per_day: u32,
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// *sandbox*. Chosen births happen only while the living population is
+    /// below this. Unset = `population + 2` (at most 32); always within
+    /// D8's 2–32. Left out of the snapshot when unset, so older snapshots
+    /// stay byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population_max: Option<u32>,
     /// Clock floor for one sim day: ≈ one real minute (README clock line,
     /// PR #5). A floor, not faster thinking.
     pub min_day_seconds: u64,
@@ -296,6 +303,7 @@ impl Default for World {
             cost_pressure_usd_per_day: 3.5, // v1 Task 2 (D34)
             population: 5,
             rounds_per_day: 10,
+            population_max: None, // v2 Task 5
             min_day_seconds: 60,
             report_every_days: 1,
             pause_every_days: 0,
@@ -485,10 +493,24 @@ pub const MUTATION_OPERATORS: [&str; 4] = [
     "amplify",
 ];
 
+// v2 Task 5 (D8, D54)
+/// The population wall every population rule stays inside.
+pub const POPULATION_WALL: (u32, u32) = (2, 32);
+
 impl RoomKnobs {
     /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
     /// *sandbox* scalars from these knobs, then the default `chair`,
     /// `stagnation`, `birth` and `mutation_operators` bodies.
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// The effective `population_max` knob: as set, or `population + 2`,
+    /// kept inside D8's 2–32 wall.
+    pub fn population_max(&self) -> u32 {
+        let w = &self.world;
+        w.population_max
+            .unwrap_or_else(|| w.population.saturating_add(2))
+            .clamp(POPULATION_WALL.0, POPULATION_WALL.1)
+    }
+
     pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
         let (w, p) = (&self.world, &self.persona);
         [
@@ -510,6 +532,7 @@ impl RoomKnobs {
                 json!({"child": 0.7, "clone": 0.15, "immigrant": 0.15}),
             ),
             ("mutation_operators", json!(MUTATION_OPERATORS)),
+            ("population_max", json!(self.population_max())), // v2 Task 5
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
@@ -540,6 +563,12 @@ impl RoomKnobs {
         }
         nonzero("world.population", u64::from(w.population))?;
         nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
+        // v2 Task 5 (D54): D8's wall.
+        if let Some(m) = w.population_max {
+            if !(POPULATION_WALL.0..=POPULATION_WALL.1).contains(&m) {
+                return invalid("world.population_max must be a whole number from 2 to 32");
+            }
+        }
         nonzero("world.report_every_days", u64::from(w.report_every_days))?;
         unit("persona.mutation_rate", p.mutation_rate)?;
         unit("persona.model_mutation_rate", p.model_mutation_rate)?; // v2 Task 2

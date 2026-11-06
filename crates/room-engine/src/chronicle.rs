@@ -349,8 +349,14 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 );
                 if today(e) {
                     let parents: Vec<&str> = b.parents.iter().map(|p| p.as_str()).collect();
+                    // v2 Task 5 (D54): a child its parents chose says so.
+                    let chosen = if b.origin.is_some() {
+                        ", chosen by both parents"
+                    } else {
+                        ""
+                    };
                     lives.push(format!(
-                        "born: {} \"{}\" ({}, parents [{}])",
+                        "born: {} \"{}\" ({}, parents [{}]{chosen})",
                         b.persona_id,
                         line(&b.name),
                         enum_name(&b.birth_kind),

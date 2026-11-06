@@ -47,7 +47,8 @@ fn rule_list_is_the_design_list() {
             "chair",
             "stagnation",
             "birth",
-            "mutation_operators"
+            "mutation_operators",
+            "population_max", // v2 Task 5
         ]
     );
 }

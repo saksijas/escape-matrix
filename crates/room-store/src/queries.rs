@@ -21,6 +21,15 @@ use crate::{Store, StoreError};
 
 /// A living persona with its current version (`living_personas` ⋈
 /// `current_persona_versions` ⋈ `personas`).
+// v2 Task 5 (design v2 §5.7, D54)
+/// One `child.wished`: `persona_id` wants a child with `with`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildWish {
+    pub event_id: EventId,
+    pub persona_id: PersonaId,
+    pub with: PersonaId,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LivingPersona {
     pub persona_id: PersonaId,
@@ -1315,7 +1324,8 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
              AND kind IN ('vitality.computed', 'stagnation.flagged', 'persona.retired', \
              'persona.born', 'stagnation.nominated', 'supervisor.judged', \
-             'supervisor.failed') AND json_extract(json, '$.day') = ?2)", // v2 Task 4
+             'supervisor.failed', 'child.wish_lapsed') \
+             AND json_extract(json, '$.day') = ?2)", // v2 Task 4; v2 Task 5: wish_lapsed
             (room.as_str(), day),
             |r| r.get(0),
         )?)
@@ -1345,6 +1355,55 @@ impl Store {
         )?;
         let rows = stmt.query_map([room.as_str()], |r| {
             Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// Every `child.wished` of `room` on `day`, in log order.
+    pub fn child_wishes_on(&self, room: &RoomId, day: u32) -> Result<Vec<ChildWish>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, json_extract(json, '$.payload.persona_id'), \
+             json_extract(json, '$.payload.with') FROM events \
+             WHERE session_id = ?1 AND kind = 'child.wished' \
+             AND json_extract(json, '$.day') = ?2 ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok(ChildWish {
+                event_id: EventId::new(r.get::<_, String>(0)?),
+                persona_id: PersonaId::new(r.get::<_, String>(1)?),
+                with: PersonaId::new(r.get::<_, String>(2)?),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 5 (D54)
+    /// The pairs `(a, b)` of `room` whose mutual wish of `day` is already
+    /// settled: a chosen birth (`persona.born.origin = chosen`, its
+    /// parents) or a `child.wish_lapsed`.
+    pub fn child_wishes_settled(
+        &self,
+        room: &RoomId,
+        day: u32,
+    ) -> Result<Vec<(PersonaId, PersonaId, bool)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(json, '$.payload.parents[0]'), \
+             json_extract(json, '$.payload.parents[1]'), 1 FROM events \
+             WHERE session_id = ?1 AND kind = 'persona.born' \
+             AND json_extract(json, '$.payload.origin') = 'chosen' \
+             AND json_extract(json, '$.day') = ?2 \
+             UNION ALL SELECT json_extract(json, '$.payload.a'), \
+             json_extract(json, '$.payload.b'), 0 FROM events \
+             WHERE session_id = ?1 AND kind = 'child.wish_lapsed' \
+             AND json_extract(json, '$.day') = ?2",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok((
+                PersonaId::new(r.get::<_, String>(0)?),
+                PersonaId::new(r.get::<_, String>(1)?),
+                r.get::<_, i64>(2)? == 1,
+            ))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

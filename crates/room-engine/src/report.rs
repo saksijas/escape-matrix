@@ -245,8 +245,10 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         &pick(&|e| match &e.body {
             EventKind::PersonaBorn(b) => {
                 let parents: Vec<&str> = b.parents.iter().map(|p| p.as_str()).collect();
+                // v2 Task 5: a chosen child says so.
+                let chosen = if b.origin.is_some() { ", chosen" } else { "" };
                 Some(format!(
-                    "{} \"{}\": {}, generation {}, parents [{}]",
+                    "{} \"{}\": {}, generation {}, parents [{}]{chosen}",
                     b.persona_id,
                     flat(&b.name),
                     name(&b.birth_kind),
@@ -257,6 +259,35 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             _ => None,
         }),
     );
+    // v2 Task 5 (design v2 §5.7, D54): one line each, only when there was
+    // a chosen birth or a lapsed mutual wish.
+    let chosen = pick(&|e| match &e.body {
+        EventKind::PersonaBorn(b) if b.origin.is_some() => {
+            let parents: Vec<&str> = b.parents.iter().map(|p| p.as_str()).collect();
+            Some(format!("{} → {}", parents.join(" + "), b.persona_id))
+        }
+        _ => None,
+    });
+    if !chosen.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nChosen births: {} ({})",
+            chosen.len(),
+            chosen.join("; ")
+        );
+    }
+    let lapsed = pick(&|e| match &e.body {
+        EventKind::ChildWishLapsed(l) => Some(format!("{} + {}: {}", l.a, l.b, flat(&l.reason))),
+        _ => None,
+    });
+    if !lapsed.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nChosen wishes lapsed: {} ({})",
+            lapsed.len(),
+            lapsed.join("; ")
+        );
+    }
 
     // Rule patches: applied; rejected and failed votes (system/rules,
     // chair); the population shortfall (system/evolution) on its own.

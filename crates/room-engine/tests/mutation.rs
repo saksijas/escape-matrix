@@ -31,6 +31,7 @@ fn born(s: &mut Store, room: &str, id: &str, kind: BirthKind, parents: &[&str]) 
         model_origin: None,
         seeds: vec![], // v2 Task 2
         mix_fallback: None,
+        origin: None, // v2 Task 5
     });
     let e = s
         .new_event(Actor::system("test"), body)

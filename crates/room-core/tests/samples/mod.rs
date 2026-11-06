@@ -186,6 +186,7 @@ pub fn all() -> Vec<EventKind> {
             model_origin: None,
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
+            origin: None, // v2 Task 5
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
@@ -438,6 +439,17 @@ pub fn all() -> Vec<EventKind> {
         K::SupervisorFailed(SupervisorFailed {
             persona_id: p("skeptic"),
             reason: "the judge was clamped".into(),
+        }),
+        // v2 Task 5
+        K::ChildWished(ChildWished {
+            persona_id: p("skeptic"),
+            with: p("innovator"),
+            reason: "We argue well; a child of both would argue better.".into(),
+        }),
+        K::ChildWishLapsed(ChildWishLapsed {
+            a: p("skeptic"),
+            b: p("innovator"),
+            reason: "population full: 6 living of population_max 6".into(),
         }),
     ]
 }

@@ -25,6 +25,19 @@
 //! retry told what was wrong; still invalid → `reflection.failed` and no
 //! memory from this persona's reflection.
 //!
+//! v2 Task 5 (design v2 §5.7, D54): a reflection may carry
+//! `want_child_with {persona_id, reason}`, stated plainly in the prompt,
+//! which also lists the persona's own latest respect and warmth toward
+//! each living persona it holds a relationship memory about. After the
+//! memories are written (so one written now counts), the named persona is
+//! checked: another living persona of the room with at least one
+//! relationship memory of the wisher about it; no number gates it. Valid →
+//! `child.wished` (by the persona, caused by the call) and `child_wished`
+//! in the `tool.result`; malformed or invalid → refused, listed as
+//! `child_wish_refused`, and the rest of the reflection is kept (as a
+//! refused rewrite is). Mutual wishes are acted on at the end of the day
+//! ([`crate::birth::chosen`]).
+//!
 //! The calls carry the day's last round and `slot` = the persona's seat
 //! index, so mock fixtures key them `(persona, day, round, slot, reflect)`.
 
@@ -38,6 +51,7 @@ use room_core::kinds::Mutation;
 
 use crate::philosophy::{self, NewVersion};
 use room_core::id::{EventId, PersonaId, prefix};
+use room_core::kinds::ChildWished; // v2 Task 5
 use room_core::kinds::{
     EventKind, MemoryKind, ReflectionFailed, ToolCalled, ToolOutcome, ToolResult,
 };
@@ -72,7 +86,7 @@ const MEMORY_KEYS: &[&str] = &[
     "respect", // v1 Task 6
     "warmth",
 ];
-const TOP_KEYS: &[&str] = &["memories", "rewrite_philosophy"];
+const TOP_KEYS: &[&str] = &["memories", "rewrite_philosophy", "want_child_with"]; // v2 Task 5
 
 /// One checked memory of a reflection.
 struct Checked {
@@ -123,7 +137,24 @@ struct Accepted {
     /// Final review minor: why a `rewrite_philosophy` was refused. The
     /// memories are still written; only the rewrite is not.
     rewrite_refused: Option<String>,
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// A well-formed `want_child_with`, checked against the room after the
+    /// memories are written (so a relationship memory of today counts).
+    wish: Option<Wish>,
+    /// Why a `want_child_with` was refused (malformed). The rest of the
+    /// reflection is kept, as with a refused rewrite.
+    wish_refused: Option<String>,
 }
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// A well-formed `want_child_with {persona_id, reason}`.
+struct Wish {
+    with: String,
+    reason: String,
+}
+
+// v2 Task 5
+const WISH_KEYS: &[&str] = &["persona_id", "reason"];
 
 // v0 Task 8
 /// A checked `rewrite_philosophy`: non-blank text that differs from the
@@ -185,6 +216,15 @@ fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
          You may also rewrite your philosophy with rewrite_philosophy {{text, reason, \
          evidence}}. A rewrite is permanent; nothing is ever undone.\n"
     );
+    // v2 Task 5 (design v2 §5.7, D54): stated plainly, as voting is.
+    let _ = writeln!(
+        s,
+        "You may also name one other persona you want a child with: want_child_with \
+         {{persona_id, reason}}. You can name only someone you hold a relationship view of \
+         (a relationship memory, one you write in this reflection included). \
+         If they name you too in their reflection today, a child of you both is born \
+         tonight; nobody is retired for it. If only you name them, nothing happens."
+    );
     s
 }
 
@@ -245,8 +285,58 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
             );
         }
     }
+    // v2 Task 5 (design v2 §5.7, D54): its own current feelings toward
+    // each persona it could name for a child.
+    let _ = write!(s, "{}", candidates(engine, p)?);
     let _ = write!(s, "\nReflect now.\n");
     Ok(s)
+}
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// The personas `p` could name in `want_child_with` (other living personas
+/// it holds a relationship memory about), each with `p`'s own latest
+/// respect and warmth, as a prompt block.
+fn candidates(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError> {
+    let mut lines = vec![];
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    for o in living.iter().filter(|o| o.persona_id != p.persona_id) {
+        let views = engine.store.lock().relationships_about(
+            &engine.room_id,
+            &p.persona_id,
+            &o.persona_id,
+        )?;
+        if views.is_empty() {
+            continue;
+        }
+        // Newest first: the latest number written for each.
+        let respect = views.iter().find_map(|m| m.respect);
+        let warmth = views.iter().find_map(|m| m.warmth);
+        let show = |name: &str, x: Option<f64>| {
+            x.map_or_else(
+                || format!("{name} not written"),
+                |x| format!("{name} {x:.2}"),
+            )
+        };
+        lines.push(format!(
+            "- {} ({}): {}, {}",
+            clean(o.persona_id.as_str()),
+            clean(&o.name),
+            show("respect", respect),
+            show("warmth", warmth)
+        ));
+    }
+    if lines.is_empty() {
+        return Ok(
+            "\nYou hold no relationship view of anyone in the room yet; a relationship memory \
+             you write now would let you name that persona for a child.\n"
+                .to_owned(),
+        );
+    }
+    Ok(format!(
+        "\nThe personas you could name for a child (you hold a relationship view of each), \
+         with your own current feelings toward them:\n{}\n",
+        lines.join("\n")
+    ))
 }
 
 fn correction(reason: &str) -> String {
@@ -543,12 +633,47 @@ fn write_all(
         );
         version = Some(v.version);
     }
+    // v2 Task 5 (design v2 §5.7, D54): the wish, after the memories (a
+    // relationship memory written just now counts as a relation).
+    let mut wished: Option<String> = None;
+    let mut wish_refused = reflection.wish_refused;
+    if let Some(w) = reflection.wish {
+        match wish_check(engine, persona, &w.with)? {
+            Ok(with) => {
+                engine.append(
+                    engine
+                        .event_now(
+                            actor.clone(),
+                            EventKind::ChildWished(ChildWished {
+                                persona_id: persona.clone(),
+                                with: with.clone(),
+                                reason: w.reason,
+                            }),
+                        )
+                        .caused_by(called.clone()),
+                )?;
+                wished = Some(with.to_string());
+            }
+            Err(why) => wish_refused = Some(why),
+        }
+    }
     // Final review minor
     if let Some(why) = &reflection.rewrite_refused {
         let _ = write!(
             message,
             " Your philosophy was not rewritten: {why}. It stays as it is."
         );
+    }
+    // v2 Task 5
+    if let Some(with) = &wished {
+        let _ = write!(
+            message,
+            " Your wish for a child with {with} is recorded; it comes true only if they \
+             name you today too."
+        );
+    }
+    if let Some(why) = &wish_refused {
+        let _ = write!(message, " Your wish for a child was not recorded: {why}.");
     }
     let mut result = json!({
         "message": message,
@@ -561,12 +686,75 @@ fn write_all(
     if let Some(why) = reflection.rewrite_refused {
         result["rewrite_refused"] = json!(why);
     }
+    // v2 Task 5: only when a wish was made (older results stay identical).
+    if let Some(with) = wished {
+        result["child_wished"] = json!(with);
+    }
+    if let Some(why) = wish_refused {
+        result["child_wish_refused"] = json!(why);
+    }
     // Reflect repair: only when something was repaired (older results stay
     // byte-identical).
     if !repaired.is_empty() {
         result["repaired"] = Value::Array(repaired);
     }
     Ok((ToolOutcome::Ok, result))
+}
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// A wish's named persona checked against the room: another living persona
+/// of this room that `persona` holds at least one relationship memory
+/// about. No number gates it. `Err` says why, in plain words.
+fn wish_check(
+    engine: &Engine,
+    persona: &PersonaId,
+    with: &str,
+) -> Result<Result<PersonaId, String>, EngineError> {
+    if with == persona.as_str() {
+        return Ok(Err(
+            "you named yourself; a child needs another persona".into()
+        ));
+    }
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    let Some(other) = living.iter().find(|o| o.persona_id.as_str() == with) else {
+        return Ok(Err(format!(
+            "`{}` is not a living persona of this room",
+            cap(with)
+        )));
+    };
+    let views =
+        engine
+            .store
+            .lock()
+            .relationships_about(&engine.room_id, persona, &other.persona_id)?;
+    if views.is_empty() {
+        return Ok(Err(format!(
+            "you hold no relationship view of {}; a real relation must exist first",
+            other.persona_id
+        )));
+    }
+    Ok(Ok(other.persona_id.clone()))
+}
+
+// v2 Task 5
+/// `want_child_with` checked for shape: an object with a non-blank
+/// `persona_id` and `reason`. `Err` = refused, and why.
+fn check_wish(w: &Value) -> Result<Wish, String> {
+    let Some(o) = w.as_object() else {
+        return Err("`want_child_with` must be an object {persona_id, reason}".into());
+    };
+    if let Some(r) = unknown_key(o, WISH_KEYS, "want_child_with") {
+        return Err(r);
+    }
+    let with = match o.get("persona_id").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.trim().to_owned(),
+        _ => return Err("want_child_with needs a persona_id".into()),
+    };
+    let reason = match o.get("reason").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.to_owned(),
+        _ => return Err("want_child_with needs a reason".into()),
+    };
+    Ok(Wish { with, reason })
 }
 
 // v1 Task 6
@@ -728,6 +916,14 @@ fn check(
             None
         }
     };
+    // v2 Task 5 (D54): a malformed wish is refused; the reflection is kept.
+    let (wish, wish_refused) = match obj.get("want_child_with") {
+        None | Some(Value::Null) => (None, None),
+        Some(w) => match check_wish(w) {
+            Ok(w) => (Some(w), None),
+            Err(why) => (None, Some(why)),
+        },
+    };
     for (i, item) in items.iter().enumerate() {
         let what = format!("memory {}", i + 1);
         let Some(m) = item.as_object() else {
@@ -858,6 +1054,8 @@ fn check(
         dropped_evidence,
         rewrite,
         rewrite_refused,
+        wish, // v2 Task 5
+        wish_refused,
     }))
 }
 

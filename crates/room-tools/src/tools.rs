@@ -152,6 +152,15 @@ fn reflect_schema() -> Value {
         }),
         &["text", "reason", "evidence"],
     );
+    // v2 Task 5 (design v2 §5.7, D54): the wish for a child, a reflection
+    // field (not a tool), so personas born before v2 have it too.
+    let wish = object(
+        json!({
+            "persona_id": {"type": "string"},
+            "reason": {"type": "string"},
+        }),
+        &["persona_id", "reason"],
+    );
     object(
         json!({
             "memories": {
@@ -161,6 +170,7 @@ fn reflect_schema() -> Value {
                 "maxItems": REFLECT_MAX,
             },
             "rewrite_philosophy": rewrite,
+            "want_child_with": wish, // v2 Task 5
         }),
         &["memories"],
     )
@@ -218,7 +228,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         REFLECT => (
             REFLECT,
             "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
-             rewrite your philosophy. Memories are yours alone; a rewrite is permanent.",
+             rewrite your philosophy or name one persona you want a child with. Memories \
+             are yours alone; a rewrite is permanent.", // v2 Task 5: the wish
             reflect_schema(),
         ),
         // v0 Task 9: offered only in the end-of-day distillation call.

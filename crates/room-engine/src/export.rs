@@ -328,22 +328,33 @@ pub fn memories_json(
 }
 
 /// `lineage.json`: every persona born in the room, its parents, generation,
-/// birth and retirement, and its latest version.
+/// birth and retirement, and its latest version. v2 Task 5 (D54): a chosen
+/// child also carries `"origin": "chosen"` (read from its `persona.born`);
+/// every other entry is unchanged, with no `origin` key.
 pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
-    Ok(arr(rows(
+    let mut out = rows(
         store,
         "SELECT p.event_seq AS seq, p.persona_id, p.name, p.birth_kind, p.parents, p.generation, \
          p.birth_day, p.inherited_memory_ids, p.tools_allowed, \
          s.day AS retired_day, s.reason AS retired_reason, \
          (SELECT MAX(v.version) FROM persona_versions v \
           WHERE v.session_id = p.session_id AND v.persona_id = p.persona_id) \
-         AS version \
+         AS version, \
+         (SELECT json_extract(e.json, '$.payload.origin') FROM events e \
+          WHERE e.seq = p.event_seq) AS origin \
          FROM personas p LEFT JOIN persona_status s \
          ON s.session_id = p.session_id AND s.persona_id = p.persona_id \
          WHERE p.session_id = ?1 ORDER BY p.event_seq",
         room,
         &["parents", "inherited_memory_ids", "tools_allowed"],
-    )?))
+    )?;
+    // v2 Task 5: `origin` only where a birth has one.
+    for r in &mut out {
+        if r.get("origin").is_some_and(Value::is_null) {
+            r.remove("origin");
+        }
+    }
+    Ok(arr(out))
 }
 
 /// `rules.json`: the current rules, every version, every vote with its

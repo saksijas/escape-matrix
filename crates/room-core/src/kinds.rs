@@ -118,6 +118,9 @@ event_kinds! {
     StagnationNominated(StagnationNominated) = "stagnation.nominated",
     SupervisorJudged(SupervisorJudged) = "supervisor.judged",
     SupervisorFailed(SupervisorFailed) = "supervisor.failed",
+    // v2 Task 5 (design v2 §5.7, §6; D54)
+    ChildWished(ChildWished) = "child.wished",
+    ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -160,6 +163,11 @@ snake_enums! {
     // v2 Task 4 (D45)
     /// The supervisor's verdict on a nominated persona.
     pub enum SupervisorVerdict { Stagnant, Evolving, }
+    // v2 Task 5 (D54)
+    /// How a birth came about, when it was not the evolution tick's own
+    /// choice: `chosen` = two living personas named each other in the same
+    /// day's reflection.
+    pub enum BirthOrigin { Chosen, }
     pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
@@ -448,6 +456,12 @@ payloads! {
         /// two unseated seeds, or the blend failed or was clamped).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mix_fallback: Option<String>,
+        // v2 Task 5 (design v2 §5.7, D54)
+        /// `chosen` for a child its two parents asked for (mutual
+        /// `child.wished` the same day). Absent (and not serialised) for
+        /// every other birth and every pre-v2 event.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub origin: Option<BirthOrigin>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.
@@ -532,6 +546,27 @@ payloads! {
     /// so no retirement; the persona may be nominated again. One line.
     pub struct SupervisorFailed {
         pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 Task 5 (design v2 §5.7, §6; D54)
+    /// A persona's valid end-of-day wish for a child with `with` (actor:
+    /// the persona; `caused_by` = its `reflect` tool call). Valid: `with`
+    /// is another living persona of the room it holds at least one
+    /// relationship memory about. A one-sided wish has no effect.
+    pub struct ChildWished {
+        pub persona_id: PersonaId,
+        pub with: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 Task 5 (D54)
+    /// A mutual wish of `a` and `b` (`a` named the other first) that gave
+    /// no child: the population was full, the day already had its chosen
+    /// birth, a parent no longer lived, or the blend failed or was clamped.
+    pub struct ChildWishLapsed {
+        pub a: PersonaId,
+        pub b: PersonaId,
         pub reason: String,
     }
 

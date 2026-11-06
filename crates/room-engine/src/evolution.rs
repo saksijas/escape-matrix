@@ -20,6 +20,13 @@
 //!    caused by the oldest retirement not yet replaced. None possible → the
 //!    room carries on short (ruling D14), recorded once a day as
 //!    `rule.rejected { rule: "population", reason: "population not reached: …" }`.
+//!
+//!    4c. v2 Task 5 (D54) **Chosen births** ([`crate::birth::chosen`]): a
+//!    mutual `child.wished` of today, both parents living, gives at most
+//!    one child a day while living < `population_max`; otherwise
+//!    `child.wish_lapsed`. Here, not earlier: a parent retired in step 2
+//!    is no parent, and the refill (4b) keeps `population` first, so a
+//!    chosen child is extra and never takes the room past `population_max`.
 //! 5. **Forced mutation**: each living persona not born today, with
 //!    probability `mutation_rate` (`Rng::for_draw(rng_seed, ["mutation",
 //!    day, persona])`), gets [`crate::mutation::random`].
@@ -209,6 +216,13 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
             break;
         }
     }
+
+    // 4c. v2 Task 5 (design v2 §5.7, D54): chosen births, after the
+    // retirements (a parent retired today cannot be one) and after the
+    // refill (the room's own births keep `population` first; a chosen child
+    // is extra, counted against `population_max`, so the room never passes
+    // it). At most one a day; nobody is retired for it.
+    birth::chosen(engine).await?;
 
     // 5. Forced mutation, a dial.
     let rate: f64 = rules::get(&engine.store.lock(), &room, "mutation_rate")?;

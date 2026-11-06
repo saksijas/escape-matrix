@@ -52,6 +52,7 @@ fn store() -> Store {
             model_origin: None,
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
+            origin: None, // v2 Task 5
         });
         let e = store
             .new_event(Actor::system("seed"), born)

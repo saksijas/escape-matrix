@@ -50,6 +50,7 @@ use room_core::kinds::{
     BirthKind, EventKind, MemoryKind, MemoryWritten, ModelOrigin, Mutation, PersonaBorn,
     PersonaSeated, PersonaVersioned, ReflectionFailed,
 };
+use room_core::kinds::{BirthOrigin, ChildWishLapsed}; // v2 Task 5
 use room_core::seed::Seed;
 use room_llm::{CallContext, CallKind, ChatRequest, Message, Role};
 use room_store::{LivingPersona, Memory};
@@ -87,6 +88,21 @@ pub const MIX_BLEND_FAILED: &str = "blend failed";
 pub const MIX_BLEND_CLAMPED: &str = "blend clamped";
 /// `by.via` of a mixed newcomer's v1.
 pub const MIX_VIA: &str = "mix";
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// `by.via` of a chosen child's v1.
+pub const CHOSEN_VIA: &str = "chosen";
+/// `child.wish_lapsed.reason` prefix: the room is at `population_max`.
+pub const LAPSE_FULL: &str = "population full";
+/// `child.wish_lapsed.reason` prefix: the day already had its chosen birth.
+pub const LAPSE_ONE_A_DAY: &str = "already one chosen birth today";
+/// `child.wish_lapsed.reason` prefix: a parent no longer lives.
+pub const LAPSE_GONE: &str = "a parent no longer lives";
+/// `child.wish_lapsed.reason` prefix: no valid blend after one retry, or
+/// the provider failed.
+pub const LAPSE_BLEND_FAILED: &str = "blend failed";
+/// `child.wish_lapsed.reason` prefix: this blend call hit a budget wall.
+pub const LAPSE_BLEND_CLAMPED: &str = "blend clamped";
 
 // v2 Task 2 (design v2 §5.2, D44, D49)
 /// A child's gene. One draw from `Rng::for_draw(rng_seed, ["gene-birth",
@@ -386,22 +402,9 @@ async fn child(
         return Ok(None);
     };
     let (a, b) = (a.clone(), b.clone());
-    let system = "A new persona is born in the room from two parents. Write it: one \
-         philosophy, first person, 150 to 300 words, that blends both parents' beliefs into \
-         something that is neither of them, and a short name for it. Call blend once."
-        .to_owned();
-    let user = format!(
-        "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
-        clean(&a.name),
-        clean(a.persona_id.as_str()),
-        clean(&a.philosophy).trim_end(),
-        clean(&b.name),
-        clean(b.persona_id.as_str()),
-        clean(&b.philosophy).trim_end(),
-    );
-    let accepted = match blend(engine, cause.clone(), index, system, user).await? {
-        Structured::Accepted(acc) => acc,
-        Structured::Failed { response, .. } => {
+    match child_of(engine, cause, index, &a, &b, None).await? {
+        Made::Born(id) => Ok(Some(id)),
+        Made::Failed(response) => {
             engine.append(
                 engine
                     .event_now(
@@ -413,8 +416,62 @@ async fn child(
                     )
                     .caused_by(response),
             )?;
-            return Ok(None);
+            Ok(None)
         }
+    }
+}
+
+// v2 Task 5
+/// What [`child_of`] made: a child, or no valid blend (the last response).
+enum Made {
+    Born(PersonaId),
+    Failed(EventId),
+}
+
+// v2 Task 5 (D54)
+/// The two `child.wished` events behind a chosen birth, in order.
+#[derive(Clone)]
+struct Chosen {
+    first: EventId,
+    second: EventId,
+}
+
+/// A child of `a` and `b`: the forced blend, then the whole birth and its
+/// random mutation. v2 Task 5: shared by the tick's child (`chosen =
+/// None`, unchanged) and a chosen birth (`origin: chosen`, the wishes as
+/// evidence, no retirement behind it).
+async fn child_of(
+    engine: &mut Engine,
+    cause: Option<EventId>,
+    index: u32,
+    a: &LivingPersona,
+    b: &LivingPersona,
+    chosen: Option<Chosen>,
+) -> Result<Made, EngineError> {
+    let system = if chosen.is_some() {
+        // v2 Task 5
+        "A new persona is born in the room from two parents who chose to have a child \
+         together. Write it: one philosophy, first person, 150 to 300 words, that blends both \
+         parents' beliefs into something that is neither of them, and a short name for it. \
+         Call blend once."
+    } else {
+        "A new persona is born in the room from two parents. Write it: one \
+         philosophy, first person, 150 to 300 words, that blends both parents' beliefs into \
+         something that is neither of them, and a short name for it. Call blend once."
+    }
+    .to_owned();
+    let user = format!(
+        "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
+        clean(&a.name),
+        clean(a.persona_id.as_str()),
+        clean(&a.philosophy).trim_end(),
+        clean(&b.name),
+        clean(b.persona_id.as_str()),
+        clean(&b.philosophy).trim_end(),
+    );
+    let accepted = match blend(engine, cause.clone(), index, system, user).await? {
+        Structured::Accepted(acc) => acc,
+        Structured::Failed { response, .. } => return Ok(Made::Failed(response)),
     };
     let (name, text) = accepted.value;
     let room = engine.room_id.clone();
@@ -450,6 +507,28 @@ async fn child(
     let (model, model_origin) = gene.unzip();
     let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let pair = format!("{}+{}", a.persona_id, b.persona_id);
+    // v2 Task 5 (D54): a chosen birth names its origin and cites the wishes.
+    let (via, reason, mut evidence, seat) = match &chosen {
+        Some(c) => (
+            CHOSEN_VIA,
+            format!(
+                "chosen child of {} and {}: each named the other on day {}",
+                a.persona_id, b.persona_id, engine.day
+            ),
+            vec![c.first.to_string(), c.second.to_string()],
+            format!(
+                "birth: chosen child of {} and {}",
+                a.persona_id, b.persona_id
+            ),
+        ),
+        None => (
+            "blend",
+            format!("blend of {} and {}", a.persona_id, b.persona_id),
+            vec![],
+            format!("birth: child of {} and {}", a.persona_id, b.persona_id),
+        ),
+    };
+    evidence.push(accepted.called.to_string());
     let mut batch = BirthBatch::new(
         engine,
         Some(cause.unwrap_or_else(|| accepted.called.clone())),
@@ -465,16 +544,12 @@ async fn child(
             model_origin,
             seeds: vec![],
             mix_fallback: None,
+            origin: chosen.as_ref().map(|_| BirthOrigin::Chosen), // v2 Task 5
         },
         text,
-        birth_provenance(
-            pair,
-            "blend",
-            format!("blend of {} and {}", a.persona_id, b.persona_id),
-            vec![accepted.called.to_string()],
-        ),
+        birth_provenance(pair, via, reason, evidence),
         Mutation::Blend,
-        format!("birth: child of {} and {}", a.persona_id, b.persona_id),
+        seat,
     );
     // v1 Task 6 (design v1 §5.7, D32): a child gets the parents' distilled
     // notes and these two stubs, never a parent's relationship memories (or
@@ -501,7 +576,7 @@ async fn child(
     // The mutation is a model call, so it cannot share the transaction; a
     // crash before it is finished by the next tick (evolution step 4a).
     mutation::random(engine, &id, Some(v1)).await?;
-    Ok(Some(id))
+    Ok(Made::Born(id))
 }
 
 // v2 Task 2 (D49)
@@ -563,6 +638,168 @@ async fn blend(
     forced_call(engine, ctx, req, BLEND, &actor(), check).await
 }
 
+// v2 Task 5 (design v2 §5.7, D54): chosen parenthood.
+/// The end-of-day chosen births of the engine's day (evolution step 4c).
+///
+/// Mutual pairs: A named B and B named A in today's `child.wished`, taken
+/// in the order the second wish was made. Each pair not yet settled today
+/// (a chosen birth or a `child.wish_lapsed`; so a resumed tick never asks
+/// twice) is, in turn:
+/// - lapsed if either parent no longer lives (`a parent no longer lives`);
+/// - lapsed if today already has its one chosen birth;
+/// - lapsed if the living population is at `population_max` (`population
+///   full`), so a chosen birth never takes the room past it;
+/// - otherwise born: [`child_of`] with `origin: chosen`, the gene from one
+///   parent ([`child_gene`]), no retirement. A blend that fails twice or
+///   whose provider fails lapses the wish. Fix-round lesson of Task 2: the
+///   walls are checked first, so a kill, halt or pause already holding
+///   propagates with no call and no record; only a clamp raised by this
+///   blend call lapses the wish (`blend clamped`), and then the pause
+///   propagates as always.
+///
+/// Returns the child born, if one was.
+pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineError> {
+    let room = engine.room_id.clone();
+    let day = engine.day;
+    let wishes = engine.store.lock().child_wishes_on(&room, day)?;
+    // Mutual pairs, in the order consent became mutual.
+    let mut pairs: Vec<(PersonaId, PersonaId, Chosen)> = vec![];
+    for (j, w) in wishes.iter().enumerate() {
+        let Some(first) = wishes[..j]
+            .iter()
+            .find(|f| f.persona_id == w.with && f.with == w.persona_id)
+        else {
+            continue;
+        };
+        pairs.push((
+            first.persona_id.clone(),
+            w.persona_id.clone(),
+            Chosen {
+                first: first.event_id.clone(),
+                second: w.event_id.clone(),
+            },
+        ));
+    }
+    let mut born = None;
+    for (a, b, wished) in pairs {
+        let settled = engine.store.lock().child_wishes_settled(&room, day)?;
+        let mut done_today = false;
+        let mut this_settled = false;
+        for (x, y, birth) in &settled {
+            done_today |= *birth;
+            this_settled |= (x == &a && y == &b) || (x == &b && y == &a);
+        }
+        if this_settled {
+            continue;
+        }
+        let living = engine.store.lock().living_personas(&room)?;
+        let find = |p: &PersonaId| living.iter().find(|l| &l.persona_id == p).cloned();
+        let (Some(pa), Some(pb)) = (find(&a), find(&b)) else {
+            let gone: Vec<&str> = [&a, &b]
+                .into_iter()
+                .filter(|p| find(p).is_none())
+                .map(PersonaId::as_str)
+                .collect();
+            let why = format!("{LAPSE_GONE}: {} retired today", gone.join(" and "));
+            lapse(engine, &a, &b, &wished, why)?;
+            continue;
+        };
+        if done_today {
+            lapse(engine, &a, &b, &wished, LAPSE_ONE_A_DAY.to_owned())?;
+            continue;
+        }
+        let max = rules::population_max(engine)?;
+        if living.len() >= max as usize {
+            let why = format!(
+                "{LAPSE_FULL}: {} living of population_max {max}",
+                living.len()
+            );
+            lapse(engine, &a, &b, &wished, why)?;
+            continue;
+        }
+        let index = engine.store.lock().births_on(&room, day)?;
+        // A kill, halt or pause that already holds stops here: no blend, no
+        // record (the wish is still open for a resumed tick).
+        engine.check_walls()?;
+        let why = match child_of(
+            engine,
+            Some(wished.second.clone()),
+            index,
+            &pa,
+            &pb,
+            Some(wished.clone()),
+        )
+        .await
+        {
+            Ok(Made::Born(id)) => {
+                born = Some(id);
+                continue;
+            }
+            Ok(Made::Failed(response)) => {
+                format!("{LAPSE_BLEND_FAILED}: no valid blend call after one retry ({response})")
+            }
+            // The child was committed and its random mutation stopped (a
+            // clamp, a kill): the birth stands; evolution step 4a finishes
+            // the mutation on the resumed tick. Never a lapse.
+            Err(e) if pair_born(engine, &a, &b)? => return Err(e),
+            // This blend call's own clamp (the walls were clear just
+            // before): the wish lapses, then the room pauses as always. A
+            // halt or any other pause is not a clamp and propagates.
+            Err(EngineError::Paused { reason })
+                if engine.budget_hold().is_some() && !engine.is_halted() =>
+            {
+                lapse(
+                    engine,
+                    &a,
+                    &b,
+                    &wished,
+                    format!("{LAPSE_BLEND_CLAMPED}: {reason}"),
+                )?;
+                return Err(EngineError::Paused { reason });
+            }
+            Err(EngineError::Router(_)) => {
+                format!("{LAPSE_BLEND_FAILED}: the provider call failed")
+            }
+            Err(e) => return Err(e),
+        };
+        lapse(engine, &a, &b, &wished, why)?;
+    }
+    Ok(born)
+}
+
+// v2 Task 5
+/// Whether today's chosen birth is the child of `a` and `b`.
+fn pair_born(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, EngineError> {
+    Ok(engine
+        .store
+        .lock()
+        .child_wishes_settled(&engine.room_id, engine.day)?
+        .iter()
+        .any(|(x, y, birth)| *birth && ((x == a && y == b) || (x == b && y == a))))
+}
+
+// v2 Task 5
+/// `child.wish_lapsed {a, b, reason}`, caused by the second wish.
+fn lapse(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+    reason: String,
+) -> Result<(), EngineError> {
+    let body = EventKind::ChildWishLapsed(ChildWishLapsed {
+        a: a.clone(),
+        b: b.clone(),
+        reason,
+    });
+    engine.append(
+        engine
+            .event_now(actor(), body)
+            .caused_by(wished.second.clone()),
+    )?;
+    Ok(())
+}
+
 fn clone(
     engine: &mut Engine,
     cause: Option<EventId>,
@@ -616,6 +853,7 @@ fn clone(
             model_origin,
             seeds: vec![],
             mix_fallback: None,
+            origin: None, // v2 Task 5
         },
         version.philosophy,
         birth_provenance(
@@ -741,6 +979,7 @@ fn single_seed(
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],
             mix_fallback: Some(why),
+            origin: None, // v2 Task 5
         },
         seed.philosophy.clone(),
         birth_provenance(
@@ -790,6 +1029,7 @@ async fn mixed(
             model: gene,
             seeds: vec![a.id.clone(), b.id.clone()],
             mix_fallback: None,
+            origin: None, // v2 Task 5
         },
         text,
         birth_provenance(

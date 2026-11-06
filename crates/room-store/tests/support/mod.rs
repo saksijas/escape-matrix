@@ -98,6 +98,7 @@ pub fn born(id: &str) -> EventKind {
         model_origin: None,
         seeds: vec![], // v2 Task 2
         mix_fallback: None,
+        origin: None, // v2 Task 5
     })
 }
 
@@ -517,6 +518,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             model_origin: None,
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
+            origin: None, // v2 Task 5
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

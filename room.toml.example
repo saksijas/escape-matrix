@@ -128,6 +128,7 @@ room_cap = 3                     # rooms one room.db may hold and `room run` run
 cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
+# population_max = 7            # sandbox; v2 Task 5: chosen births only below it (default population + 2, 2..32)
 min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
 report_every_days = 1
 pause_every_days = 0             # 0 = never

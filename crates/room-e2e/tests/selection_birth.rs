@@ -681,6 +681,7 @@ async fn birth_batch_failure_writes_nothing() {
         model_origin: None,
         seeds: vec![], // v2 Task 2
         mix_fallback: None,
+        origin: None, // v2 Task 5
     });
     let squatter = engine
         .store
