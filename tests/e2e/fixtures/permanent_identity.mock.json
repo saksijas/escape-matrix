@@ -54,7 +54,7 @@
       "round": 1,
       "slot": 1,
       "kind": "turn",
-      "status": 500,
+      "status": 400,
       "raw": "{\"error\":\"upstream crashed\"}"
     },
     {
@@ -76,7 +76,7 @@
       "round": "*",
       "slot": "*",
       "kind": "reflect",
-      "status": 500,
+      "status": 400,
       "raw": "{\"error\":\"upstream crashed\"}"
     },
     {

@@ -139,6 +139,12 @@ fn unit_has_restart_and_envfile() {
     let unit = read("deploy/room.service");
     let d = directives(&unit);
     assert_eq!(get(&d, "Restart"), ["on-failure"]);
+    // Final review I1 (ruling D39): the router retries short outages
+    // itself; the unit's start limit only catches a real, lasting failure
+    // (20 starts an hour, a minute apart), not a few minutes of 429s.
+    assert_eq!(get(&d, "RestartSec"), ["60"]);
+    assert_eq!(get(&d, "StartLimitIntervalSec"), ["3600"]);
+    assert_eq!(get(&d, "StartLimitBurst"), ["20"]);
     assert_eq!(get(&d, "User"), ["room"]);
     assert_eq!(get(&d, "WorkingDirectory"), ["/var/lib/room"]);
     assert_eq!(get(&d, "EnvironmentFile"), ["/etc/room/room.env"]);
@@ -394,6 +400,8 @@ fn deploy_guide_covers_the_operator_steps() {
         "D17",
         "https://",
         "chmod 0600",
+        "ca-certificates",
+        "StartLimitBurst=20",
     ] {
         assert!(
             doc.contains(needle),

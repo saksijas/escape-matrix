@@ -164,7 +164,7 @@ async fn selection_birth() {
     assert!(inno.rewrite_delta > 0.05);
 
     // Day 2: translator is flagged and retired in the tick; the child's
-    // blend call fails with HTTP 500 and the process stops mid-tick.
+    // blend call fails with HTTP 400 (not retried, final review I1) and the process stops mid-tick.
     assert!(engine.run(Some(1)).await.is_err());
     drop(engine);
     let ev = events(&h, MAIN);
@@ -664,7 +664,7 @@ async fn birth_batch_failure_writes_nothing() {
                 .session(SessionId::new("room-elsewhere")),
         )
         .unwrap();
-    // Day 2: the first blend answers HTTP 500 (fixture); resume.
+    // Day 2: the first blend answers HTTP 400 (fixture; a 500 would be retried); resume.
     assert!(engine.run(Some(1)).await.is_err());
     drop(engine);
     let mut engine = resume(&h, ROOM, &cfg, mock.clone());

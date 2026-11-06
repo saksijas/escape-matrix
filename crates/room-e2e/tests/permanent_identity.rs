@@ -259,7 +259,7 @@ async fn permanent_identity() {
     });
     assert_eq!(resumed, 1);
 
-    // Day 2 crashes on the moderator's turn (HTTP 500), mid-day.
+    // Day 2 crashes on the moderator's turn (HTTP 400: not retried, final review I1), mid-day.
     let mut engine = engine;
     assert!(matches!(
         engine.run(Some(1)).await,

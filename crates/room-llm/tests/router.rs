@@ -86,7 +86,7 @@ const FIXTURE: &str = r#"{"chat": [
   {"persona": "skeptic", "day": 1, "round": 4, "slot": 0, "kind": "turn", "raw": "garbage"},
   {"persona": "skeptic", "day": 1, "round": 4, "slot": 0, "kind": "turn", "raw": "garbage again"},
   {"persona": "skeptic", "day": 1, "round": 5, "slot": 0, "kind": "turn",
-   "status": 500, "raw": "{\"error\":\"boom\"}"}
+   "status": 400, "raw": "{\"error\":\"boom\"}"}
 ]}"#;
 
 struct Rig {
@@ -343,11 +343,11 @@ async fn http_and_transport_errors_are_recorded() {
         .chat(&mut r.store, &ctx(5), "persona", request())
         .await
         .unwrap_err();
-    assert!(matches!(err, RouterError::Http { status: 500 }), "{err:?}");
+    assert!(matches!(err, RouterError::Http { status: 400 }), "{err:?}");
     let EventKind::ModelResponse(p) = &all_events(&r.store)[1].body else {
         panic!()
     };
-    assert_eq!((p.outcome, p.status), (CallOutcome::HttpError, Some(500)));
+    assert_eq!((p.outcome, p.status), (CallOutcome::HttpError, Some(400)));
 
     // No fixture for round 99: a transport error, recorded, never invented.
     let err = r
@@ -356,7 +356,9 @@ async fn http_and_transport_errors_are_recorded() {
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Transport(_)), "{err:?}");
-    let EventKind::ModelResponse(p) = &all_events(&r.store)[3].body else {
+    // Final review I1: a transport error is retried until the window ends.
+    let events = all_events(&r.store);
+    let EventKind::ModelResponse(p) = &events.last().unwrap().body else {
         panic!()
     };
     assert_eq!((p.outcome, p.status), (CallOutcome::TransportError, None));
@@ -939,7 +941,8 @@ fn estimate_of(req_event: &Event, max_tokens: u64) -> (u64, f64) {
 #[tokio::test]
 async fn failed_call_counts_estimated_cost() {
     let mut r = rig();
-    // HTTP 500, then a transport error (no fixture), then malformed twice.
+    // HTTP 400, then a transport error (no fixture; final review I1: retried
+    // until the window ends), then malformed twice.
     for round in [5, 99, 4] {
         r.router
             .chat(&mut r.store, &ctx(round), "persona", request())
@@ -947,7 +950,9 @@ async fn failed_call_counts_estimated_cost() {
             .unwrap_err();
     }
     let events = all_events(&r.store);
-    assert_eq!(events.len(), 8);
+    assert_eq!(events.len() % 2, 0);
+    let attempts = events.len() / 2;
+    assert!(attempts > 4, "{attempts}");
     for pair in events.chunks(2) {
         let EventKind::ModelResponse(p) = &pair[1].body else {
             panic!()
@@ -975,7 +980,7 @@ async fn failed_call_counts_estimated_cost() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(row.0, 4);
+    assert_eq!(row.0, attempts as i64);
     // A successful call's cost is reported, not estimated.
     r.router
         .chat(&mut r.store, &ctx(1), "persona", request())
@@ -1084,6 +1089,7 @@ impl HttpTransport for Echo {
                 Ok(HttpResponse {
                     status: 401,
                     body: format!("{{\"error\": \"bad key {auth}\"}}"),
+                    retry_after: None,
                 })
             }
         })
@@ -1325,4 +1331,253 @@ fn subscription_token_header_is_redacted_by_name() {
     let safe = room_llm::redact(&headers, &[]);
     assert_eq!(safe["X-Subscription-Token"], "[redacted]");
     assert_eq!(safe["Accept"], "application/json");
+}
+
+// Final review I1 (ruling D39): transient provider errors (HTTP 408, 425,
+// 429, 5xx, transport) are retried with exponential backoff inside the
+// walls. Ways it can fail, each covered below:
+// - A 429 or 5xx ends the call at once (the run then exits and systemd's
+//   start limit leaves the service dead).
+// - A retry is not recorded as its own request/response pair, or a failed
+//   attempt carries no (estimated) cost.
+// - `Retry-After` is ignored, or a wait is not capped.
+// - A retry goes out after the kill switch is pulled, or past a cap.
+// - A non-transient 4xx (bad request, bad key) is retried.
+// - Retries never give up, or give up without the provider's error.
+// - A test sleeps in real time (the fake clock is advanced instead).
+
+const TRANSIENT: &str = r#"{"chat": [
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "status": 429, "raw": "{\"error\":\"rate limited\"}"},
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+   "text": "After the wait.", "usage": {"input": 10, "cached": 0, "output": 10}},
+  {"persona": "skeptic", "day": 1, "round": 2, "slot": 0, "kind": "turn",
+   "status": 503, "retry_after": 7, "raw": "{\"error\":\"overloaded\"}"},
+  {"persona": "skeptic", "day": 1, "round": 2, "slot": 0, "kind": "turn",
+   "text": "Seven seconds later.", "usage": {"input": 10, "cached": 0, "output": 10}},
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "status": 400, "raw": "{\"error\":\"bad request\"}"},
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+   "text": "Never reached."},
+  {"persona": "skeptic", "day": 1, "round": 4, "slot": 0, "kind": "turn",
+   "status": 502, "raw": "{\"error\":\"bad gateway\"}"},
+  {"persona": "skeptic", "day": 1, "round": 5, "slot": 0, "kind": "turn",
+   "status": 429, "retry_after": 100000, "raw": "{\"error\":\"come back tomorrow\"}"},
+  {"persona": "skeptic", "day": 1, "round": 5, "slot": 0, "kind": "turn",
+   "text": "Capped wait.", "usage": {"input": 10, "cached": 0, "output": 10}}
+]}"#;
+
+/// (request ts, response ts, status) of every recorded attempt.
+fn attempts(store: &Store) -> Vec<(i64, i64, Option<u16>)> {
+    let ev = all_events(store);
+    ev.chunks(2)
+        .filter(|p| p.len() == 2)
+        .map(|p| {
+            let EventKind::ModelRequest(_) = &p[0].body else {
+                panic!("{:?}", p[0].body.name())
+            };
+            let EventKind::ModelResponse(r) = &p[1].body else {
+                panic!("{:?}", p[1].body.name())
+            };
+            assert_eq!(p[1].caused_by.as_ref(), Some(&p[0].id));
+            assert!(p[1].cost.is_some(), "every attempt carries a cost");
+            (p[0].ts.unix_millis(), p[1].ts.unix_millis(), r.status)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_429_then_200_succeeds_with_two_recorded_pairs() {
+    let mut r = rig_full(caps(), None, TRANSIENT);
+    let out = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(out.response.text, "After the wait.");
+    assert_eq!(r.mock.calls(), 2);
+    let a = attempts(&r.store);
+    assert_eq!(a.len(), 2);
+    assert_eq!((a[0].2, a[1].2), (Some(429), Some(200)));
+    // The first backoff is 2 s (fake clock advanced, no real sleep).
+    assert!(a[1].0 - a[0].1 >= 2_000, "{a:?}");
+    let ev = all_events(&r.store);
+    assert!(ev[1].cost.as_ref().unwrap().estimated);
+    assert_eq!(out.response_event, ev[3].id);
+}
+
+#[tokio::test]
+async fn retry_after_is_honoured_and_capped() {
+    let mut r = rig_full(caps(), None, TRANSIENT);
+    let real = std::time::Instant::now();
+    let out = r
+        .router
+        .chat(&mut r.store, &ctx(2), "persona", request())
+        .await
+        .unwrap();
+    assert_eq!(out.response.text, "Seven seconds later.");
+    let a = attempts(&r.store);
+    let gap = a[1].0 - a[0].1;
+    assert!(
+        (7_000..8_000).contains(&gap),
+        "waited {gap} ms, not Retry-After's 7 s"
+    );
+    let EventKind::ModelResponse(p) = &all_events(&r.store)[1].body else {
+        panic!()
+    };
+    assert!(
+        p.error.as_deref().unwrap_or("").contains("retry after 7 s"),
+        "{:?}",
+        p.error
+    );
+    // A Retry-After far in the future is capped at the 120 s ceiling.
+    let before = all_events(&r.store).len();
+    r.router
+        .chat(&mut r.store, &ctx(5), "persona", request())
+        .await
+        .unwrap();
+    let ev = all_events(&r.store);
+    let gap = ev[before + 2].ts.unix_millis() - ev[before + 1].ts.unix_millis();
+    assert!((120_000..121_000).contains(&gap), "waited {gap} ms");
+    assert!(
+        real.elapsed() < Duration::from_secs(5),
+        "slept in real time"
+    );
+}
+
+#[tokio::test]
+async fn a_400_is_not_retried() {
+    let mut r = rig_full(caps(), None, TRANSIENT);
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(3), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 400 }), "{err:?}");
+    assert_eq!(r.mock.calls(), 1);
+    assert_eq!(attempts(&r.store).len(), 1);
+}
+
+#[tokio::test]
+async fn retries_give_up_after_the_window_with_the_error() {
+    let mut r = rig_full(caps(), None, TRANSIENT);
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(4), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Http { status: 502 }), "{err:?}");
+    let a = attempts(&r.store);
+    assert!(a.len() > 3, "{}", a.len());
+    assert!(a.iter().all(|x| x.2 == Some(502)));
+    let waited: i64 = a.windows(2).map(|w| w[1].0 - w[0].1).sum();
+    assert!(
+        waited <= RETRY_WINDOW_MS + a.len() as i64 * 100,
+        "waited {waited} ms over {} attempts",
+        a.len()
+    );
+    assert!(waited >= RETRY_WINDOW_MS / 2, "gave up early: {waited} ms");
+    // Every wait at most 120 s.
+    assert!(a.windows(2).all(|w| w[1].0 - w[0].1 <= 120_100), "{a:?}");
+    assert_eq!(r.mock.calls(), a.len());
+}
+
+/// Answers 503 and pulls the kill switch, as `room stop-all` would while
+/// the router waits to retry.
+struct FailThenKill(Arc<KillSwitch>);
+
+impl HttpTransport for FailThenKill {
+    fn send<'a>(
+        &'a self,
+        _key: &'a CallKey,
+        _req: &'a HttpRequest,
+    ) -> room_core::search::BoxFuture<'a, Result<HttpResponse, TransportError>> {
+        self.0.pull().unwrap();
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 503,
+                body: "{}".into(),
+                retry_after: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn kill_pulled_between_attempts_stops_retrying() {
+    let mut r = rig();
+    r.router = Router::new(
+        RouterConfig {
+            caps: caps(),
+            roles: [(
+                "persona".to_owned(),
+                ModelRef {
+                    provider: "mock".into(),
+                    model: "mock-1".into(),
+                },
+            )]
+            .into(),
+            embeddings: None,
+            day_soft_cap_usd: None,
+            kill: r.kill.clone(),
+        },
+        prices(),
+        [(
+            "mock".to_owned(),
+            Backend {
+                adapter: Arc::new(OpenAiCompatible),
+                transport: Arc::new(FailThenKill(r.kill.clone())),
+                base_url: "mock://llm".into(),
+                key: None,
+            },
+        )]
+        .into(),
+    );
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Killed), "{err:?}");
+    assert_eq!(
+        kinds(&r.store),
+        ["model.request", "model.response", "kill.pulled"]
+    );
+}
+
+#[tokio::test]
+async fn a_cap_reached_between_attempts_stops_retrying() {
+    // Room for one estimate but not two: the failed first attempt's
+    // estimated cost fills the week, so the retry is clamped, not sent.
+    let mut r = rig_full(
+        Caps {
+            weekly_usd_cap: 0.004,
+            usd_per_day: 75.0,
+            usd_per_session: None,
+            max_tokens_per_session: None,
+            ..caps()
+        },
+        None,
+        TRANSIENT,
+    );
+    let err = r
+        .router
+        .chat(&mut r.store, &ctx(1), "persona", request())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RouterError::Clamped {
+                scope: BudgetScope::Week,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(r.mock.calls(), 1);
+    assert_eq!(
+        kinds(&r.store),
+        ["model.request", "model.response", "budget.clamped"]
+    );
 }

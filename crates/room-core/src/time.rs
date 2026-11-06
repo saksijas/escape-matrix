@@ -70,6 +70,12 @@ pub trait Clock: Send + Sync {
     fn is_real_time(&self) -> bool {
         true
     }
+
+    // Final review I1 (D39)
+    /// A wait of `ms` on this clock. A real clock does nothing here (the
+    /// caller sleeps in real time); a fake clock moves forward by `ms`, so
+    /// a test sees the wait in the timestamps without sleeping.
+    fn skip_millis(&self, _ms: i64) {}
 }
 
 pub struct SystemClock;
@@ -116,6 +122,11 @@ impl Clock for FakeClock {
     fn is_real_time(&self) -> bool {
         false
     }
+
+    // Final review I1
+    fn skip_millis(&self, ms: i64) {
+        self.advance_millis(ms);
+    }
 }
 
 impl<C: Clock + ?Sized> Clock for &C {
@@ -126,6 +137,10 @@ impl<C: Clock + ?Sized> Clock for &C {
     fn is_real_time(&self) -> bool {
         (**self).is_real_time()
     }
+
+    fn skip_millis(&self, ms: i64) {
+        (**self).skip_millis(ms)
+    }
 }
 
 impl<C: Clock + ?Sized> Clock for std::sync::Arc<C> {
@@ -135,5 +150,9 @@ impl<C: Clock + ?Sized> Clock for std::sync::Arc<C> {
 
     fn is_real_time(&self) -> bool {
         (**self).is_real_time()
+    }
+
+    fn skip_millis(&self, ms: i64) {
+        (**self).skip_millis(ms)
     }
 }

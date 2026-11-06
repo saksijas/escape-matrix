@@ -18,6 +18,8 @@ use room_core::kinds::{
 use room_store::{Store, StoreError};
 use room_tools::KillSwitch;
 
+use room_core::time::Clock as _;
+
 use crate::adapter::{Adapter, AdapterError};
 use crate::http::{CallKey, CallKind, HttpRequest, HttpTransport, redact};
 use crate::price::{Price, PriceTable};
@@ -25,6 +27,14 @@ use crate::secrets::ApiKey;
 use crate::types::{ChatRequest, ChatResponse, Usage};
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
+// Final review I1 (ruling D39): retrying transient provider failures.
+/// The first backoff wait; each later one doubles.
+pub const FIRST_WAIT_MS: i64 = 2_000;
+/// The ceiling on one wait, `Retry-After` included.
+pub const MAX_WAIT_MS: i64 = 120_000;
+/// The most the waits of one call may add up to (~10 minutes); past it
+/// the call fails with the provider's last error.
+pub const RETRY_WINDOW_MS: i64 = 600_000;
 const WEEK_MS: i64 = 7 * DAY_MS;
 /// Conservative bytes-per-token for the pre-call estimate.
 const BYTES_PER_TOKEN: u64 = 3;
@@ -284,8 +294,17 @@ impl Router {
         })
     }
 
-    /// Cap check, then up to two attempts (one retry on a malformed body),
-    /// each recorded as a request/response pair.
+    /// Every attempt re-runs the kill check and the cap check, then is
+    /// recorded as a request/response pair (a failed one at its pre-call
+    /// estimate). A malformed body is retried once. Final review I1
+    /// (ruling D39): a transient failure (HTTP 408, 425, 429, 5xx, or a
+    /// transport error) is retried with exponential backoff
+    /// ([`backoff_ms`]: 2 s, 4 s, 8 s … at most [`MAX_WAIT_MS`] per wait,
+    /// or the provider's `Retry-After` within that ceiling) while the waits
+    /// add up to at most [`RETRY_WINDOW_MS`]; then the last error returns.
+    /// Waits use the injected clock: real time on a real clock (in slices,
+    /// so a pulled kill switch is seen within a second), an instant
+    /// [`Clock::skip_millis`] on a fake one. Any other 4xx returns at once.
     #[allow(clippy::too_many_arguments)]
     async fn run<T>(
         &self,
@@ -307,8 +326,10 @@ impl Router {
             kind: ctx.kind,
         };
         let scrub = |s: &str| scrub(s, &secrets);
-        let mut last_error = String::new();
-        for _attempt in 0..2 {
+        let mut malformed_retried = false;
+        let mut transient_retries: u32 = 0;
+        let mut waited_ms: i64 = 0;
+        loop {
             self.check_kill(store, ctx)?; // retarget Task 3
             let est_usd = route.price.usd(&estimate).map_err(|_| RouterError::Cost)?;
             self.check_caps(store, ctx, est_usd, estimate)?;
@@ -354,7 +375,10 @@ impl Router {
             let error = match (&sent, &parsed) {
                 (Err(e), _) => Some(scrub(&e.0)),
                 (_, Some(Err(e))) => Some(e.clone()),
-                (Ok(r), None) => Some(format!("HTTP {}", r.status)),
+                (Ok(r), None) => Some(match r.retry_after {
+                    Some(s) => format!("HTTP {} (retry after {s} s)", r.status),
+                    None => format!("HTTP {}", r.status),
+                }),
                 _ => None,
             };
             // Reported usage when the body parsed; otherwise the pre-call
@@ -389,14 +413,53 @@ impl Router {
             response_new.cost = cost;
             let response = store.append(response_new)?;
 
-            match (sent, parsed) {
-                (Err(e), _) => return Err(RouterError::Transport(scrub(&e.0))),
-                (Ok(r), None) => return Err(RouterError::Http { status: r.status }),
+            // Final review I1: what failed, and whether it is transient.
+            let (failure, transient, retry_after) = match (sent, parsed) {
                 (_, Some(Ok((value, _)))) => return Ok((value, request.id, response.id)),
-                (_, Some(Err(e))) => last_error = e,
+                (_, Some(Err(e))) => {
+                    if malformed_retried {
+                        return Err(RouterError::Malformed(e));
+                    }
+                    malformed_retried = true;
+                    continue;
+                }
+                (Err(e), _) => (RouterError::Transport(scrub(&e.0)), true, None),
+                (Ok(r), None) => (
+                    RouterError::Http { status: r.status },
+                    is_transient(r.status),
+                    r.retry_after,
+                ),
+            };
+            if !transient {
+                return Err(failure);
             }
+            let wait = backoff_ms(transient_retries, retry_after);
+            if waited_ms + wait > RETRY_WINDOW_MS {
+                return Err(failure);
+            }
+            self.wait(store, wait).await;
+            waited_ms += wait;
+            transient_retries += 1;
         }
-        Err(RouterError::Malformed(last_error))
+    }
+
+    // Final review I1
+    /// Waits `ms` on the store's clock: real time on a real clock, in
+    /// one-second slices that end early once the kill switch is pulled
+    /// (the next attempt's kill check then records it); an instant skip on
+    /// a fake clock.
+    async fn wait(&self, store: &Store, ms: i64) {
+        let clock = store.clock();
+        if !clock.is_real_time() {
+            clock.skip_millis(ms);
+            return;
+        }
+        let mut left = u64::try_from(ms).unwrap_or(0);
+        while left > 0 && !self.cfg.kill.is_pulled() {
+            let slice = left.min(1000);
+            tokio::time::sleep(std::time::Duration::from_millis(slice)).await;
+            left -= slice;
+        }
     }
 
     fn envelope(
@@ -722,6 +785,25 @@ fn serde_name<T: serde::Serialize>(v: &T) -> String {
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),
     }
+}
+
+// Final review I1
+/// HTTP statuses worth retrying: request timeout, too early, rate limited,
+/// and every server error.
+pub fn is_transient(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429) || (500..600).contains(&status)
+}
+
+// Final review I1
+/// The wait before retry number `retry` (0-based): the provider's
+/// `Retry-After` if it gave one, else [`FIRST_WAIT_MS`] doubled per retry;
+/// either way at most [`MAX_WAIT_MS`].
+pub fn backoff_ms(retry: u32, retry_after_secs: Option<u64>) -> i64 {
+    let ms = match retry_after_secs {
+        Some(s) => i64::try_from(s.saturating_mul(1000)).unwrap_or(i64::MAX),
+        None => FIRST_WAIT_MS.saturating_mul(1i64 << retry.min(20)),
+    };
+    ms.clamp(0, MAX_WAIT_MS)
 }
 
 /// Replaces every non-empty secret in `s` with `[redacted]`.

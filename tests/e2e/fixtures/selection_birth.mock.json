@@ -27,7 +27,7 @@
       "slot": "*",
       "kind": "blend",
       "text": "",
-      "status": 500
+      "status": 400
     },
     {
       "persona": "*",

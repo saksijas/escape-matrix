@@ -19,7 +19,9 @@ keys and the first paid run are Mustafa's steps.
 - A VPS with a current Debian/Ubuntu LTS (x86_64), systemd, SSH key login
   only, automatic security updates on, a firewall that allows only SSH in.
   Room opens no port: it only calls out over HTTPS.
-- `apt install sqlite3` (backups and restore use it).
+- `apt install sqlite3 ca-certificates` (backups and restore use
+  sqlite3; the HTTPS client verifies providers against the system
+  certificate store, so `ca-certificates` must be installed).
 - A `room` system user and the directories:
 
 ```sh
@@ -130,12 +132,13 @@ set up first: `sudo -u room room start --days 0` in `/var/lib/room`, then
 `room nudge "…"`, then `systemctl start room`.
 
 How the unit treats each exit (`RestartPreventExitStatus=3 4 5`,
-`Restart=on-failure`, at most 5 restarts in 10 minutes):
+`Restart=on-failure`, `RestartSec=60`, `StartLimitIntervalSec=3600`,
+`StartLimitBurst=20`: at most 20 restarts an hour):
 
 | Exit | Means | Restarted? |
 |---|---|---|
 | 0 | a `--days` limit was reached, or the room collapsed (final) | no |
-| 1 | refused or failed (config, key, price, DB) | yes, 30 s apart, rate-limited |
+| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window) | yes, 60 s apart, rate-limited |
 | 3 | a budget wall no wait can free (a configured lifetime session cap, or one call's estimate is over a cap by itself); the message names the cap and its numbers | no: raise or remove the cap, then `room resume` |
 | 4 | `room stop-all` is pulled | **never** |
 | 5 | the room has ended (collapsed) | no |
@@ -146,6 +149,15 @@ cap, the daily cap or the weekly cap the room records `budget.clamped` and
 window (24 h, or 7 days for the week) has room for the next call's
 estimate, and continues with a `room.resumed` naming the cap. No call is
 made while over a cap. `room stop-all` still stops it during the wait.
+
+**Short provider outages do not stop the process either** (ruling D39).
+An HTTP 408, 425, 429 or 5xx, or a timeout or connection error, is retried
+by the router with exponential backoff (2 s, 4 s, 8 s … at most 120 s per
+wait, or the provider's `Retry-After`) for up to about 10 minutes per call.
+Before every attempt it checks the kill switch and the caps again; every
+attempt is recorded (`model.request` / `model.response`, a failed one at
+its estimated cost). Any other 4xx (a bad key, a bad request) fails at
+once. Only an outage longer than the window exits 1 and is restarted.
 
 ## 6. Stopping, restarting, and the emergency brake
 

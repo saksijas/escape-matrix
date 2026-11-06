@@ -8,7 +8,9 @@
 #
 # Exit codes (crates/room-cli/src/main.rs):
 #   0  stopped as asked (a --days limit) or the room collapsed (final)
-#   1  refused or failed (config, keys, prices, DB): restarted, rate-limited
+#   1  refused or failed (config, keys, prices, DB, or a provider outage
+#      longer than the router's ~10-minute retry window): restarted,
+#      rate-limited
 #   3  a budget wall no wait can free (a configured lifetime session cap, or
 #      one call's estimate over a cap by itself): raise the cap, then
 #      `room resume`
@@ -21,10 +23,12 @@
 Description=Room evolution room
 After=network-online.target
 Wants=network-online.target
-# Five failed starts in ten minutes stop the restarts (a bad key or config
-# must not loop forever).
-StartLimitIntervalSec=600
-StartLimitBurst=5
+# Twenty failed starts in an hour stop the restarts (a bad key or config
+# must not loop forever). Short provider outages (429, 5xx, timeouts) never
+# reach systemd: the router retries them itself for up to ~10 minutes per
+# call (ruling D39).
+StartLimitIntervalSec=3600
+StartLimitBurst=20
 
 [Service]
 Type=simple
@@ -39,7 +43,7 @@ ExecStart=/usr/local/bin/room run --config /var/lib/room/room.toml
 # the room (an interrupted call or turn is continued, crash-safe resume).
 # Only an explicit `room stop-all` holds the room down.
 Restart=on-failure
-RestartSec=30
+RestartSec=60
 RestartPreventExitStatus=3 4 5
 
 # Hardening: the room writes only its data dir.

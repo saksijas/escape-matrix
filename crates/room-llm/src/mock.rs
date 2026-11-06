@@ -51,6 +51,9 @@ pub struct MockChat {
     /// Exact response body; overrides `text`/`tool_calls`/`usage`.
     #[serde(default)]
     pub raw: Option<String>,
+    /// Final review I1: a `Retry-After` header, in seconds.
+    #[serde(default)]
+    pub retry_after: Option<u64>,
 }
 
 /// The file shape: the five parts, or `"key": "*"` instead of all of them.
@@ -73,6 +76,8 @@ struct RawMockChat {
     status: Option<u16>,
     #[serde(default)]
     raw: Option<String>,
+    #[serde(default)]
+    retry_after: Option<u64>,
 }
 
 impl TryFrom<RawMockChat> for MockChat {
@@ -115,6 +120,7 @@ impl TryFrom<RawMockChat> for MockChat {
             usage: r.usage,
             status: r.status,
             raw: r.raw,
+            retry_after: r.retry_after,
         })
     }
 }
@@ -295,6 +301,7 @@ impl MockTransport {
         Ok(HttpResponse {
             status: chat.status.unwrap_or(200),
             body,
+            retry_after: chat.retry_after,
         })
     }
 }
@@ -349,6 +356,7 @@ fn embeddings_response(body: &Value) -> HttpResponse {
     HttpResponse {
         status: 200,
         body: json!({"data": data, "usage": {"prompt_tokens": tokens}}).to_string(),
+        retry_after: None,
     }
 }
 

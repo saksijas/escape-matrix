@@ -18,6 +18,21 @@ pub struct HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// Final review I1 (D39): the `Retry-After` header in whole seconds,
+    /// when the provider sent one in that form (an HTTP-date is ignored).
+    pub retry_after: Option<u64>,
+}
+
+// Final review I1
+/// `Retry-After` as delay-seconds; `None` when absent or not a number.
+pub fn retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -187,11 +202,16 @@ impl HttpTransport for ReqwestTransport {
                 .await
                 .map_err(|e| TransportError(e.to_string()))?;
             let status = resp.status().as_u16();
+            let retry_after = retry_after_secs(resp.headers());
             let body = resp
                 .text()
                 .await
                 .map_err(|e| TransportError(e.to_string()))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                retry_after,
+            })
         })
     }
 }
@@ -213,11 +233,16 @@ impl HttpGet for ReqwestTransport {
                 .await
                 .map_err(|e| TransportError(e.to_string()))?;
             let status = resp.status().as_u16();
+            let retry_after = retry_after_secs(resp.headers());
             let body = resp
                 .text()
                 .await
                 .map_err(|e| TransportError(e.to_string()))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                retry_after,
+            })
         })
     }
 }

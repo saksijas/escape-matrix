@@ -406,7 +406,7 @@
       "round": "*",
       "slot": "*",
       "kind": "distill",
-      "status": 500,
+      "status": 400,
       "raw": "{\"error\":\"upstream crashed\"}"
     },
     {
