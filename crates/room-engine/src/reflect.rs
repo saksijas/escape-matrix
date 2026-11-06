@@ -36,7 +36,7 @@ use serde_json::{Map, Value, json};
 use crate::engine::{Engine, EngineError};
 use crate::memory::{self, IMPORTANCE_MAX, IMPORTANCE_MIN, NewMemory};
 use crate::personas::MODERATOR_ID;
-use crate::prompt::{cap, clean};
+use crate::prompt::{cap, clean, one_line};
 use crate::tools::schemas;
 use crate::turn::{GATEWAY_ACTOR, call_model, echo};
 
@@ -125,7 +125,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
                 clean(&t.event_id),
                 t.round,
                 clean(t.persona_id.as_str()),
-                clean(&cap(&t.text))
+                clean(&one_line(&cap(&t.text)))
             );
         }
     }
@@ -175,6 +175,8 @@ async fn reflect_one(
         tools: schemas(&[REFLECT.to_owned()]),
         max_tokens: REFLECT_MAX_TOKENS,
         temperature: None,
+        // Fix round 1 (ruling D12): the model must call reflect.
+        tool_choice: Some(REFLECT.to_owned()),
     };
     let first = call_model(engine, &ctx, role, req.clone(), None).await?;
     let Some(reason) = handle(

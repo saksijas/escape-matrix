@@ -32,6 +32,10 @@ pub struct ChatRequest {
     /// Clamped to `caps.max_tokens_per_call` by the router.
     pub max_tokens: u32,
     pub temperature: Option<Finite>,
+    /// v0 Task 7 fix round 1 (ruling D12): the name of a tool the model
+    /// must call (structured calls such as the end-of-day reflection).
+    /// `None` leaves the choice to the model (ordinary turns).
+    pub tool_choice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

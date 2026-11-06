@@ -348,6 +348,17 @@ async fn run_is_bounded_by_max_days() {
     assert_eq!(ended, [1, 2]);
     // Day 1 round 1: innovator then moderator (no challenge on round 1).
     assert_eq!(spoken(&ev).len(), 4);
+    // v0 Task 7 fix round 1: the fixture's reflect entry is valid, so each
+    // persona writes 3 memories a day and no reflection fails.
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::ReflectionFailed(_)))
+    );
+    let memories = ev
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::MemoryWritten(_)))
+        .count();
+    assert_eq!(memories, 2 * 2 * 3);
     drop(engine);
     h.assert_replay_equal();
 }

@@ -86,6 +86,7 @@ fn request() -> ChatRequest {
         tools: vec![],
         max_tokens: 256,
         temperature: None,
+        tool_choice: None,
     }
 }
 

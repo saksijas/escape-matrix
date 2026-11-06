@@ -1277,3 +1277,26 @@ reflect call (no tool call) now record two reflect calls and
 `rich_seed_memories_are_retrieved_on_day_one`; `ten_round_day.rs` (1):
 `ten_round_day` (golden + replay). Changed: `tool_denial` (sent tools =
 birth tools minus `reflect`).
+
+**Task 7 fix round 1 (ruling D12; review findings):**
+- `room_llm::ChatRequest` gains `tool_choice: Option<String>` (a forced
+  tool name; `None` = the model chooses). OpenAI-compatible adapter →
+  `"tool_choice": {"type": "function", "function": {"name": …}}`; Anthropic →
+  `"tool_choice": {"type": "tool", "name": …}`; absent key when `None`.
+  The reflection call sets `Some("reflect")`; ordinary turns `None`.
+- `room_engine::prompt::one_line(&str)`: `\n \r` VT FF NEL U+2028 U+2029 →
+  space. Applied by `build_prompt` to memory text, relationship blurbs and
+  recent-turn lines, and by the reflection prompt to its transcript lines
+  (after `cap`). Recent-turn lines were added beyond the review's list:
+  same one-line field, same forgery.
+- Fixtures: `persona_speech.mock.json` gained a valid `reflect` wildcard
+  (3 memories), so `run_bounded` / budget tests no longer go through the
+  failure path; `memory_writes.mock.json` gained day-5 multi-line entries.
+  `run_is_bounded_by_max_days` asserts no `reflection.failed` and 12 memories.
+- Goldens regenerated (`memory_writes`, `ten_round_day`,
+  `turn_taking_votes`): every changed line is a reflect `model.request`
+  whose body gains only `tool_choice`; other goldens unchanged.
+- Tests: 147 pass, 0 ignored. New: room-llm
+  `forced_tool_choice_is_in_both_adapter_bodies`; room-e2e
+  `persona_text_cannot_fake_prompt_lines`. `memory_writes` asserts the
+  reflect request carries `tool_choice` and turn requests do not.

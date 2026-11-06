@@ -363,6 +363,7 @@ pub async fn take_turn(
         tools: tool_specs,
         max_tokens: TURN_MAX_TOKENS,
         temperature: None,
+        tool_choice: None,
     };
     let role = if is_moderator { "moderator" } else { "persona" };
     let mut outcome = call_model(engine, &ctx, role, req.clone(), Some(&turn_id)).await?;

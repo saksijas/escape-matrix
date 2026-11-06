@@ -106,6 +106,10 @@ impl Adapter for OpenAiCompatible {
         if let Some(t) = req.temperature {
             body["temperature"] = json!(t.get());
         }
+        // v0 Task 7 fix round 1 (D12)
+        if let Some(name) = &req.tool_choice {
+            body["tool_choice"] = json!({"type": "function", "function": {"name": name}});
+        }
         Ok(HttpRequest {
             url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             headers: json_headers(key.map(|k| ("authorization", format!("Bearer {}", k.expose())))),
@@ -257,6 +261,10 @@ impl Adapter for Anthropic {
         }
         if let Some(t) = req.temperature {
             body["temperature"] = json!(t.get());
+        }
+        // v0 Task 7 fix round 1 (D12)
+        if let Some(name) = &req.tool_choice {
+            body["tool_choice"] = json!({"type": "tool", "name": name});
         }
         let mut headers = json_headers(key.map(|k| ("x-api-key", k.expose().to_owned())));
         headers.insert("anthropic-version".into(), ANTHROPIC_VERSION.into());

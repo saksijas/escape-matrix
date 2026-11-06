@@ -135,6 +135,20 @@ pub struct Prompt {
     pub user: String,
 }
 
+// v0 Task 7 fix round 1
+/// `s` on one line: every line break (`\n`, `\r`, vertical tab, form
+/// feed, NEL, U+2028, U+2029) becomes a space, so text in a one-line
+/// prompt field (a memory, a blurb, a transcript line) cannot fake the
+/// next line.
+pub fn one_line(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 /// `<<<` neutralised (v0 Task 7: shared with the reflection prompt).
 pub(crate) fn clean(s: &str) -> String {
     s.replace("<<<", "‹‹‹")
@@ -220,7 +234,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 clean(m.id.as_str()),
                 memory_kind(m.kind),
                 m.day,
-                clean(&m.text)
+                clean(&one_line(&m.text))
             );
         }
     }
@@ -231,7 +245,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 user,
                 "- {}: {}",
                 clean(r.persona_id.as_str()),
-                clean(&r.blurb)
+                clean(&one_line(&r.blurb))
             );
         }
     }
@@ -245,7 +259,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 user,
                 "- {}: {}",
                 clean(line.speaker.as_str()),
-                clean(&line.text)
+                clean(&one_line(&line.text))
             );
         }
     }

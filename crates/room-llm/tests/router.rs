@@ -180,6 +180,43 @@ fn request() -> ChatRequest {
         }],
         max_tokens: 512,
         temperature: None,
+        tool_choice: None,
+    }
+}
+
+// v0 Task 7 fix round 1 (ruling D12)
+#[test]
+fn forced_tool_choice_is_in_both_adapter_bodies() {
+    let forced = ChatRequest {
+        tool_choice: Some("propose_idea".into()),
+        ..request()
+    };
+    let oa = OpenAiCompatible
+        .chat_request("https://x.test/v1", None, "m", &forced)
+        .unwrap();
+    assert_eq!(
+        oa.body["tool_choice"],
+        json!({"type": "function", "function": {"name": "propose_idea"}})
+    );
+    let an = Anthropic
+        .chat_request("https://api.anthropic.com", None, "m", &forced)
+        .unwrap();
+    assert_eq!(
+        an.body["tool_choice"],
+        json!({"type": "tool", "name": "propose_idea"})
+    );
+    // No forced tool: no tool_choice key at all.
+    for body in [
+        OpenAiCompatible
+            .chat_request("https://x.test/v1", None, "m", &request())
+            .unwrap()
+            .body,
+        Anthropic
+            .chat_request("https://api.anthropic.com", None, "m", &request())
+            .unwrap()
+            .body,
+    ] {
+        assert!(body.get("tool_choice").is_none(), "{body}");
     }
 }
 

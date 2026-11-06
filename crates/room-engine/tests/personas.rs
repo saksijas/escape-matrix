@@ -454,6 +454,7 @@ async fn prompt_text_is_what_model_request_records() {
         tools: vec![],
         max_tokens: 256,
         temperature: None,
+        tool_choice: None,
     };
     router.chat(&mut store, &ctx, "persona", req).await.unwrap();
     let EventKind::ModelRequest(q) = &store.events(None).unwrap()[0].body else {
