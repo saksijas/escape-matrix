@@ -431,6 +431,7 @@ pub fn prompt_lines(
             text: norm
                 .as_ref()
                 .map_or_else(|| cap(&what), crate::norms::vote_text), // v2.1 Task 3
+            norm_text: norm.and_then(|p| p.text), // v2.1 Task 3 fix round 1
             your_ballot: mine.map(|b| b.ballot),
         });
     }

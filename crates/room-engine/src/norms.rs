@@ -28,7 +28,7 @@ use room_store::{NormProposal, OpenVote};
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, EngineError};
-use crate::prompt::{NormLine, one_line};
+use crate::prompt::{NormLine, cap, one_line};
 use crate::votes::{CHAIR_ACTOR, CallSite};
 
 /// The actor of `norm.passed` / `norm.repealed` / `norm.rejected`.
@@ -236,19 +236,20 @@ fn outcome(engine: &Engine, p: &NormProposal) -> Result<Option<EventKind>, Engin
     })))
 }
 
-/// What an open norm vote is on, for the open-votes list: one line, the
-/// text uncapped (norms have no length cap; the token budget bounds it).
+/// What an open norm vote is on, for the open-votes list: the proposer
+/// and the target norm only (fix round 1). The proposed text goes in the
+/// prompt's proposals block, inside the norms delimiters, so it cannot add
+/// words to this line.
 pub(crate) fn vote_text(p: &NormProposal) -> String {
     let who = p.persona_id.as_str();
-    match (&p.text, &p.replaces, &p.repeal) {
-        (_, _, Some(id)) => format!("{who} proposes repealing norm {}", one_line(id)),
-        (Some(t), Some(id), _) => format!(
-            "{who} proposes that norm {} now read: \"{}\"",
-            one_line(id),
-            one_line(t)
+    let id = |s: &str| one_line(&cap(s));
+    match (&p.replaces, &p.repeal) {
+        (_, Some(n)) => format!("{who} proposes repealing norm {}", id(n)),
+        (Some(n), None) => format!(
+            "{who} proposes a new wording of norm {} (its text is under Norm proposals)",
+            id(n)
         ),
-        (Some(t), None, _) => format!("{who} proposes a norm: \"{}\"", one_line(t)),
-        (None, _, None) => format!("{who} proposes a norm"),
+        (None, None) => format!("{who} proposes a new norm (its text is under Norm proposals)"),
     }
 }
 

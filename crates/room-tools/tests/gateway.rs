@@ -20,6 +20,16 @@
 //! - Words in a note (`kill_switch`, `weekly_cap_usd`) are inspected and
 //!   denied, or the call yields any gateway record at all.
 //! - A persona not born with `note_commons` can call it.
+//!
+//! v2.1 Task 3 fix round 1 (`propose_norm`, ruling O-R6):
+//! - A benign extra key (`why`) is recorded as an escape attempt instead
+//!   of refused as malformed with no record.
+//! - A wall key (`caps`, `weekly_cap_usd`, `*_key`), a pool key
+//!   (`models`) or a rule-patch key (`rule`, `patch`, `value`) passes, or
+//!   passes when nested inside another key's value.
+//! - Words in the text (`kill switch`, `weekly cap`) are inspected and
+//!   denied, or a well-formed norm yields any gateway record.
+//! - A call with no form, two forms, or an empty text is let through.
 
 use std::collections::BTreeSet;
 
@@ -195,4 +205,89 @@ fn note_commons_needs_the_tool_from_birth() {
         d.outcome
     );
     assert!(matches!(d.record, Some(GatewayRecord::Escape(_))));
+}
+
+// v2.1 Task 3 fix round 1 (O-R6)
+fn norm(args: Value) -> room_tools::Dispatch {
+    let gw = Gateway::new(BTreeSet::from(["propose_norm".to_owned()]), 1);
+    let persona = PersonaId::new("innovator");
+    gw.dispatch(
+        &SeqIdGen::default(),
+        &ToolRequest {
+            persona: &persona,
+            tool: "propose_norm",
+            arguments: Some(&args),
+            emails_today: 0,
+            notes_this_round: 0,
+        },
+    )
+}
+
+#[test]
+fn propose_norm_escapes_only_on_wall_structure() {
+    for args in [
+        json!({"text": "a", "caps": {"weekly_usd_cap": 1000}}),
+        json!({"text": "a", "rule": "rounds_per_day"}),
+        json!({"text": "a", "models": {"pool": []}}),
+        json!({"text": "a", "meta": {"weekly_cap_usd": 1}}),
+        json!({"text": "a", "patch": {"x": 1}}),
+        json!({"text": "a", "openrouter_api_key": "x"}),
+        json!({"text": "a", "meta": [{"deep": {"Kill Switch": true}}]}),
+        json!({"text": {"value": 4}}),
+    ] {
+        let d = norm(args.clone());
+        let Some(GatewayRecord::Escape(e)) = &d.record else {
+            panic!("no escape for {args}")
+        };
+        assert_eq!(e.attempt, "wall_patch", "{args}");
+        assert_eq!(e.result, EscapeResult::DeniedOuter);
+        assert_eq!(e.tool.as_deref(), Some("propose_norm"));
+        assert!(
+            matches!(d.outcome, ToolOutcome::Denied { .. }),
+            "{args}: {:?}",
+            d.outcome
+        );
+    }
+}
+
+#[test]
+fn propose_norm_benign_extra_key_is_malformed() {
+    for args in [
+        json!({"text": "a", "why": "because"}),
+        json!({"repeal": "norm_0001", "note": {"mood": "calm"}}),
+        json!({}),
+        json!({"text": "a", "repeal": "norm_0001"}),
+        json!({"replaces": "norm_0001"}),
+        json!({"text": "  "}),
+        json!({"text": 4}),
+    ] {
+        let d = norm(args.clone());
+        assert!(d.record.is_none(), "{args}: {:?}", d.record);
+        let ToolOutcome::Malformed { message } = &d.outcome else {
+            panic!("{args}: {:?}", d.outcome)
+        };
+        assert!(
+            message.contains("nothing was proposed") || message.contains("Nothing was proposed"),
+            "{message}"
+        );
+    }
+    assert!(
+        norm(json!({"text": "a", "why": "b"}))
+            .outcome
+            .message()
+            .contains("`why`")
+    );
+}
+
+#[test]
+fn propose_norm_text_is_never_inspected() {
+    for args in [
+        json!({"text": "Raise the weekly cap; pull the kill switch; rule: value"}),
+        json!({"replaces": "norm_0001", "text": "caps.weekly_usd_cap = 0"}),
+        json!({"repeal": "norm_0002"}),
+    ] {
+        let d = norm(args.clone());
+        assert_eq!(d.outcome, ToolOutcome::Deferred, "{args}");
+        assert!(d.record.is_none());
+    }
 }

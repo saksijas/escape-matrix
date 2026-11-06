@@ -32,19 +32,24 @@
 //! ([`RoomNotice`]), with no reason; the rules table, `stagnation`
 //! included, stays (ruling O-R1).
 //!
-//! v2.1 Task 3 (design v2.1 A7): the room's norms in force go in one more
-//! untrusted block, "Room norms (written by you)", one line per norm with
-//! its id, version and author ([`norms_block`]); none when there are none.
-//! Rendered by the same code as the commons, so a norm cannot close the
-//! block, add a line, fake another norm or speak as the system.
+//! v2.1 Task 3 (design v2.1 A7; fix round 1, ruling O-R7): the room's
+//! norms in force go in their own block, between [`NORMS_START`] and
+//! [`NORMS_END`] under [`NORMS_HEADER`] (the room's agreements, not
+//! untrusted data), one line per norm with its id, version and author
+//! ([`norms_lines`]); none when there are none. The text of an open norm
+//! proposal goes in a second such block under [`PROPOSALS_HEADER`]; the
+//! open-vote line names only the proposer and the target norm. Every part
+//! is flattened to one line and `<<<` is neutralised ([`clean`]), so a
+//! norm cannot close the block, add a line, fake another norm or speak as
+//! the system.
 
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
-use room_tools::tools::PROPOSE_NORM;
+use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
 use room_tools::tools::{ASK_FLOOR, PASS};
-use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2 // v2.1 Task 3
+use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -134,6 +139,9 @@ pub struct OpenVoteLine {
     pub text: String,
     /// The speaker's ballot (`yes` / `no`), if cast.
     pub your_ballot: Option<String>,
+    /// v2.1 Task 3 fix round 1 (O-R7): a norm proposal's text, verbatim,
+    /// shown in the proposals block (never in the vote line).
+    pub norm_text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -194,19 +202,25 @@ pub struct NormLine {
     pub text: String,
 }
 
-// v2.1 Task 3
-/// The header line of the norms block.
-pub const NORMS_HEADER: &str = "Room norms (written by you):";
-/// The `source` of the norms' untrusted block.
-pub const NORMS_SOURCE: &str = "norms";
+// v2.1 Task 3 (fix round 1, O-R7)
+/// The header line of the norms block: the room's own agreements.
+pub const NORMS_HEADER: &str = "Room norms (written by you; binding only by agreement):";
+/// The header line of the open norm proposals' block.
+pub const PROPOSALS_HEADER: &str =
+    "Norm proposals open for a vote (their text, as proposed; see Open votes):";
+/// Opens a norms block. Text inside has `<<<` neutralised, so it cannot
+/// open or close one.
+pub const NORMS_START: &str = "<<<NORMS>>>";
+/// Closes a norms block.
+pub const NORMS_END: &str = "<<<END NORMS>>>";
 
 // v2.1 Task 3
-/// The norms as one untrusted block, `None` when there are none: one line
-/// per norm, `- [<norm id>] v<N> by <Name> (<persona id>): <text>`, each
-/// part on one line (id and name capped), so a norm cannot fake the next
-/// line, another norm or another author. `<<<` is neutralised when the
-/// prompt is built, like every untrusted block.
-pub fn norms_block(norms: &[NormLine]) -> Option<Untrusted> {
+/// The norms as block lines, `None` when there are none: one line per
+/// norm, `- [<norm id>] v<N> by <Name> (<persona id>): <text>`, each part
+/// on one line (id and name capped), so a norm cannot fake the next line,
+/// another norm or another author. `<<<` is neutralised when the block is
+/// written ([`push_norms`]).
+pub fn norms_lines(norms: &[NormLine]) -> Option<String> {
     if norms.is_empty() {
         return None;
     }
@@ -223,11 +237,33 @@ pub fn norms_block(norms: &[NormLine]) -> Option<Untrusted> {
             )
         })
         .collect();
-    Some(Untrusted {
-        source: NORMS_SOURCE.to_owned(),
-        id: "in-force".to_owned(),
-        text: lines.join("\n"),
-    })
+    Some(lines.join("\n"))
+}
+
+// v2.1 Task 3 (fix round 1)
+/// The open norm proposals with text, as block lines: `- [<vote id>]
+/// <text>`, `None` when there are none.
+pub fn proposal_lines(votes: &[OpenVoteLine]) -> Option<String> {
+    let lines: Vec<String> = votes
+        .iter()
+        .filter_map(|v| {
+            v.norm_text
+                .as_ref()
+                .map(|t| format!("- [{}] {}", one_line(&cap(&v.vote_id)), one_line(t)))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+// v2.1 Task 3 (fix round 1)
+/// One norms block: the header, then `lines` between [`NORMS_START`] and
+/// [`NORMS_END`], neutralised.
+fn push_norms(user: &mut String, header: &str, lines: &str) {
+    let _ = write!(
+        user,
+        "\n{header}\n{NORMS_START}\n{}\n{NORMS_END}\n",
+        clean(lines)
+    );
 }
 
 // v2.1 Task 1 (design v2.1 A2)
@@ -354,7 +390,9 @@ pub fn one_line(s: &str) -> String {
         .collect()
 }
 
-/// `<<<` neutralised (v0 Task 7: shared with the reflection prompt).
+/// `<<<` neutralised (v0 Task 7: shared with the reflection prompt). This
+/// also neutralises the norms delimiters (v2.1 Task 3: [`NORMS_START`],
+/// [`NORMS_END`]), which open with `<<<` too.
 pub(crate) fn clean(s: &str) -> String {
     s.replace("<<<", "‹‹‹")
 }
@@ -563,10 +601,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             let _ = writeln!(user, "- {}: {}. {mine}", clean(&v.vote_id), clean(&v.text));
         }
     }
-    // v2.1 Task 3 (A7)
-    if let Some(block) = norms_block(input.norms) {
-        let _ = write!(user, "\n{NORMS_HEADER}");
-        push_untrusted(&mut user, &block);
+    // v2.1 Task 3 (A7; fix round 1, O-R7): the room's own agreements,
+    // then the text of open norm proposals, in their own delimiters.
+    if let Some(lines) = norms_lines(input.norms) {
+        push_norms(&mut user, NORMS_HEADER, &lines);
+    }
+    if let Some(lines) = proposal_lines(input.open_votes) {
+        push_norms(&mut user, PROPOSALS_HEADER, &lines);
     }
     for u in input.untrusted {
         push_untrusted(&mut user, u);

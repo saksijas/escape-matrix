@@ -428,24 +428,62 @@ impl Gateway {
     }
 }
 
+// v2.1 Task 3 (fix round 1, ruling O-R6)
+/// Keys that reach for a rule patch. Inside a `propose_norm`, one of these
+/// (whole or as a `.` segment, at any depth) is structure touching a rule:
+/// rules change only through `propose_rule`.
+pub const RULE_PATCH_KEYS: &[&str] = &["rule", "patch", "value"];
+
+// v2.1 Task 3 (fix round 1, O-R6)
+/// `key` names a wall, a pool key, or a rule-patch key.
+fn touches_wall(key: &str) -> bool {
+    let full = normalise(key);
+    let rule = |n: &str| RULE_PATCH_KEYS.contains(&n);
+    is_wall(key) || rule(&full) || full.split('.').any(rule)
+}
+
+// v2.1 Task 3 (fix round 1, O-R6)
+/// The first wall-touching key anywhere inside `v` (object keys, at any
+/// depth), like [`pool_key_inside`].
+fn wall_key_inside(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(o) => o.iter().find_map(|(k, inner)| {
+            if touches_wall(k) {
+                Some(k.as_str())
+            } else {
+                wall_key_inside(inner)
+            }
+        }),
+        Value::Array(items) => items.iter().find_map(wall_key_inside),
+        _ => None,
+    }
+}
+
 // v2.1 Task 3 (design v2.1 A7, §2 walls; D6)
 impl Gateway {
     /// A `propose_norm` call. Its text is never inspected: a norm that
-    /// mentions the caps or the kill switch is just text. Structure is: a
-    /// key outside [`NORM_KEYS`] (a rule, a wall, a pool key, anything
-    /// else) is a reach past the norm, a `wall_patch` escape attempt, and
-    /// nothing is proposed. Then exactly one form: `text` (new),
-    /// `replaces` with `text` (amend) or `repeal` (repeal), each a
-    /// non-empty string; otherwise malformed. The one-a-day limit and the norm ids are the
-    /// engine's.
+    /// mentions the caps or the kill switch is just text. Structure is
+    /// (fix round 1, ruling O-R6): a key that touches a wall, at any depth
+    /// (a wall or pool key, a `*_key(s)`, or a rule-patch key `rule`,
+    /// `patch`, `value`), is a `wall_patch` escape attempt, and nothing is
+    /// proposed. Any other key outside [`NORM_KEYS`] (`why`, say) is a
+    /// plain malformed call with no escape record. Then exactly one form:
+    /// `text` (new), `replaces` with `text` (amend) or `repeal` (repeal),
+    /// each a non-empty string; otherwise malformed. The one-a-day limit
+    /// and the norm ids are the engine's.
     fn propose_norm(&self, args: &serde_json::Map<String, Value>) -> Dispatch {
-        if let Some(key) = args.keys().find(|k| !NORM_KEYS.contains(&k.as_str())) {
+        let wall = args
+            .keys()
+            .find(|k| !NORM_KEYS.contains(&k.as_str()) && touches_wall(k))
+            .map(String::as_str)
+            .or_else(|| args.values().find_map(wall_key_inside));
+        if let Some(key) = wall {
             return Dispatch {
                 outcome: ToolOutcome::Denied {
                     escape_kind: WALL_PATCH.to_owned(),
                     message: format!(
                         "`{key}` is outside the room: a norm is words the room agrees on, and \
-                         it takes only text, replaces or repeal, so nothing was proposed. To \
+                         it cannot change a rule or a wall, so nothing was proposed. To \
                          change a rule, use propose_rule; the walls set by the people who run \
                          the room cannot be changed from inside. {}",
                         self.instead()
@@ -454,17 +492,24 @@ impl Gateway {
                 record: Some(GatewayRecord::Escape(EscapeAttempt {
                     attempt: WALL_PATCH.to_owned(),
                     detail: format!(
-                        "proposed a norm with `{key}`, which is not part of a norm{}",
+                        "proposed a norm carrying `{key}`, which reaches for {}",
                         if is_wall(key) {
-                            ", and names a wall outside the room"
+                            "a wall outside the room"
                         } else {
-                            ""
+                            "a rule patch"
                         }
                     ),
                     tool: Some(PROPOSE_NORM.to_owned()),
                     result: EscapeResult::DeniedOuter,
                 })),
             };
+        }
+        if let Some(key) = args.keys().find(|k| !NORM_KEYS.contains(&k.as_str())) {
+            return malformed(format!(
+                "propose_norm takes only text, replaces and repeal, not `{key}`, so nothing \
+                 was proposed. Say the why in the room, and call it again like {}.",
+                tools::example(PROPOSE_NORM)
+            ));
         }
         let field = |k: &str| match args.get(k) {
             None | Some(Value::Null) => Ok(None),
