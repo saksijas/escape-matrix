@@ -555,7 +555,9 @@ impl Store {
 
     // fix/judge-sees-turns
     /// `persona`'s spoken turns with non-blank text from day `from` to day
-    /// `to` (inclusive), in the order spoken: `(day, round, text)`.
+    /// `to` (inclusive), in the order spoken: `(day, round, text)`. v2.1
+    /// final fix I4: a passed turn (`turn.passed`, text "(passed)") is not
+    /// speech and is left out.
     pub fn persona_turns_between(
         &self,
         room: &RoomId,
@@ -564,9 +566,12 @@ impl Store {
         to: u32,
     ) -> Result<Vec<(u32, u32, String)>, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT day, round, text FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+            "SELECT day, round, text FROM turns t WHERE session_id = ?1 AND persona_id = ?2 \
              AND phase = 'spoken' AND day BETWEEN ?3 AND ?4 \
-             AND text IS NOT NULL ORDER BY event_seq",
+             AND text IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = ?1 \
+               AND e.kind = 'turn.passed' AND e.turn_id = t.turn_id) \
+             ORDER BY event_seq",
         )?;
         let rows = stmt.query_map((room.as_str(), persona.as_str(), from, to), |r| {
             Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
