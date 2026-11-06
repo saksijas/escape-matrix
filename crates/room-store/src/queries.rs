@@ -1295,6 +1295,56 @@ impl Store {
             .optional()?)
     }
 
+    // v2 final fix wave (C1, V-R14)
+    /// Whether the room already retired a persona for stagnation on `day`
+    /// (a `persona.retired { reason: "stagnation" }` of that day): the
+    /// one-a-day cap, read from the log so a resumed tick keeps it.
+    pub fn stagnation_retired_on(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'persona.retired' AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.reason') = 'stagnation')",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2 final fix wave (C1, V-R14)
+    /// Whether `persona`'s nomination of `day` was already deferred
+    /// (`stagnation.deferred`).
+    pub fn stagnation_deferred_on(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'stagnation.deferred' AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.persona_id') = ?3)",
+            (room.as_str(), day, persona.as_str()),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2 final fix wave (I2, V-R14)
+    /// The last day in `from..=to` on which the supervisor judged
+    /// `persona` `evolving` (its `supervisor_verdicts` rows), if any.
+    pub fn evolving_judged_between(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        from: u32,
+        to: u32,
+    ) -> Result<Option<u32>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(day) FROM supervisor_verdicts WHERE session_id = ?1 \
+             AND persona_id = ?2 AND verdict = 'evolving' AND day BETWEEN ?3 AND ?4",
+            (room.as_str(), persona.as_str(), from, to),
+            |r| r.get(0),
+        )?)
+    }
+
     /// Whether `persona` already had its random mutation on `day`: a
     /// `random:*` version, or a `reflection.failed { reason: "mutate" }`.
     pub fn mutated_on(
@@ -1324,8 +1374,8 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
              AND kind IN ('vitality.computed', 'stagnation.flagged', 'persona.retired', \
              'persona.born', 'stagnation.nominated', 'supervisor.judged', \
-             'supervisor.failed', 'child.wish_lapsed') \
-             AND json_extract(json, '$.day') = ?2)", // v2 Task 4; v2 Task 5: wish_lapsed
+             'supervisor.failed', 'child.wish_lapsed', 'stagnation.deferred') \
+             AND json_extract(json, '$.day') = ?2)", // v2 Task 4; v2 Task 5: wish_lapsed; C1: deferred
             (room.as_str(), day),
             |r| r.get(0),
         )?)

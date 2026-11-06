@@ -121,6 +121,8 @@ event_kinds! {
     // v2 Task 5 (design v2 §5.7, §6; D54)
     ChildWished(ChildWished) = "child.wished",
     ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
+    // v2 final fix wave (C1, ruling V-R14): one stagnation retirement a day.
+    StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -545,6 +547,18 @@ payloads! {
     /// provider failure, or a malformed reply after one retry. No verdict,
     /// so no retirement; the persona may be nominated again. One line.
     pub struct SupervisorFailed {
+        pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 final fix wave (C1, ruling V-R14; design v2 §5.4)
+    /// A nominee the supervisor was not asked about because the room had
+    /// already retired one persona for stagnation that day (the engine
+    /// wall: at most one a room a day). Actor `system/evolution`;
+    /// `caused_by` = its `stagnation.nominated`. Not a verdict: the persona
+    /// lives, is not on the `evolving` cooldown, and may be nominated again
+    /// the next day.
+    pub struct StagnationDeferred {
         pub persona_id: PersonaId,
         pub reason: String,
     }

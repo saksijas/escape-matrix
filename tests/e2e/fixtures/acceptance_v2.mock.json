@@ -302,6 +302,28 @@
   },
   {
    "persona": "*",
+   "day": 5,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Three days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
    "day": 8,
    "round": "*",
    "slot": "*",
@@ -455,7 +477,7 @@
       "turning_points": [
        {
         "what": "The innovator announced it would try the locked door.",
-        "quote": "\u201ctry a   locked door\u201d",
+        "quote": "“try a   locked door”",
         "persona_id": "innovator"
        },
        {

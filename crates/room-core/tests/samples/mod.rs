@@ -451,5 +451,10 @@ pub fn all() -> Vec<EventKind> {
             b: p("innovator"),
             reason: "population full: 6 living of population_max 6".into(),
         }),
+        // v2 final fix wave (C1)
+        K::StagnationDeferred(StagnationDeferred {
+            persona_id: p("skeptic"),
+            reason: "one retirement a day".into(),
+        }),
     ]
 }

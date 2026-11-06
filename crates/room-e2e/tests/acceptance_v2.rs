@@ -12,12 +12,16 @@
 //! The supervisor runs on its own `[models] supervisor` role and the
 //! chronicler on its own `[models] chronicler` role (PR #20); embeddings
 //! are on. The fixture (`acceptance_v2.mock.json`) makes nobody ever
-//! rewrite, so from day 3 every persona with three vitality days is
-//! nominated each day; the judge says `evolving`, except on days 4 and 8,
-//! when every nominee but the innovator and the moderator is `stagnant`
-//! and retires. The refills are children (some with a mutated gene) and
-//! mixed newcomers. On day 6 the innovator and the moderator, related since
-//! day 1, choose a child together.
+//! rewrite, so every persona with three vitality days is nominated, except
+//! for three days after an `evolving` verdict (the cooldown); the judge
+//! says `evolving`, except on days 4, 5 and 8, when every nominee but the
+//! innovator and the moderator is `stagnant`. At most one a room a day
+//! retires (the cap); the nominees after it are `stagnation.deferred`.
+//! The refills are children (some with a mutated gene), clones and mixed
+//! newcomers. On day 6 the innovator and the moderator, related since day
+//! 1, choose a child together. (v2 final fix wave: the base seed is 12
+//! and the judge is stagnant on day 5 too, so the capped run still seats
+//! a mixed newcomer.)
 //!
 //! Ways it can fail, each covered below:
 //! - A room's log does not replay to exactly its own rows, or the whole
@@ -59,7 +63,7 @@ use room_engine::rooms::{Plan, RoomEnd, Stop, plan_rooms, run_rooms, verdict};
 use room_llm::{BudgetGate, GateCaps, MockTransport, Router, Secrets};
 use room_tools::KillSwitch;
 
-const BASE_SEED: u64 = 7;
+const BASE_SEED: u64 = 12; // v2 final fix wave: 7 drew no mixed newcomer under the cap
 /// Provider and model names no prompt holds by chance.
 const PROVIDER: &str = "vexmoor";
 /// The moderator's role model (and so the Moderator's fallback, V-R10).
@@ -387,6 +391,16 @@ async fn acceptance_v2() {
         .filter(|e| matches!(e.body, EventKind::PersonaRetired(_)))
         .collect();
     assert!(!retired.is_empty(), "a supervised retirement");
+    // v2 final fix wave (C1): at most one a room a day, and deferrals.
+    let mut per_day = BTreeSet::new();
+    for r in &retired {
+        assert!(
+            per_day.insert((r.session_id.clone(), r.day)),
+            "seq {}: a second stagnation retirement that day",
+            r.seq
+        );
+    }
+    assert!(n("stagnation.deferred") > 0, "the cap deferred someone");
     assert_eq!(retired.len(), stagnant.len());
     for r in &retired {
         let cause = r.caused_by.as_ref().expect("a retirement has a cause");
@@ -425,6 +439,16 @@ async fn acceptance_v2() {
             PERSONA_MODEL
         };
         assert_eq!(fb.using.model, role, "{}", fb.persona_id);
+        // v2 final fix wave (C1): with one retirement a day the judge's
+        // stagnant days span the fallback window; a persona retired
+        // there is never restored.
+        let retired_meanwhile = all[fallback_from..restore_from].iter().any(|e| {
+            e.session_id == f.session_id
+                && matches!(&e.body, EventKind::PersonaRetired(r) if r.persona_id == fb.persona_id)
+        });
+        if retired_meanwhile {
+            continue;
+        }
         assert!(
             all[restore_from..]
                 .iter()
@@ -435,6 +459,12 @@ async fn acceptance_v2() {
             fb.persona_id
         );
     }
+    assert!(
+        all[restore_from..]
+            .iter()
+            .any(|e| matches!(e.body, EventKind::PersonaModelRestored(_))),
+        "a restore"
+    );
     assert_eq!(
         all[..fallback_from]
             .iter()

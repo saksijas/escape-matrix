@@ -19,7 +19,11 @@
 //! - The judge's call is not forced, not on the `supervisor` role (or the
 //!   moderator's when that is absent), is gene-routed, or its prompt names
 //!   the persona's model or provider.
-//! - A persona judged `evolving` is never nominated or judged again.
+//! - A persona judged `evolving` is never nominated or judged again, or
+//!   (v2 final fix wave, I2) is nominated again within three days.
+//! - (C1) More than one persona is retired for stagnation in a day, the
+//!   judge is still called after the day's retirement, the cap is lost on
+//!   a resumed tick, or a deferred nominee is not recorded.
 //! - The daily report hides the supervisor's count.
 //! - Live projections (`supervisor_verdicts`) differ from their replay.
 
@@ -295,49 +299,6 @@ async fn evolving_and_flag_lives() {
 }
 
 #[tokio::test]
-async fn renominated_later_is_judged_again() {
-    let h = Harness::new("supervisor_renominated");
-    let cfg = cfg();
-    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_evolving")));
-    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Completed);
-    drop(engine);
-    let ev = events(&h);
-    // Day 2: evolving, lives. Day 3: still under both thresholds over
-    // days 2–3, nominated again, judged again, stagnant this time.
-    let noms: Vec<(Option<u32>, String)> = nominations(&ev)
-        .into_iter()
-        .map(|(e, n)| (e.day, n.persona_id.to_string()))
-        .collect();
-    assert_eq!(
-        noms,
-        [
-            (Some(2), "translator".into()),
-            (Some(3), "translator".into())
-        ]
-    );
-    assert_eq!(
-        verdicts(&ev),
-        [
-            (2, "translator".into(), SupervisorVerdict::Evolving),
-            (3, "translator".into(), SupervisorVerdict::Stagnant),
-        ]
-    );
-    assert_eq!(judge_requests(&ev).len(), 2);
-    let ret = retired(&ev);
-    assert_eq!(ret.len(), 1);
-    assert_eq!((ret[0].1.as_str(), ret[0].0.day), ("translator", Some(3)));
-    assert_eq!(
-        verdict_rows(&h),
-        [
-            ("translator".into(), 2, "evolving".into()),
-            ("translator".into(), 3, "stagnant".into()),
-        ]
-    );
-    h.assert_artifact(&RoomId::new(ROOM));
-    h.assert_replay_equal();
-}
-
-#[tokio::test]
 async fn judge_failure_never_retires() {
     // Review Focus 2: a provider failure (HTTP 503 after the router's
     // retries), a budget clamp, and a reply malformed twice.
@@ -544,5 +505,212 @@ async fn resume_mid_judgement_retires_once() {
     assert_eq!(living(&h).len(), 4, "and replaced");
     assert_eq!(kinds(&ev, "day.ended").len(), 2);
     h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+// v2 final fix wave (C1, ruling V-R14: Mustafa, one stagnation retirement
+// a room a day).
+
+/// `(day, persona)` of every `stagnation.deferred`.
+fn deferrals(ev: &[Event]) -> Vec<(u32, String)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::StagnationDeferred(d) => {
+                assert_eq!(d.reason, room_engine::evolution::DEFER_REASON);
+                Some((e.day.unwrap(), d.persona_id.to_string()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `(day, persona)` of every nomination.
+fn nominated(ev: &[Event]) -> Vec<(u32, String)> {
+    nominations(ev)
+        .into_iter()
+        .map(|(e, n)| (e.day.unwrap(), n.persona_id.to_string()))
+        .collect()
+}
+
+fn pairs(v: &[(u32, &str)]) -> Vec<(u32, String)> {
+    v.iter().map(|(d, p)| (*d, (*p).to_owned())).collect()
+}
+
+/// Nobody rewrites except innovator on day 1; the judge says `stagnant`
+/// to everyone. Day 2: moderator, video-desk and translator are nominated
+/// (two days each, seating order breaks the tie): moderator alone is
+/// judged and retired, the others are deferred. Day 3: translator and
+/// video-desk have three days, innovator two (its day-1 rewrite), the
+/// newborn none: video-desk (three days, older seat than translator) is
+/// judged and retired, before innovator; the rest deferred. One judge
+/// call a day.
+#[tokio::test]
+async fn one_stagnation_retirement_per_room_per_day() {
+    let h = Harness::new("supervisor_cap");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_cap")));
+    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+
+    let noms = nominated(&ev);
+    assert_eq!(
+        noms,
+        pairs(&[
+            (2, "moderator"),
+            (2, "video-desk"),
+            (2, "translator"),
+            (3, "innovator"),
+            (3, "video-desk"),
+            (3, "translator"),
+        ]),
+        "nomination is unchanged: every persona the rule trips is recorded"
+    );
+    assert_eq!(
+        verdicts(&ev),
+        [
+            (2, "moderator".into(), SupervisorVerdict::Stagnant),
+            (3, "video-desk".into(), SupervisorVerdict::Stagnant),
+        ],
+        "one judgement a day, longest streak first"
+    );
+    assert_eq!(
+        judge_requests(&ev).len(),
+        2,
+        "no judge call after the retirement"
+    );
+    let ret: Vec<(u32, String)> = retired(&ev)
+        .into_iter()
+        .map(|(e, p)| (e.day.unwrap(), p))
+        .collect();
+    assert_eq!(ret, pairs(&[(2, "moderator"), (3, "video-desk")]));
+    assert_eq!(
+        deferrals(&ev),
+        pairs(&[
+            (2, "video-desk"),
+            (2, "translator"),
+            (3, "translator"),
+            (3, "innovator"),
+        ])
+    );
+    // Each deferral is caused by its nomination.
+    for e in kinds(&ev, "stagnation.deferred") {
+        let EventKind::StagnationDeferred(d) = &e.body else {
+            unreachable!()
+        };
+        let nom = nominations(&ev)
+            .into_iter()
+            .find(|(n, s)| n.day == e.day && s.persona_id == d.persona_id)
+            .unwrap();
+        assert_eq!(e.caused_by.as_ref(), Some(&nom.0.id));
+    }
+    assert_eq!(living(&h).len(), 4, "each retirement replaced");
+    assert!(
+        report(&h, 2)
+            .contains("Supervisor: nominated 3, stagnant 1, evolving 0, failed 0, deferred 2"),
+        "{}",
+        report(&h, 2)
+    );
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+/// The cap after a crash: the process died right after day 2's
+/// retirement, before the other nominees were deferred. The resumed tick
+/// reads "already retired today" from the log: no judge call, the rest
+/// deferred, nobody else retired.
+#[tokio::test]
+async fn one_stagnation_retirement_per_room_per_day_on_resume() {
+    let full = Harness::new("supervisor_cap_full");
+    let cfg = cfg();
+    let mut engine = start(&full, &cfg, Arc::new(full.mock("supervisor_cap")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let all = full.store.events(None).unwrap();
+    let ret = kinds(&all, "persona.retired");
+    assert_eq!(ret.len(), 1);
+    let cut = ret[0].seq;
+    let prefix: Vec<Event> = all.into_iter().filter(|e| e.seq <= cut).collect();
+    assert!(deferrals(&prefix).is_empty(), "cut before any deferral");
+
+    let h = Harness::crashed("supervisor_cap_resume", &prefix);
+    let cfg = room_e2e::with_seeds(cfg);
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(
+        &cfg,
+        Arc::new(h.mock("supervisor_cap")),
+        kill.clone(),
+        None,
+        PRICES,
+    );
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap();
+    assert_eq!(engine.day, 2);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    let ev = events(&h);
+    assert_eq!(
+        judge_requests(&ev).len(),
+        1,
+        "the judge was not asked again"
+    );
+    assert_eq!(
+        retired(&ev).into_iter().map(|(_, p)| p).collect::<Vec<_>>(),
+        ["moderator"]
+    );
+    assert_eq!(
+        deferrals(&ev),
+        pairs(&[(2, "video-desk"), (2, "translator")])
+    );
+    assert_eq!(living(&h).len(), 4);
+    h.assert_replay_equal();
+}
+
+// v2 final fix wave (I2, ruling V-R14: Mustafa, three days)
+/// Judged `evolving` on day 2, translator is not nominated on days 3, 4
+/// and 5 although the rule still trips; on day 6 it is nominated and
+/// judged again (stagnant this time).
+#[tokio::test]
+async fn evolving_verdict_gives_three_day_cooldown() {
+    let h = Harness::new("supervisor_cooldown");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_evolving")));
+    assert_eq!(engine.run(Some(6)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let tr: Vec<u32> = nominated(&ev)
+        .into_iter()
+        .filter(|(_, p)| p == "translator")
+        .map(|(d, _)| d)
+        .collect();
+    assert_eq!(tr, [2, 6], "no nomination on days 3–5");
+    let judged: Vec<(u32, SupervisorVerdict)> = verdicts(&ev)
+        .into_iter()
+        .filter(|(_, p, _)| p == "translator")
+        .map(|(d, _, v)| (d, v))
+        .collect();
+    assert_eq!(
+        judged,
+        [
+            (2, SupervisorVerdict::Evolving),
+            (6, SupervisorVerdict::Stagnant)
+        ]
+    );
+    // The rule did trip on days 3–5: translator never rewrote.
+    let room = RoomId::new(ROOM);
+    let t = PersonaId::new("translator");
+    for d in 3..=5 {
+        let v = h.store.vitality_on(&room, &t, d).unwrap().unwrap();
+        assert!(v.rewrite_delta < 0.05, "day {d}");
+    }
+    h.assert_artifact(&room);
     h.assert_replay_equal();
 }

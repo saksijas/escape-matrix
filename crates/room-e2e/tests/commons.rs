@@ -516,8 +516,9 @@ async fn new_births_get_note_commons_living_personas_keep_theirs() {
         RoomId::new(OLD),
     )
     .unwrap();
-    // Day 2: both non-moderators retire; births are clone, clone, then an
-    // immigrant. Every one is a new birth and gets the tool.
+    // Day 2: one non-moderator retires (v2 final fix wave: one stagnation
+    // retirement a day); births are a clone, then an immigrant. Every one
+    // is a new birth and gets the tool.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     // A living, pre-tool persona: not offered note_commons, and a call to
     // it is a door it was not born with.
@@ -579,10 +580,7 @@ async fn new_births_get_note_commons_living_personas_keep_theirs() {
         assert!(!b.tools_allowed.contains(&NOTE_COMMONS.to_owned()), "{b:?}");
     }
     let kinds: Vec<BirthKind> = new.iter().map(|b| b.birth_kind).collect();
-    assert_eq!(
-        kinds,
-        [BirthKind::Clone, BirthKind::Clone, BirthKind::Immigrant]
-    );
+    assert_eq!(kinds, [BirthKind::Clone, BirthKind::Immigrant]);
     for b in new {
         assert!(b.tools_allowed.contains(&NOTE_COMMONS.to_owned()), "{b:?}");
     }

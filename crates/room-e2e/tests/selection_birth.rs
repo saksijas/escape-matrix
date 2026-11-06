@@ -333,9 +333,10 @@ async fn birth_falls_back_when_one_parent() {
     // A resumed engine has no library in memory: it reads the seeds dir.
     cfg = room_e2e::with_seeds(cfg); // ruling D41: relative, resolved
     let mut engine = resume(&h, ROOM, &cfg, mock);
-    // Day 2: the room votes population to 4, then both non-moderators
-    // retire. Three births: no parents → clone, clone, then (every retired
-    // persona cloned) an immigrant.
+    // Day 2: the room votes population to 4, then one non-moderator
+    // retires (v2 final fix wave: one stagnation retirement a day; the
+    // other is deferred). Two births: no two parents → a clone, then
+    // (every retired persona cloned) an immigrant.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     let ev = events(&h, ROOM);
@@ -343,20 +344,17 @@ async fn birth_falls_back_when_one_parent() {
         .into_iter()
         .map(|(_, r)| r.persona_id.to_string())
         .collect();
-    assert_eq!(ret, ["innovator", "video-desk"]);
+    assert_eq!(ret, ["innovator"]);
+    assert_eq!(kinds(&ev, "stagnation.deferred").len(), 1);
     let born = births(&ev);
     let got: Vec<BirthKind> = born.iter().map(|(_, b)| b.birth_kind).collect();
-    assert_eq!(
-        got,
-        [BirthKind::Clone, BirthKind::Clone, BirthKind::Immigrant]
-    );
-    let mut cloned: Vec<String> = born[..2]
+    assert_eq!(got, [BirthKind::Clone, BirthKind::Immigrant]);
+    let cloned: Vec<String> = born[..1]
         .iter()
         .map(|(_, b)| b.parents[0].to_string())
         .collect();
-    cloned.sort();
-    assert_eq!(cloned, ["innovator", "video-desk"]);
-    for (_, b) in &born[..2] {
+    assert_eq!(cloned, ["innovator"]);
+    for (_, b) in &born[..1] {
         let orig = h
             .store
             .current_version(&RoomId::new(ROOM), &b.parents[0])
@@ -372,7 +370,7 @@ async fn birth_falls_back_when_one_parent() {
         assert_eq!(v[0].provenance.by.via, "clone");
         assert_eq!(b.generation, 1);
     }
-    let (imm_ev, imm) = &born[2];
+    let (imm_ev, imm) = &born[1];
     assert!(imm.parents.is_empty());
     // v2 Task 2 (D53): a mixed newcomer, a blend of two library seeds
     // never seated here, with both seeds' tools.
@@ -390,17 +388,17 @@ async fn birth_falls_back_when_one_parent() {
         }
     }
     assert!(!library.iter().any(|l| l.id == imm.persona_id));
-    // The third birth replaces no retirement: v2 Task 2, as a child, a
+    // The second birth replaces no retirement: v2 Task 2, as a child, a
     // mixed newcomer is then caused by its accepted blend call.
     let cause = imm_ev.caused_by.clone().expect("caused by its blend");
     assert!(
         ev.iter()
             .any(|e| e.id == cause
                 && matches!(&e.body, EventKind::ToolCalled(t) if t.tool == "blend")),
-        "the third birth replaces no retirement"
+        "the second birth replaces no retirement"
     );
-    // The first two births each replace one retirement.
-    let mut causes: Vec<_> = born[..2].iter().map(|(e, _)| e.caused_by.clone()).collect();
+    // The first birth replaces the retirement.
+    let mut causes: Vec<_> = born[..1].iter().map(|(e, _)| e.caused_by.clone()).collect();
     causes.sort();
     let mut rids: Vec<_> = retired(&ev).into_iter().map(|(e, _)| Some(e.id)).collect();
     rids.sort();
@@ -587,7 +585,8 @@ async fn no_birth_possible_leaves_the_room_short() {
     drop(engine);
     let ev = events(&h, ROOM);
     let got: Vec<BirthKind> = births(&ev).iter().map(|(_, b)| b.birth_kind).collect();
-    assert_eq!(got, [BirthKind::Clone, BirthKind::Clone]);
+    // v2 final fix wave: one stagnation retirement a day, so one clone.
+    assert_eq!(got, [BirthKind::Clone]);
     assert!(kinds(&ev, "room.collapsed").is_empty());
     assert_eq!(living(&h, ROOM).len(), 3);
     // The shortfall is recorded once.

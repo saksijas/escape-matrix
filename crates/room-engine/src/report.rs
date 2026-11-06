@@ -212,6 +212,13 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
                 f.persona_id,
                 flat(&f.reason)
             )),
+            // v2 final fix wave (C1): not judged, the day's one retirement
+            // was taken.
+            EventKind::StagnationDeferred(d) => Some(format!(
+                "{}: not judged today ({})",
+                d.persona_id,
+                flat(&d.reason)
+            )),
             _ => None,
         }),
     );
@@ -223,13 +230,19 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         let verdict = |v: SupervisorVerdict| {
             count(&|k| matches!(k, EventKind::SupervisorJudged(j) if j.verdict == v))
         };
-        let _ = writeln!(
+        let _ = write!(
             out,
             "\nSupervisor: nominated {nominated}, stagnant {}, evolving {}, failed {}",
             verdict(SupervisorVerdict::Stagnant),
             verdict(SupervisorVerdict::Evolving),
             count(&|k| matches!(k, EventKind::SupervisorFailed(_)))
         );
+        // v2 final fix wave (C1): shown only when the cap deferred someone.
+        let deferred = count(&|k| matches!(k, EventKind::StagnationDeferred(_)));
+        if deferred > 0 {
+            let _ = write!(out, ", deferred {deferred}");
+        }
+        out.push('\n');
     }
     out.push_str("\n## Retired\n\n");
     list(

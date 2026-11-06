@@ -15,7 +15,20 @@
 //!    failure or a clamp: it lives, and may be nominated again on a later
 //!    day. (Before v2 the rule alone retired, via `stagnation.flagged`,
 //!    which old logs keep.) No reprieve of a retirement.
-//! 3. **Chair hand-off** ([`crate::chair::hand_off`]) if the chair retired.
+//!
+//!    v2 final fix wave (V-R14, Mustafa 2026-11-06), two engine walls:
+//!    - **One retirement a day** ([`STAGNATION_RETIREMENTS_PER_DAY`]).
+//!      Every nominee is recorded first; they are then judged longest
+//!      streak first (consecutive days under both bounds, ending today;
+//!      ties in seating order). The first `stagnant` retires; every nominee
+//!      after it is not judged but `stagnation.deferred { reason: "one
+//!      retirement a day" }`. "Retired today" is read from the log.
+//!    - **Cooldown** ([`EVOLVING_COOLDOWN_DAYS`]): a persona judged
+//!      `evolving` on day `d` is not nominated on days `d+1..=d+3`. A
+//!      deferred nominee was not judged and has no cooldown.
+//! 3. **Chair hand-off** ([`crate::chair::hand_off`]) if the chair retired;
+//!    again after step 4b's births (I1), so a chair left with nobody
+//!    living passes to a newborn.
 //! 4. **Births** while living < `population` ([`crate::birth::one`]), each
 //!    caused by the oldest retirement not yet replaced. None possible → the
 //!    room carries on short (ruling D14), recorded once a day as
@@ -44,6 +57,7 @@
 use room_core::event::Actor;
 use room_core::id::PersonaId;
 use room_core::json::Finite;
+use room_core::kinds::StagnationDeferred; // v2 final fix wave (C1)
 use room_core::kinds::{BirthKind, EventKind, PersonaRetired, RuleRejected};
 use room_core::kinds::{SignalDay, StagnationSignal}; // v2 Task 4
 use serde::Deserialize;
@@ -102,6 +116,99 @@ fn retire(engine: &mut Engine, persona: &PersonaId, verdict: &Stagnant) -> Resul
     Ok(())
 }
 
+// v2 final fix wave (C1, V-R14)
+/// The engine wall on stagnation retirements: at most this many a room a
+/// day (Mustafa 2026-11-06). Not a rule: personas cannot vote it.
+pub const STAGNATION_RETIREMENTS_PER_DAY: u32 = 1;
+
+// v2 final fix wave (C1)
+/// `stagnation.deferred.reason`.
+pub const DEFER_REASON: &str = "one retirement a day";
+
+// v2 final fix wave (I2, V-R14)
+/// After a `supervisor.judged { evolving }` on day `d`, the persona is
+/// not nominated on days `d+1 ..= d+EVOLVING_COOLDOWN_DAYS` (Mustafa
+/// 2026-11-06: three days). A fixed wall like the cap, not the votable
+/// `stagnation.days`.
+pub const EVOLVING_COOLDOWN_DAYS: u32 = 3;
+
+// v2 final fix wave
+/// One day of vitality under both of the rule's bounds.
+fn under(rule: &StagnationRule, r: &room_store::VitalityRow) -> bool {
+    r.rewrite_delta < rule.rewrite_delta_lt && r.memory_novelty < rule.memory_novelty_lt
+}
+
+// v2 final fix wave (C1)
+/// How many consecutive days, ending today, `persona`'s vitality has been
+/// under both bounds (under the v2 default: days without a rewrite).
+fn streak(engine: &Engine, persona: &PersonaId, rule: &StagnationRule) -> Result<u32, EngineError> {
+    let rows = engine
+        .store
+        .lock()
+        .vitality_window(&engine.room_id, persona, 0, engine.day)?;
+    let mut n = 0;
+    let mut want = engine.day;
+    for r in rows.iter().rev() {
+        if r.day != want || !under(rule, r) {
+            break;
+        }
+        n += 1;
+        let Some(d) = want.checked_sub(1) else { break };
+        want = d;
+    }
+    Ok(n)
+}
+
+// v2 final fix wave (I2)
+/// Whether `persona` was judged `evolving` within the last
+/// [`EVOLVING_COOLDOWN_DAYS`] days before today (from the log, through the
+/// `supervisor_verdicts` projection). A deferral is no verdict, so no
+/// cooldown.
+fn on_cooldown(engine: &Engine, persona: &PersonaId) -> Result<bool, EngineError> {
+    let Some(to) = engine.day.checked_sub(1) else {
+        return Ok(false);
+    };
+    let from = engine.day.saturating_sub(EVOLVING_COOLDOWN_DAYS);
+    Ok(engine
+        .store
+        .lock()
+        .evolving_judged_between(&engine.room_id, persona, from, to)?
+        .is_some())
+}
+
+// v2 final fix wave (C1)
+/// Records that `nomination` was not judged because today's one
+/// retirement was taken. Idempotent across a resumed tick; a nominee
+/// already judged today (before the retirement) is left as judged.
+fn defer(engine: &mut Engine, nomination: &supervisor::Nomination) -> Result<(), EngineError> {
+    let persona = nomination.persona_id();
+    let day = engine.day;
+    let (judged, deferred) = {
+        let store = engine.store.lock();
+        (
+            store
+                .supervisor_outcome(&engine.room_id, persona, day)?
+                .is_some(),
+            store.stagnation_deferred_on(&engine.room_id, persona, day)?,
+        )
+    };
+    if judged || deferred {
+        return Ok(());
+    }
+    engine.append(
+        engine
+            .event_now(
+                Actor::system(EVOLUTION_ACTOR),
+                EventKind::StagnationDeferred(StagnationDeferred {
+                    persona_id: persona.clone(),
+                    reason: DEFER_REASON.into(),
+                }),
+            )
+            .caused_by(nomination.event_id().clone()),
+    )?;
+    Ok(())
+}
+
 /// Runs the tick for the engine's day.
 pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     let room = engine.room_id.clone();
@@ -120,7 +227,11 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
 
     // 2. v2 Task 4 (design v2 §5.4; D45, D50): stagnation nominates, the
     // supervisor judges, and only both together retire, the same tick.
+    // v2 final fix wave (V-R14, Mustafa 2026-11-06): every nominee is
+    // still recorded, but at most one is retired a day (C1), and a persona
+    // judged `evolving` is not nominated for three days (I2).
     let rule: StagnationRule = rules::get(&engine.store.lock(), &room, "stagnation")?;
+    let mut nominees: Vec<(u32, supervisor::Nomination)> = vec![];
     for id in &ids {
         let Some(from) = (day + 1).checked_sub(rule.days) else {
             continue;
@@ -131,10 +242,8 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         let rows = engine.store.lock().vitality_window(&room, id, from, day)?;
         let consecutive = rows.len() == rule.days as usize
             && rows.iter().zip(from..=day).all(|(r, d)| r.day == d);
-        let stagnant = rows.iter().all(|r| {
-            r.rewrite_delta < rule.rewrite_delta_lt && r.memory_novelty < rule.memory_novelty_lt
-        });
-        if !(consecutive && stagnant) {
+        let stagnant = rows.iter().all(|r| under(&rule, r));
+        if !(consecutive && stagnant) || on_cooldown(engine, id)? {
             continue;
         }
         let last = rows.last().map(|r| r.event_id.clone()).expect("days > 0");
@@ -151,9 +260,22 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
                 })
                 .collect(),
         };
-        let nomination = supervisor::nominate(engine, id, signal, last)?;
-        if let Verdict::Stagnant(verdict) = supervisor::judge(engine, &nomination).await? {
-            retire(engine, id, &verdict)?;
+        let streak = streak(engine, id, &rule)?;
+        nominees.push((streak, supervisor::nominate(engine, id, signal, last)?));
+    }
+    // C1: judged longest streak first; a stable sort keeps seating order
+    // (`living_personas`, oldest seat first) between equal streaks.
+    nominees.sort_by_key(|n| std::cmp::Reverse(n.0));
+    // From the log, so a resumed tick keeps the cap.
+    let mut retired_today = engine.store.lock().stagnation_retired_on(&room, day)?;
+    for (_, nomination) in &nominees {
+        if retired_today {
+            defer(engine, nomination)?;
+            continue;
+        }
+        if let Verdict::Stagnant(verdict) = supervisor::judge(engine, nomination).await? {
+            retire(engine, nomination.persona_id(), &verdict)?;
+            retired_today = true;
         }
     }
 
@@ -216,6 +338,13 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
             break;
         }
     }
+
+    // v2 final fix wave (I1): a chair whose holder retired while nobody
+    // else was living stayed put at step 3; now that the births have
+    // seated someone, it passes on. A no-op when the chair is living. (With
+    // the one-a-day cap a whole-room retirement cannot happen through
+    // stagnation any more; this is the guard.)
+    chair::hand_off(engine)?;
 
     // 4c. v2 Task 5 (design v2 §5.7, D54): chosen births, after the
     // retirements (a parent retired today cannot be one) and after the
