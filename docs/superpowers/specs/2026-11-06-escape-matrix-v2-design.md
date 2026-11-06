@@ -1,6 +1,6 @@
 # escape-matrix v2 design — varied minds
 
-Status: **draft for Mustafa's review.** No v2 code until it is approved (brainstorming gate).
+Status: **approved by Mustafa 2026-11-06.** Plan: `docs/plans/v2-plan.md`. Build starts after v1 merges and Mustafa says go.
 Builds on the v1 design (`2026-11-06-escape-matrix-v1-design.md`) and the v0 design. Everything not
 named here is unchanged.
 
