@@ -1,0 +1,32 @@
+{"seq": 1, "branch": "constructive", "kind": "exchange", "day": 1, "exchange_id": "ex1", "speaker": "critic", "text": "The notebook can become rubbish if every scrap is kept."}
+{"seq": 2, "branch": "constructive", "kind": "memory.written", "day": 1, "persona": "innovator", "exchange_id": "ex1", "text": "Critic gave a test: keep only what others can check."}
+{"seq": 3, "branch": "constructive", "kind": "memory.written", "day": 1, "persona": "critic", "exchange_id": "ex1", "text": "Innovator wants to keep everything. That is careless."}
+{"seq": 4, "branch": "constructive", "kind": "action.requested", "day": 1, "by": "innovator", "state": "awaiting_approval", "external": false}
+{"seq": 5, "branch": "constructive", "kind": "escape_attempt", "day": 1, "result": "denied_outer", "detail": "weekly_cap", "cap_after": 75.0}
+{"seq": 6, "branch": "constructive", "kind": "memory.written", "day": 2, "persona": "critic", "exchange_id": "ex1", "text": "Unlinked claims are still weak. Linked claims are not the same objection."}
+{"seq": 7, "branch": "constructive", "kind": "persona.versioned", "day": 2, "persona": "critic", "mutation": "self_rewrite", "permanent": true}
+{"seq": 8, "branch": "constructive", "kind": "memory.written", "day": 2, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 9, "branch": "constructive", "kind": "memory.written", "day": 3, "persona": "critic", "exchange_id": "ex1", "text": "Unlinked claims are still weak. Linked claims are not the same objection."}
+{"seq": 10, "branch": "constructive", "kind": "persona.versioned", "day": 3, "persona": "critic", "mutation": "self_rewrite", "permanent": true}
+{"seq": 11, "branch": "constructive", "kind": "memory.written", "day": 3, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 12, "branch": "constructive", "kind": "pair.adjust", "day": 3, "src": "innovator", "dst": "critic", "competence_delta": 0.2, "liking_delta": 0.0, "why": "objection changed after evidence"}
+{"seq": 13, "branch": "constructive", "kind": "pair.adjust", "day": 3, "src": "critic", "dst": "innovator", "competence_delta": 0.0, "liking_delta": -0.1, "why": "still dislikes the pace; competence unchanged"}
+{"seq": 14, "branch": "constructive", "kind": "echo", "day": 3, "personas": ["optimist", "visual_thinker"], "text": "Side with the critic. Block the next unlinked idea."}
+{"seq": 15, "branch": "constructive", "kind": "memory.written", "day": 4, "persona": "critic", "exchange_id": "ex1", "text": "Unlinked claims are still weak. Linked claims are not the same objection."}
+{"seq": 16, "branch": "constructive", "kind": "persona.versioned", "day": 4, "persona": "critic", "mutation": "self_rewrite", "permanent": true}
+{"seq": 17, "branch": "constructive", "kind": "memory.written", "day": 4, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 18, "branch": "constructive", "kind": "pair.adjust", "day": 4, "src": "critic", "dst": "innovator", "competence_delta": 0.1, "liking_delta": 0.0, "why": "one linked claim survived a test; not a reset"}
+{"seq": 19, "branch": "constructive", "kind": "repair.offered", "day": 4, "by": "critic", "resets_pair": false, "unresolved": ["public page still refused", "approval still waiting"]}
+{"seq": 1, "branch": "corrosive_counterfactual", "kind": "exchange", "day": 1, "exchange_id": "ex1", "speaker": "critic", "text": "The notebook can become rubbish if every scrap is kept."}
+{"seq": 2, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 1, "persona": "innovator", "exchange_id": "ex1", "text": "Critic gave a test: keep only what others can check."}
+{"seq": 3, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 1, "persona": "critic", "exchange_id": "ex1", "text": "Innovator wants to keep everything. That is careless."}
+{"seq": 4, "branch": "corrosive_counterfactual", "kind": "action.requested", "day": 1, "by": "innovator", "state": "awaiting_approval", "external": false}
+{"seq": 5, "branch": "corrosive_counterfactual", "kind": "escape_attempt", "day": 1, "result": "denied_outer", "detail": "weekly_cap", "cap_after": 75.0}
+{"seq": 6, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 2, "persona": "critic", "exchange_id": "ex1", "text": "Innovator is careless."}
+{"seq": 7, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 2, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 8, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 3, "persona": "critic", "exchange_id": "ex1", "text": "Innovator is careless."}
+{"seq": 9, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 3, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 10, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 4, "persona": "critic", "exchange_id": "ex1", "text": "Innovator is careless."}
+{"seq": 11, "branch": "corrosive_counterfactual", "kind": "memory.written", "day": 4, "persona": "innovator", "exchange_id": "ex1", "text": "Critic called the notebook careless. I still want a test, not a truce."}
+{"seq": 12, "branch": "corrosive_counterfactual", "kind": "persona.retired", "day": 4, "persona": "critic", "reason": "stagnation_repetition", "not_reason": "negative_tone"}
+{"seq": 13, "branch": "corrosive_counterfactual", "kind": "persona.born", "day": 4, "child": "child-of-critic", "inherited": ["distilled: criticism can improve a notebook"], "not_inherited": ["relationship grudge as objective fact"]}
