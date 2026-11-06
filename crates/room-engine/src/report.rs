@@ -219,6 +219,27 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         window.iter().filter_map(|e| f(e)).collect()
     };
     out.push_str("\n## Flagged\n\n");
+    // fix/judge-sees-turns: each nominee's repetition, shown beside its
+    // verdict (nominations without counted turns, older logs, show none).
+    let repetition: BTreeMap<String, String> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::StagnationNominated(n) => n.signal.turns.as_ref().map(|t| {
+                (
+                    n.persona_id.to_string(),
+                    format!(
+                        " (repetition {}%, {} of {} turns shown)",
+                        crate::supervisor::percent(t),
+                        t.shown,
+                        t.total
+                    ),
+                )
+            }),
+            _ => None,
+        })
+        .collect();
+    let rep =
+        |p: &room_core::id::PersonaId| repetition.get(p.as_str()).cloned().unwrap_or_default();
     list(
         &mut out,
         &pick(&|e| match &e.body {
@@ -231,9 +252,10 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
                 n.persona_id, n.signal.days
             )),
             EventKind::SupervisorJudged(j) => Some(format!(
-                "{}: judged {} by the supervisor: \"{}\"",
+                "{}: judged {} by the supervisor{}: \"{}\"",
                 j.persona_id,
                 name(&j.verdict),
+                rep(&j.persona_id),
                 flat(&j.reason)
             )),
             EventKind::SupervisorFailed(f) => Some(format!(

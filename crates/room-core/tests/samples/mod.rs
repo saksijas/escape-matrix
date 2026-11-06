@@ -429,6 +429,9 @@ pub fn all() -> Vec<EventKind> {
                         memory_novelty: f(0.0),
                     },
                 ],
+                // fix/judge-sees-turns: absent, as in older logs (the
+                // golden line stays byte-identical).
+                turns: None,
             },
         }),
         K::SupervisorJudged(SupervisorJudged {

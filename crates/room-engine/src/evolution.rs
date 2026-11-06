@@ -259,6 +259,8 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
                     memory_novelty: finite(r.memory_novelty),
                 })
                 .collect(),
+            // fix/judge-sees-turns: filled in by `supervisor::nominate`.
+            turns: None,
         };
         let streak = streak(engine, id, &rule)?;
         nominees.push((streak, supervisor::nominate(engine, id, signal, last)?));

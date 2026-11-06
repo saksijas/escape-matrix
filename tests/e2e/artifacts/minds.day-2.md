@@ -58,7 +58,7 @@ The sections below are written by code from the event log up to seq 297 (2026-11
 ## Flagged
 
 - translator: nominated, stagnant for 2 days
-- translator: judged stagnant by the supervisor: "Three versions say the same thing and every memory repeats one it already had."
+- translator: judged stagnant by the supervisor (repetition 50%, 2 of 2 turns shown): "Three versions say the same thing and every memory repeats one it already had."
 
 Supervisor: nominated 1, stagnant 1, evolving 0, failed 0
 
