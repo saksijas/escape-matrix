@@ -138,15 +138,18 @@ async fn persona_speech() {
         }
     }
 
-    // The turn: requested → request → response → spoken.
+    // The turn: requested → (v1 Task 2: reserved) → request → response →
+    // (settled) → spoken.
     let names = names_of(&events);
-    let tail = &names[names.len() - 4..];
+    let tail = &names[names.len() - 6..];
     assert_eq!(
         tail,
         [
             "turn.requested",
+            "budget.reserved",
             "model.request",
             "model.response",
+            "budget.settled",
             "turn.spoken"
         ]
     );
@@ -160,7 +163,7 @@ async fn persona_speech() {
     assert!(spoken.tool_call_ids.is_empty());
     assert_eq!(spoken.persona_id, innovator);
     assert_eq!(events.last().unwrap().actor.kind, ActorKind::Persona);
-    let EventKind::ModelRequest(req) = &events[events.len() - 3].body else {
+    let EventKind::ModelRequest(req) = &events[events.len() - 4].body else {
         unreachable!()
     };
     let headers = serde_json::to_string(&req.headers).unwrap();
@@ -273,7 +276,10 @@ async fn clamped_turn_pauses_room() {
     let EngineError::Paused { reason } = &err else {
         panic!("{err:?}")
     };
-    assert!(reason.contains("budget"), "{reason}");
+    // v1 Task 2 (D34): the estimate alone is over the $0.0001 week, so no
+    // wait frees it: the room is parked.
+    assert_eq!(reason, "parked: week");
+    assert_eq!(engine.parked(), Some(room_core::kinds::BudgetScope::Week));
     let events = h.store.events(None).unwrap();
     let names: Vec<&str> = events.iter().map(|e| e.body.name()).collect();
     assert_eq!(

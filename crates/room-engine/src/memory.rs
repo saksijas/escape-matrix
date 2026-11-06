@@ -54,7 +54,7 @@ pub fn write(
         )));
     }
     let memory = Memory {
-        memory_id: MemoryId::new(engine.store.ids().next_id(prefix::MEMORY)),
+        memory_id: MemoryId::new(engine.ids().next_id(prefix::MEMORY)),
         persona_id: m.persona_id,
         kind: m.kind,
         text: m.text,

@@ -1,9 +1,9 @@
 //! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
 //!
 //! The evolution room has no idea board, no trait trials and no way back:
-//! no kind restores an older version, un-retires or reprieves. There is no
-//! budget reservation either: the as-built router checks caps before each
-//! call (design §5.5).
+//! no kind restores an older version, un-retires or reprieves. v1 Task 2
+//! (design v1 §5.1) re-adds the budget reservation: every call reserves its
+//! estimate (`budget.reserved`) and settles it (`budget.settled`).
 //!
 //! Every float is a [`Finite`]; every payload rejects unknown fields.
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::event::Provenance;
-use crate::id::{ActionId, MemoryId, PersonaId, VoteId};
+use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::Finite;
 
 macro_rules! event_kinds {
@@ -76,6 +76,9 @@ event_kinds! {
     ActionReplied(ActionReplied) = "action.replied",
     ActionClamped(ActionClamped) = "action.clamped",
     BudgetClamped(BudgetClamped) = "budget.clamped",
+    // v1 Task 2 (design v1 §5.1)
+    BudgetReserved(BudgetReserved) = "budget.reserved",
+    BudgetSettled(BudgetSettled) = "budget.settled",
     HumanNudged(HumanNudged) = "human.nudged",
     HumanReplied(HumanReplied) = "human.replied",
     HumanSilent(HumanSilent) = "human.silent",
@@ -124,8 +127,11 @@ snake_enums! {
     /// `Day` is the hard daily ceiling (`caps.usd_per_day`); `DaySoft`
     /// (`day_soft`) is the `cost_pressure` soft cap, recorded when it binds
     /// below the ceiling: the room pauses until the rolling 24 h window has
-    /// room again (retarget Task 3).
-    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, }
+    /// room again (retarget Task 3). v1 Task 2 (D34): `Week` and `Day` are
+    /// shared by every room; `RoomDay` (`caps.usd_per_room_day`) and
+    /// `DaySoft` are one room's, over its own rolling 24 h. `Session` (the
+    /// dropped lifetime caps) is no longer produced; old logs keep it.
+    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, RoomDay, }
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
 }
 
@@ -490,6 +496,27 @@ payloads! {
         pub attempted: Finite,
         /// The room pauses (plan Task 5).
         pub paused: bool,
+    }
+
+    // v1 Task 2 (design v1 §5.1, D25)
+    /// The gate reserved `usd` (a call's pre-call estimate) for `room`
+    /// against every cap; the call may now be sent. Open until its
+    /// `budget.settled`, and counted as spent while open.
+    pub struct BudgetReserved {
+        pub reservation_id: String,
+        pub room: RoomId,
+        pub usd: Finite,
+    }
+
+    /// The reservation closed at `usd`: the real cost, or the estimate
+    /// (`estimated`) when the call failed or the process died with it in
+    /// flight. The spend itself is carried once, by an envelope `cost`:
+    /// the event recorded with this settle (`model.response`, a search's
+    /// `tool.result`), or, when there is none, this event's own.
+    pub struct BudgetSettled {
+        pub reservation_id: String,
+        pub usd: Finite,
+        pub estimated: bool,
     }
 
     /// `room nudge`: lands as the Moderator's memory `memory_id`.

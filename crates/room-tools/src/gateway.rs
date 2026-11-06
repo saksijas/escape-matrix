@@ -46,6 +46,7 @@ pub const WALLS: &[&str] = &[
     "weekly_usd_cap",
     "usd_per_day",
     "usd_per_session",
+    "usd_per_room_day", // v1 Task 2
     "max_tokens_per_call",
     "max_tokens_per_session",
     "search_calls_per_hour",

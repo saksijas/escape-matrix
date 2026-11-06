@@ -309,19 +309,20 @@ async fn report_shows_the_caps_in_force_after_a_resume() {
 
     let day1 = report::render(&h.store, &RoomId::new(ROOM), 1).unwrap();
     assert!(
-        day1.contains("daily hard cap")
-            && day1.contains("of the $10.00 daily hard cap (soft cap $10.00)"),
+        day1.contains("shared daily hard cap")
+            && day1.contains("of the $12.00 shared daily hard cap")
+            && day1.contains("its daily caps: soft $3.50, hard $5.00"),
         "{day1}"
     );
     assert!(day1.contains("of the $75.00 weekly cap"), "{day1}");
     assert!(!day1.contains("Caps in force since"), "{day1}");
     let day2 = report::render(&h.store, &RoomId::new(ROOM), 2).unwrap();
     assert!(
-        day2.contains("of the $5.00 daily hard cap (soft cap $4.00)"),
+        day2.contains("of the $5.00 shared daily hard cap")
+            && day2.contains("its daily caps: soft $4.00, hard $5.00"),
         "{day2}"
     );
     assert!(day2.contains("of the $5.00 weekly cap"), "{day2}");
-    assert!(day2.contains("(no lifetime cap)"), "{day2}"); // final review C1
     assert!(
         day2.contains(&format!(
             "- Caps in force since the resume at seq {}",

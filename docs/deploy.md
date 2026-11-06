@@ -92,12 +92,15 @@ spend alerts too.
    needs a row in `seeds/prices.json`, or `room` refuses to start a paid
    run.
 3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0` and `[world] cost_pressure_usd_per_day = 2.0`
-   (day ≤ week; the soft cap ≤ the day cap). Leave `usd_per_session` and
-   `max_tokens_per_session` unset (ruling D38): in v0 a session is the
-   room's whole life, so they are lifetime caps that never free, and a
-   room that fills one stops for good (exit 3) until you raise it. Raise
-   the caps only after reading the first day's report and
+   `usd_per_day = 5.0`, `usd_per_room_day = 5.0` and `[world]
+   cost_pressure_usd_per_day = 2.0`. v1 (D34): the week and the day are
+   shared by every room; `usd_per_room_day` (hard) and
+   `cost_pressure_usd_per_day` (soft) are each room's own. They must nest:
+   soft ≤ per-room day ≤ day ≤ week, and `room_cap` × soft ≤ day. The v0
+   lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
+   (room.toml refuses them). A call whose estimate alone is over a cap
+   parks its room (exit 3 when it is the only one) until you raise the
+   cap. Raise the caps only after reading the first day's report and
    `room read costs`.
 4. **Verify `seeds/prices.json`** against the providers' own pricing pages
    (not aggregators) for every model you use, and set `verified: true`

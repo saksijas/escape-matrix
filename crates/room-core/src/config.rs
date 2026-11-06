@@ -100,8 +100,10 @@ pub struct World {
     /// v1 Task 1: how many rooms one `room.db` may hold (D4: `room start`
     /// refuses more). At least 1; the default 1 keeps v0 behaviour.
     pub room_cap: u32,
-    /// Daily soft cap: crossing it pauses the room until the next day. Must
-    /// not exceed the hard `caps.usd_per_day`.
+    /// Daily soft cap of one room (v1 Task 2, D34: per room, rolling 24 h
+    /// real time): crossing it pauses that room until its window has room
+    /// again; other rooms go on. At most `caps.usd_per_room_day`, and
+    /// `room_cap` × it at most `caps.usd_per_day`.
     pub cost_pressure_usd_per_day: f64,
     /// *sandbox*. Moderator + Innovator + random seats.
     pub population: u32,
@@ -120,7 +122,7 @@ impl Default for World {
     fn default() -> Self {
         Self {
             room_cap: 1,
-            cost_pressure_usd_per_day: 10.0,
+            cost_pressure_usd_per_day: 3.5, // v1 Task 2 (D34)
             population: 5,
             rounds_per_day: 10,
             min_day_seconds: 60,
@@ -251,9 +253,18 @@ impl RoomKnobs {
             "world.cost_pressure_usd_per_day",
             w.cost_pressure_usd_per_day,
         )?;
-        if w.cost_pressure_usd_per_day > caps.usd_per_day {
+        // v1 Task 2 (D34): soft per room <= hard per room, and every room
+        // at its soft cap fits under the shared daily hard cap.
+        if w.cost_pressure_usd_per_day > caps.usd_per_room_day {
             return invalid(
-                "world.cost_pressure_usd_per_day (soft) must not exceed caps.usd_per_day (hard)",
+                "world.cost_pressure_usd_per_day (per-room soft) must not exceed \
+                 caps.usd_per_room_day (per-room hard)",
+            );
+        }
+        if f64::from(w.room_cap) * w.cost_pressure_usd_per_day > caps.usd_per_day {
+            return invalid(
+                "world.room_cap × world.cost_pressure_usd_per_day must not exceed \
+                 caps.usd_per_day (every room at its soft cap must fit the shared day)",
             );
         }
         nonzero("world.population", u64::from(w.population))?;
@@ -272,13 +283,13 @@ impl RoomKnobs {
 
 /// Hard caps, enforced outside the agent loop.
 ///
-/// Final review C1 (ruling D38): the v0 walls are the rolling week
-/// (`weekly_usd_cap`), the rolling 24 h hard cap (`usd_per_day`) and the
-/// daily soft cap (`world.cost_pressure_usd_per_day`). In v0 a "session" is
-/// the room's whole life, so `usd_per_session` and `max_tokens_per_session`
-/// are *lifetime* caps on the room: optional, absent by default, and not
-/// checked when absent. A configured one that fills pauses the room for
-/// good (exit 3) until the operator raises it.
+/// v1 Task 2 (D34): several rooms share one `room.db`. Shared by every
+/// room: the rolling week (`weekly_usd_cap`) and the rolling 24 h hard cap
+/// (`usd_per_day`). Per room: the rolling 24 h hard cap
+/// (`usd_per_room_day`) and the daily soft cap
+/// (`world.cost_pressure_usd_per_day`). All windows are real time. The v0
+/// lifetime caps (`usd_per_session`, `max_tokens_per_session`) are gone:
+/// `usd_per_room_day` replaces them.
 ///
 /// Compatibility: `room.started.config` snapshots are read back on every
 /// resume, so a field added here later must take `#[serde(default)]` (and
@@ -286,18 +297,23 @@ impl RoomKnobs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Caps {
-    /// Rolling 7-day hard cap; the top-level outer limit.
+    /// Rolling 7-day hard cap over every room; the top-level outer limit.
     pub weekly_usd_cap: f64,
-    /// Rolling 24 h hard cap.
+    /// Rolling 24 h hard cap over every room.
     pub usd_per_day: f64,
-    /// Lifetime USD cap on the room. Normally unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usd_per_session: Option<f64>,
+    /// v1 Task 2 (D34): rolling 24 h hard cap of one room.
+    #[serde(default = "default_usd_per_room_day")]
+    pub usd_per_room_day: f64,
     pub max_tokens_per_call: u32,
-    /// Lifetime input + output token cap on the room. Normally unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tokens_per_session: Option<u64>,
     pub search_calls_per_hour: u32,
+}
+
+/// v1 Task 2 (D34): the per-room daily hard cap a snapshot from before it
+/// existed reads with.
+pub const DEFAULT_USD_PER_ROOM_DAY: f64 = 5.0;
+
+fn default_usd_per_room_day() -> f64 {
+    DEFAULT_USD_PER_ROOM_DAY
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,15 +427,12 @@ impl OuterConfig {
         if c.usd_per_day > c.weekly_usd_cap {
             return invalid("caps.usd_per_day must not exceed caps.weekly_usd_cap");
         }
-        // Final review C1 (D38): lifetime caps, checked only when set; no
-        // longer nested under the daily cap.
-        if let Some(usd) = c.usd_per_session {
-            positive("caps.usd_per_session", usd)?;
+        // v1 Task 2 (D34): the per-room day nests in the shared day.
+        positive("caps.usd_per_room_day", c.usd_per_room_day)?;
+        if c.usd_per_room_day > c.usd_per_day {
+            return invalid("caps.usd_per_room_day must not exceed caps.usd_per_day");
         }
         nonzero("caps.max_tokens_per_call", u64::from(c.max_tokens_per_call))?;
-        if let Some(tokens) = c.max_tokens_per_session {
-            nonzero("caps.max_tokens_per_session", tokens)?;
-        }
         nonzero(
             "caps.search_calls_per_hour",
             u64::from(c.search_calls_per_hour),

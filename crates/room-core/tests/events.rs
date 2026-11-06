@@ -63,6 +63,8 @@ const DESIGN_KINDS: &[&str] = &[
     "action.replied",
     "action.clamped",
     "budget.clamped",
+    "budget.reserved", // v1 Task 2
+    "budget.settled",  // v1 Task 2
     "human.nudged",
     "human.replied",
     "human.silent",

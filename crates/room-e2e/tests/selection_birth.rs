@@ -658,14 +658,12 @@ async fn birth_batch_failure_writes_nothing() {
         inherited_memory_ids: vec![],
         tools_allowed: vec![],
     });
-    engine
-        .append(
-            engine
-                .store
-                .new_event(Actor::system("test"), squatter)
-                .session(SessionId::new(ROOM)),
-        )
-        .unwrap();
+    let squatter = engine
+        .store
+        .lock()
+        .new_event(Actor::system("test"), squatter)
+        .session(SessionId::new(ROOM));
+    engine.append(squatter).unwrap();
     // Day 2: the first blend answers HTTP 400 (fixture; a 500 would be retried); resume.
     assert!(engine.run(Some(1)).await.is_err());
     drop(engine);

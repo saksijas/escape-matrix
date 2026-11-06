@@ -74,6 +74,7 @@ pub struct TurnRecord {
 fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, EngineError> {
     engine
         .store
+        .lock()
         .living_persona(&engine.room_id, persona_id)?
         .ok_or_else(|| EngineError::UnknownPersona(persona_id.clone()))
 }
@@ -88,11 +89,12 @@ fn last_tool_results(
 ) -> Result<(Vec<ToolResultLine>, Vec<Untrusted>), StoreError> {
     let mut lines = vec![];
     let mut untrusted = vec![];
-    for id in engine
+    let fetched = engine
         .store
-        .last_turn_tool_call_ids(&engine.room_id, persona_id)?
-    {
-        let Some(row) = engine.store.tool_result(&engine.room_id, &id)? else {
+        .lock()
+        .last_turn_tool_call_ids(&engine.room_id, persona_id)?;
+    for id in fetched {
+        let Some(row) = engine.store.lock().tool_result(&engine.room_id, &id)? else {
             continue;
         };
         let text = match row.result.get("message").and_then(Value::as_str) {
@@ -183,7 +185,7 @@ fn inject(
         .collect();
     query.push(day_summary);
     let all = score_all(
-        &engine.store,
+        &engine.store.lock(),
         &engine.room_id,
         persona_id,
         &query.join("\n"),
@@ -203,6 +205,7 @@ fn inject(
     }
     let mut others: Vec<LivingPersona> = engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
         .filter(|p| &p.persona_id != persona_id)
@@ -212,6 +215,7 @@ fn inject(
     for p in others {
         let latest = engine
             .store
+            .lock()
             .relationships_about(&engine.room_id, persona_id, &p.persona_id)?
             .into_iter()
             .next();
@@ -298,7 +302,7 @@ pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
 /// today's turns are the latest ones, so the turns to summarise are
 /// today's minus its last `recent_len`.
 fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError> {
-    let today = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let today = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
     let earlier = today.len().saturating_sub(recent_len);
     let turns: Vec<(u32, String, String)> = today
         .into_iter()
@@ -312,6 +316,7 @@ fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError>
 fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
     Ok(engine
         .store
+        .lock()
         .recent_turns(&engine.room_id, CONTEXT_TURNS)?
         .into_iter()
         .map(|t| TranscriptLine {
@@ -343,7 +348,7 @@ pub async fn take_turn(
     } else {
         Actor::persona(persona_id.as_str(), speaker.version)
     };
-    let turn_id = TurnId::new(engine.store.ids().next_id(prefix::TURN));
+    let turn_id = TurnId::new(engine.ids().next_id(prefix::TURN));
 
     let reason = match challenge {
         Some(target) => format!("chair: challenge {target}"),
@@ -364,7 +369,7 @@ pub async fn take_turn(
     )?;
 
     // v0 Task 6: the current rules and open votes.
-    let rules = rules::prompt_table(&engine.store, &engine.room_id)?;
+    let rules = rules::prompt_table(&engine.store.lock(), &engine.room_id)?;
     let open_votes = votes::prompt_lines(engine, persona_id)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
@@ -489,7 +494,7 @@ pub async fn take_turn(
     );
     let mut tool_call_ids = vec![];
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -539,7 +544,7 @@ pub async fn take_turn(
             continue;
         }
         let emails = if call.name == CONTACT_USER {
-            engine.store.actions_requested_on(
+            engine.store.lock().actions_requested_on(
                 &engine.room_id,
                 persona_id,
                 EMAIL_USER,
@@ -549,7 +554,7 @@ pub async fn take_turn(
             0
         };
         let dispatch = gateway.dispatch(
-            &**engine.store.ids(),
+            &**engine.ids(),
             &ToolRequest {
                 persona: persona_id,
                 tool: &call.name,
@@ -574,6 +579,7 @@ pub async fn take_turn(
         let mut untrusted = false;
         let mut error = None;
         let mut cost = None;
+        let mut reservation = None; // v1 Task 2
         // v0 Task 6: rules and votes run here, so the result says what came of them.
         let (outcome_kind, result) = match (&dispatch.outcome, &call.arguments) {
             (GatewayOutcome::Deferred, Some(args)) if call.name == WEB_SEARCH => {
@@ -581,6 +587,7 @@ pub async fn take_turn(
                 untrusted = s.untrusted;
                 error = s.error;
                 cost = s.cost;
+                reservation = s.reservation;
                 (s.outcome, s.result)
             }
             (GatewayOutcome::Deferred, Some(args)) => {
@@ -610,7 +617,16 @@ pub async fn take_turn(
             .turn(turn_id.clone())
             .caused_by(called.id);
         result_event.cost = cost; // v0 Task 11: a search's price
-        engine.append(result_event)?;
+        match reservation {
+            // v1 Task 2: the result carries the search's cost; its settle
+            // goes with it, in one transaction.
+            Some(r) => {
+                engine.gate.settle_with(r, result_event)?;
+            }
+            None => {
+                engine.append(result_event)?;
+            }
+        }
         tool_call_ids.push(call_id);
     }
 
@@ -647,7 +663,7 @@ pub(crate) async fn call_model(
     req: ChatRequest,
     turn_id: Option<&TurnId>,
 ) -> Result<ChatOutcome, EngineError> {
-    match engine.router.chat(&mut engine.store, ctx, role, req).await {
+    match engine.router.chat(&engine.gate, ctx, role, req).await {
         Ok(o) => Ok(o),
         Err(RouterError::Killed) => {
             engine.mark_killed();
@@ -658,38 +674,57 @@ pub(crate) async fn call_model(
             counter,
             est_usd,
             est_tokens,
+            permanent,
         }) => {
-            let reason = format!(
-                "budget wall: {} {} cap reached",
-                enum_name(&scope),
-                enum_name(&counter)
-            );
-            let mut paused = engine.event_now(
-                Actor::system("engine"),
-                EventKind::RoomPaused(RoomPaused {
-                    reason: reason.clone(),
-                }),
-            );
-            if let Some(turn) = turn_id {
-                paused = paused.turn(turn.clone());
-            }
-            let paused = engine.append(paused)?;
-            // v0 Task 6: the pause latches. v0 Task 14 (D22): with what it
-            // waits on.
-            engine.mark_budget_paused(
-                reason.clone(),
+            let reason = budget_pause(
+                engine,
                 crate::engine::BudgetHold {
                     scope,
                     counter,
                     est_usd,
                     est_tokens,
-                    pause_event: paused.id,
+                    pause_event: room_core::id::EventId::new(""),
+                    permanent,
                 },
-            );
+                turn_id,
+            )?;
             Err(EngineError::Paused { reason })
         }
         Err(e) => Err(EngineError::Router(e)),
     }
+}
+
+/// Records the `room.paused` of a budget clamp and latches the pause with
+/// what it waits on (v0 Task 6, Task 14 D22); returns the reason. v1 Task
+/// 2 (D34): a clamp no wait can free parks the room, reason
+/// `parked: <scope>`; any other is the v0 `budget wall: …` and is waited
+/// out. `hold.pause_event` is filled in here.
+pub(crate) fn budget_pause(
+    engine: &mut Engine,
+    mut hold: crate::engine::BudgetHold,
+    turn_id: Option<&TurnId>,
+) -> Result<String, EngineError> {
+    let reason = if hold.permanent {
+        format!("parked: {}", enum_name(&hold.scope))
+    } else {
+        format!(
+            "budget wall: {} {} cap reached",
+            enum_name(&hold.scope),
+            enum_name(&hold.counter)
+        )
+    };
+    let mut paused = engine.event_now(
+        Actor::system("engine"),
+        EventKind::RoomPaused(RoomPaused {
+            reason: reason.clone(),
+        }),
+    );
+    if let Some(turn) = turn_id {
+        paused = paused.turn(turn.clone());
+    }
+    hold.pause_event = engine.append(paused)?.id;
+    engine.mark_budget_paused(reason.clone(), hold);
+    Ok(reason)
 }
 
 /// The serde name of a budget enum, e.g. `week`, `day_soft`, `usd`.

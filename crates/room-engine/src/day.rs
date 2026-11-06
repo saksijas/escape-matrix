@@ -67,7 +67,7 @@ fn stop(e: EngineError) -> Result<DayOutcome, EngineError> {
 
 /// `room.collapsed` when fewer than [`MIN_LIVING`] personas live.
 fn collapsed(engine: &mut Engine) -> Result<bool, EngineError> {
-    let living = engine.store.living_personas(&engine.room_id)?.len();
+    let living = engine.store.lock().living_personas(&engine.room_id)?.len();
     if living >= MIN_LIVING {
         return Ok(false);
     }
@@ -99,7 +99,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     // pause) is continued, not started again: no second `day.started`,
     // spoken slots and finished reflections are skipped, and the rules are
     // read as the interrupted day read them.
-    let (started_seq, started_ts, spoken) = match engine.store.open_day(&engine.room_id, day)? {
+    let fetched = engine.store.lock().open_day(&engine.room_id, day)?;
+    let (started_seq, started_ts, spoken) = match fetched {
         Some(open) => (
             Some(open.started_seq),
             // v0 Task 12: an unreadable `day.started` time is corruption, not
@@ -110,7 +111,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     open.started_ts
                 ))
             })?),
-            engine.store.spoken_slots(&engine.room_id, day)?,
+            engine.store.lock().spoken_slots(&engine.room_id, day)?,
         ),
         None => {
             let started = engine.append(
@@ -125,7 +126,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
     };
     let rounds: u32 = rules::get_before(
-        &engine.store,
+        &engine.store.lock(),
         &engine.room_id,
         "rounds_per_day",
         started_seq,
@@ -134,7 +135,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     // back to the tick: its rounds, reflection and distillation are done, and
     // the living set may already have changed (retirements, births), so the
     // round order must not be recomputed.
-    let in_tick = started_seq.is_some() && engine.store.tick_started(&engine.room_id, day)?;
+    let in_tick =
+        started_seq.is_some() && engine.store.lock().tick_started(&engine.room_id, day)?;
     let rounds = if in_tick { 0 } else { rounds };
     for round in 1..=rounds {
         engine.round = round;
@@ -144,13 +146,17 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         // v0 Task 8: a resumed round reads the chair rule as it stood at
         // its first turn (patches apply from the next round).
         let round_seq = match started_seq {
-            Some(_) => engine.store.round_first_seq(&engine.room_id, day, round)?,
+            Some(_) => engine
+                .store
+                .lock()
+                .round_first_seq(&engine.room_id, day, round)?,
             None => None,
         };
         let chair: ChairRule =
-            rules::get_before(&engine.store, &engine.room_id, "chair", round_seq)?;
+            rules::get_before(&engine.store.lock(), &engine.room_id, "chair", round_seq)?;
         let living: Vec<_> = engine
             .store
+            .lock()
             .living_personas(&engine.room_id)?
             .into_iter()
             .map(|p| p.persona_id)
@@ -177,6 +183,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if in_tick {
         engine.round = engine
             .store
+            .lock()
             .last_round_on(&engine.room_id, day)?
             .unwrap_or(1);
     }
@@ -224,7 +231,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
 
 /// `min_day_seconds` is a floor on a real clock; a fake clock never waits.
 async fn pace(engine: &Engine, started: room_core::time::Timestamp) {
-    let clock = engine.store.clock();
+    let clock = engine.clock();
     if !clock.is_real_time() {
         return;
     }
@@ -282,7 +289,7 @@ fn window_of(scope: room_core::kinds::BudgetScope) -> &'static str {
     use room_core::kinds::BudgetScope as S;
     match scope {
         S::Week => "rolling 7 days",
-        S::Day | S::DaySoft => "rolling 24 h",
+        S::Day | S::DaySoft | S::RoomDay => "rolling 24 h", // v1 Task 2: RoomDay
         _ => "session",
     }
 }
@@ -301,13 +308,13 @@ impl Engine {
     /// v0 Task 14 (ruling D22): a budget pause on a rolling window (day
     /// soft cap, day cap, week cap) is waited out too: `wait(Wait::Budget)`
     /// (the CLI sleeps [`BUDGET_POLL_SECONDS`]), then the kill switch, then
-    /// [`room_llm::Router::cap_room`] for the clamped call's estimate (a
+    /// [`room_llm::BudgetGate::cap_room`] for the clamped call's estimate (a
     /// read). Once it fits, `room.resumed` (`system/engine`, caused by the
     /// pause, naming the cap and its window) and the run goes on; the
     /// retried call is checked against the caps again as always, so no call
-    /// goes out while over a cap. A pause no wait can free (a configured
-    /// lifetime session cap, or an estimate over the cap by itself) returns
-    /// `Paused` at once.
+    /// goes out while over a cap. A pause no wait can free (an estimate
+    /// over the cap by itself; v1 Task 2: the room is parked,
+    /// [`Engine::parked`]) returns `Paused` at once.
     ///
     /// `max_days = Some(n)` stops after the engine's day passes its
     /// `n`-th day from now (a window opened by the last day is left open,
@@ -379,17 +386,15 @@ impl Engine {
         ))
     }
 
-    /// [`room_llm::Router::cap_room`] for the held call's estimate. Reads only.
+    /// [`room_llm::BudgetGate::cap_room`] for the held call's estimate. Reads only.
     /// Final review C1: public so the CLI can name the cap and its numbers
     /// when no wait frees it ([`room_llm::CapRoom::describe`]).
     pub fn budget_room(&self) -> Result<room_llm::CapRoom, EngineError> {
         let Some(h) = self.budget_hold() else {
             return Ok(room_llm::CapRoom::Fits);
         };
-        let session = self.session_id();
-        self.router
-            .cap_room(&self.store, Some(&session), h.est_usd, h.est_tokens)
-            .map_err(EngineError::Router)
+        // v1 Task 2: the shared gate, for this room.
+        Ok(self.gate.cap_room(&self.room_id, h.est_usd)?)
     }
 
     /// `room.resumed` for a budget pause whose window has room again, then

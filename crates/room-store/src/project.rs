@@ -353,6 +353,19 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("attempted", real(p.attempted))
                 .set("paused", int(p.paused)),
         ],
+        // v1 Task 2
+        K::BudgetReserved(p) => vec![
+            Row::new("budget_reservations", e)?
+                .set("reservation_id", text(&p.reservation_id))
+                .set("room", text(p.room.as_str()))
+                .set("usd", real(p.usd)),
+        ],
+        K::BudgetSettled(p) => vec![
+            Row::new("budget_settlements", e)?
+                .set("reservation_id", text(&p.reservation_id))
+                .set("usd", real(p.usd))
+                .set("estimated", int(p.estimated)),
+        ],
         K::RoomPaused(_)
         | K::RoomResumed(_)
         | K::RoomCollapsed(_)

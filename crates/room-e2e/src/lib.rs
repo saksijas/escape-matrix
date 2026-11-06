@@ -17,7 +17,7 @@ use room_core::time::{FakeClock, Timestamp};
 use room_llm::{
     ApiKey, Backend, MockTransport, OpenAiCompatible, PriceTable, Router, RouterConfig,
 };
-use room_store::{Store, rebuild};
+use room_store::{SharedStore, Store, rebuild};
 use room_tools::KillSwitch;
 use tempfile::TempDir;
 
@@ -124,6 +124,13 @@ impl Harness {
         .expect("open second e2e store")
     }
 
+    // v1 Task 2
+    /// A second connection to `room.db` (as [`Harness::open_store`]) as the
+    /// shared handle several engines and their budget gate use.
+    pub fn shared_store(&self) -> SharedStore {
+        SharedStore::new(self.open_store())
+    }
+
     /// retarget Task 4: the room's kill switch, `<temp dir>/KILL`.
     pub fn kill_switch(&self) -> Arc<KillSwitch> {
         Arc::new(KillSwitch::new(self.dir.path().join("KILL")))
@@ -142,7 +149,11 @@ impl Harness {
             .store
             .session_events(&SessionId::new(room_id.as_str()))
             .expect("read room events");
-        let actual = String::from_utf8(write_jsonl(&events).expect("write events.jsonl"))
+        self.compare_artifact(&events);
+    }
+
+    fn compare_artifact(&self, events: &[Event]) {
+        let actual = String::from_utf8(write_jsonl(events).expect("write events.jsonl"))
             .expect("canonical JSON is UTF-8");
         let path = self.artifact_path();
         if std::env::var(UPDATE_VAR).as_deref() == Ok("1") {
@@ -170,6 +181,15 @@ impl Harness {
                 path.display()
             );
         }
+    }
+
+    // v1 Task 2
+    /// The whole database's event log (every room, in `seq` order) against
+    /// `<scenario>.e2e.jsonl`, as [`Harness::assert_artifact`] does for one
+    /// room.
+    pub fn assert_db_artifact(&self) {
+        let events = self.store.events(None).expect("read events");
+        self.compare_artifact(&events);
     }
 
     /// Spec §17: projections rebuilt from the event log equal the live
@@ -260,7 +280,8 @@ pub const MOCK_PRICES: &str = r#"{"models": [{"provider": "mock", "model": "mock
 const MOCK_TOML: &str = r#"
 [caps]
 weekly_usd_cap = 75.0
-usd_per_day = 10.0
+usd_per_day = 12.0
+usd_per_room_day = 5.0
 max_tokens_per_call = 4096
 search_calls_per_hour = 20
 
@@ -297,33 +318,24 @@ pub fn mock_config(knobs_toml: &str) -> OuterConfig {
     OuterConfig::from_toml_str(&format!("{MOCK_TOML}\n{knobs_toml}")).expect("mock room.toml")
 }
 
-/// [`mock_config`] with both USD caps (week, day) set to `usd`. Final
-/// review C1: the mock room, like the example, has no lifetime session
-/// caps; [`mock_config_session_caps`] sets them.
+/// [`mock_config`] with every USD hard cap (week, day, v1 Task 2: room
+/// day) set to `usd`. The knobs must set a soft cap at most `usd`.
 pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
     let toml = MOCK_TOML
         .replace(
             "weekly_usd_cap = 75.0",
             &format!("weekly_usd_cap = {usd:?}"),
         )
-        .replace("usd_per_day = 10.0", &format!("usd_per_day = {usd:?}"));
+        .replace("usd_per_day = 12.0", &format!("usd_per_day = {usd:?}"))
+        .replace(
+            "usd_per_room_day = 5.0",
+            &format!("usd_per_room_day = {usd:?}"),
+        );
     OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("capped mock room.toml")
 }
 
-// Final review C1 (ruling D38)
-/// [`mock_config`] with the optional lifetime caps set.
-pub fn mock_config_session_caps(
-    knobs_toml: &str,
-    usd_per_session: Option<f64>,
-    max_tokens_per_session: Option<u64>,
-) -> OuterConfig {
-    let mut cfg = mock_config(knobs_toml);
-    cfg.caps.usd_per_session = usd_per_session;
-    cfg.caps.max_tokens_per_session = max_tokens_per_session;
-    cfg
-}
-
-/// A router over `mock` with `cfg`'s caps, roles and daily soft cap.
+/// A router over `mock` with `cfg`'s roles (v1 Task 2: the spend caps
+/// are the engine's budget gate's, from the same `cfg`).
 /// `key` (a fake) lets a test prove the router redacts it.
 pub fn mock_router(
     cfg: &OuterConfig,
@@ -360,7 +372,6 @@ pub fn mock_router_priced(
             caps: cfg.caps.clone(),
             roles: cfg.models.clone(),
             embeddings: None,
-            day_soft_cap_usd: Some(cfg.knobs.world.cost_pressure_usd_per_day),
             kill,
         },
         PriceTable::from_json(prices).expect("mock prices"),

@@ -44,7 +44,10 @@ pub fn current_version(
     engine: &Engine,
     persona: &PersonaId,
 ) -> Result<Option<PersonaVersion>, EngineError> {
-    Ok(engine.store.current_version(&engine.room_id, persona)?)
+    Ok(engine
+        .store
+        .lock()
+        .current_version(&engine.room_id, persona)?)
 }
 
 /// Appends the persona's next version (by `actor`, caused by `caused_by`,
@@ -62,6 +65,7 @@ pub fn new_version(
 ) -> Result<PersonaVersion, EngineError> {
     if engine
         .store
+        .lock()
         .living_persona(&engine.room_id, &v.persona_id)?
         .is_none()
     {
@@ -69,6 +73,7 @@ pub fn new_version(
     }
     let Some(current) = engine
         .store
+        .lock()
         .current_version(&engine.room_id, &v.persona_id)?
     else {
         return Err(EngineError::UnknownPersona(v.persona_id));
@@ -101,6 +106,7 @@ pub fn new_version(
     engine.append(event)?;
     engine
         .store
+        .lock()
         .current_version(&engine.room_id, &v.persona_id)?
         .ok_or(EngineError::UnknownPersona(v.persona_id))
 }

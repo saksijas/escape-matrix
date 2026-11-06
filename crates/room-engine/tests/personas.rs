@@ -385,7 +385,17 @@ async fn prompt_text_is_what_model_request_records() {
     let seeds = load_seeds(&seeds_dir()).unwrap();
     let skeptic = seeds.iter().find(|s| s.id.as_str() == "skeptic").unwrap();
     let prompt = build_prompt(&input(&skeptic.philosophy, &[], "allowed"));
-    let mut store = store();
+    // v1 Task 2: calls reserve through the shared gate.
+    let store = room_store::SharedStore::new(store());
+    let gate = BudgetGate::new(
+        store.clone(),
+        GateCaps {
+            weekly_usd_cap: 75.0,
+            usd_per_day: 5.0,
+            usd_per_room_day: 5.0,
+            room_soft_usd_per_day: 5.0,
+        },
+    );
     let kill_dir = tempfile::tempdir().unwrap();
     let mock = Arc::new(
         MockTransport::from_fixture_json(
@@ -400,9 +410,8 @@ async fn prompt_text_is_what_model_request_records() {
             caps: Caps {
                 weekly_usd_cap: 75.0,
                 usd_per_day: 5.0,
-                usd_per_session: None,
+                usd_per_room_day: 5.0,
                 max_tokens_per_call: 512,
-                max_tokens_per_session: None,
                 search_calls_per_hour: 20,
             },
             roles: [(
@@ -414,7 +423,6 @@ async fn prompt_text_is_what_model_request_records() {
             )]
             .into(),
             embeddings: None,
-            day_soft_cap_usd: None,
             kill: Arc::new(room_tools::KillSwitch::new(kill_dir.path().join("KILL"))),
         },
         PriceTable::from_json(
@@ -435,7 +443,7 @@ async fn prompt_text_is_what_model_request_records() {
     );
     let ctx = CallContext {
         actor: Actor::persona("skeptic", 1),
-        session_id: None,
+        session_id: Some(room_core::id::SessionId::new("room-prompt")),
         group_id: None,
         turn_id: None,
         caused_by: None,
@@ -456,8 +464,13 @@ async fn prompt_text_is_what_model_request_records() {
         temperature: None,
         tool_choice: None,
     };
-    router.chat(&mut store, &ctx, "persona", req).await.unwrap();
-    let EventKind::ModelRequest(q) = &store.events(None).unwrap()[0].body else {
+    router.chat(&gate, &ctx, "persona", req).await.unwrap();
+    let events = store.lock().events(None).unwrap();
+    let Some(EventKind::ModelRequest(q)) = events
+        .iter()
+        .map(|e| &e.body)
+        .find(|b| matches!(b, EventKind::ModelRequest(_)))
+    else {
         panic!()
     };
     assert_eq!(q.body["messages"][0]["content"], prompt.system.as_str());

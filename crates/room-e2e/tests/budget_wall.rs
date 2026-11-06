@@ -30,9 +30,8 @@ fn router(h: &Harness, mock: Arc<MockTransport>) -> Router {
             caps: Caps {
                 weekly_usd_cap: 1.0,
                 usd_per_day: 1.0,
-                usd_per_session: None,
+                usd_per_room_day: 1.0,
                 max_tokens_per_call: 256,
-                max_tokens_per_session: None,
                 search_calls_per_hour: 20,
             },
             roles: [(
@@ -44,7 +43,6 @@ fn router(h: &Harness, mock: Arc<MockTransport>) -> Router {
             )]
             .into(),
             embeddings: None,
-            day_soft_cap_usd: None,
             kill: Arc::new(KillSwitch::new(h.dir.path().join("KILL"))),
         },
         prices,
@@ -92,18 +90,28 @@ fn request() -> ChatRequest {
 
 #[tokio::test]
 async fn budget_wall() {
-    let mut h = Harness::new("budget_wall");
+    let h = Harness::new("budget_wall");
     let mock = Arc::new(h.mock("budget_wall"));
     let router = router(&h, mock.clone());
+    // v1 Task 2: the caps are the gate's, over a second connection.
+    let gate = BudgetGate::new(
+        h.shared_store(),
+        GateCaps {
+            weekly_usd_cap: 1.0,
+            usd_per_day: 1.0,
+            usd_per_room_day: 1.0,
+            room_soft_usd_per_day: 1.0,
+        },
+    );
 
     for round in [1, 2] {
         router
-            .chat(&mut h.store, &ctx(round), "persona", request())
+            .chat(&gate, &ctx(round), "persona", request())
             .await
             .unwrap();
     }
     let err = router
-        .chat(&mut h.store, &ctx(3), "persona", request())
+        .chat(&gate, &ctx(3), "persona", request())
         .await
         .unwrap_err();
     assert!(

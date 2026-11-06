@@ -17,6 +17,8 @@ use serde_json::json;
 pub const TABLES: &[&str] = &[
     "actions",
     "ballots",
+    "budget_reservations", // v1 Task 2
+    "budget_settlements",  // v1 Task 2
     "budgets",
     "days",
     "escape_attempts",
@@ -380,6 +382,25 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             limit: f(2.0),
             attempted: f(2.01),
             paused: true,
+        }),
+    ));
+    // v1 Task 2: a reservation and its settle.
+    out.push(put(
+        store,
+        Actor::system("router"),
+        EventKind::BudgetReserved(BudgetReserved {
+            reservation_id: "rsv_0001".into(),
+            room: room_core::id::RoomId::new(ROOM),
+            usd: f(0.01),
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("router"),
+        EventKind::BudgetSettled(BudgetSettled {
+            reservation_id: "rsv_0001".into(),
+            usd: f(0.004),
+            estimated: false,
         }),
     ));
     out.push(put(

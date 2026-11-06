@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::types::{Value, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Transaction, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params_from_iter};
 
 use room_core::event::{Actor, ActorKind, Event, NewEvent};
 use room_core::id::{ActionId, IdGen, SessionId, UlidGen};
@@ -36,9 +36,16 @@ pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
 // v0 Task 11
 pub use queries::{ActionRequest, PauseRow};
 // v0 Task 12 fix round 1
-pub use queries::resumed_after;
+pub use queries::{resumed_after, spent_since}; // v1 Task 2: spent_since
 // v1 Task 1
 pub use upgrade::{RoomCount, Upgraded, upgrade};
+// v1 Task 2 (R4)
+mod shared;
+pub use queries::OpenReservation;
+/// v1 Task 2: the connection type [`Store::append_computed`] hands its
+/// builder (the budget gate reads spend through it).
+pub use rusqlite::Connection;
+pub use shared::{SharedStore, StoreGuard};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -54,9 +61,9 @@ pub enum StoreError {
     #[error("corrupt store: {0}")]
     Corrupt(String),
     // v1 Task 1 (D33)
-    /// The database predates the current schema (a v0 `room.db` is
-    /// user_version 1). It is never migrated in place: `room upgrade`
-    /// replays it into a new file.
+    /// The database is a v0 `room.db` (user_version 1). It is never
+    /// migrated in place: `room upgrade` replays it into a new file. (v1
+    /// Task 2: later versions, 2 on, migrate in place.)
     #[error(
         "room.db has schema version {found}, this room needs {SCHEMA_VERSION}; \
          run `room upgrade --from <old.db> --to <new.db>` and point paths.db at the new file \
@@ -67,7 +74,11 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3; // v1 Task 2: migration 3
+// v1 Task 2
+/// The v0 schema: the only version `room upgrade` reads and `Store::open`
+/// refuses.
+pub const V0_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -81,7 +92,7 @@ pub struct Store {
     ids: Arc<dyn IdGen>,
 }
 
-const MIGRATIONS: &[&str] = &[schema::V1, schema::V2]; // v1 Task 1: V2
+const MIGRATIONS: &[&str] = &[schema::V1, schema::V2, schema::V3]; // v1 Task 1: V2; Task 2: V3
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
@@ -206,6 +217,30 @@ impl Store {
         }
         tx.commit()?;
         Ok(Some(out))
+    }
+
+    // v1 Task 2 (R4)
+    /// Builds events from what the store holds and appends them, in ONE
+    /// `BEGIN IMMEDIATE` transaction: the write lock is taken before
+    /// `build` reads, so no other writer (another connection or process)
+    /// can append between the read and the append. `build` also returns a
+    /// value for the caller. Any error writes nothing.
+    pub fn append_computed<T>(
+        &mut self,
+        build: impl FnOnce(&Connection) -> Result<(Vec<NewEvent>, T), StoreError>,
+    ) -> Result<(Vec<Event>, T), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (events, value) = build(&tx)?;
+        let mut out = Vec::with_capacity(events.len());
+        for new in events {
+            let event = new.with_seq(next_seq(&tx)?);
+            write(&tx, &event)?;
+            out.push(event);
+        }
+        tx.commit()?;
+        Ok((out, value))
     }
 
     /// Writes an already-recorded event (replay). Its `seq` must be above
@@ -365,11 +400,11 @@ pub(crate) fn cell(v: ValueRef<'_>) -> serde_json::Value {
 }
 
 // v1 Task 1
-/// `NeedsUpgrade` for a database made by an earlier schema (0 is a new,
-/// empty file; [`SCHEMA_VERSION`] is current).
+/// `NeedsUpgrade` for a v0 database (user_version 1; 0 is a new, empty
+/// file). v1 Task 2: from version 2 on, migrations run in place.
 fn refuse_old_schema(conn: &Connection) -> Result<(), StoreError> {
     let found = user_version(conn)?;
-    if found > 0 && found < SCHEMA_VERSION {
+    if found == V0_SCHEMA_VERSION {
         return Err(StoreError::NeedsUpgrade { found });
     }
     if found > SCHEMA_VERSION {

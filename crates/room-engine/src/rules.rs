@@ -137,7 +137,7 @@ pub fn mirror_window(
     let Some(days) = days else {
         return Ok(());
     };
-    let Some((version, current)) = engine.store.current_rule(&room, target)? else {
+    let Some((version, current)) = engine.store.lock().current_rule(&room, target)? else {
         return Ok(());
     };
     let new = if target == scalar {

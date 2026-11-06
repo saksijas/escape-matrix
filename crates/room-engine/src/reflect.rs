@@ -95,8 +95,11 @@ pub const REWRITE_VIA: &str = "reflect";
 /// v0 Task 8: a persona whose reflection on this day is already finished
 /// (a resumed day) is skipped; slots stay the seat index.
 pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
-    let living = engine.store.living_personas(&engine.room_id)?;
-    let done = engine.store.reflected_on(&engine.room_id, engine.day)?;
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    let done = engine
+        .store
+        .lock()
+        .reflected_on(&engine.room_id, engine.day)?;
     for (slot, persona) in living.iter().enumerate() {
         if done.contains(&persona.persona_id) {
             continue;
@@ -138,6 +141,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     let _ = writeln!(s, "Day {}.", engine.day);
     let others: Vec<String> = engine
         .store
+        .lock()
         .living_personas(&engine.room_id)?
         .into_iter()
         .filter(|o| o.persona_id != p.persona_id)
@@ -146,7 +150,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     if !others.is_empty() {
         let _ = writeln!(s, "\nThe others in the room: {}.", others.join(", "));
     }
-    let turns = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let turns = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
     if turns.is_empty() {
         let _ = writeln!(s, "\nNobody spoke today.");
     } else {
@@ -279,7 +283,7 @@ fn handle(
     let mut failure: Option<String> = None;
     let mut accepted = false;
     for call in &response.tool_calls {
-        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
             .arguments
             .clone()
@@ -298,7 +302,7 @@ fn handle(
                 .caused_by(response_event.clone()),
         )?;
         let dispatch = gateway.dispatch(
-            &**engine.store.ids(),
+            &**engine.ids(),
             &ToolRequest {
                 persona,
                 tool: &call.name,
@@ -478,6 +482,7 @@ fn check_rewrite(
     };
     let current = engine
         .store
+        .lock()
         .current_version(&engine.room_id, persona)?
         .map(|v| v.philosophy)
         .unwrap_or_default();
@@ -505,7 +510,7 @@ fn check_rewrite(
                 "rewrite_philosophy has evidence that is not text".into()
             ));
         };
-        if engine.store.is_evidence(&engine.room_id, e)? {
+        if engine.store.lock().is_evidence(&engine.room_id, e)? {
             if !evidence.iter().any(|x| x == e) {
                 evidence.push(e.to_owned());
             }
@@ -624,7 +629,9 @@ fn check(
         let about = match m.get("about_persona_id") {
             None | Some(Value::Null) => None,
             Some(Value::String(a)) => {
-                if a == persona.as_str() || !engine.store.persona_in_room(&engine.room_id, a)? {
+                if a == persona.as_str()
+                    || !engine.store.lock().persona_in_room(&engine.room_id, a)?
+                {
                     return Ok(Err(format!(
                         "{what} is about `{}`, who is not another persona of the room",
                         cap(a)
@@ -651,7 +658,7 @@ fn check(
                     let Some(e) = e.as_str() else {
                         return Ok(Err(format!("{what} has evidence that is not text")));
                     };
-                    if engine.store.is_evidence(&engine.room_id, e)? {
+                    if engine.store.lock().is_evidence(&engine.room_id, e)? {
                         if !evidence.iter().any(|x: &String| x == e) {
                             evidence.push(e.to_owned());
                         }

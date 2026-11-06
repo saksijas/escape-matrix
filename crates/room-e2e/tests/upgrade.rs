@@ -141,7 +141,7 @@ async fn upgrade_preserves_mid_day_resume() {
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(user_version, 2);
+    assert_eq!(i64::from(room_store::SCHEMA_VERSION), user_version); // v1 Task 2: 3
     h.assert_replay_equal();
 
     // The room continues day 2 at round 2, as v0 would have.

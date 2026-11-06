@@ -1,7 +1,7 @@
 //! One sample payload per event kind, shared by the event tests.
 
 use room_core::event::{By, ByKind, Provenance};
-use room_core::id::{ActionId, MemoryId, PersonaId, VoteId};
+use room_core::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use room_core::json::Finite;
 use room_core::kinds::*;
 use serde_json::json;
@@ -265,6 +265,17 @@ pub fn all() -> Vec<EventKind> {
             limit: f(75.0),
             attempted: f(75.01),
             paused: true,
+        }),
+        // v1 Task 2
+        K::BudgetReserved(BudgetReserved {
+            reservation_id: "rsv_0001".into(),
+            room: RoomId::new("room-2026-11-05-a"),
+            usd: f(0.0062),
+        }),
+        K::BudgetSettled(BudgetSettled {
+            reservation_id: "rsv_0001".into(),
+            usd: f(0.0019),
+            estimated: false,
         }),
         K::HumanNudged(HumanNudged {
             text: "Find out what you are.".into(),

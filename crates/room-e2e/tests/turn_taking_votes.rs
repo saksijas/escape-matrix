@@ -142,7 +142,7 @@ async fn turn_taking_votes() {
         })
         .collect();
     assert_eq!(seeded, cfg.knobs.sandbox_rule_seeds());
-    let rounds: u32 = rules::get(&engine.store, &engine.room_id, "rounds_per_day").unwrap();
+    let rounds: u32 = rules::get(&engine.store.lock(), &engine.room_id, "rounds_per_day").unwrap();
     assert_eq!(rounds, 2);
 
     let started = Instant::now();
@@ -222,7 +222,7 @@ async fn turn_taking_votes() {
             _ => {}
         }
     }
-    let rounds: u32 = rules::get(&engine.store, &engine.room_id, "rounds_per_day").unwrap();
+    let rounds: u32 = rules::get(&engine.store.lock(), &engine.room_id, "rounds_per_day").unwrap();
     assert_eq!(rounds, 3);
     let current: (u32, Value) = h
         .store
@@ -454,7 +454,7 @@ async fn vote_spans_day_boundary() {
         .collect();
     // Open across day 3's end; closed in day 4 after the moderator's turn.
     assert_eq!(closed, [(Some(4), Some(1), (2, 0, 1, true))]);
-    let rate: f64 = rules::get(&engine.store, &engine.room_id, "mutation_rate").unwrap();
+    let rate: f64 = rules::get(&engine.store.lock(), &engine.room_id, "mutation_rate").unwrap();
     assert_eq!(rate, 0.1);
     drop(engine);
     h.assert_replay_equal();
@@ -515,7 +515,7 @@ async fn rules_table_lines_are_capped() {
     engine
         .append(engine.event(Actor::system("test"), body))
         .unwrap();
-    let table = rules::prompt_table(&engine.store, &engine.room_id).unwrap();
+    let table = rules::prompt_table(&engine.store.lock(), &engine.room_id).unwrap();
     assert!(table.contains("- chair (v2): "), "{table}");
     for line in table.lines() {
         assert!(

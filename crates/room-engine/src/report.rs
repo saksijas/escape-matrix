@@ -76,13 +76,13 @@ pub fn write_day(engine: &Engine, day: u32) -> Result<Option<String>, EngineErro
     if day % every != 0 {
         return Ok(None);
     }
-    let Some(data_dir) = engine.store.data_dir() else {
+    let Some(data_dir) = engine.store.lock().data_dir() else {
         return Ok(None);
     };
     let exports = engine.exports.trim_end_matches('/');
     let rel = format!("{exports}/{}/reports/day-{day}.md", engine.room_id);
     let path = data_dir.join(Path::new(&rel));
-    let text = render(&engine.store, &engine.room_id, day)?;
+    let text = render(&engine.store.lock(), &engine.room_id, day)?;
     let io = |e: std::io::Error| EngineError::Report(format!("{}: {e}", path.display()));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
@@ -424,32 +424,25 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             }
             let _ = writeln!(
                 out,
-                "- Rolling 24 h: {} of the {} daily hard cap (soft cap {})",
+                "- Rolling 24 h, all rooms: {} of the {} shared daily hard cap",
                 usd(day_spent),
-                cap_usd(c.caps.usd_per_day),
-                cap_usd(c.cost_pressure_usd_per_day)
+                cap_usd(c.caps.usd_per_day)
             );
             let _ = writeln!(
                 out,
-                "- Rolling 7 days: {} of the {} weekly cap",
+                "- Rolling 7 days, all rooms: {} of the {} weekly cap",
                 usd(week_spent),
                 cap_usd(c.caps.weekly_usd_cap)
             );
-            // Final review C1 (D38): the session cap is an optional
-            // lifetime cap, normally unset.
-            let _ = match c.caps.usd_per_session {
-                Some(cap) => writeln!(
-                    out,
-                    "- This room so far: {} of the {} lifetime (session) cap",
-                    usd(room_spent),
-                    cap_usd(cap)
-                ),
-                None => writeln!(
-                    out,
-                    "- This room so far: {} (no lifetime cap)",
-                    usd(room_spent)
-                ),
-            };
+            // v1 Task 2 (D34): the per-room daily caps replace the
+            // lifetime session cap.
+            let _ = writeln!(
+                out,
+                "- This room so far: {}; its daily caps: soft {}, hard {}",
+                usd(room_spent),
+                cap_usd(c.cost_pressure_usd_per_day),
+                cap_usd(c.caps.usd_per_room_day)
+            );
         }
         _ => {
             let _ = writeln!(out, "- caps: not recorded");

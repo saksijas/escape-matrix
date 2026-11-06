@@ -7,8 +7,10 @@
 //!   body or error).
 //! - USD is computed with cached tokens priced as full input, or an unknown
 //!   model is called with no price (so the cap cannot be enforced).
-//! - A call goes out when the weekly, daily or session cap is already
-//!   (or would be) exceeded; spend outside the rolling window still counts.
+//! - A call goes out when the weekly, daily or per-room daily cap is
+//!   already (or would be) exceeded; spend outside the rolling window still
+//!   counts. (v1 Task 2: the caps live in the budget gate; `gate.rs` covers
+//!   rooms racing and open reservations.)
 //! - Clamping writes no `budget.clamped`, or still calls the provider.
 //! - A malformed response is retried forever, or not at all, or not recorded.
 //! - HTTP and transport errors are not recorded.
@@ -39,7 +41,7 @@ use room_core::json::Finite;
 use room_core::kinds::{BudgetCounter, BudgetScope, CallOutcome, EventKind, ModelPurpose};
 use room_core::time::{FakeClock, Timestamp};
 use room_llm::*;
-use room_store::Store;
+use room_store::{SharedStore, Store};
 use room_tools::KillSwitch;
 use serde_json::json;
 use tempfile::TempDir;
@@ -54,10 +56,20 @@ fn caps() -> Caps {
     Caps {
         weekly_usd_cap: 75.0,
         usd_per_day: 5.0,
-        usd_per_session: Some(2.0),
+        usd_per_room_day: 2.0,
         max_tokens_per_call: 1024,
-        max_tokens_per_session: Some(100_000),
         search_calls_per_hour: 20,
+    }
+}
+
+// v1 Task 2: the spend caps the gate enforces. The soft cap equals the
+// per-room hard cap unless a test sets it (so it is not checked).
+fn gate_caps() -> GateCaps {
+    GateCaps {
+        weekly_usd_cap: 75.0,
+        usd_per_day: 5.0,
+        usd_per_room_day: 2.0,
+        room_soft_usd_per_day: 2.0,
     }
 }
 
@@ -90,7 +102,8 @@ const FIXTURE: &str = r#"{"chat": [
 ]}"#;
 
 struct Rig {
-    store: Store,
+    store: SharedStore,
+    gate: BudgetGate,
     clock: Arc<FakeClock>,
     mock: Arc<MockTransport>,
     router: Router,
@@ -98,15 +111,23 @@ struct Rig {
     _dir: TempDir,
 }
 
-fn rig_with(caps: Caps) -> Rig {
+fn rig_with(caps: GateCaps) -> Rig {
     rig_full(caps, None, FIXTURE)
 }
 
-fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
+fn rig_full(limits: GateCaps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let kill = Arc::new(KillSwitch::new(dir.path().join("KILL")));
     let clock = Arc::new(FakeClock::new(start(), 10));
-    let store = Store::open_in_memory(clock.clone(), Arc::new(SeqIdGen::new())).unwrap();
+    let store =
+        SharedStore::new(Store::open_in_memory(clock.clone(), Arc::new(SeqIdGen::new())).unwrap());
+    let gate = BudgetGate::new(
+        store.clone(),
+        GateCaps {
+            room_soft_usd_per_day: day_soft_cap_usd.unwrap_or(limits.usd_per_room_day),
+            ..limits
+        },
+    );
     let mock = Arc::new(MockTransport::from_fixture_json(fixture).unwrap());
     let backend = Backend {
         adapter: Arc::new(OpenAiCompatible),
@@ -116,7 +137,7 @@ fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
     };
     let router = Router::new(
         RouterConfig {
-            caps,
+            caps: caps(),
             roles: [(
                 "persona".to_owned(),
                 ModelRef {
@@ -130,7 +151,6 @@ fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
                 model: "mock-embed".into(),
                 dimensions: 8,
             }),
-            day_soft_cap_usd,
             kill: kill.clone(),
         },
         prices(),
@@ -138,6 +158,7 @@ fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
     );
     Rig {
         store,
+        gate,
         clock,
         mock,
         router,
@@ -147,7 +168,7 @@ fn rig_full(caps: Caps, day_soft_cap_usd: Option<f64>, fixture: &str) -> Rig {
 }
 
 fn rig() -> Rig {
-    rig_with(caps())
+    rig_with(gate_caps())
 }
 
 /// Skeptic's turn in slot 0 of `round` on day 1.
@@ -220,20 +241,34 @@ fn forced_tool_choice_is_in_both_adapter_bodies() {
     }
 }
 
-fn all_events(store: &Store) -> Vec<Event> {
-    store.events(None).unwrap()
+/// v1 Task 2: every event but the gate's reservations and settles (their
+/// own tests are in `gate.rs`).
+fn all_events(store: &SharedStore) -> Vec<Event> {
+    raw_events(store)
+        .into_iter()
+        .filter(|e| {
+            !matches!(
+                e.body,
+                EventKind::BudgetReserved(_) | EventKind::BudgetSettled(_)
+            )
+        })
+        .collect()
 }
 
-fn kinds(store: &Store) -> Vec<&'static str> {
+fn raw_events(store: &SharedStore) -> Vec<Event> {
+    store.lock().events(None).unwrap()
+}
+
+fn kinds(store: &SharedStore) -> Vec<&'static str> {
     all_events(store).iter().map(|e| e.body.name()).collect()
 }
 
 #[tokio::test]
 async fn chat_is_recorded_priced_and_linked() {
-    let mut r = rig();
+    let r = rig();
     let out = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     assert_eq!(out.response.text, "What kills this?");
@@ -269,10 +304,10 @@ async fn chat_is_recorded_priced_and_linked() {
 
 #[tokio::test]
 async fn tool_calls_are_parsed() {
-    let mut r = rig();
+    let r = rig();
     let out = r
         .router
-        .chat(&mut r.store, &ctx(2), "persona", request())
+        .chat(&r.gate, &ctx(2), "persona", request())
         .await
         .unwrap();
     let call = &out.response.tool_calls[0];
@@ -282,16 +317,16 @@ async fn tool_calls_are_parsed() {
 
 #[tokio::test]
 async fn secrets_never_reach_the_log() {
-    let mut r = rig();
+    let r = rig();
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     r.router
-        .chat(&mut r.store, &ctx(5), "persona", request())
+        .chat(&r.gate, &ctx(5), "persona", request())
         .await
         .unwrap_err();
-    let dump = r.store.dump().unwrap();
+    let dump = r.store.lock().dump().unwrap();
     assert!(!dump.contains(SECRET), "API key leaked into the store");
     let sent = r.mock.last_request().unwrap();
     assert_eq!(sent.headers["authorization"], format!("Bearer {SECRET}"));
@@ -304,10 +339,10 @@ async fn secrets_never_reach_the_log() {
 
 #[tokio::test]
 async fn malformed_response_is_retried_once_then_fails() {
-    let mut r = rig();
+    let r = rig();
     let ok = r
         .router
-        .chat(&mut r.store, &ctx(3), "persona", request())
+        .chat(&r.gate, &ctx(3), "persona", request())
         .await
         .unwrap();
     assert_eq!(ok.response.text, "Recovered.");
@@ -328,7 +363,7 @@ async fn malformed_response_is_retried_once_then_fails() {
 
     let err = r
         .router
-        .chat(&mut r.store, &ctx(4), "persona", request())
+        .chat(&r.gate, &ctx(4), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Malformed(_)), "{err:?}");
@@ -337,10 +372,10 @@ async fn malformed_response_is_retried_once_then_fails() {
 
 #[tokio::test]
 async fn http_and_transport_errors_are_recorded() {
-    let mut r = rig();
+    let r = rig();
     let err = r
         .router
-        .chat(&mut r.store, &ctx(5), "persona", request())
+        .chat(&r.gate, &ctx(5), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Http { status: 400 }), "{err:?}");
@@ -352,7 +387,7 @@ async fn http_and_transport_errors_are_recorded() {
     // No fixture for round 99: a transport error, recorded, never invented.
     let err = r
         .router
-        .chat(&mut r.store, &ctx(99), "persona", request())
+        .chat(&r.gate, &ctx(99), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Transport(_)), "{err:?}");
@@ -366,7 +401,8 @@ async fn http_and_transport_errors_are_recorded() {
 
 /// Records earlier spend as a priced model response at the current time.
 fn spend(r: &mut Rig, usd: f64, session: Option<&str>) {
-    let mut new = r.store.new_event(
+    let mut store = r.store.lock();
+    let mut new = store.new_event(
         Actor::system("test"),
         EventKind::ModelResponse(room_core::kinds::ModelResponse {
             call_id: "call_old".into(),
@@ -387,7 +423,7 @@ fn spend(r: &mut Rig, usd: f64, session: Option<&str>) {
         usd: Finite::new(usd).unwrap(),
         estimated: false,
     });
-    r.store.append(new).unwrap();
+    store.append(new).unwrap();
 }
 
 async fn assert_clamped(r: &mut Rig, scope: BudgetScope) {
@@ -395,7 +431,7 @@ async fn assert_clamped(r: &mut Rig, scope: BudgetScope) {
     let before = all_events(&r.store).len();
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(
@@ -416,120 +452,88 @@ async fn assert_clamped(r: &mut Rig, scope: BudgetScope) {
 
 #[tokio::test]
 async fn weekly_cap_is_a_rolling_seven_days() {
-    let mut r = rig_with(Caps {
+    let mut r = rig_with(GateCaps {
         usd_per_day: 75.0,
-        usd_per_session: Some(75.0),
-        ..caps()
+        usd_per_room_day: 75.0,
+        room_soft_usd_per_day: 75.0,
+        ..gate_caps()
     });
     spend(&mut r, 74.9999, None);
     assert_clamped(&mut r, BudgetScope::Week).await;
     // Eight days later that spend is outside the window.
     r.clock.advance_millis(8 * 24 * 3600 * 1000);
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
 }
 
 #[tokio::test]
 async fn daily_cap_clamps_within_a_week() {
-    let mut r = rig_with(Caps {
-        usd_per_session: Some(5.0),
-        ..caps()
+    let mut r = rig_with(GateCaps {
+        usd_per_room_day: 5.0,
+        room_soft_usd_per_day: 5.0,
+        ..gate_caps()
     });
     spend(&mut r, 4.9999, None);
     assert_clamped(&mut r, BudgetScope::Day).await;
     r.clock.advance_millis(25 * 3600 * 1000);
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
 }
 
+// v1 Task 2 (D34): the per-room day cap (it replaces the session caps)
+// counts only this room's spend.
 #[tokio::test]
-async fn session_cap_counts_only_this_session() {
+async fn room_day_cap_counts_only_this_room() {
     let mut r = rig();
     spend(&mut r, 1.9999, Some("room-2026-11-05-b"));
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     spend(&mut r, 1.9999, Some("room-2026-11-05-a"));
-    assert_clamped(&mut r, BudgetScope::Session).await;
-}
-
-// Final review C1 (ruling D38): without session caps, a room's lifetime
-// spend never clamps; only the rolling windows do.
-#[tokio::test]
-async fn absent_session_caps_are_not_checked() {
-    let mut r = rig_with(Caps {
-        usd_per_day: 75.0,
-        usd_per_session: None,
-        max_tokens_per_session: None,
-        ..caps()
-    });
-    // A week-old lifetime spend far above any old session cap.
-    spend(&mut r, 60.0, Some("room-2026-11-05-a"));
-    r.clock.advance_millis(8 * 24 * 3600 * 1000);
+    assert_clamped(&mut r, BudgetScope::RoomDay).await;
+    // A rolling 24 h window: it frees with time.
+    r.clock.advance_millis(25 * 3600 * 1000);
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
-    let room = r
-        .router
-        .cap_room(
-            &r.store,
-            Some(&SessionId::new("room-2026-11-05-a")),
-            1.0,
-            1_000_000,
-        )
-        .unwrap();
-    assert_eq!(room, CapRoom::Fits);
 }
 
-// Final review C1: a configured lifetime token cap still clamps, and the
-// answer no wait can free names its numbers.
+// Final review C1, v1 Task 2: a call whose estimate alone is over a cap is
+// clamped as permanent, and the answer no wait can free names its numbers.
 #[tokio::test]
-async fn configured_session_token_cap_still_clamps_and_names_its_numbers() {
-    let mut r = rig_with(Caps {
-        usd_per_session: None,
-        max_tokens_per_session: Some(100),
-        ..caps()
+async fn an_estimate_over_a_cap_is_permanent_and_names_its_numbers() {
+    let r = rig_with(GateCaps {
+        usd_per_room_day: 0.000_1,
+        room_soft_usd_per_day: 0.000_1,
+        ..gate_caps()
     });
     let calls = r.mock.calls();
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            RouterError::Clamped {
-                scope: BudgetScope::Session,
-                counter: BudgetCounter::Tokens,
-                ..
-            }
-        ),
-        "{err:?}"
-    );
-    assert_eq!(r.mock.calls(), calls, "provider was called despite the cap");
     let RouterError::Clamped {
+        scope,
         est_usd,
-        est_tokens,
+        permanent,
         ..
     } = err
     else {
-        unreachable!()
+        panic!("{err:?}")
     };
+    assert_eq!(scope, BudgetScope::RoomDay);
+    assert!(permanent);
+    assert_eq!(r.mock.calls(), calls, "provider was called despite the cap");
     let room = r
-        .router
-        .cap_room(
-            &r.store,
-            Some(&SessionId::new("room-2026-11-05-a")),
-            est_usd,
-            est_tokens,
-        )
+        .gate
+        .cap_room(&room_core::id::RoomId::new("room-2026-11-05-a"), est_usd)
         .unwrap();
     let CapRoom::Never {
         scope,
@@ -542,24 +546,23 @@ async fn configured_session_token_cap_still_clamps_and_names_its_numbers() {
     };
     assert_eq!(
         (scope, counter, limit),
-        (BudgetScope::Session, BudgetCounter::Tokens, 100.0)
+        (BudgetScope::RoomDay, BudgetCounter::Usd, 0.000_1)
     );
-    assert_eq!(attempted, est_tokens as f64);
+    assert_eq!(attempted, est_usd);
     let msg = room.describe();
     assert!(
-        msg.contains("session tokens") && msg.contains("is 100 tokens"),
+        msg.contains("room_day usd") && msg.contains("is $0.0001"),
         "{msg}"
     );
-    assert!(msg.contains(&est_tokens.to_string()), "{msg}");
 }
 
 #[tokio::test]
 async fn max_tokens_is_clamped_to_the_per_call_cap() {
-    let mut r = rig();
+    let r = rig();
     let mut req = request();
     req.max_tokens = 1_000_000;
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", req)
+        .chat(&r.gate, &ctx(1), "persona", req)
         .await
         .unwrap();
     let EventKind::ModelRequest(q) = &all_events(&r.store)[0].body else {
@@ -570,10 +573,10 @@ async fn max_tokens_is_clamped_to_the_per_call_cap() {
 
 #[tokio::test]
 async fn unknown_role_or_price_writes_nothing() {
-    let mut r = rig();
+    let r = rig();
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "judge", request())
+        .chat(&r.gate, &ctx(1), "judge", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::UnknownRole(_)));
@@ -590,7 +593,6 @@ async fn unknown_role_or_price_writes_nothing() {
             )]
             .into(),
             embeddings: None,
-            day_soft_cap_usd: None,
             kill: no_price.kill.clone(),
         },
         prices(),
@@ -598,7 +600,7 @@ async fn unknown_role_or_price_writes_nothing() {
     );
     let err = no_price
         .router
-        .chat(&mut no_price.store, &ctx(1), "persona", request())
+        .chat(&no_price.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::NoPrice { .. }), "{err:?}");
@@ -608,10 +610,10 @@ async fn unknown_role_or_price_writes_nothing() {
 
 #[tokio::test]
 async fn embeddings_are_deterministic_recorded_and_priced() {
-    let mut r = rig();
+    let r = rig();
     let texts = vec!["paid digest".to_owned(), "friend pricing".to_owned()];
-    let a = r.router.embed(&mut r.store, &ctx(1), &texts).await.unwrap();
-    let b = r.router.embed(&mut r.store, &ctx(1), &texts).await.unwrap();
+    let a = r.router.embed(&r.gate, &ctx(1), &texts).await.unwrap();
+    let b = r.router.embed(&r.gate, &ctx(1), &texts).await.unwrap();
     assert_eq!(a.embeddings, b.embeddings);
     assert_eq!(a.embeddings.len(), 2);
     assert_eq!(a.embeddings[0].vector().len(), 8);
@@ -748,11 +750,11 @@ fn mock_embedding_is_unit_length() {
 
 #[tokio::test]
 async fn kill_file_stops_before_send() {
-    let mut r = rig();
+    let r = rig();
     r.kill.pull().unwrap();
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Killed), "{err:?}");
@@ -773,21 +775,21 @@ async fn kill_file_stops_before_send() {
     // Embeddings are behind the same switch.
     let err = r
         .router
-        .embed(&mut r.store, &ctx(1), &["x".to_owned()])
+        .embed(&r.gate, &ctx(1), &["x".to_owned()])
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Killed), "{err:?}");
     assert_eq!(r.mock.calls(), 0);
 
     // Checked before the cap: a pulled switch over the cap still says Killed.
-    let mut over = rig_with(Caps {
+    let over = rig_with(GateCaps {
         weekly_usd_cap: 0.000_001,
-        ..caps()
+        ..gate_caps()
     });
     over.kill.pull().unwrap();
     let err = over
         .router
-        .chat(&mut over.store, &ctx(1), "persona", request())
+        .chat(&over.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Killed), "{err:?}");
@@ -795,7 +797,7 @@ async fn kill_file_stops_before_send() {
 
     r.kill.clear_for_start().unwrap();
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
 }
@@ -914,14 +916,14 @@ fn mock_fixture_requires_all_five_keys() {
 
 #[tokio::test]
 async fn mock_missing_key_names_all_five() {
-    let mut r = rig();
+    let r = rig();
     let mut c = ctx(9);
     c.day = 4;
     c.slot = 2;
     c.kind = CallKind::Reflect;
     let err = r
         .router
-        .chat(&mut r.store, &c, "persona", request())
+        .chat(&r.gate, &c, "persona", request())
         .await
         .unwrap_err();
     let RouterError::Transport(msg) = &err else {
@@ -965,12 +967,12 @@ fn estimate_of(req_event: &Event, max_tokens: u64) -> (u64, f64) {
 
 #[tokio::test]
 async fn failed_call_counts_estimated_cost() {
-    let mut r = rig();
+    let r = rig();
     // HTTP 400, then a transport error (no fixture; final review I1: retried
     // until the window ends), then malformed twice.
     for round in [5, 99, 4] {
         r.router
-            .chat(&mut r.store, &ctx(round), "persona", request())
+            .chat(&r.gate, &ctx(round), "persona", request())
             .await
             .unwrap_err();
     }
@@ -998,6 +1000,7 @@ async fn failed_call_counts_estimated_cost() {
     }
     let row: (i64, f64) = r
         .store
+        .lock()
         .conn()
         .query_row(
             "SELECT COUNT(*), SUM(usd) FROM model_calls WHERE cost_estimated = 1",
@@ -1008,7 +1011,7 @@ async fn failed_call_counts_estimated_cost() {
     assert_eq!(row.0, attempts as i64);
     // A successful call's cost is reported, not estimated.
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     assert!(
@@ -1023,14 +1026,14 @@ async fn failed_call_counts_estimated_cost() {
 
     // The week sum includes it: a cap that fits one estimate but not two
     // clamps the call after a failed one.
-    let mut w = rig_with(Caps {
+    let mut w = rig_with(GateCaps {
         weekly_usd_cap: 0.004,
         usd_per_day: 75.0,
-        usd_per_session: Some(75.0),
-        ..caps()
+        usd_per_room_day: 75.0,
+        room_soft_usd_per_day: 75.0,
     });
     w.router
-        .chat(&mut w.store, &ctx(5), "persona", request())
+        .chat(&w.gate, &ctx(5), "persona", request())
         .await
         .unwrap_err();
     let (_, one) = estimate_of(&all_events(&w.store)[0], 512);
@@ -1053,8 +1056,15 @@ async fn budget_wall_clamps_before_send() {
 
 #[tokio::test]
 async fn cost_pressure_is_the_daily_soft_cap() {
-    let mut r = rig_full(caps(), Some(1.0), FIXTURE);
-    spend(&mut r, 0.9999, None);
+    let mut r = rig_full(gate_caps(), Some(1.0), FIXTURE);
+    // v1 Task 2 (D34): the soft cap is per room: another room's spend
+    // does not count, this room's does.
+    spend(&mut r, 0.9999, Some("room-2026-11-05-b"));
+    r.router
+        .chat(&r.gate, &ctx(1), "persona", request())
+        .await
+        .unwrap();
+    spend(&mut r, 0.9999, Some("room-2026-11-05-a"));
     assert_clamped(&mut r, BudgetScope::DaySoft).await;
     let events = all_events(&r.store);
     let EventKind::BudgetClamped(c) = &events.last().unwrap().body else {
@@ -1063,7 +1073,7 @@ async fn cost_pressure_is_the_daily_soft_cap() {
     assert_eq!(c.limit.get(), 1.0, "the soft cap, not the hard 5.0");
     r.clock.advance_millis(25 * 3600 * 1000);
     r.router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
 }
@@ -1072,9 +1082,9 @@ async fn cost_pressure_is_the_daily_soft_cap() {
 async fn hard_daily_ceiling_is_day_not_day_soft() {
     // Soft cap set, but the spend crosses the hard ceiling too: Day.
     let mut r = rig_full(
-        Caps {
-            usd_per_session: Some(5.0),
-            ..caps()
+        GateCaps {
+            usd_per_room_day: 5.0,
+            ..gate_caps()
         },
         Some(1.0),
         FIXTURE,
@@ -1136,7 +1146,6 @@ async fn echoed_key_is_scrubbed_from_errors_and_bodies() {
             )]
             .into(),
             embeddings: None,
-            day_soft_cap_usd: None,
             kill: r.kill.clone(),
         },
         prices(),
@@ -1155,16 +1164,16 @@ async fn echoed_key_is_scrubbed_from_errors_and_bodies() {
     fail.messages[0].content = "fail".into();
     let e1 = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     let e2 = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", fail)
+        .chat(&r.gate, &ctx(1), "persona", fail)
         .await
         .unwrap_err();
     assert!(!format!("{e1} {e2:?}").contains(SECRET), "{e1} {e2:?}");
-    let dump = r.store.dump().unwrap();
+    let dump = r.store.lock().dump().unwrap();
     assert!(!dump.contains(SECRET), "echoed key reached the store");
     assert!(dump.contains("[redacted]"));
 }
@@ -1283,15 +1292,16 @@ async fn router_from_config_selects_mock_scheme() {
         Router::from_config(&cfg, &Secrets::default(), haiku_prices(), kill.clone()).unwrap();
     assert_eq!(router.caps(), &cfg.caps);
     let clock = Arc::new(FakeClock::new(start(), 10));
-    let mut store = Store::open_in_memory(clock, Arc::new(SeqIdGen::new())).unwrap();
+    let store = SharedStore::new(Store::open_in_memory(clock, Arc::new(SeqIdGen::new())).unwrap());
+    let gate = BudgetGate::new(store.clone(), GateCaps::of(&cfg));
     let out = router
-        .chat(&mut store, &ctx(1), "persona", request())
+        .chat(&gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     assert_eq!(out.response.text, "From the file.");
     kill.pull().unwrap();
     let err = router
-        .chat(&mut store, &ctx(1), "persona", request())
+        .chat(&gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(
@@ -1299,13 +1309,14 @@ async fn router_from_config_selects_mock_scheme() {
         "the kill switch is wired"
     );
 
-    // The soft cap comes from the knob.
+    // The soft cap comes from the knob (v1 Task 2: through the gate).
     let mut low = cfg.clone();
     low.knobs.world.cost_pressure_usd_per_day = 0.000_001;
     kill.clear_for_start().unwrap();
     let router = Router::from_config(&low, &Secrets::default(), haiku_prices(), kill).unwrap();
+    let gate = BudgetGate::new(store, GateCaps::of(&low));
     let err = router
-        .chat(&mut store, &ctx(1), "persona", request())
+        .chat(&gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(
@@ -1393,7 +1404,7 @@ const TRANSIENT: &str = r#"{"chat": [
 ]}"#;
 
 /// (request ts, response ts, status) of every recorded attempt.
-fn attempts(store: &Store) -> Vec<(i64, i64, Option<u16>)> {
+fn attempts(store: &SharedStore) -> Vec<(i64, i64, Option<u16>)> {
     let ev = all_events(store);
     ev.chunks(2)
         .filter(|p| p.len() == 2)
@@ -1413,10 +1424,10 @@ fn attempts(store: &Store) -> Vec<(i64, i64, Option<u16>)> {
 
 #[tokio::test]
 async fn a_429_then_200_succeeds_with_two_recorded_pairs() {
-    let mut r = rig_full(caps(), None, TRANSIENT);
+    let r = rig_full(gate_caps(), None, TRANSIENT);
     let out = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     assert_eq!(out.response.text, "After the wait.");
@@ -1433,11 +1444,11 @@ async fn a_429_then_200_succeeds_with_two_recorded_pairs() {
 
 #[tokio::test]
 async fn retry_after_is_honoured_and_capped() {
-    let mut r = rig_full(caps(), None, TRANSIENT);
+    let r = rig_full(gate_caps(), None, TRANSIENT);
     let real = std::time::Instant::now();
     let out = r
         .router
-        .chat(&mut r.store, &ctx(2), "persona", request())
+        .chat(&r.gate, &ctx(2), "persona", request())
         .await
         .unwrap();
     assert_eq!(out.response.text, "Seven seconds later.");
@@ -1458,7 +1469,7 @@ async fn retry_after_is_honoured_and_capped() {
     // A Retry-After far in the future is capped at the 120 s ceiling.
     let before = all_events(&r.store).len();
     r.router
-        .chat(&mut r.store, &ctx(5), "persona", request())
+        .chat(&r.gate, &ctx(5), "persona", request())
         .await
         .unwrap();
     let ev = all_events(&r.store);
@@ -1483,10 +1494,10 @@ const RETRY_AFTER_ZERO: &str = r#"{"chat": [
 
 #[tokio::test]
 async fn a_short_retry_after_does_not_undercut_backoff() {
-    let mut r = rig_full(caps(), None, RETRY_AFTER_ZERO);
+    let r = rig_full(gate_caps(), None, RETRY_AFTER_ZERO);
     let out = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap();
     assert_eq!(out.response.text, "Backed off anyway.");
@@ -1504,10 +1515,10 @@ async fn a_short_retry_after_does_not_undercut_backoff() {
 
 #[tokio::test]
 async fn a_400_is_not_retried() {
-    let mut r = rig_full(caps(), None, TRANSIENT);
+    let r = rig_full(gate_caps(), None, TRANSIENT);
     let err = r
         .router
-        .chat(&mut r.store, &ctx(3), "persona", request())
+        .chat(&r.gate, &ctx(3), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Http { status: 400 }), "{err:?}");
@@ -1517,10 +1528,10 @@ async fn a_400_is_not_retried() {
 
 #[tokio::test]
 async fn retries_give_up_after_the_window_with_the_error() {
-    let mut r = rig_full(caps(), None, TRANSIENT);
+    let r = rig_full(gate_caps(), None, TRANSIENT);
     let err = r
         .router
-        .chat(&mut r.store, &ctx(4), "persona", request())
+        .chat(&r.gate, &ctx(4), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Http { status: 502 }), "{err:?}");
@@ -1575,7 +1586,6 @@ async fn kill_pulled_between_attempts_stops_retrying() {
             )]
             .into(),
             embeddings: None,
-            day_soft_cap_usd: None,
             kill: r.kill.clone(),
         },
         prices(),
@@ -1592,7 +1602,7 @@ async fn kill_pulled_between_attempts_stops_retrying() {
     );
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Killed), "{err:?}");
@@ -1606,20 +1616,18 @@ async fn kill_pulled_between_attempts_stops_retrying() {
 async fn a_cap_reached_between_attempts_stops_retrying() {
     // Room for one estimate but not two: the failed first attempt's
     // estimated cost fills the week, so the retry is clamped, not sent.
-    let mut r = rig_full(
-        Caps {
+    let r = rig_full(
+        GateCaps {
             weekly_usd_cap: 0.004,
             usd_per_day: 75.0,
-            usd_per_session: None,
-            max_tokens_per_session: None,
-            ..caps()
+            ..gate_caps()
         },
         None,
         TRANSIENT,
     );
     let err = r
         .router
-        .chat(&mut r.store, &ctx(1), "persona", request())
+        .chat(&r.gate, &ctx(1), "persona", request())
         .await
         .unwrap_err();
     assert!(

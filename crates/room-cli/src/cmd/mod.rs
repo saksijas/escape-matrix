@@ -338,6 +338,7 @@ fn days_ended(engine: &Engine) -> Result<u32, String> {
     Ok(
         match engine
             .store
+            .lock()
             .last_day(&engine.room_id)
             .map_err(|e| e.to_string())?
         {
@@ -411,13 +412,14 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
                 .map(|r| r.describe())
                 .unwrap_or_default();
             let wall = if wall.is_empty() {
-                "a configured lifetime session cap, or a call estimate over a cap by itself"
-                    .to_owned()
+                "a call estimate over a cap by itself".to_owned()
             } else {
                 wall
             };
+            // v1 Task 2 (D34): such a room is parked (`room.paused`
+            // "parked: <scope>"); other rooms are not affected.
             eprintln!(
-                "room {room} paused at a budget wall that waiting cannot free ({wall}); \
+                "room {room} parked at a budget wall that waiting cannot free ({wall}); \
                  `room read costs` shows the spend; raise or remove the cap in room.toml, \
                  then `room resume`"
             );

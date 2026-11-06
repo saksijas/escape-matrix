@@ -12,21 +12,20 @@ use room_core::event::{Actor, Cost};
 use room_core::id::{EventId, GroupId, PersonaId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
 use room_core::kinds::{
-    BudgetClamped, BudgetCounter, BudgetScope, CallOutcome, EventKind, KillPulled, ModelPurpose,
-    ModelRequest, ModelResponse,
+    BudgetCounter, BudgetScope, CallOutcome, EventKind, KillPulled, ModelPurpose, ModelRequest,
+    ModelResponse,
 };
-use room_store::{Store, StoreError};
+use room_core::time::Clock;
+use room_store::{SharedStore, Store, StoreError};
 use room_tools::KillSwitch;
 
-use room_core::time::Clock as _;
-
 use crate::adapter::{Adapter, AdapterError};
+use crate::gate::{BudgetGate, GateError, Reservation}; // v1 Task 2
 use crate::http::{CallKey, CallKind, HttpRequest, HttpTransport, redact};
 use crate::price::{Price, PriceTable};
 use crate::secrets::ApiKey;
 use crate::types::{ChatRequest, ChatResponse, Usage};
 
-const DAY_MS: i64 = 24 * 3600 * 1000;
 // Final review I1 (ruling D39): retrying transient provider failures.
 /// The first backoff wait; each later one doubles.
 pub const FIRST_WAIT_MS: i64 = 2_000;
@@ -35,7 +34,6 @@ pub const MAX_WAIT_MS: i64 = 120_000;
 /// The most the waits of one call may add up to (~10 minutes); past it
 /// the call fails with the provider's last error.
 pub const RETRY_WINDOW_MS: i64 = 600_000;
-const WEEK_MS: i64 = 7 * DAY_MS;
 /// Conservative bytes-per-token for the pre-call estimate.
 const BYTES_PER_TOKEN: u64 = 3;
 
@@ -52,11 +50,6 @@ pub struct RouterConfig {
     /// Role (`moderator`, `persona`, …) → model.
     pub roles: BTreeMap<String, ModelRef>,
     pub embeddings: Option<EmbeddingRoute>,
-    /// retarget Task 3: `world.cost_pressure_usd_per_day`, the daily soft
-    /// cap, over the same rolling 24 h window as `caps.usd_per_day` (the
-    /// hard ceiling). It clamps as `BudgetScope::DaySoft`; the ceiling as
-    /// `BudgetScope::Day`.
-    pub day_soft_cap_usd: Option<f64>,
     /// retarget Task 3: checked before the caps on every attempt.
     pub kill: Arc<KillSwitch>,
 }
@@ -97,16 +90,22 @@ pub enum RouterError {
     #[error("{0}")]
     Adapter(#[from] AdapterError),
     /// A hard cap would be exceeded; `budget.clamped` was recorded and the
-    /// group must pause.
+    /// room must pause.
     #[error("hard cap reached: {scope:?} {counter:?}")]
     Clamped {
         scope: BudgetScope,
         counter: BudgetCounter,
         // v0 Task 14 (ruling D22): the clamped call's pre-call estimate, so
-        // a waiting process can ask [`Router::cap_room`] when it fits.
+        // a waiting process can ask [`BudgetGate::cap_room`] when it fits.
         est_usd: f64,
         est_tokens: u64,
+        /// v1 Task 2 (D34): no wait frees it (the estimate alone is over
+        /// the cap); the room parks.
+        permanent: bool,
     },
+    /// v1 Task 2: a gated call names no room (`session_id`).
+    #[error("a model call needs a room (session_id)")]
+    NoRoom,
     #[error("provider returned HTTP {status}")]
     Http { status: u16 },
     #[error("{0}")]
@@ -187,9 +186,11 @@ impl Router {
         })
     }
 
+    /// v1 Task 2 (R4): every attempt reserves through `gate` and records
+    /// through its shared store; the provider is called with no lock held.
     pub async fn chat(
         &self,
-        store: &mut Store,
+        gate: &BudgetGate,
         ctx: &CallContext,
         role: &str,
         mut req: ChatRequest,
@@ -215,7 +216,7 @@ impl Router {
         let adapter = route.backend.adapter.clone();
         let (response, request_event, response_event) = self
             .run(
-                store,
+                gate,
                 ctx,
                 ModelPurpose::Chat,
                 &route,
@@ -237,7 +238,7 @@ impl Router {
 
     pub async fn embed(
         &self,
-        store: &mut Store,
+        gate: &BudgetGate,
         ctx: &CallContext,
         texts: &[String],
     ) -> Result<EmbedOutcome, RouterError> {
@@ -264,7 +265,7 @@ impl Router {
         let expected = texts.len();
         let (embeddings, request_event, response_event) = self
             .run(
-                store,
+                gate,
                 ctx,
                 ModelPurpose::Embedding,
                 &route,
@@ -294,21 +295,25 @@ impl Router {
         })
     }
 
-    /// Every attempt re-runs the kill check and the cap check, then is
-    /// recorded as a request/response pair (a failed one at its pre-call
-    /// estimate). A malformed body is retried once. Final review I1
-    /// (ruling D39): a transient failure (HTTP 408, 425, 429, 5xx, or a
-    /// transport error) is retried with exponential backoff
-    /// ([`backoff_ms`]: 2 s, 4 s, 8 s … at most [`MAX_WAIT_MS`] per wait,
-    /// or the provider's `Retry-After` when longer, D42) while the waits
-    /// add up to at most [`RETRY_WINDOW_MS`]; then the last error returns.
-    /// Waits use the injected clock: real time on a real clock (in slices,
-    /// so a pulled kill switch is seen within a second), an instant
-    /// [`Clock::skip_millis`] on a fake one. Any other 4xx returns at once.
+    /// Every attempt re-runs the kill check, then reserves its estimate
+    /// through the gate (v1 Task 2: `budget.reserved`, or `budget.clamped`
+    /// and [`RouterError::Clamped`]), then is recorded as a request/response
+    /// pair (a failed one at its pre-call estimate) with the response and
+    /// its `budget.settled` in one transaction. The store lock is held only
+    /// while appending, never across the provider call. A malformed body is
+    /// retried once. Final review I1 (ruling D39): a transient failure (HTTP
+    /// 408, 425, 429, 5xx, or a transport error) is retried with
+    /// exponential backoff ([`backoff_ms`]: 2 s, 4 s, 8 s … at most
+    /// [`MAX_WAIT_MS`] per wait, or the provider's `Retry-After` when
+    /// longer, D42) while the waits add up to at most [`RETRY_WINDOW_MS`];
+    /// then the last error returns. Waits use the injected clock: real time
+    /// on a real clock (in slices, so a pulled kill switch is seen within a
+    /// second), an instant [`Clock::skip_millis`] on a fake one. Any other
+    /// 4xx returns at once.
     #[allow(clippy::too_many_arguments)]
     async fn run<T>(
         &self,
-        store: &mut Store,
+        gate: &BudgetGate,
         ctx: &CallContext,
         purpose: ModelPurpose,
         route: &Route<'_>,
@@ -326,34 +331,45 @@ impl Router {
             kind: ctx.kind,
         };
         let scrub = |s: &str| scrub(s, &secrets);
+        let est_tokens = estimate.input_tokens + estimate.output_tokens;
+        let clock = gate.store().lock().clock().clone();
         let mut malformed_retried = false;
         let mut transient_retries: u32 = 0;
         let mut waited_ms: i64 = 0;
         loop {
-            self.check_kill(store, ctx)?; // retarget Task 3
+            self.check_kill(gate.store(), ctx)?; // retarget Task 3
             let est_usd = route.price.usd(&estimate).map_err(|_| RouterError::Cost)?;
-            self.check_caps(store, ctx, est_usd, estimate)?;
+            // v1 Task 2: the atomic reserve (sum + compare + append).
+            let reservation = gate
+                .reserve(ctx, est_usd)
+                .map_err(|e| gate_error(e, est_tokens))?;
 
-            let call_id = store.ids().next_id(prefix::CALL);
-            let request = store.append(self.envelope(
-                store,
-                ctx,
-                EventKind::ModelRequest(ModelRequest {
-                    call_id: call_id.clone(),
-                    purpose,
-                    provider: route.provider.to_owned(),
-                    model: route.model.to_owned(),
-                    url: http.url.clone(),
-                    headers: headers.clone(),
-                    body: http.body.clone(),
-                }),
-                ctx.caused_by.clone(),
-            ))?;
-            let before = store.clock().now();
+            let request = {
+                let mut store = gate.store().lock();
+                let call_id = store.ids().next_id(prefix::CALL);
+                let new = self.envelope(
+                    &store,
+                    ctx,
+                    EventKind::ModelRequest(ModelRequest {
+                        call_id: call_id.clone(),
+                        purpose,
+                        provider: route.provider.to_owned(),
+                        model: route.model.to_owned(),
+                        url: http.url.clone(),
+                        headers: headers.clone(),
+                        body: http.body.clone(),
+                    }),
+                    ctx.caused_by.clone(),
+                );
+                (store.append(new)?, call_id)
+            };
+            let (request, call_id) = request;
+            // No lock held from here to the response: other rooms' calls
+            // reserve and go out meanwhile.
+            let before = clock.now();
             let sent = route.backend.transport.send(&key, &http).await;
             let latency_ms =
-                u64::try_from(store.clock().now().unix_millis() - before.unix_millis())
-                    .unwrap_or(0);
+                u64::try_from(clock.now().unix_millis() - before.unix_millis()).unwrap_or(0);
 
             // A provider that echoes the key back (body or error) must not
             // put it in the log: scrub every recorded string.
@@ -395,23 +411,28 @@ impl Router {
                 usd: route.price.usd(&usage).map_err(|_| RouterError::Cost)?,
                 estimated,
             });
-            let mut response_new = self.envelope(
-                store,
-                ctx,
-                EventKind::ModelResponse(ModelResponse {
-                    call_id,
-                    provider: route.provider.to_owned(),
-                    model: route.model.to_owned(),
-                    outcome,
-                    status,
-                    raw,
-                    latency_ms,
-                    error: error.clone(),
-                }),
-                Some(request.id.clone()),
-            );
+            let mut response_new = {
+                let store = gate.store().lock();
+                self.envelope(
+                    &store,
+                    ctx,
+                    EventKind::ModelResponse(ModelResponse {
+                        call_id,
+                        provider: route.provider.to_owned(),
+                        model: route.model.to_owned(),
+                        outcome,
+                        status,
+                        raw,
+                        latency_ms,
+                        error: error.clone(),
+                    }),
+                    Some(request.id.clone()),
+                )
+            };
             response_new.cost = cost;
-            let response = store.append(response_new)?;
+            // v1 Task 2: the response carries the spend; its settle is
+            // appended with it, in the same transaction.
+            let (response, _settled) = gate.settle_with(reservation, response_new)?;
 
             // Final review I1: what failed, and whether it is transient.
             let (failure, transient, retry_after) = match (sent, parsed) {
@@ -437,19 +458,18 @@ impl Router {
             if waited_ms + wait > RETRY_WINDOW_MS {
                 return Err(failure);
             }
-            self.wait(store, wait).await;
+            self.wait(&clock, wait).await;
             waited_ms += wait;
             transient_retries += 1;
         }
     }
 
     // Final review I1
-    /// Waits `ms` on the store's clock: real time on a real clock, in
-    /// one-second slices that end early once the kill switch is pulled
-    /// (the next attempt's kill check then records it); an instant skip on
-    /// a fake clock.
-    async fn wait(&self, store: &Store, ms: i64) {
-        let clock = store.clock();
+    /// Waits `ms` on `clock`: real time on a real clock, in one-second
+    /// slices that end early once the kill switch is pulled (the next
+    /// attempt's kill check then records it); an instant skip on a fake
+    /// clock. No store lock is held.
+    async fn wait(&self, clock: &Arc<dyn Clock>, ms: i64) {
         if !clock.is_real_time() {
             clock.skip_millis(ms);
             return;
@@ -479,20 +499,21 @@ impl Router {
         new
     }
 
-    // v0 Task 11
+    // v0 Task 11; v1 Task 2: reserves through the gate.
     /// The walls in front of a web search (design §5.5): the kill switch,
-    /// then the same USD caps as a model call (week, day, day soft cap,
-    /// session) with the search's per-call price as the estimate. Returns
-    /// that price, which the caller records as the search's cost. Over a
+    /// then the gate's USD caps (week, day, room day, room soft cap) with
+    /// the search's per-call price as the estimate. Returns the
+    /// reservation and that price, which the caller records as the
+    /// search's cost and settles with [`BudgetGate::settle_with`]. Over a
     /// cap: `budget.clamped` and [`RouterError::Clamped`]; no price for
     /// `provider`: [`RouterError::NoPrice`] (an uncapped call is refused).
-    pub fn check_search(
+    pub fn reserve_search(
         &self,
-        store: &mut Store,
+        gate: &BudgetGate,
         ctx: &CallContext,
         provider: &str,
-    ) -> Result<Finite, RouterError> {
-        self.check_kill(store, ctx)?;
+    ) -> Result<(Reservation, Finite), RouterError> {
+        self.check_kill(gate.store(), ctx)?;
         let usd = self
             .prices
             .search_cost(provider)
@@ -501,23 +522,19 @@ impl Router {
                 model: "search".to_owned(),
             })?;
         let usd = Finite::new(usd).map_err(|_| RouterError::Cost)?;
-        let none = Usage {
-            input_tokens: 0,
-            cached_tokens: 0,
-            output_tokens: 0,
-        };
-        self.check_caps(store, ctx, usd, none)?;
-        Ok(usd)
+        let reservation = gate.reserve(ctx, usd).map_err(|e| gate_error(e, 0))?;
+        Ok((reservation, usd))
     }
 
     /// retarget Task 3: a pulled kill switch records `kill.pulled` from the
     /// router and stops the call before anything is sent.
-    fn check_kill(&self, store: &mut Store, ctx: &CallContext) -> Result<(), RouterError> {
+    fn check_kill(&self, store: &SharedStore, ctx: &CallContext) -> Result<(), RouterError> {
         if !self.cfg.kill.is_pulled() {
             return Ok(());
         }
+        let mut store = store.lock();
         let new = self.envelope(
-            store,
+            &store,
             ctx,
             EventKind::KillPulled(KillPulled {
                 source: "kill_file".to_owned(),
@@ -531,193 +548,27 @@ impl Router {
         })?;
         Err(RouterError::Killed)
     }
-
-    /// Week (rolling 7 days), day (rolling 24 h), the daily soft cap and,
-    /// when configured, the lifetime session USD and token caps. Over a cap: `budget.clamped`
-    /// with `paused: true`, and nothing is sent.
-    fn check_caps(
-        &self,
-        store: &mut Store,
-        ctx: &CallContext,
-        est_usd: Finite,
-        estimate: Usage,
-    ) -> Result<(), RouterError> {
-        let est_tokens = estimate.input_tokens + estimate.output_tokens;
-        let checks = self.cap_checks(store, ctx.session_id.as_ref(), est_usd.get(), est_tokens)?;
-        for c in checks {
-            if c.attempted > c.limit {
-                let finite = |x: f64| Finite::new(x).map_err(|_| RouterError::Cost);
-                let new = self.envelope(
-                    store,
-                    ctx,
-                    EventKind::BudgetClamped(BudgetClamped {
-                        scope: c.scope,
-                        counter: c.counter,
-                        limit: finite(c.limit)?,
-                        attempted: finite(c.attempted)?,
-                        paused: true,
-                    }),
-                    ctx.caused_by.clone(),
-                );
-                let new = room_core::event::NewEvent {
-                    actor: Actor::system("router"),
-                    ..new
-                };
-                store.append(new)?;
-                return Err(RouterError::Clamped {
-                    scope: c.scope,
-                    counter: c.counter,
-                    est_usd: est_usd.get(),
-                    est_tokens,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    // v0 Task 14 (ruling D22)
-    /// Every hard cap with what a call of this estimate would bring it to,
-    /// in the order they are checked (week, day, day soft, then the
-    /// configured lifetime session usd and tokens). Reads only.
-    fn cap_checks(
-        &self,
-        store: &Store,
-        session: Option<&SessionId>,
-        est: f64,
-        est_tokens: u64,
-    ) -> Result<Vec<CapCheck>, StoreError> {
-        let caps = &self.cfg.caps;
-        let now = store.clock().now();
-        let since = |ms: i64| {
-            now.checked_add_millis(-ms)
-                .map(|t| t.to_rfc3339())
-                .unwrap_or_default()
-        };
-        let spent_since = |cutoff: String| -> Result<f64, StoreError> {
-            Ok(store.conn().query_row(
-                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1",
-                [cutoff],
-                |r| r.get(0),
-            )?)
-        };
-        let day_spent = spent_since(since(DAY_MS))? + est;
-        let check = |scope, counter, limit, attempted| CapCheck {
-            scope,
-            counter,
-            limit,
-            attempted,
-            est: if counter == BudgetCounter::Tokens {
-                est_tokens as f64
-            } else {
-                est
-            },
-        };
-        let mut checks = vec![
-            check(
-                BudgetScope::Week,
-                BudgetCounter::Usd,
-                caps.weekly_usd_cap,
-                spent_since(since(WEEK_MS))? + est,
-            ),
-            check(
-                BudgetScope::Day,
-                BudgetCounter::Usd,
-                caps.usd_per_day,
-                day_spent,
-            ),
-        ];
-        // retarget Task 3: the soft cap, checked after the hard ceiling so
-        // `Day` is recorded whenever the ceiling itself binds.
-        if let Some(soft) = self.cfg.day_soft_cap_usd.filter(|s| *s < caps.usd_per_day) {
-            checks.push(check(
-                BudgetScope::DaySoft,
-                BudgetCounter::Usd,
-                soft,
-                day_spent,
-            ));
-        }
-        // Final review C1 (ruling D38): the session caps are lifetime caps
-        // on the room; each is checked only when configured.
-        if let Some(session) = session {
-            if let Some(limit) = caps.usd_per_session {
-                let usd: f64 = store.conn().query_row(
-                    "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?1",
-                    [session.as_str()],
-                    |r| r.get(0),
-                )?;
-                checks.push(check(
-                    BudgetScope::Session,
-                    BudgetCounter::Usd,
-                    limit,
-                    usd + est,
-                ));
-            }
-            if let Some(limit) = caps.max_tokens_per_session {
-                let tokens: i64 = store.conn().query_row(
-                    "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) \
-                     FROM model_calls WHERE session_id = ?1",
-                    [session.as_str()],
-                    |r| r.get(0),
-                )?;
-                checks.push(check(
-                    BudgetScope::Session,
-                    BudgetCounter::Tokens,
-                    limit as f64,
-                    tokens as f64 + est_tokens as f64,
-                ));
-            }
-        }
-        Ok(checks)
-    }
-
-    // v0 Task 14 (ruling D22)
-    /// Whether a call of this estimate fits every hard cap now, without
-    /// recording anything or sending anything. A cap over a rolling window
-    /// (week, day, day soft) frees as older spend leaves the window:
-    /// [`CapRoom::Wait`]. A session cap never frees, nor does a cap the
-    /// estimate alone exceeds: [`CapRoom::Never`] (only the operator,
-    /// raising the cap in room.toml and resuming, can go on).
-    pub fn cap_room(
-        &self,
-        store: &Store,
-        session: Option<&SessionId>,
-        est_usd: f64,
-        est_tokens: u64,
-    ) -> Result<CapRoom, RouterError> {
-        let mut wait = None;
-        for c in self.cap_checks(store, session, est_usd, est_tokens)? {
-            if c.attempted <= c.limit {
-                continue;
-            }
-            if c.scope == BudgetScope::Session || c.est > c.limit {
-                return Ok(CapRoom::Never {
-                    scope: c.scope,
-                    counter: c.counter,
-                    limit: c.limit,
-                    attempted: c.attempted,
-                });
-            }
-            wait.get_or_insert(CapRoom::Wait {
-                scope: c.scope,
-                counter: c.counter,
-            });
-        }
-        Ok(wait.unwrap_or(CapRoom::Fits))
-    }
 }
 
-// v0 Task 14
-struct CapCheck {
-    scope: BudgetScope,
-    counter: BudgetCounter,
-    limit: f64,
-    attempted: f64,
-    /// The call's own share of `attempted`.
-    est: f64,
+// v1 Task 2
+/// A gate refusal as the router's error.
+fn gate_error(e: GateError, est_tokens: u64) -> RouterError {
+    match e {
+        GateError::Clamped(c) => RouterError::Clamped {
+            scope: c.scope,
+            counter: BudgetCounter::Usd,
+            est_usd: c.est_usd,
+            est_tokens,
+            permanent: c.permanent,
+        },
+        GateError::NoRoom => RouterError::NoRoom,
+        GateError::Cost => RouterError::Cost,
+        GateError::Store(e) => RouterError::Store(e),
+    }
 }
 
 // v0 Task 14 (ruling D22)
-/// [`Router::cap_room`]'s answer.
+/// [`BudgetGate::cap_room`]'s answer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CapRoom {
     /// Every cap has room for the estimate.
@@ -727,9 +578,9 @@ pub enum CapRoom {
         scope: BudgetScope,
         counter: BudgetCounter,
     },
-    /// No wait frees it (a configured lifetime session cap, or the
-    /// estimate alone is over a cap). Final review C1: with the cap's
-    /// `limit` and what the call would have brought it to.
+    /// No wait frees it: the estimate alone is over a cap (v1 Task 2:
+    /// the room parks). Final review C1: with the cap's `limit` and what
+    /// the call would have brought it to.
     Never {
         scope: BudgetScope,
         counter: BudgetCounter,
@@ -762,13 +613,8 @@ impl CapRoom {
                     BudgetCounter::Tokens => format!("{x:.0} tokens"),
                     _ => format!("${x:.4}"),
                 };
-                let lifetime = if *scope == BudgetScope::Session {
-                    " (a lifetime cap on the room)"
-                } else {
-                    ""
-                };
                 format!(
-                    "the {} {} cap{lifetime} is {}; the next call would bring it to {}",
+                    "the {} {} cap is {}; the next call would bring it to {}",
                     serde_name(scope),
                     serde_name(counter),
                     num(*limit),

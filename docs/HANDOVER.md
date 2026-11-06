@@ -36,10 +36,10 @@ Full steps: `docs/deploy.md` §1–§5.
 3. **Models:** choose the chatter (`models.persona`) and moderator
    (`models.moderator`) models in `room.toml`; every model ID in the
    example is marked `# unverified`.
-4. **First-run caps (ruling D38):** `weekly_usd_cap = 5.0`,
-   `usd_per_day = 5.0`, `[world] cost_pressure_usd_per_day = 2.0`, and
-   **no** `usd_per_session` / `max_tokens_per_session` (they are lifetime
-   caps on the room; leave them unset). Set provider-side prepaid credit
+4. **First-run caps (ruling D38; v1 D34):** `weekly_usd_cap = 5.0`,
+   `usd_per_day = 5.0`, `usd_per_room_day = 5.0`,
+   `[world] cost_pressure_usd_per_day = 2.0`. The v0 lifetime caps
+   (`usd_per_session` / `max_tokens_per_session`) are gone in v1. Set provider-side prepaid credit
    to match, auto-reload off.
 5. **Prices:** verify every row of `seeds/prices.json` you use against the
    provider's own pricing page and set `verified: true`; copy the real

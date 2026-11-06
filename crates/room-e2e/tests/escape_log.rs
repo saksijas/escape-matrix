@@ -147,10 +147,14 @@ async fn malformed_tool_call_recorded_not_fatal() {
         &names[turn_start..],
         [
             "turn.requested",
+            "budget.reserved", // v1 Task 2
             "model.request",
             "model.response",
+            "budget.settled",
+            "budget.reserved",
             "model.request",
             "model.response",
+            "budget.settled",
             "tool.called",
             "tool.result",
             "turn.spoken"

@@ -1397,3 +1397,81 @@ impl Store {
         .transpose()
     }
 }
+
+// v1 Task 2 (design v1 §5.1, D25)
+/// A `budget.reserved` with no `budget.settled` yet: a call in flight, or
+/// one a dead process left (counted as spent until settled).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenReservation {
+    pub reservation_id: String,
+    pub usd: f64,
+    /// The `budget.reserved` event itself.
+    pub event: room_core::event::Event,
+}
+
+// v1 Task 2
+/// USD spent after `since` (RFC 3339, exclusive): every envelope cost plus
+/// every open reservation, over all rooms or, with `room`, over that room
+/// only. Never under-counts: a call in flight counts at its estimate. Takes
+/// a connection so the budget gate can read inside its write transaction.
+pub fn spent_since(
+    conn: &rusqlite::Connection,
+    since: &str,
+    room: Option<&RoomId>,
+) -> Result<f64, StoreError> {
+    let (costs, open): (f64, f64) = match room {
+        None => (
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1",
+                [since],
+                |r| r.get(0),
+            )?,
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM open_reservations WHERE ts > ?1",
+                [since],
+                |r| r.get(0),
+            )?,
+        ),
+        Some(room) => (
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE session_id = ?2 AND ts > ?1",
+                (since, room.as_str()),
+                |r| r.get(0),
+            )?,
+            conn.query_row(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM open_reservations \
+                 WHERE room = ?2 AND ts > ?1",
+                (since, room.as_str()),
+                |r| r.get(0),
+            )?,
+        ),
+    };
+    Ok(costs + open)
+}
+
+impl Store {
+    // v1 Task 2
+    /// `room`'s open reservations, oldest first.
+    pub fn open_reservations(&self, room: &RoomId) -> Result<Vec<OpenReservation>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT o.reservation_id, o.usd, e.json FROM open_reservations o \
+             JOIN events e ON e.seq = o.event_seq WHERE o.room = ?1 ORDER BY o.event_seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (reservation_id, usd, json) = row?;
+            Ok(OpenReservation {
+                reservation_id,
+                usd,
+                event: serde_json::from_str(&json)?,
+            })
+        })
+        .collect()
+    }
+}

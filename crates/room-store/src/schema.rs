@@ -602,6 +602,34 @@ WHERE rv.version = (SELECT MAX(version) FROM rule_versions
                     WHERE session_id = rv.session_id AND rule_id = rv.rule_id);
 "#;
 
+/// Migration 3 (v1 Task 2; design v1 §5.1, D25): budget reservations. A
+/// `budget.reserved` row is open until its `budget.settled` row (at most
+/// one, by the primary key) closes it; an open one counts as spent. Pure
+/// additions, so it runs in place on a v2 database. The append-only
+/// triggers come from the migrate loop.
+pub const V3: &str = r#"
+CREATE TABLE budget_reservations (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    reservation_id TEXT NOT NULL UNIQUE,
+    room TEXT NOT NULL,
+    usd REAL NOT NULL
+);
+CREATE INDEX budget_reservations_room_ts ON budget_reservations(room, ts);
+CREATE TABLE budget_settlements (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    reservation_id TEXT NOT NULL UNIQUE
+        REFERENCES budget_reservations(reservation_id),
+    usd REAL NOT NULL,
+    estimated INTEGER NOT NULL
+);
+CREATE VIEW open_reservations AS
+SELECT r.* FROM budget_reservations r
+WHERE NOT EXISTS (SELECT 1 FROM budget_settlements s
+                  WHERE s.reservation_id = r.reservation_id);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

@@ -245,6 +245,7 @@ async fn permanent_identity() {
     assert_eq!(engine.knobs, cfg.knobs);
     let current = engine
         .store
+        .lock()
         .current_version(&RoomId::new(ROOM), &innovator())
         .unwrap()
         .unwrap();
@@ -253,6 +254,7 @@ async fn permanent_identity() {
     assert_eq!(current.mutation, Mutation::SelfRewrite);
     let living = engine
         .store
+        .lock()
         .living_persona(&RoomId::new(ROOM), &innovator())
         .unwrap()
         .unwrap();
@@ -364,6 +366,7 @@ async fn permanent_identity() {
     // Still v2 after every restart; nothing went back.
     let current = engine
         .store
+        .lock()
         .current_version(&RoomId::new(ROOM), &innovator())
         .unwrap()
         .unwrap();
@@ -437,6 +440,7 @@ async fn rewrite_needs_evidence() {
     assert_eq!(
         engine
             .store
+            .lock()
             .current_version(&RoomId::new(ROOM), &innovator())
             .unwrap()
             .unwrap()

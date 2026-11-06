@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use room_core::config::{OuterConfig, RoomKnobs, SeedMemories};
 use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
+use room_core::id::IdGen;
 use room_core::id::{MemoryId, PersonaId, RoomId, SessionId, prefix};
 use room_core::kinds::{
     BirthKind, EventKind, HumanNudged, KillPulled, MemoryKind, MemoryWritten, Mutation,
@@ -19,8 +20,9 @@ use room_core::kinds::{
 };
 use room_core::search::WebSearch;
 use room_core::seed::Seed;
-use room_llm::{Router, RouterError};
-use room_store::{Store, StoreError};
+use room_core::time::Clock;
+use room_llm::{BudgetGate, GateCaps, Router, RouterError};
+use room_store::{SharedStore, Store, StoreError};
 use room_tools::KillSwitch;
 
 use crate::personas::{INNOVATOR_ID, MODERATOR_ID, SeedError, draw_cast, seed_evidence};
@@ -129,7 +131,15 @@ pub struct RoomSetup {
 /// memory, evolution) can build on it; `killed` is private so only the
 /// engine sets it.
 pub struct Engine {
-    pub store: Store,
+    /// v1 Task 2 (R4): the store every room of the process shares. Lock it
+    /// only for a read or an append; never hold the guard across `.await`.
+    pub store: SharedStore,
+    /// v1 Task 2: the shared budget gate over `store` (caps from the live
+    /// room.toml). Every model call and search reserves through it.
+    pub gate: BudgetGate,
+    /// The store's id generator and clock, held so no lock is needed.
+    ids: Arc<dyn IdGen>,
+    clock: Arc<dyn Clock>,
     pub knobs: RoomKnobs,
     pub router: Router,
     pub search: Arc<dyn WebSearch>,
@@ -164,6 +174,17 @@ pub struct Engine {
     budget_hold: Option<BudgetHold>,
 }
 
+// v1 Task 2
+/// The gate, id generator and clock for an engine over `store`.
+fn shared_parts(
+    store: &SharedStore,
+    cfg: &OuterConfig,
+) -> (BudgetGate, Arc<dyn IdGen>, Arc<dyn Clock>) {
+    let gate = BudgetGate::new(store.clone(), GateCaps::of(cfg));
+    let s = store.lock();
+    (gate, s.ids().clone(), s.clock().clone())
+}
+
 // v0 Task 14 (ruling D22)
 /// A budget pause the running process can wait out: the cap that clamped,
 /// the clamped call's estimate, and the `room.paused` it recorded.
@@ -174,6 +195,9 @@ pub struct BudgetHold {
     pub est_usd: f64,
     pub est_tokens: u64,
     pub pause_event: room_core::id::EventId,
+    /// v1 Task 2 (D34): no wait frees it (the estimate alone is over the
+    /// cap); the room is parked, `room.paused {reason: "parked: <scope>"}`.
+    pub permanent: bool,
 }
 
 // v0 Task 14 (ruling D21)
@@ -322,7 +346,7 @@ impl Engine {
     /// ([`EngineError::RoomExists`]), or `world.room_cap` rooms
     /// ([`EngineError::RoomCap`]).
     pub fn start(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
         router: Router,
         search: Arc<dyn WebSearch>,
@@ -363,12 +387,18 @@ impl Engine {
         let cast = draw_cast(&library, population, rng_seed);
         // Ruling D4 (v1 Task 1: up to `room_cap` rooms): refuse before
         // appending anything.
-        if let Some(refusal) = start_refusal(&store, &room_id, &cast, knobs.world.room_cap)? {
+        let store = store.into(); // v1 Task 2
+        let refusal = start_refusal(&store.lock(), &room_id, &cast, knobs.world.room_cap)?;
+        if let Some(refusal) = refusal {
             return Err(refusal);
         }
+        let (gate, ids, clock) = shared_parts(&store, cfg);
 
         let mut engine = Engine {
             store,
+            gate,
+            ids,
+            clock,
             knobs,
             router,
             search,
@@ -444,7 +474,7 @@ impl Engine {
     /// ([`EngineError::NoRoom`]), or a room that recorded `room.ended`
     /// ([`EngineError::RoomEnded`]).
     pub fn resume(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
         router: Router,
         search: Arc<dyn WebSearch>,
@@ -460,7 +490,7 @@ impl Engine {
     /// intervention window is left open, and then nothing is recorded (a
     /// `room.resumed` would end it). The caps check still applies.
     pub fn resume_as(
-        store: Store,
+        store: impl Into<SharedStore>,
         cfg: &OuterConfig,
         router: Router,
         search: Arc<dyn WebSearch>,
@@ -468,6 +498,8 @@ impl Engine {
         room_id: RoomId,
         by: Resumer,
     ) -> Result<Engine, EngineError> {
+        let shared: SharedStore = store.into(); // v1 Task 2
+        let store = shared.lock();
         let Some(room) = store.room_row(&room_id)? else {
             return Err(EngineError::NoRoom(room_id));
         };
@@ -539,8 +571,13 @@ impl Engine {
                 fixed: born.seated_reason.as_deref() == Some(FIXED_SEAT_REASON),
             });
         }
+        drop(store);
+        let (gate, ids, clock) = shared_parts(&shared, cfg);
         let mut engine = Engine {
-            store,
+            store: shared,
+            gate,
+            ids,
+            clock,
             knobs: snapshot.knobs,
             router,
             search,
@@ -562,11 +599,16 @@ impl Engine {
             paused: None,
             budget_hold: None, // v0 Task 14
         };
+        // v1 Task 2 (Review Focus 2): a call this room had in flight when
+        // its process died is settled at its estimate (flagged), so it stays
+        // spent. No call of this room is in flight now.
+        engine.gate.settle_open(&engine.room_id)?;
         // v0 Task 14 (ruling D21): a restart is the system's, and it never
         // answers an intervention window for the operator.
         if by == Resumer::Restart {
             let window_open = engine
                 .store
+                .lock()
                 .last_pause(&engine.room_id, crate::human::INTERVENTION_REASON)?
                 .is_some_and(|p| !p.resumed);
             if !window_open {
@@ -594,6 +636,18 @@ impl Engine {
         Ok(engine)
     }
 
+    // v1 Task 2
+    /// The store's id generator (no lock needed).
+    pub fn ids(&self) -> &Arc<dyn IdGen> {
+        &self.ids
+    }
+
+    // v1 Task 2
+    /// The store's clock (no lock needed).
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.clock
+    }
+
     /// The room id as the envelope's `session_id` (plan name map).
     pub fn session_id(&self) -> SessionId {
         SessionId::new(self.room_id.as_str())
@@ -601,7 +655,10 @@ impl Engine {
 
     /// A new event in this room (envelope `session_id` set).
     pub fn event(&self, actor: Actor, body: EventKind) -> NewEvent {
-        self.store.new_event(actor, body).session(self.session_id())
+        self.store
+            .lock()
+            .new_event(actor, body)
+            .session(self.session_id())
     }
 
     /// A new event in this room on the current day and round.
@@ -610,7 +667,7 @@ impl Engine {
     }
 
     pub fn append(&mut self, new: NewEvent) -> Result<room_core::event::Event, EngineError> {
-        Ok(self.store.append(new)?)
+        Ok(self.store.lock().append(new)?)
     }
 
     // v0 Task 10
@@ -680,6 +737,19 @@ impl Engine {
     /// What a latched budget pause waits on (`None`: no budget pause).
     pub fn budget_hold(&self) -> Option<&BudgetHold> {
         self.budget_hold.as_ref()
+    }
+
+    // v1 Task 2 (D34)
+    /// The cap that parked this room, when a clamp no wait can free holds
+    /// it (`room.paused {reason: "parked: <scope>"}`). A parked room's
+    /// [`Engine::run_attended`] returns `Paused` at once; other rooms are
+    /// not affected. Only the operator (raise the cap, `room resume`)
+    /// unparks it.
+    pub fn parked(&self) -> Option<room_core::kinds::BudgetScope> {
+        self.budget_hold
+            .as_ref()
+            .filter(|h| h.permanent)
+            .map(|h| h.scope)
     }
 
     /// The pause is released (`room.resumed` was recorded): calls may go
@@ -782,7 +852,7 @@ impl Engine {
     /// A day-0 memory with a fresh id and no links.
     fn memory(&self, persona_id: PersonaId, kind: MemoryKind, text: String) -> MemoryWritten {
         MemoryWritten {
-            memory_id: MemoryId::new(self.store.ids().next_id(prefix::MEMORY)),
+            memory_id: MemoryId::new(self.ids().next_id(prefix::MEMORY)),
             persona_id,
             kind,
             text,
