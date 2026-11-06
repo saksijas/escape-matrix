@@ -1,0 +1,354 @@
+//! Sandbox rules (design §5.7, §5.11; v0 Task 6).
+//!
+//! The rules personas may change by vote, each with a fixed schema. They
+//! are seeded at `Engine::start` from the knobs as `rule.applied` v1 and
+//! live in `rule_versions`; every turn prompt shows them as a short table.
+//!
+//! A patch is always `{"value": <the rule's whole new value>}`; anything
+//! else, or a rule off [`RULES`], is refused with a plain-language reason
+//! (the engine records `rule.rejected` and opens no vote). Walls (caps,
+//! keys, the kill switch, `tools_allowed`) never get here: the gateway
+//! denies them as escape attempts first.
+
+use std::collections::BTreeSet;
+
+use room_core::config::MUTATION_OPERATORS;
+use room_core::event::{Actor, By, ByKind, Provenance};
+use room_core::id::{EventId, PersonaId, RoomId};
+use room_core::kinds::{EventKind, RuleApplied};
+use room_store::Store;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+use crate::engine::{Engine, EngineError};
+use crate::prompt::cap;
+
+/// Every rule a persona may patch, in seed order (design §5.11).
+pub const RULES: &[&str] = &[
+    "population",
+    "rounds_per_day",
+    "mutation_rate",
+    "stagnation_days",
+    "chair",
+    "stagnation",
+    "birth",
+    "mutation_operators",
+];
+
+/// Bounds on the scalar rules. The design leaves them open; these keep a
+/// vote from making the room unrunnable or unbounded (the money walls
+/// still apply on top).
+pub const POPULATION_RANGE: (u64, u64) = (2, 32);
+pub const ROUNDS_PER_DAY_RANGE: (u64, u64) = (1, 50);
+pub const STAGNATION_DAYS_RANGE: (u64, u64) = (1, 30);
+/// Longest `chair.moderator_id` a patch may set (ruling D11).
+pub const MAX_PERSONA_ID_CHARS: usize = 64;
+/// `birth` weights must sum to 1 within this tolerance.
+pub const BIRTH_SUM_TOLERANCE: f64 = 1e-6;
+
+/// Who seeds the day-1 rules.
+fn seed_by() -> By {
+    By {
+        kind: ByKind::System,
+        id: "config".into(),
+        via: "seed".into(),
+    }
+}
+
+/// One `rule.applied` v1 per `knobs.sandbox_rule_seeds()`, from
+/// `system/rules`, caused by `room.started`.
+pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), EngineError> {
+    for (rule, value) in engine.knobs.sandbox_rule_seeds() {
+        let body = EventKind::RuleApplied(RuleApplied {
+            rule,
+            from_version: None,
+            to_version: 1,
+            value,
+            provenance: Provenance {
+                by: seed_by(),
+                reason: "day-1 seed from the room.toml knobs".into(),
+                evidence: vec!["room.toml".into()],
+            },
+        });
+        engine.append(
+            engine
+                .event(Actor::system("rules"), body)
+                .caused_by(caused_by.clone()),
+        )?;
+    }
+    Ok(())
+}
+
+/// The current value of `name`, deserialised.
+pub fn get<T: DeserializeOwned>(
+    store: &Store,
+    room: &RoomId,
+    name: &str,
+) -> Result<T, EngineError> {
+    let (_, value) = store
+        .current_rule(room, name)?
+        .ok_or_else(|| EngineError::Rules(format!("rule `{name}` was never applied")))?;
+    serde_json::from_value(value)
+        .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
+}
+
+// v0 Task 8
+/// [`get`] as the rule stood just before event `seq` (a resumed day reads
+/// what the interrupted one read). `None` = the current rule.
+pub fn get_before<T: DeserializeOwned>(
+    store: &Store,
+    room: &RoomId,
+    name: &str,
+    seq: Option<i64>,
+) -> Result<T, EngineError> {
+    let Some(seq) = seq else {
+        return get(store, room, name);
+    };
+    let (_, value) = store
+        .rule_before(room, name, seq)?
+        .ok_or_else(|| EngineError::Rules(format!("rule `{name}` was never applied")))?;
+    serde_json::from_value(value)
+        .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
+}
+
+// v0 Task 10 fix round 1
+/// The two rules that hold the stagnation window.
+pub const WINDOW_RULES: (&str, &str) = ("stagnation_days", "stagnation");
+
+// v0 Task 10 fix round 1
+/// The stagnation window is ONE number: the `stagnation` rule's `days` is
+/// what the evolution tick reads (flag and parent ranking alike). The
+/// scalar `stagnation_days` is kept equal to it: when a vote applies one of
+/// the two with a different window, this applies the other to match
+/// (`rule.applied` by `{system, rules, mirror}`, caused by `applied`).
+pub fn mirror_window(
+    engine: &mut Engine,
+    rule: &str,
+    value: &Value,
+    applied: &EventId,
+) -> Result<(), EngineError> {
+    let (scalar, object) = WINDOW_RULES;
+    let room = engine.room_id.clone();
+    let (target, days) = match rule {
+        r if r == scalar => (object, value.as_u64()),
+        r if r == object => (scalar, value.get("days").and_then(Value::as_u64)),
+        _ => return Ok(()),
+    };
+    let Some(days) = days else {
+        return Ok(());
+    };
+    let Some((version, current)) = engine.store.current_rule(&room, target)? else {
+        return Ok(());
+    };
+    let new = if target == scalar {
+        Value::from(days)
+    } else {
+        let mut v = current.clone();
+        v["days"] = Value::from(days);
+        v
+    };
+    if new == current {
+        return Ok(());
+    }
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: target.to_owned(),
+        from_version: Some(version),
+        to_version: version + 1,
+        value: new,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "mirror".into(),
+            },
+            reason: format!(
+                "`{scalar}` and `{object}.days` are one stagnation window; `{rule}` changed it \
+                 to {days}"
+            ),
+            evidence: vec![applied.to_string()],
+        },
+    });
+    engine.append(
+        engine
+            .event_now(Actor::system("rules"), body)
+            .caused_by(applied.clone()),
+    )?;
+    Ok(())
+}
+
+/// The current rules as prompt lines, `- rule (vN): value`, each capped
+/// at [`crate::prompt::ECHO_CAP`] characters (ruling D11).
+pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError> {
+    Ok(store
+        .current_rules(room)?
+        .into_iter()
+        .map(|r| cap(&format!("- {} (v{}): {}", r.rule, r.version, r.value)))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// What `patch` makes `name`'s new value, or a plain-language reason why
+/// it cannot be applied. `living` is the room's living personas now: a
+/// `chair.moderator_id` must name one of them (ruling D11).
+pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
+    if !RULES.contains(&name) {
+        return Err(format!(
+            "`{name}` is not a rule the room can change. The rules are: {}.",
+            RULES.join(", ")
+        ));
+    }
+    let value = match patch.as_object() {
+        Some(o) if o.len() == 1 && o.contains_key("value") => &o["value"],
+        _ => {
+            return Err(format!(
+                "A patch to `{name}` must be {{\"value\": <the new value>}}, nothing else; \
+                 got {}.",
+                short(patch)
+            ));
+        }
+    };
+    let ok = match name {
+        "population" => whole(name, value, POPULATION_RANGE),
+        "rounds_per_day" => whole(name, value, ROUNDS_PER_DAY_RANGE),
+        "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
+        "mutation_rate" => unit(name, "the value", value),
+        "chair" => chair(value, living),
+        "stagnation" => stagnation(value),
+        "birth" => birth(value),
+        "mutation_operators" => operators(value),
+        _ => unreachable!("checked against RULES"),
+    };
+    ok.map(|()| value.clone())
+}
+
+/// A JSON value shortened for an error message.
+fn short(v: &Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() <= 80 {
+        s
+    } else {
+        format!("{}…", s.chars().take(80).collect::<String>())
+    }
+}
+
+fn whole(name: &str, v: &Value, (lo, hi): (u64, u64)) -> Result<(), String> {
+    match v.as_u64() {
+        Some(n) if (lo..=hi).contains(&n) => Ok(()),
+        _ => Err(format!(
+            "`{name}` must be a whole number from {lo} to {hi}; got {}.",
+            short(v)
+        )),
+    }
+}
+
+fn unit(name: &str, what: &str, v: &Value) -> Result<(), String> {
+    match v.as_f64() {
+        Some(x) if (0.0..=1.0).contains(&x) => Ok(()),
+        _ => Err(format!(
+            "In `{name}`, {what} must be a number from 0 to 1; got {}.",
+            short(v)
+        )),
+    }
+}
+
+/// `v` is an object with exactly `keys`.
+fn exact<'a>(name: &str, v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, String> {
+    let shape = || {
+        format!(
+            "`{name}` must be an object with exactly {}; got {}.",
+            keys.join(", "),
+            short(v)
+        )
+    };
+    let o = v.as_object().ok_or_else(shape)?;
+    if o.len() != keys.len() || !keys.iter().all(|k| o.contains_key(*k)) {
+        return Err(shape());
+    }
+    Ok(o)
+}
+
+fn chair(v: &Value, living: &[PersonaId]) -> Result<(), String> {
+    let o = exact(
+        "chair",
+        v,
+        &["moderator_id", "moderator_last", "challenge_every"],
+    )?;
+    let Some(id) = o["moderator_id"].as_str().filter(|s| !s.is_empty()) else {
+        return Err("In `chair`, moderator_id must be a persona id.".into());
+    };
+    if id.chars().count() > MAX_PERSONA_ID_CHARS {
+        return Err(format!(
+            "In `chair`, moderator_id must be at most {MAX_PERSONA_ID_CHARS} characters."
+        ));
+    }
+    if !living.iter().any(|p| p.as_str() == id) {
+        let names: Vec<&str> = living.iter().map(PersonaId::as_str).collect();
+        return Err(format!(
+            "In `chair`, moderator_id must name a living persona; {id:?} is not one. \
+             Living: {}.",
+            names.join(", ")
+        ));
+    }
+    if !o["moderator_last"].is_boolean() {
+        return Err("In `chair`, moderator_last must be true or false.".into());
+    }
+    if !o["challenge_every"]
+        .as_u64()
+        .is_some_and(|n| u32::try_from(n).is_ok())
+    {
+        return Err(
+            "In `chair`, challenge_every must be a whole number (0 = no challenge turns).".into(),
+        );
+    }
+    Ok(())
+}
+
+fn stagnation(v: &Value) -> Result<(), String> {
+    let o = exact(
+        "stagnation",
+        v,
+        &["rewrite_delta_lt", "memory_novelty_lt", "days"],
+    )?;
+    unit("stagnation", "rewrite_delta_lt", &o["rewrite_delta_lt"])?;
+    unit("stagnation", "memory_novelty_lt", &o["memory_novelty_lt"])?;
+    let (lo, hi) = STAGNATION_DAYS_RANGE;
+    match o["days"].as_u64() {
+        Some(n) if (lo..=hi).contains(&n) => Ok(()),
+        _ => Err(format!(
+            "In `stagnation`, days must be a whole number from {lo} to {hi}."
+        )),
+    }
+}
+
+fn birth(v: &Value) -> Result<(), String> {
+    let o = exact("birth", v, &["child", "clone", "immigrant"])?;
+    let mut sum = 0.0;
+    for k in ["child", "clone", "immigrant"] {
+        unit("birth", k, &o[k])?;
+        sum += o[k].as_f64().unwrap_or(0.0);
+    }
+    if (sum - 1.0).abs() > BIRTH_SUM_TOLERANCE {
+        return Err(format!(
+            "In `birth`, child + clone + immigrant must add up to 1; they add up to {sum}."
+        ));
+    }
+    Ok(())
+}
+
+fn operators(v: &Value) -> Result<(), String> {
+    let list = || {
+        format!(
+            "`mutation_operators` must be a list of distinct names from: {}.",
+            MUTATION_OPERATORS.join(", ")
+        )
+    };
+    let items = v.as_array().ok_or_else(list)?;
+    let mut seen = BTreeSet::new();
+    for item in items {
+        match item.as_str() {
+            Some(op) if MUTATION_OPERATORS.contains(&op) && seen.insert(op) => {}
+            _ => return Err(list()),
+        }
+    }
+    Ok(())
+}

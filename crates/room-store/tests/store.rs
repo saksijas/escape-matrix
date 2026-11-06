@@ -1,0 +1,536 @@
+//! SQLite store: append, projections, append-only triggers, actions, replay.
+//!
+//! Ways it can fail, each covered below:
+//! - A history table accepts UPDATE or DELETE, or `INSERT OR REPLACE`
+//!   silently deletes a row.
+//! - A new table is added without its triggers.
+//! - The event is written but its projection is not (or vice versa); a
+//!   failed projection leaves a half-written event behind.
+//! - `seq` is not monotonic, or an import goes backwards.
+//! - A persona or rule version skips or repeats; a persona is born twice.
+//! - An action is approved twice, approved after a denial, approved when it
+//!   was never requested, or approved by a non-operator.
+//! - `last_accessed_at` is UPDATEd instead of derived from access rows.
+//! - A retired persona is retired again, un-retired, or still counted as
+//!   living.
+//! - A born persona's columns hold something other than what the birth
+//!   said (retarget Task 1's name-in-`reason` mapping).
+//! - A rewrite's diff and provenance are lost, or a v1 gets a change row.
+//! - An event that cannot be read back (`random:` with no operator) is
+//!   written.
+//! - Replay rebuilds projections that differ from the live ones, or the dump
+//!   is not deterministic.
+//! - WAL or foreign keys are not on; reopening re-runs migrations.
+
+mod support;
+
+use room_core::event::{Actor, Event};
+use room_core::id::{ActionId, MemoryId};
+use room_core::kinds::EventKind;
+use room_store::{Decision, Store, StoreError, rebuild};
+use support::*;
+
+fn count(store: &Store, sql: &str) -> i64 {
+    store.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+fn events(store: &Store) -> i64 {
+    count(store, "SELECT COUNT(*) FROM events")
+}
+
+#[test]
+fn file_store_uses_wal_and_foreign_keys_and_reopens() {
+    let dir = std::env::temp_dir().join(format!("room-store-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.db");
+    let _ = std::fs::remove_file(&path);
+    let open = || {
+        Store::open(
+            &path,
+            std::sync::Arc::new(room_core::time::FakeClock::new(start(), 1)),
+            std::sync::Arc::new(room_core::id::SeqIdGen::new()),
+        )
+        .unwrap()
+    };
+    {
+        let mut store = open();
+        let mode: String = store
+            .conn()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        assert_eq!(count(&store, "PRAGMA foreign_keys"), 1);
+        put_system(&mut store, born("skeptic"));
+    }
+    let store = open();
+    assert_eq!(events(&store), 1);
+    assert!(count(&store, "PRAGMA user_version") >= 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn every_table_rejects_update_delete_and_replace() {
+    let mut store = fresh();
+    full_session(&mut store);
+    let tables = store.table_names().unwrap();
+    assert_eq!(tables, TABLES, "migration 1 tables differ from design §5.8");
+    for table in &tables {
+        let n = count(&store, &format!("SELECT COUNT(*) FROM {table}"));
+        assert!(n > 0, "{table} has no rows; the scenario must cover it");
+        for sql in [
+            format!("UPDATE {table} SET rowid = rowid"),
+            format!("DELETE FROM {table}"),
+        ] {
+            let err = store.conn().execute(&sql, []).unwrap_err().to_string();
+            assert!(err.contains("append-only"), "{table}: {sql} -> {err}");
+        }
+        // REPLACE deletes the old row first; recursive triggers catch it
+        // (or an insert check fires first). Either way nothing changes.
+        let replace = format!("INSERT OR REPLACE INTO {table} SELECT * FROM {table} LIMIT 1");
+        assert!(
+            store.conn().execute(&replace, []).is_err(),
+            "{table}: {replace}"
+        );
+        assert_eq!(count(&store, &format!("SELECT COUNT(*) FROM {table}")), n);
+    }
+}
+
+#[test]
+fn append_assigns_monotonic_seq_and_stores_canonical_event() {
+    let mut store = fresh();
+    let a = put_system(&mut store, born("skeptic"));
+    let b = put_system(&mut store, versioned("skeptic", 1, None));
+    assert_eq!((a.seq, b.seq), (1, 2));
+    assert_eq!(a.id.as_str(), "evt_0001");
+    let stored: String = store
+        .conn()
+        .query_row("SELECT json FROM events WHERE seq = 2", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, room_core::json::to_canonical_string(&b).unwrap());
+    assert_eq!(store.events(None).unwrap(), vec![a, b]);
+}
+
+fn assert_refused(store: &mut Store, body: EventKind) {
+    let before = events(store);
+    let new = store.new_event(persona_actor(), body);
+    assert!(store.append(new).is_err());
+    assert_eq!(events(store), before, "a refused append wrote an event");
+}
+
+#[test]
+fn identity_and_version_checks_write_nothing_on_refusal() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    assert_refused(&mut store, born("skeptic"));
+    assert_refused(&mut store, versioned("skeptic", 3, Some(2)));
+    assert_refused(&mut store, versioned("skeptic", 1, None));
+    assert_refused(&mut store, versioned("ghost", 1, None));
+    put_system(&mut store, rule_applied("w", None, 1, serde_json::json!(1)));
+    assert_refused(&mut store, rule_applied("w", None, 1, serde_json::json!(1)));
+    assert_refused(
+        &mut store,
+        rule_applied("w", Some(2), 3, serde_json::json!(1)),
+    );
+    assert_refused(&mut store, accessed("skeptic", "mem_0404"));
+    // `turn.spoken` without an envelope round has no `turns` row to write.
+    assert_refused(
+        &mut store,
+        EventKind::TurnSpoken(room_core::kinds::TurnSpoken {
+            persona_id: p("skeptic"),
+            version: 1,
+            slot: 1,
+            text: "x".into(),
+            tool_call_ids: vec![],
+            injected_memory_ids: vec![],
+        }),
+    );
+}
+
+#[test]
+fn actions_are_decided_once_by_the_operator() {
+    let mut store = fresh();
+    let act = ActionId::new("act_0001");
+    let none = ActionId::new("act_0404");
+    put(&mut store, persona_actor(), action_requested("act_0001"));
+
+    // An agent cannot append its own approval.
+    let forged = store.new_event(
+        persona_actor(),
+        EventKind::ActionApproved(room_core::kinds::ActionApproved {
+            action_id: act.clone(),
+            note: None,
+        }),
+    );
+    let before = events(&store);
+    assert!(matches!(store.append(forged), Err(StoreError::Refused(_))));
+    assert_eq!(events(&store), before);
+
+    // Re-requesting the same action id is refused.
+    assert_refused(&mut store, action_requested("act_0001"));
+
+    let approved = store.decide_action(&act, Decision::Approve, None).unwrap();
+    assert_eq!(approved.actor, Actor::operator());
+    let before = events(&store);
+    for decision in [Decision::Approve, Decision::Deny] {
+        assert!(matches!(
+            store.decide_action(&act, decision, None),
+            Err(StoreError::Refused(_))
+        ));
+        assert!(matches!(
+            store.decide_action(&none, decision, None),
+            Err(StoreError::Refused(_))
+        ));
+    }
+    assert_eq!(events(&store), before);
+    let (state, by): (String, String) = store
+        .conn()
+        .query_row(
+            "SELECT state, decided_by FROM current_actions WHERE action_id = 'act_0001'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((state.as_str(), by.as_str()), ("approved", "operator"));
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM actions WHERE action_id = 'act_0001'"
+        ),
+        2
+    );
+}
+
+#[test]
+fn memory_recency_is_derived_from_access_rows() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    let written = put(&mut store, persona_actor(), memory("mem_0001", "skeptic"));
+    let recency = |store: &Store| -> String {
+        store
+            .conn()
+            .query_row(
+                "SELECT last_accessed_at FROM memory_recency WHERE memory_id = 'mem_0001'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(recency(&store), written.ts.to_rfc3339());
+    let r1 = put(&mut store, persona_actor(), accessed("skeptic", "mem_0001"));
+    let r2 = put(&mut store, persona_actor(), accessed("skeptic", "mem_0001"));
+    assert!(r2.ts > r1.ts);
+    assert_eq!(recency(&store), r2.ts.to_rfc3339());
+    let _ = MemoryId::new("mem_0001");
+}
+
+#[test]
+fn living_personas_excludes_retired() {
+    let mut store = fresh();
+    full_session(&mut store);
+    let mut stmt = store
+        .conn()
+        .prepare("SELECT persona_id FROM living_personas ORDER BY persona_id")
+        .unwrap();
+    let living: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(living, ["skeptic", "skeptic-ii"]);
+    let version: i64 = store
+        .conn()
+        .query_row(
+            "SELECT version FROM current_persona_versions WHERE persona_id = 'skeptic'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 2);
+}
+
+#[test]
+fn retired_persona_cannot_be_retired_again_or_unretired() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    put(&mut store, persona_actor(), retired("revenue"));
+    // A second retirement is refused and writes nothing.
+    assert_refused(&mut store, retired("revenue"));
+    assert_refused(&mut store, retired("ghost"));
+    // No event kind un-retires; the table itself refuses every way back.
+    assert!(
+        !room_core::kinds::EventKind::NAMES
+            .iter()
+            .any(|k| k.contains("unretire") || k.contains("revert"))
+    );
+    for sql in [
+        "DELETE FROM persona_status WHERE persona_id = 'revenue'",
+        "UPDATE persona_status SET status = 'active'",
+        "INSERT INTO persona_status (event_seq, ts, persona_id, status, reason, day) \
+         VALUES (1, 'x', 'revenue', 'active', 'back', 1)",
+    ] {
+        assert!(store.conn().execute(sql, []).is_err(), "{sql}");
+    }
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM persona_status"), 1);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM living_personas"), 0);
+}
+
+#[test]
+fn persona_changes_row_from_versioned_diff() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM persona_changes"), 0);
+    let e = put(&mut store, persona_actor(), rewritten("skeptic", 2));
+    let row: (
+        i64,
+        String,
+        i64,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = store
+        .conn()
+        .query_row(
+            "SELECT event_seq, ts, from_version, to_version, diff, mutation, by_kind, \
+                 by_id, by_via, reason, evidence FROM persona_changes",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            e.seq as i64,
+            e.ts.to_rfc3339(),
+            1,
+            2,
+            "-I am skeptic, version 1.\n+I am skeptic, rewritten.\n".into(),
+            "self_rewrite".into(),
+            "persona".into(),
+            "skeptic".into(),
+            "reflection".into(),
+            "because".into(),
+            "[\"mem_0001\"]".into(),
+        )
+    );
+    let philosophy: String = store
+        .conn()
+        .query_row(
+            "SELECT philosophy FROM current_persona_versions WHERE persona_id = 'skeptic'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(philosophy, "I am skeptic, rewritten.");
+}
+
+#[test]
+fn born_persona_row_has_honest_columns() {
+    let mut store = fresh();
+    full_session(&mut store);
+    let row: (String, String, String, i64, Option<i64>, String, String) = store
+        .conn()
+        .query_row(
+            "SELECT name, birth_kind, parents, generation, birth_day, inherited_memory_ids, \
+             tools_allowed FROM personas WHERE persona_id = 'skeptic-ii'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            "Skeptic II".into(),
+            "child".into(),
+            "[\"skeptic\",\"revenue\"]".into(),
+            1,
+            Some(1),
+            "[\"mem_0001\"]".into(),
+            "[\"web_search\",\"vote\"]".into(),
+        )
+    );
+    // A seed born at first boot has no day.
+    let day: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT birth_day FROM personas WHERE persona_id = 'skeptic'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(day, None);
+    let room: (String, String) = store
+        .conn()
+        .query_row("SELECT session_id, rng_seed FROM rooms", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(room, (ROOM.into(), "7".into()));
+}
+
+#[test]
+fn unreadable_mutation_is_never_written() {
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    put_system(&mut store, versioned("skeptic", 1, None));
+    let mut body = rewritten("skeptic", 2);
+    if let EventKind::PersonaVersioned(v) = &mut body {
+        v.mutation = room_core::kinds::Mutation::Random(String::new());
+    }
+    assert_refused(&mut store, body);
+    let jsonl = room_core::event::write_jsonl(&store.events(None).unwrap()).unwrap();
+    assert_eq!(room_core::event::read_jsonl(&jsonl).unwrap().len(), 2);
+}
+
+#[test]
+fn replay_rebuilds_identical_projections() {
+    let mut live = fresh();
+    let all = full_session(&mut live);
+    let rebuilt = rebuild(&all, None).unwrap();
+    let (a, b) = (live.dump().unwrap(), rebuilt.dump().unwrap());
+    assert!(a == b, "replay differs from live projections");
+    assert_eq!(a, live.dump().unwrap(), "dump is not deterministic");
+    assert!(a.contains("\n# memories\n"), "dump lacks table headers");
+}
+
+#[test]
+fn replay_until_matches_live_state_at_that_seq() {
+    let mut live = fresh();
+    let mut all: Vec<Event> = vec![];
+    let mut checkpoint = None;
+    for (i, event) in full_session(&mut fresh()).into_iter().enumerate() {
+        let new = room_core::event::NewEvent {
+            id: event.id.clone(),
+            ts: event.ts,
+            session_id: event.session_id.clone(),
+            group_id: event.group_id.clone(),
+            turn_id: event.turn_id.clone(),
+            day: event.day,
+            round: event.round,
+            actor: event.actor.clone(),
+            body: event.body.clone(),
+            caused_by: event.caused_by.clone(),
+            cost: event.cost.clone(),
+        };
+        all.push(live.append(new).unwrap());
+        if i == 15 {
+            checkpoint = Some((event.seq, live.dump().unwrap()));
+        }
+    }
+    let (seq, dump_at) = checkpoint.unwrap();
+    assert_eq!(rebuild(&all, Some(seq)).unwrap().dump().unwrap(), dump_at);
+}
+
+#[test]
+fn import_rejects_out_of_order_seq() {
+    let mut live = fresh();
+    let all = full_session(&mut live);
+    let mut target = fresh();
+    target.import(&all[0]).unwrap();
+    target.import(&all[1]).unwrap();
+    assert!(target.import(&all[1]).is_err(), "same seq twice");
+    assert!(target.import(&all[0]).is_err(), "seq went backwards");
+    // Gaps are fine: a session slice skips other sessions' events.
+    assert_eq!(all[4].seq, 5);
+    target.import(&all[4]).unwrap();
+    assert_eq!(events(&target), 3);
+}
+
+// v0 Task 10 fix round 1 (ruling D15)
+#[test]
+fn append_all_is_one_transaction() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    let before = (events(&store), store.dump().unwrap());
+    // A batch whose last event is refused (a second birth of the same id)
+    // writes nothing at all, not even its valid first events.
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let b = store
+        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
+        .caused_by(a.id.clone());
+    let bad = store.new_event(Actor::system("test"), born("revenue"));
+    assert!(store.append_all(vec![a, b, bad]).is_err());
+    assert_eq!((events(&store), store.dump().unwrap()), before);
+    // The same batch without the bad event lands whole, in order, with
+    // its caused_by chain intact.
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let b = store
+        .new_event(Actor::system("test"), versioned("skeptic", 1, None))
+        .caused_by(a.id.clone());
+    let out = store.append_all(vec![a, b]).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[1].seq, out[0].seq + 1);
+    assert_eq!(out[1].caused_by.as_ref(), Some(&out[0].id));
+    assert_eq!(events(&store), before.0 + 2);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM living_personas"), 2);
+    assert_eq!(
+        rebuild(&store.events(None).unwrap(), None)
+            .unwrap()
+            .dump()
+            .unwrap(),
+        store.dump().unwrap()
+    );
+}
+
+// v0 Task 12 fix round 1: a guarded batch is checked and written in one
+// IMMEDIATE transaction; a false guard writes nothing.
+#[test]
+fn append_all_if_writes_only_when_the_guard_holds() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    let before = (events(&store), store.dump().unwrap());
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let none = store
+        .append_all_if(
+            |c| {
+                let n: i64 = c.query_row("SELECT COUNT(*) FROM personas", [], |r| r.get(0))?;
+                Ok(n == 0)
+            },
+            vec![a],
+        )
+        .unwrap();
+    assert!(none.is_none());
+    assert_eq!((events(&store), store.dump().unwrap()), before);
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let some = store
+        .append_all_if(
+            |c| {
+                let n: i64 = c.query_row("SELECT COUNT(*) FROM personas", [], |r| r.get(0))?;
+                Ok(n == 1)
+            },
+            vec![a],
+        )
+        .unwrap();
+    assert_eq!(some.map(|v| v.len()), Some(1));
+    assert_eq!(events(&store), before.0 + 1);
+}

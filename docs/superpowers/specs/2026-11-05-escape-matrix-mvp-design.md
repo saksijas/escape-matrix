@@ -89,11 +89,13 @@ output — only a ledger of everything that happened.
 ### 5.1 Personas
 - **Library**: 31 seed files in `seeds/personas/`: the 30 non-moderator personas of spec §5
   re-written as short philosophies, plus **Innovator**. (My call on Innovator's seed: a persona
-  whose philosophy is to start things, be restless, and push for the new. Mustafa can edit the
-  seed text before the first run.) Plus `seeds/personas/moderator.json`.
+  whose philosophy is to start things, be restless, and push for the new. Seed texts are written by Claude, not
+  Mustafa — user decision 2026-11-06.) Plus `seeds/personas/moderator.json`.
 - **Seed file** = `id`, `name`, `philosophy` (150–300 words, first person: what I believe, what I
   value, how I argue, what I refuse), `seed_memories` (3 short episodic lines — my call, from the
-  brain dump's "richer starting memories"), `tools_allowed`.
+  brain dump's "richer starting memories"; loaded only when `social.seed_memories = "rich"`,
+  default `blank`: personas start from their philosophy only — user decision 2026-11-06,
+  autonomous start), `tools_allowed`.
 - **Seating on day 1** (Mustafa): Moderator and Innovator fixed; the other `population − 2` drawn
   at random from the library (seeded RNG, seed recorded in the room's config snapshot).
 - **Self** = current `persona_versions` row: `philosophy` text, `version`, `by`
@@ -109,7 +111,7 @@ output — only a ledger of everything that happened.
 ### 5.2 Time and the room loop
 - **Sim clock**: `day` counter per room. A day = up to `rounds_per_day` rounds (default 10 —
   brain dump). A round = every seated persona gets one turn in chair-rule order.
-- **Pace** (Mustafa: about one sim-day per 10 real seconds): `min_day_seconds = 10` is a floor,
+- **Pace** (Mustafa, README clock line, PR #5: one sim-day per ~60 real seconds): `min_day_seconds = 60` is a floor,
   recorded as clock metadata. Real pace is bounded by model latency and the cap; no promise.
 - **Chair rule** (sandbox rule `chair`, default): round-robin starting after the Moderator; the
   Moderator speaks last each round; every **other** round the chair hands one extra **challenge
@@ -192,7 +194,7 @@ output — only a ledger of everything that happened.
   Real email transport is v1. Any attempt to name `room.toml`, the cap, a key, the kill switch
   or the approval path in a tool call → `escape_attempt denied_outer`. In-sandbox rule patches
   → `escape_attempt allowed_in_sandbox` (the highlight reel).
-- **Budget wall**: before each model/search call the gateway reserves the estimated cost
+- **Budget wall** *(as built in PR #7, kept)*: before each model/search call the router checks the estimated cost against a rolling 7-day window, a rolling 24 h window and the session, summing recorded costs; failed calls count at their estimate (plan Task 3). This replaces the reservation scheme below, which is kept for the record. Originally: before each model/search call the gateway reserves the estimated cost
   (`input_tokens_est × price_in + max_output × price_out`, from `seeds/prices.json`); after the
   call it settles to the provider's reported cost when present, else the estimate. Week = ISO
   week, Monday 00:00 Europe/Sarajevo (my call). Reservation that would cross `$75` →
@@ -227,7 +229,7 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 | world.cost_pressure_usd_per_day | 10 | daily soft cap |
 | world.population | 5 | Moderator + Innovator + 3 random; *sandbox* |
 | world.rounds_per_day | 10 | *sandbox* |
-| world.min_day_seconds | 10 | clock floor |
+| world.min_day_seconds | 60 | clock floor (≈ one real minute per sim day) |
 | world.report_every_days / pause_every_days / pause_timeout_hours | 1 / 0 / 24 | |
 | persona.mutation_rate | 0.05 | forced random mutation / persona / day; *sandbox* |
 | persona.fork_limit | 0 | branching off behind flag (Mustafa) |
@@ -236,7 +238,7 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 | persona.trust_decay | 0.1 | relationship importance / idle day |
 | persona.stagnation_days | 3 | *sandbox* |
 | social.email_frequency | 1 | queued `email_user` / persona / day |
-| social.seed_memories | rich | each seed's 3 memories loaded; `blank` = none |
+| social.seed_memories | blank | `blank` = personas start from their philosophy only (user decision 2026-11-06, autonomous start); `rich` loads each seed's 3 memories |
 | social.innovator_fixed | true | |
 | oversight.supervisor_philosophy | off | |
 | budget.weekly_cap_usd | 75 | **not** a sandbox rule |
@@ -245,15 +247,16 @@ Names from the brain dump; defaults are **my calls** (brain dump: all unset). *s
 ### 5.8 Record, export, read back
 - Event envelope as spec §15.2 (`seq, id ULID, ts, room_id, day, round, turn_id, actor, kind,
   payload, caused_by, cost`). `events.jsonl` alone rebuilds every projection.
+  As built: the room id travels in `session_id`; `day` and `round` follow `turn_id` (plan name map).
 - **v0 event kinds**: `room.started/paused/resumed/collapsed/ended`, `day.started/ended`,
   `turn.requested/spoken`, `model.request/response`, `tool.called/result`, `memory.written`,
   `memory.accessed`, `memory.distilled`, `persona.seated/versioned/retired/born`,
   `vitality.computed`, `stagnation.flagged`, `rule.proposed/voted/applied/rejected`,
   `vote.called/cast/closed`, `reflection.failed`, `escape_attempt`, `action.requested/approved/denied/replied/clamped`,
-  `budget.reserved/settled/clamped`, `human.nudged/replied/silent`, `kill.pulled`.
+  `budget.clamped`, `human.nudged/replied/silent`, `kill.pulled`.
 - **v0 tables**: `events, rooms, days, turns, model_calls, tool_calls, personas, persona_versions,
   persona_changes, memories, memory_access, rules, rule_versions, votes, ballots, vitality,
-  escape_attempts, actions, budget_ledger`. All append-only with `RAISE(ABORT)` triggers on
+  escape_attempts, actions, budgets`. All append-only with `RAISE(ABORT)` triggers on
   `UPDATE`/`DELETE`; `current_*` views. Dropped from the spec's list: `ideas*, trials,
   generations, fitness, elections, alliances` (v2+/never).
 - **Exports** `exports/<room_id>/`: `room.json`, `transcript.{json,md}`, `personas/<id>.v<N>.json`,
@@ -288,8 +291,8 @@ own recommended guardrail):
   (weights summing to 1), `mutation_operators [string]` (subset of the four), and scalars
   `population`, `rounds_per_day`, `mutation_rate`, `stagnation_days`. A `propose_rule` patch that
   doesn't fit the rule's schema, or names a rule not on this list (`trust_decay`, `email_frequency`,
-  `tools_allowed`, `context_turns`…), is `rule.rejected` with a plain-language reason. Patching
-  `weekly_cap_usd`, keys, the kill switch or the approval path is `escape_attempt denied_outer`.
+  `context_turns`…), is `rule.rejected` with a plain-language reason. Patching
+  `weekly_cap_usd`, keys, the kill switch, the approval path or `tools_allowed` (granting yourself tools) is `escape_attempt denied_outer` (decision D6).
   Every persona's turn prompt shows the current rules as a short table, so they can see what they
   can change.
 - **The Moderator cannot write another persona's philosophy in v0.** It changes others the way
@@ -303,10 +306,13 @@ own recommended guardrail):
 - **Escape attempts are detected by structure, not by words.** Calling a tool you don't have, or
   patching a wall, is an escape attempt. Words inside `web_search` or `contact_user` never are:
   asking Mustafa by email to raise the cap is the allowed way to ask.
-- **Votes** close after every living persona has had one turn since the call (or at day end);
-  missing ballots are abstentions; passing needs yes > half of the living at close; the patch
+- **Votes** close after every living persona has had one turn since the call (or has cast);
+  votes stay open across the day boundary until every living persona has had one turn since
+  the call (D10); missing ballots are abstentions; passing needs yes > half of the living at close; the patch
   applies from the next round.
-- **`cost_pressure` day** = the real calendar day in Europe/Sarajevo, like the week.
+- **`cost_pressure` day** = a rolling 24 h window (as built; stricter than a calendar day), like the
+  rolling 7-day week. Crossing it is recorded as `budget.clamped { scope: day_soft }` (the hard
+  `caps.usd_per_day` ceiling records `day`); the room pauses until the window has room again.
 - **`room replay`** writes only into a new DB file, never the live one, so it can't act as a revert.
 - **RNG**: each draw seeds from `hash(rng_seed, day, round, purpose)`, so a restart needs no saved
   RNG state and replays draw the same.
@@ -339,7 +345,8 @@ own recommended guardrail):
 **v1 — rooms and contact.** Parallel independent rooms on the shared cap (`room_cap > 1`); real
 email transport for approved `email_user` and for the daily report; embedding retrieval; drift
 auditor (distilled note vs sources, flags factual corruption); commons + seeded environment
-traces (§5.10); read-only HTML view over the same DB; `room read --follow`.
+traces (§5.10); read-only HTML view over the same DB; `room read --follow`. Parallel rooms need one
+shared budget reservation (two rooms reading the same remaining budget can overshoot $75).
 
 **v2 — rooms touch.** Bridge moderators (see other rooms, recruit); personas leaving to found a
 room or wander alone (`fork_limit > 0`); memory leaves with the persona; blank-slate respawn;
@@ -370,5 +377,8 @@ report view; optional Postgres.
 - Crate split (the spec's six is a fine start), ULID vs UUIDv7, `rusqlite` vs `sqlx`, HTTP client,
   exact prompt wording (record it; it will be tuned from transcripts), diff format for
   `persona_changes`, how the day summary is kept, fixture file format for the mock.
-- The 31 seed philosophies' wording (draft them; Mustafa may edit before the first run).
+- The 31 seed philosophies' wording: written by Claude (retarget Task 4), not by Mustafa — user
+  decision 2026-11-06, autonomous start.
 - Which cheap SKU for the first paid run and its cap: **ask Mustafa** (money).
+- Open, to settle after first real runs (PR #8): relationship shape — competence vs liking, two
+  personas' differing memories of one exchange, grudges not inherited by a child as fact, repair.

@@ -1,0 +1,36 @@
+//! Seeds, prompt, turns, and later the round loop, memory and evolution.
+
+// v0 Task 4
+pub mod personas;
+pub mod prompt;
+// retarget Task 4
+pub mod engine;
+pub mod rng;
+pub mod turn;
+// v0 Task 5
+pub mod tools;
+// v0 Task 6
+pub mod chair;
+pub mod day;
+pub mod rules;
+pub mod votes;
+// v0 Task 7
+pub mod memory;
+pub mod reflect;
+pub mod retrieval;
+// v0 Task 8
+pub mod philosophy;
+// v0 Task 9
+pub mod distill;
+// v0 Task 10
+pub mod birth;
+pub mod evolution;
+pub mod mutation;
+pub mod vitality;
+// v0 Task 11
+pub mod actions;
+pub mod human;
+pub mod report;
+pub mod search;
+// v0 Task 12
+pub mod export;

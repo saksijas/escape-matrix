@@ -1,0 +1,19 @@
+# Daily backup of room.db and exports/ (deploy/backup.sh; docs/deploy.md).
+[Unit]
+Description=Room backup (room.db + exports)
+
+[Service]
+Type=oneshot
+User=room
+Group=room
+ExecStart=/usr/local/bin/room-backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# The data dir is writable: SQLite opens the WAL room.db read-write and
+# must create room.db-wal / -shm when a clean exit removed them. The
+# secrets dir stays read-only (the script only stats the env file).
+ReadWritePaths=/var/backups/room /var/lib/room
+ReadOnlyPaths=/etc/room
+UMask=0077

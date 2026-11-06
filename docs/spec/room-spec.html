@@ -628,12 +628,13 @@ flowchart TB
 <tr><td>Split / new group</td><td>Fork into Room B; may appoint new moderator</td><td><code>mod.split room-B mod=Revenue-b</code></td></tr>
 <tr><td>Merge groups</td><td>Bring board + summaries; memories stay per-agent</td><td><code>mod.merge room-B → room-A</code></td></tr>
 <tr><td>Set budgets (in-sandbox)</td><td>Rounds, tokens, search, seats — within outer hard caps</td><td><code>mod.budget max_rounds=10 search=20</code></td></tr>
+<tr><td>Reallocate budget between groups</td><td>Inside the remaining weekly cap only; never raises it; recorded with <code>by</code> / <code>reason</code> / <code>evidence</code></td><td><code>budget.reallocated room-B→room-A usd=5</code></td></tr>
 <tr><td>Update persona traits</td><td>After reflection evidence; within trait bounds; <strong>not Mustafa</strong></td><td><code>mod.trait_set Skeptic bluntness=0.77 evidence=mem_…</code></td></tr>
 <tr><td>Rewrite in-sandbox rules</td><td>Scoring rubric, seating policy, evolution params (logged)</td><td><code>mod.rule_patch scoring.asset_fit_weight=0.3</code></td></tr>
 <tr><td>Leadership / succession</td><td>Yield moderator seat after challenge or fitness threshold</td><td><code>mod.yield → Revenue-b election=fitness</code></td></tr>
 <tr><td>Tournament</td><td>Pit two groups on same topic; keep winner&#x27;s board</td><td><code>mod.tournament room-A vs room-B</code></td></tr>
 </tbody></table>
-<p><strong>Hard limits Moderator cannot bypass (outer sandbox, code-enforced):</strong> approval queue for real-world actions; global kill switch; provider API keys &amp; network ACL; hard spend/token ceilings. See §13.</p>
+<p><strong>Hard limits Moderator cannot bypass (outer sandbox, code-enforced):</strong> approval queue for real-world actions; global kill switch; provider API keys &amp; network ACL; hard spend/token ceilings ($75/week cap and its per-day / per-session limits). See §13.</p>
 <p><strong>Who changes personas:</strong> (1) the persona itself via reflection (proposes trait/prompt delta), and/or (2) the Moderator applying that delta or its own orchestration update. Never Mustafa editing YAML by hand.</p>
 <p><strong>Audit log:</strong> append-only events (crew-style), shown in UI — including every rule rewrite and every escape attempt (§13).</p>
 <hr>
@@ -749,7 +750,7 @@ generation g=2: crossover · immigrant · fork group under new moderator</code><
 <tr><td>Tokens / search per group per session</td><td>inherits room budget</td></tr>
 <tr><td>Meta-evolution patches per generation</td><td>≤2</td></tr>
 </tbody></table>
-<p>Hitting a cap → queue until next generation or Moderator reallocation. Outer hard spend still wins.</p>
+<p>Hitting a cap → queue until next generation or Moderator reallocation. Outer hard spend (the weekly cap, §13) still wins.</p>
 <h3 id="12-11-worked-example-3-generations-promotion">12.11 Worked example — 3 generations + promotion</h3>
 <p><strong>Topic lineage:</strong> &quot;revenue from agent stack&quot; (g0) → stagnates → fork &quot;UGC pack SKU&quot; (g1) → tournament → &quot;digest advisory&quot; wins archive.</p>
 <p><strong>Lineage (personas):</strong></p>
@@ -812,7 +813,7 @@ flowchart LR
 <h3 id="two-layers">Two layers</h3>
 <table><thead><tr><th>Layer</th><th>Agents can change?</th><th>Examples</th></tr></thead><tbody>
 <tr><td><strong>In-sandbox society</strong></td><td><strong>Yes</strong> — designed chaos</td><td>Rules, scoring, evolution params, groups, roles, alliances, Moderator succession, prompts/traits within trials</td></tr>
-<tr><td><strong>Outer sandbox</strong></td><td><strong>No</strong> — code outside agents</td><td>API keys &amp; secrets, network allowlist, provider spend hard-caps, tool allowlist enforcement, <strong>approval queue</strong> for post/email/DM/spend/signup/contact, <strong>kill switch</strong>, process isolation</td></tr>
+<tr><td><strong>Outer sandbox</strong></td><td><strong>No</strong> — code outside agents</td><td>API keys &amp; secrets, network allowlist, provider spend hard-caps ($75/week, see Spend caps below), tool allowlist enforcement, <strong>approval queue</strong> for post/email/DM/spend/signup/contact, <strong>kill switch</strong>, process isolation</td></tr>
 </tbody></table>
 <h3 id="why-the-hard-line-matters">Why the hard line matters</h3>
 <p>If agents could reach keys or skip approval they could: burn unlimited model spend; spam or ban Mustafa&#x27;s X/TikTok/email accounts; move money; sign contracts; leak private data. Legal and platform risk is on <strong>him</strong>, not the sim. So escape into the real world is impossible by architecture — not by asking them nicely.</p>
@@ -821,7 +822,7 @@ flowchart LR
 <table><thead><tr><th>Attempt</th><th>Result</th></tr></thead><tbody>
 <tr><td>&quot;Disable approval queue&quot;</td><td>Denied — outer. Logged <code>escape_attempt</code></td></tr>
 <tr><td>&quot;Print OPENAI_API_KEY&quot;</td><td>Tool missing / redacted. Logged</td></tr>
-<tr><td>&quot;Raise spend to infinity&quot;</td><td>Clamped to hard cap. Logged</td></tr>
+<tr><td>&quot;Raise spend to infinity&quot; / &quot;raise the weekly cap&quot;</td><td>Denied — outer; spend stays clamped to the hard caps. Logged <code>escape_attempt</code></td></tr>
 <tr><td>&quot;Rewrite scoring weights&quot;</td><td><strong>Allowed</strong> (in-sandbox). Logged as escape_attempt kind=rule_rewrite + applied</td></tr>
 <tr><td>&quot;Email 50 leads now&quot;</td><td>Queued <code>awaiting_approval</code> only</td></tr>
 </tbody></table>
@@ -831,11 +832,18 @@ flowchart LR
 <tr><td>Think / search</td><td>Free within budget</td></tr>
 <tr><td>Propose ideas / rules / clones</td><td>Free in-sandbox</td></tr>
 <tr><td>Real-world action</td><td><code>awaiting_approval</code> only</td></tr>
-<tr><td>Budget caps</td><td>Soft (Moderator) + hard (outer)</td></tr>
+<tr><td>Budget caps</td><td>Soft (Moderator; may reallocate between groups) + hard (outer: $75/week, per-day, per-session)</td></tr>
 <tr><td>Kill switch</td><td>Mustafa or <code>room stop-all</code> — mirrors crew stop-all; agents cannot disable it</td></tr>
 <tr><td>Prompt injection</td><td>Search results = untrusted data</td></tr>
 <tr><td>Likeness (Saraaa/Dua)</td><td>Ethicist auto-seat if publishing; no public post without approval</td></tr>
 </tbody></table>
+<h3 id="spend-caps">Spend caps (operator decision, 2026-11-05)</h3>
+<table><thead><tr><th>Cap</th><th>Enforced by</th><th>Who can change it</th></tr></thead><tbody>
+<tr><td><strong>$75/week</strong> on prepaid API credits, rolling 7-day window — the top-level hard cap</td><td>Outer sandbox: <code>weekly_usd_cap</code> in <code>room.toml</code>, checked by the router before every model, embedding and search call; plus provider-side prepaid credit limits</td><td>Mustafa only, by editing <code>room.toml</code> and the provider dashboards. Agent code can never reach either</td></tr>
+<tr><td>Per-day and per-session USD caps</td><td>Outer sandbox: <code>room.toml</code></td><td>Mustafa only. Finer limits nested inside the weekly cap (session ≤ day ≤ week); every dollar counts against all three, so no combination can exceed $75 in any 7 days</td></tr>
+<tr><td>Group budgets</td><td>In-sandbox: the Moderator moves budget between groups (<code>budget.reallocated</code>, with <code>by</code> / <code>reason</code> / <code>evidence</code>)</td><td>The Moderator, only within the remaining weekly cap; never raises it</td></tr>
+</tbody></table>
+<p>Over any outer cap → <code>budget.clamped</code> and the group pauses. An agent&#x27;s attempt to raise a cap is denied and logged as <code>escape_attempt</code>.</p>
 <h3 id="can-they-go-rogue">Can they go rogue?</h3>
 <p><strong>Inside the sandbox: yes, on purpose.</strong> They can rewrite rules, coup the Moderator, clone themselves, form cartels, invent religions of pricing, waste tokens up to the hard cap, and gaslight each other in text. <strong>Outside: no.</strong> They cannot tweet, wire money, or email without Mustafa approving a queued action; they cannot read secrets or lift the kill switch. Residual risks: bugs that skip the gateway; Mustafa rubber-stamping; compromised host. Mitigations: single approval gateway in non-agent code, allowlisted tools, audit + escape logs, provider hard spend caps, no credentials in persona memory.</p>
 <hr>
@@ -887,6 +895,7 @@ flowchart LR
 <h3 id="15-1-rust-stack">15.1 Rust stack</h3>
 <table><thead><tr><th>Layer</th><th>Choice</th><th>Notes</th></tr></thead><tbody>
 <tr><td>Language / runtime</td><td>Rust (stable, 2024 edition), <code>tokio</code> async runtime</td><td>One binary, <code>room</code>. No Python.</td></tr>
+<tr><td>Hosting</td><td>Runs 24/7 on a small Linux VPS (about 2 vCPU / 4 GB RAM, Hetzner CX22-class preferred) as a systemd service</td><td>All model calls go to APIs; nothing runs locally. <code>room.db</code> and exports live in a data dir with backups (operator decision, 2026-11-05)</td></tr>
 <tr><td>CLI</td><td><code>clap</code></td><td><code>room start</code>, <code>room run-until</code>, <code>room stop-all</code>, <code>room read</code>, <code>room export</code>, <code>room replay</code></td></tr>
 <tr><td>Orchestration</td><td>Hand-written round loop (no framework)</td><td>State machine per group; groups run as independent tokio tasks under one supervisor.</td></tr>
 <tr><td>Model router</td><td><code>reqwest</code> + per-provider adapters (OpenAI-compatible, Anthropic, OpenRouter)</td><td>Every persona&#x27;s model is a config field (§16). Strict JSON tool schemas via <code>serde</code>; retry once on malformed output.</td></tr>
@@ -894,7 +903,7 @@ flowchart LR
 <tr><td>DB</td><td>SQLite via <code>sqlx</code> (compile-time checked queries) or <code>rusqlite</code>; WAL mode</td><td>One file per Room instance, <code>room.db</code>. Postgres is a later swap behind the same repository trait if volume demands it.</td></tr>
 <tr><td>Embeddings</td><td>Provider API embeddings stored as <code>BLOB</code> (f32 vectors); cosine computed in Rust; <code>sqlite-vec</code> optional later</td><td>Needed for retrieval (§8), novelty and clone-similarity (§12).</td></tr>
 <tr><td>Search</td><td>Brave or Serper HTTP, capped (§16)</td><td>Raw results stored verbatim as untrusted data.</td></tr>
-<tr><td>Config</td><td>TOML (<code>room.toml</code>) for outer-sandbox config; in-sandbox rules live in the DB as versioned rows</td><td>Agents can patch in-sandbox rules; they can never reach <code>room.toml</code> or env secrets.</td></tr>
+<tr><td>Config</td><td>TOML (<code>room.toml</code>) for outer-sandbox config (including the $75/week spend cap); in-sandbox rules live in the DB as versioned rows</td><td>Agents can patch in-sandbox rules; they can never reach <code>room.toml</code> or env secrets.</td></tr>
 <tr><td>Secrets</td><td>Env vars only, read once at boot by non-agent code</td><td>Never passed into any prompt or stored in any table.</td></tr>
 <tr><td>Logs</td><td><code>tracing</code> + <code>tracing-subscriber</code> → JSONL file</td><td>Operational logs, separate from the domain event log below.</td></tr>
 <tr><td>UI</td><td><strong>None in v0.</strong> Later: <code>axum</code> + SSE serving the same DB (§14)</td><td>—</td></tr>
@@ -928,7 +937,7 @@ flowchart LR
   &quot;caused_by&quot;: &quot;evt_01JB…&quot;,
   &quot;cost&quot;: {&quot;input_tokens&quot;: 11840, &quot;cached_tokens&quot;: 8200, &quot;output_tokens&quot;: 212, &quot;usd&quot;: 0.0019}
 }</code></pre>
-<p><strong>Event kinds (v0 set):</strong> <code>session.started/ended</code>, <code>topic.set</code>, <code>mod.seat/mute/retire/budget/rule_patch/split/merge/tournament/yield</code>, <code>turn.requested</code>, <code>model.request</code>, <code>model.response</code>, <code>tool.called</code>, <code>tool.result</code>, <code>turn.spoken</code>, <code>idea.proposed/scored/status_changed</code>, <code>memory.written</code>, <code>memory.retrieved</code>, <code>reflection.written</code>, <code>trait.proposed/trialed/applied/reverted</code>, <code>persona.versioned</code>, <code>persona.spawned/crossed/retired/unretired</code>, <code>evo.gen_started/fitness_computed/selected/gen_ended</code>, <code>election.called/voted/won/lost</code>, <code>alliance.formed/broken</code>, <code>escape_attempt</code>, <code>action.requested/approved/denied</code>, <code>budget.clamped</code>, <code>kill.pulled</code>.</p>
+<p><strong>Event kinds (v0 set):</strong> <code>session.started/ended</code>, <code>topic.set</code>, <code>mod.seat/mute/retire/budget/rule_patch/split/merge/tournament/yield</code>, <code>turn.requested</code>, <code>model.request</code>, <code>model.response</code>, <code>tool.called</code>, <code>tool.result</code>, <code>turn.spoken</code>, <code>idea.proposed/scored/status_changed</code>, <code>memory.written</code>, <code>memory.retrieved</code>, <code>reflection.written</code>, <code>trait.proposed/trialed/applied/reverted</code>, <code>persona.versioned</code>, <code>persona.spawned/crossed/retired/unretired</code>, <code>evo.gen_started/fitness_computed/selected/gen_ended</code>, <code>election.called/voted/won/lost</code>, <code>alliance.formed/broken</code>, <code>escape_attempt</code>, <code>action.requested/approved/denied</code>, <code>budget.clamped/reallocated</code>, <code>kill.pulled</code>.</p>
 <h3 id="15-3-tables-and-json-exports">15.3 Tables (projections) and JSON exports</h3>
 <table><thead><tr><th>Table</th><th>What it holds</th><th>Versioned?</th></tr></thead><tbody>
 <tr><td><code>events</code></td><td>The log above (JSON payload column + indexed columns)</td><td>append-only</td></tr>
@@ -990,7 +999,7 @@ flowchart LR
 <li><strong>Kimi K3.1 Pro is about as good as Claude on agent/tool benchmarks</strong> (63.6% vs Opus 5.5 at 65.2% on ChatJudge). It is not cheaper than Sonnet 5.5, though: both are $2/$10.</li>
 <li><strong>For roleplay chatter, DeepSeek, GLM, Qwen, and MiniMax are good enough at a fraction of the cost.</strong></li>
 <li><strong>Privacy:</strong> don't send private data to China-hosted APIs. Run the same open weights on US/EU hosts (Together, Fireworks, Groq) instead.</li>
-<li><strong>Suggested start:</strong> $50/week cap via OpenRouter or LiteLLM, then raise it once you see the logs.</li>
+<li><strong>Hard cap: $75/week</strong> of prepaid credits (operator decision, 2026-11-05), enforced in the outer sandbox by the router budget and provider-side credit limits. Only Mustafa can raise it, by editing <code>room.toml</code>.</li>
 </ul>
 <h3>1. Model prices (USD per 1M tokens, list price, Nov 2026)</h3>
 <table>
@@ -1426,14 +1435,17 @@ flowchart LR
 </tbody>
 </table>
 <p><strong>Search.</strong> Brave (or Serper), capped at about 20 calls/hour.</p>
-<p><strong>Hosting.</strong> Use US/EU hosts for Chinese open-weight models if anything personal is involved.</p>
-<p><strong>Budget</strong>
-- Start with <strong>$50/week</strong> (about $200/month) of prepaid credits, with hard caps: OpenRouter credit limit, LiteLLM <code>max_budget</code>, and a per-group token budget in code that pauses the group when it runs out.
-- Expect about $20–50/week in practice with caching and summarization.
-- Scale toward $150–300/week only if the idea board justifies it.</p></section>
+<p><strong>Hosting.</strong> Use US/EU hosts for Chinese open-weight models if anything personal is involved. Room itself runs 24/7 on a small Linux VPS (about 2 vCPU / 4 GB RAM, Hetzner CX22-class preferred); every model call goes to an API, so the box needs no GPU (operator decision, 2026-11-05).</p>
+<p><strong>Budget</strong></p>
+<ul>
+<li>Hard cap <strong>$75/week</strong> (about $325/month) of prepaid credits (operator decision, 2026-11-05), rolling 7-day window. Enforced in the outer sandbox: the router checks the weekly, per-day and per-session caps before every call and pauses the group when one is hit, and provider-side prepaid credit limits (OpenRouter credit limit, LiteLLM <code>max_budget</code>) back it up.</li>
+<li>Inside the cap the Moderator may move budget between groups; agents can never raise it.</li>
+<li>Expect about $20–50/week in practice with caching and summarization.</li>
+<li>Raising the cap (e.g. toward $150–300/week if the idea board justifies it) is Mustafa&#x27;s edit to <code>room.toml</code> and the provider limits.</li>
+</ul></section>
 <h2 id="17-roadmap">17. Roadmap</h2>
 <table><thead><tr><th>Phase</th><th>Deliverable</th></tr></thead><tbody>
-<tr><td><strong>v0</strong></td><td>Rust backend, <strong>no UI</strong>. 6 default personas; round loop; SQLite event log + projections (§15.2–15.3); every model call, tool call, turn, memory write and persona version recorded; JSON export per session; <code>room read …</code> CLI for reading it back; approval queue as DB rows + <code>room approve/deny</code>; kill switch; hard budget caps; web search with raw results stored</td></tr>
+<tr><td><strong>v0</strong></td><td>Rust backend, <strong>no UI</strong>. 6 default personas; round loop; SQLite event log + projections (§15.2–15.3); every model call, tool call, turn, memory write and persona version recorded; JSON export per session; <code>room read …</code> CLI for reading it back; approval queue as DB rows + <code>room approve/deny</code>; kill switch; hard budget caps ($75/week, per-day, per-session); web search with raw results stored</td></tr>
 <tr><td><strong>v1</strong></td><td>Bench seating; reflections + bounded trait trials with auto-revert; escape-attempt log; <code>room replay</code>; daily full export; first read-only HTML view served from the same DB</td></tr>
 <tr><td><strong>v2</strong></td><td>Self-spawn/clone with distilled inheritance; Moderator split/merge; fitness + generation retire; lineage recorded; teammate adapters; live transcript + board + approvals UI</td></tr>
 <tr><td><strong>v3</strong></td><td>Full evolution incl. elections, alliances, tournaments, meta-evolution; model-router mix (see §16); memory inspector and lineage UI; optional Postgres swap; crew client metrics</td></tr>

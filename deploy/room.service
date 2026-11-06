@@ -1,0 +1,63 @@
+# Room: the 24/7 evolution room (v0 Task 14; rulings D21, D22).
+# Install: docs/deploy.md. Copy to /etc/systemd/system/room.service.
+#
+# `room run` starts the room when room.db holds none and continues it
+# otherwise. It never releases `room stop-all`: with the kill file present
+# it exits 4 and writes nothing. Only the operator's `room resume` releases
+# the brake (recorded as the operator's act, D20).
+#
+# Exit codes (crates/room-cli/src/main.rs):
+#   0  stopped as asked (a --days limit) or the room collapsed (final)
+#   1  refused or failed (config, keys, prices, DB, or a provider outage
+#      longer than the router's ~10-minute retry window): restarted,
+#      rate-limited
+#   3  a budget wall no wait can free (a configured lifetime session cap, or
+#      one call's estimate over a cap by itself): raise the cap, then
+#      `room resume`
+#   4  stop-all is pulled: never restarted around
+#   5  the room has ended (collapsed): nothing to run
+# A daily/weekly cap does not exit: the process waits for the rolling
+# window to have room (D22).
+
+[Unit]
+Description=Room evolution room
+After=network-online.target
+Wants=network-online.target
+# Twenty failed starts in an hour stop the restarts (a bad key or config
+# must not loop forever). Short provider outages (429, 5xx, timeouts) never
+# reach systemd: the router retries them itself for up to ~10 minutes per
+# call (ruling D39).
+StartLimitIntervalSec=3600
+StartLimitBurst=20
+
+[Service]
+Type=simple
+User=room
+Group=room
+WorkingDirectory=/var/lib/room
+# Keys only: NAME=value lines, mode 0600, owner room (deploy/room.env.template).
+EnvironmentFile=/etc/room/room.env
+ExecStart=/usr/local/bin/room run --config /var/lib/room/room.toml
+# No stop command (ruling D23): `systemctl stop`, a restart and a reboot stop
+# the process with systemd's normal signal; the next `room run` continues
+# the room (an interrupted call or turn is continued, crash-safe resume).
+# Only an explicit `room stop-all` holds the room down.
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=3 4 5
+
+# Hardening: the room writes only its data dir.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/room
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

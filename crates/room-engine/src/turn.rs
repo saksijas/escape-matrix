@@ -1,0 +1,700 @@
+//! One turn: one model call (design §5.2 "Turn", §5.11; retarget Task 4).
+//!
+//! `take_turn` checks the kill switch, records `turn.requested`, builds
+//! the prompt, calls the router (which checks the kill switch and the caps
+//! again and records `model.request` / `model.response`), dispatches each
+//! tool call through the gateway, and records `turn.spoken`.
+//!
+//! v0 Task 5: the model is sent exactly the persona's birth `tools_allowed`
+//! schemas. A response with any tool call whose arguments are not valid
+//! JSON is retried once (one more model call, told what was wrong); the
+//! retry's response replaces the first (which stays on record as its
+//! `model.response`). Each call of the final response is then
+//! `tool.called { attempt: 1 | 2 }` → gateway record (if any) →
+//! `tool.result`. Results reach the persona in its next turn's prompt,
+//! read back from the `tool.result` rows of its last spoken turn.
+
+use room_core::event::Actor;
+use room_core::id::{PersonaId, TurnId, prefix};
+use room_core::kinds::{EventKind, RoomPaused, ToolCalled, ToolResult, TurnRequested, TurnSpoken};
+use room_llm::{
+    CallContext, CallKind, ChatOutcome, ChatRequest, Message, Role, RouterError, ToolCall,
+};
+use room_store::{LivingPersona, StoreError};
+use room_tools::gateway::{EMAIL_USER, Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
+use room_tools::tools::CONTACT_USER;
+use serde_json::{Value, json};
+
+use crate::engine::{Engine, EngineError};
+use crate::personas::MODERATOR_ID;
+use crate::prompt::{
+    PromptInput, Relationship, ToolResultLine, TranscriptLine, Untrusted, build_prompt,
+};
+use crate::tools::schemas;
+// v0 Task 6
+use crate::prompt::{cap, one_line};
+use crate::rules;
+use crate::votes::{self, CallSite};
+// v0 Task 7
+use crate::prompt::PromptMemory;
+use crate::retrieval::{K, score_all};
+use room_core::id::MemoryId;
+use room_core::json::Finite;
+use room_core::kinds::MemoryAccessed;
+use room_tools::tools::REFLECT;
+// v0 Task 9
+use room_tools::tools::DISTILL;
+// v0 Task 10
+use room_tools::tools::{BLEND, MUTATE};
+// v0 Task 11
+use crate::search;
+use room_tools::tools::WEB_SEARCH;
+
+/// Output budget for one turn (the router clamps it to the hard cap).
+pub const TURN_MAX_TOKENS: u32 = 1024;
+/// Recent turns shown in the prompt (design §5.2 `context_turns`).
+pub const CONTEXT_TURNS: u32 = 6;
+/// The actor of `tool.result` and of the gateway's action events.
+pub const GATEWAY_ACTOR: &str = "gateway";
+
+/// One recorded turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnRecord {
+    pub turn_id: TurnId,
+    pub persona_id: PersonaId,
+    /// The spoken text, as recorded in `turn.spoken`.
+    pub text: String,
+    /// The final response's tool calls, as parsed and dispatched.
+    pub tool_calls: Vec<ToolCall>,
+}
+
+// v0 Task 6: projection reads moved to `room_store` query helpers.
+
+/// The persona's identity as the store has it now.
+fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, EngineError> {
+    engine
+        .store
+        .living_persona(&engine.room_id, persona_id)?
+        .ok_or_else(|| EngineError::UnknownPersona(persona_id.clone()))
+}
+
+// v0 Task 5
+/// The `tool.result` rows of the persona's last spoken turn in this room:
+/// trusted results as lines, untrusted ones (search) as untrusted blocks.
+/// v0 Task 6: every echoed string is capped at [`crate::prompt::ECHO_CAP`] characters.
+fn last_tool_results(
+    engine: &Engine,
+    persona_id: &PersonaId,
+) -> Result<(Vec<ToolResultLine>, Vec<Untrusted>), StoreError> {
+    let mut lines = vec![];
+    let mut untrusted = vec![];
+    for id in engine
+        .store
+        .last_turn_tool_call_ids(&engine.room_id, persona_id)?
+    {
+        let Some(row) = engine.store.tool_result(&engine.room_id, &id)? else {
+            continue;
+        };
+        let text = match row.result.get("message").and_then(Value::as_str) {
+            Some(m) => m.to_owned(),
+            None => row.result.to_string(),
+        };
+        if row.untrusted {
+            // v0 Task 11: only the parsed hits, one capped line each;
+            // the raw body stays in the log.
+            let text = if row.tool == WEB_SEARCH {
+                search::hit_lines(&row.result)
+            } else {
+                text
+            };
+            untrusted.push(Untrusted {
+                source: cap(&row.tool),
+                id,
+                text,
+            });
+        } else {
+            lines.push(ToolResultLine {
+                tool: cap(&row.tool),
+                outcome: row.outcome.unwrap_or_default(),
+                text: cap(&text),
+            });
+        }
+    }
+    Ok((lines, untrusted))
+}
+
+/// The retry's last message: what was wrong, in plain language.
+fn malformed_retry_message(calls: &[&ToolCall]) -> String {
+    let names: Vec<&str> = calls.iter().map(|c| c.name.as_str()).collect();
+    format!(
+        "Your tool call(s) {} had arguments that are not valid JSON, so nothing was done. \
+         Send your whole turn again: what you say, and each tool call with valid JSON \
+         arguments.",
+        names.join(", ")
+    )
+}
+
+/// What the model said, as the assistant message of the retry.
+pub(crate) fn echo(response: &room_llm::ChatResponse) -> String {
+    let mut s = response.text.clone();
+    for c in &response.tool_calls {
+        if !s.is_empty() {
+            s.push('\n');
+        }
+        s.push_str(&format!("[tool call {}: {}]", c.name, c.raw_arguments));
+    }
+    s
+}
+
+// v0 Task 7
+/// Turns the retrieval query is built from (design §5.3: the last three
+/// turns plus the day summary).
+pub const QUERY_TURNS: usize = 3;
+
+// v0 Task 7
+/// What a turn injects from the speaker's memory stream.
+struct Injected {
+    /// The top [`K`] retrieved, best first.
+    memories: Vec<PromptMemory>,
+    /// One per other living persona, by id.
+    relationships: Vec<Relationship>,
+    /// Every injected memory once, with its score: the retrieved ones in
+    /// score order, then relationship memories not already among them.
+    accessed: Vec<(MemoryId, f64)>,
+}
+
+// v0 Task 7
+/// Retrieval for this turn, and the relationship blurbs: for each other
+/// living persona, the speaker's latest `relationship` memory about it,
+/// or "nothing between you yet". Every injected text is capped at
+/// [`crate::prompt::ECHO_CAP`].
+fn inject(
+    engine: &Engine,
+    persona_id: &PersonaId,
+    recent: &[TranscriptLine],
+    day_summary: &str,
+) -> Result<Injected, StoreError> {
+    let mut query: Vec<&str> = recent
+        .iter()
+        .rev()
+        .take(QUERY_TURNS)
+        .rev()
+        .map(|t| t.text.as_str())
+        .collect();
+    query.push(day_summary);
+    let all = score_all(
+        &engine.store,
+        persona_id,
+        &query.join("\n"),
+        engine.day,
+        engine.knobs.persona.trust_decay,
+    )?;
+    let mut accessed: Vec<(MemoryId, f64)> = vec![];
+    let mut memories = vec![];
+    for m in all.iter().take(K) {
+        accessed.push((m.memory.memory_id.clone(), m.score));
+        memories.push(PromptMemory {
+            id: m.memory.memory_id.clone(),
+            kind: m.memory.kind,
+            text: cap(&m.memory.text),
+            day: m.memory.day,
+        });
+    }
+    let mut others: Vec<LivingPersona> = engine
+        .store
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .filter(|p| &p.persona_id != persona_id)
+        .collect();
+    others.sort_by(|a, b| a.persona_id.cmp(&b.persona_id));
+    let mut relationships = vec![];
+    for p in others {
+        let latest = engine
+            .store
+            .relationships_about(persona_id, &p.persona_id)?
+            .into_iter()
+            .next();
+        let blurb = match latest {
+            Some(m) => {
+                if !accessed.iter().any(|(id, _)| *id == m.memory_id) {
+                    let score = all
+                        .iter()
+                        .find(|s| s.memory.memory_id == m.memory_id)
+                        .map_or(0.0, |s| s.score);
+                    accessed.push((m.memory_id.clone(), score));
+                }
+                format!("{}. You remember: {}", p.name, cap(&m.text))
+            }
+            None => format!("{}; nothing between you yet.", p.name),
+        };
+        relationships.push(Relationship {
+            blurb,
+            persona_id: p.persona_id,
+        });
+    }
+    Ok(Injected {
+        memories,
+        relationships,
+        accessed,
+    })
+}
+
+// Final review I2 (ruling D40)
+/// The most characters the rolling day summary may hold in all.
+pub const DAY_SUMMARY_CAP: usize = 4000;
+
+// Final review I2 (ruling D40)
+/// The rolling day summary, built in code (no model call): one line
+/// `- round R, <persona>: <text>` per `(round, persona, text)`, oldest
+/// first, each text on one line and capped at [`crate::prompt::ECHO_CAP`].
+/// Over [`DAY_SUMMARY_CAP`] in all it keeps the most recent whole entries
+/// and starts with one line saying how many earlier turns it leaves out.
+/// Empty for no turns. Pure and deterministic.
+pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
+    let lines: Vec<String> = turns
+        .iter()
+        .map(|(round, who, text)| {
+            format!(
+                "- round {round}, {}: {}",
+                one_line(&cap(who)),
+                one_line(&cap(text))
+            )
+        })
+        .collect();
+    let len = |l: &String| l.chars().count() + 1; // + the line break
+    let omitted_line = |n: usize| format!("- ({n} earlier turns of today not shown)");
+    let total: usize = lines.iter().map(len).sum();
+    let mut keep = lines.len();
+    if total > DAY_SUMMARY_CAP {
+        let mut used = 0;
+        keep = 0;
+        for l in lines.iter().rev() {
+            let omitted = lines.len() - keep - 1;
+            let head = if omitted > 0 {
+                omitted_line(omitted).chars().count() + 1
+            } else {
+                0
+            };
+            if used + len(l) + head > DAY_SUMMARY_CAP {
+                break;
+            }
+            used += len(l);
+            keep += 1;
+        }
+    }
+    let mut out = vec![];
+    let omitted = lines.len() - keep;
+    if omitted > 0 {
+        out.push(omitted_line(omitted));
+    }
+    out.extend(lines.into_iter().skip(omitted));
+    out.join("\n")
+}
+
+// Final review I2 (ruling D40)
+/// Today's spoken turns that `recent` does not already show, as the day
+/// summary. `recent` is the last [`CONTEXT_TURNS`] turns of the room and
+/// today's turns are the latest ones, so the turns to summarise are
+/// today's minus its last `recent_len`.
+fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError> {
+    let today = engine.store.turns_on(&engine.room_id, engine.day)?;
+    let earlier = today.len().saturating_sub(recent_len);
+    let turns: Vec<(u32, String, String)> = today
+        .into_iter()
+        .take(earlier)
+        .map(|t| (t.round, t.persona_id.to_string(), t.text))
+        .collect();
+    Ok(summarize_day(&turns))
+}
+
+/// The room's last [`CONTEXT_TURNS`] spoken turns, oldest first.
+fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
+    Ok(engine
+        .store
+        .recent_turns(&engine.room_id, CONTEXT_TURNS)?
+        .into_iter()
+        .map(|t| TranscriptLine {
+            speaker: t.persona_id,
+            text: t.text,
+        })
+        .collect())
+}
+
+/// `persona_id` speaks in `slot` of the engine's current day and round.
+/// `challenge` is the persona to challenge (the chair's extra turn).
+///
+/// Errors: [`EngineError::Killed`] (kill switch, before or inside the
+/// call; recorded once), [`EngineError::Paused`] (a budget wall clamped
+/// the call; `room.paused` recorded), [`EngineError::UnknownPersona`]
+/// (not living in this room; nothing recorded), or a router/store error.
+pub async fn take_turn(
+    engine: &mut Engine,
+    persona_id: &PersonaId,
+    slot: u32,
+    challenge: Option<&PersonaId>,
+) -> Result<TurnRecord, EngineError> {
+    // v0 Task 6: kill switch, then a latched budget pause.
+    engine.check_walls()?;
+    let speaker = speaker(engine, persona_id)?;
+    let is_moderator = persona_id.as_str() == MODERATOR_ID;
+    let actor = if is_moderator {
+        Actor::moderator(persona_id.as_str(), speaker.version)
+    } else {
+        Actor::persona(persona_id.as_str(), speaker.version)
+    };
+    let turn_id = TurnId::new(engine.store.ids().next_id(prefix::TURN));
+
+    let reason = match challenge {
+        Some(target) => format!("chair: challenge {target}"),
+        None => "chair: next in order".to_owned(),
+    };
+    let requested = engine.append(
+        engine
+            .event_now(
+                Actor::system("chair"),
+                EventKind::TurnRequested(TurnRequested {
+                    persona_id: persona_id.clone(),
+                    slot,
+                    challenge: challenge.is_some(),
+                    reason,
+                }),
+            )
+            .turn(turn_id.clone()),
+    )?;
+
+    // v0 Task 6: the current rules and open votes.
+    let rules = rules::prompt_table(&engine.store, &engine.room_id)?;
+    let open_votes = votes::prompt_lines(engine, persona_id)?;
+    // v0 Task 5: exactly the persona's birth tools, and last turn's results.
+    // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
+    // `reflect` call in a turn fails plainly (final review: not an escape).
+    // v0 Task 9: likewise `distill`, which only the distillation call offers.
+    let turn_tools: Vec<String> = speaker
+        .tools_allowed
+        .iter()
+        .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
+        // v0 Task 10: never on a turn (not in any birth list either).
+        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE)
+        .cloned()
+        .collect();
+    let tool_specs = schemas(&turn_tools);
+    let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
+    let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
+    // v0 Task 7: retrieval, one `memory.accessed` per injected memory.
+    // Final review I2 (D40): with the rolling day summary in the query.
+    let recent = recent(engine)?;
+    let day_summary = day_summary(engine, recent.len())?;
+    let day_summary = day_summary.as_str();
+    let injected = inject(engine, persona_id, &recent, day_summary)?;
+    for (memory_id, score) in &injected.accessed {
+        let score = Finite::new(*score)
+            .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
+        engine.append(
+            engine
+                .event_now(
+                    Actor::system("memory"),
+                    EventKind::MemoryAccessed(MemoryAccessed {
+                        memory_id: memory_id.clone(),
+                        persona_id: persona_id.clone(),
+                        score,
+                    }),
+                )
+                .turn(turn_id.clone())
+                .caused_by(requested.id.clone()),
+        )?;
+    }
+    let injected_memory_ids: Vec<MemoryId> =
+        injected.accessed.iter().map(|(id, _)| id.clone()).collect();
+    let prompt = build_prompt(&PromptInput {
+        persona_id: persona_id.clone(),
+        name: &speaker.name,
+        version: speaker.version,
+        philosophy: &speaker.philosophy,
+        day: engine.day,
+        round: engine.round,
+        rules_table: &rules,
+        memories: injected.memories,
+        relationships: injected.relationships,
+        // Final review I2 (D40): today's earlier turns, built in code.
+        day_summary,
+        recent,
+        untrusted: &untrusted,
+        tool_results: &tool_results,
+        open_votes: &open_votes,
+        challenge_target: challenge.map(|p| p.as_str().to_owned()),
+        blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
+        tools: &tool_names,
+    });
+    let ctx = CallContext {
+        actor: actor.clone(),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: Some(turn_id.clone()),
+        caused_by: Some(requested.id),
+        persona: Some(persona_id.clone()),
+        day: engine.day,
+        round: engine.round,
+        slot,
+        kind: if challenge.is_some() {
+            CallKind::Challenge
+        } else {
+            CallKind::Turn
+        },
+    };
+    let mut req = ChatRequest {
+        system: prompt.system,
+        messages: vec![Message {
+            role: Role::User,
+            content: prompt.user,
+        }],
+        tools: tool_specs,
+        max_tokens: TURN_MAX_TOKENS,
+        temperature: None,
+        tool_choice: None,
+    };
+    let role = if is_moderator { "moderator" } else { "persona" };
+    let mut outcome = call_model(engine, &ctx, role, req.clone(), Some(&turn_id)).await?;
+
+    // Review Focus 2: unreadable tool JSON → one retry, told what was wrong.
+    let mut attempt = 1;
+    let bad: Vec<&ToolCall> = outcome
+        .response
+        .tool_calls
+        .iter()
+        .filter(|c| c.arguments.is_none())
+        .collect();
+    if !bad.is_empty() {
+        let correction = malformed_retry_message(&bad);
+        req.messages.push(Message {
+            role: Role::Assistant,
+            content: echo(&outcome.response),
+        });
+        req.messages.push(Message {
+            role: Role::User,
+            content: correction,
+        });
+        let retry_ctx = CallContext {
+            caused_by: Some(outcome.response_event.clone()),
+            ..ctx.clone()
+        };
+        outcome = call_model(engine, &retry_ctx, role, req, Some(&turn_id)).await?;
+        attempt = 2;
+    }
+
+    let response = outcome.response;
+    let gateway = Gateway::new(
+        turn_tools.iter().cloned().collect(),
+        engine.knobs.social.email_frequency,
+    );
+    let mut tool_call_ids = vec![];
+    for call in &response.tool_calls {
+        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let args = call
+            .arguments
+            .clone()
+            .unwrap_or_else(|| json!({ "raw": call.raw_arguments }));
+        let called = engine.append(
+            engine
+                .event_now(
+                    actor.clone(),
+                    EventKind::ToolCalled(ToolCalled {
+                        call_id: call_id.clone(),
+                        tool: call.name.clone(),
+                        args,
+                        attempt,
+                    }),
+                )
+                .turn(turn_id.clone())
+                .caused_by(outcome.response_event.clone()),
+        )?;
+        // Final review minor: a tool of the persona's birth allowlist that
+        // this call does not offer (`reflect`, `distill`: end of day only)
+        // is a plain failure, not an escape attempt. Names outside the
+        // allowlist still go to the gateway (unknown tool / denied).
+        if !turn_tools.contains(&call.name) && speaker.tools_allowed.contains(&call.name) {
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(GATEWAY_ACTOR),
+                        EventKind::ToolResult(ToolResult {
+                            call_id: call_id.clone(),
+                            tool: call.name.clone(),
+                            outcome: room_core::kinds::ToolOutcome::Failed,
+                            result: json!({
+                                "message": format!(
+                                    "{} is only available at the end of the day, not in a turn; \
+                                     nothing was done",
+                                    cap(&call.name)
+                                )
+                            }),
+                            untrusted: false,
+                            error: None,
+                        }),
+                    )
+                    .turn(turn_id.clone())
+                    .caused_by(called.id),
+            )?;
+            tool_call_ids.push(call_id);
+            continue;
+        }
+        let emails = if call.name == CONTACT_USER {
+            engine.store.actions_requested_on(
+                &engine.room_id,
+                persona_id,
+                EMAIL_USER,
+                engine.day,
+            )?
+        } else {
+            0
+        };
+        let dispatch = gateway.dispatch(
+            &**engine.store.ids(),
+            &ToolRequest {
+                persona: persona_id,
+                tool: &call.name,
+                arguments: call.arguments.as_ref(),
+                emails_today: emails,
+            },
+        );
+        if let Some(record) = dispatch.record {
+            let by = if record.is_persona_act() {
+                actor.clone()
+            } else {
+                Actor::system(GATEWAY_ACTOR)
+            };
+            engine.append(
+                engine
+                    .event_now(by, record.into_event_kind())
+                    .turn(turn_id.clone())
+                    .caused_by(called.id.clone()),
+            )?;
+        }
+        // v0 Task 11: web search runs here (untrusted, priced, capped).
+        let mut untrusted = false;
+        let mut error = None;
+        let mut cost = None;
+        // v0 Task 6: rules and votes run here, so the result says what came of them.
+        let (outcome_kind, result) = match (&dispatch.outcome, &call.arguments) {
+            (GatewayOutcome::Deferred, Some(args)) if call.name == WEB_SEARCH => {
+                let s = search::run(engine, persona_id, &actor, &turn_id, slot, args).await?;
+                untrusted = s.untrusted;
+                error = s.error;
+                cost = s.cost;
+                (s.outcome, s.result)
+            }
+            (GatewayOutcome::Deferred, Some(args)) => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                votes::handle_deferred(engine, &site, &call.name, args)?
+                    .unwrap_or_else(|| (dispatch.outcome.kind(), dispatch.outcome.result()))
+            }
+            _ => (dispatch.outcome.kind(), dispatch.outcome.result()),
+        };
+        let mut result_event = engine
+            .event_now(
+                Actor::system(GATEWAY_ACTOR),
+                EventKind::ToolResult(ToolResult {
+                    call_id: call_id.clone(),
+                    tool: call.name.clone(),
+                    outcome: outcome_kind,
+                    result,
+                    untrusted,
+                    error,
+                }),
+            )
+            .turn(turn_id.clone())
+            .caused_by(called.id);
+        result_event.cost = cost; // v0 Task 11: a search's price
+        engine.append(result_event)?;
+        tool_call_ids.push(call_id);
+    }
+
+    engine.append(
+        engine
+            .event_now(
+                actor,
+                EventKind::TurnSpoken(TurnSpoken {
+                    persona_id: persona_id.clone(),
+                    version: speaker.version,
+                    slot,
+                    text: response.text.clone(),
+                    tool_call_ids,
+                    injected_memory_ids,
+                }),
+            )
+            .turn(turn_id.clone())
+            .caused_by(outcome.response_event),
+    )?;
+    Ok(TurnRecord {
+        turn_id,
+        persona_id: persona_id.clone(),
+        text: response.text,
+        tool_calls: response.tool_calls,
+    })
+}
+
+/// One model call for the turn; a kill or a budget clamp ends the turn.
+/// v0 Task 7: shared with the reflection call (no turn).
+pub(crate) async fn call_model(
+    engine: &mut Engine,
+    ctx: &CallContext,
+    role: &str,
+    req: ChatRequest,
+    turn_id: Option<&TurnId>,
+) -> Result<ChatOutcome, EngineError> {
+    match engine.router.chat(&mut engine.store, ctx, role, req).await {
+        Ok(o) => Ok(o),
+        Err(RouterError::Killed) => {
+            engine.mark_killed();
+            Err(EngineError::Killed)
+        }
+        Err(RouterError::Clamped {
+            scope,
+            counter,
+            est_usd,
+            est_tokens,
+        }) => {
+            let reason = format!(
+                "budget wall: {} {} cap reached",
+                enum_name(&scope),
+                enum_name(&counter)
+            );
+            let mut paused = engine.event_now(
+                Actor::system("engine"),
+                EventKind::RoomPaused(RoomPaused {
+                    reason: reason.clone(),
+                }),
+            );
+            if let Some(turn) = turn_id {
+                paused = paused.turn(turn.clone());
+            }
+            let paused = engine.append(paused)?;
+            // v0 Task 6: the pause latches. v0 Task 14 (D22): with what it
+            // waits on.
+            engine.mark_budget_paused(
+                reason.clone(),
+                crate::engine::BudgetHold {
+                    scope,
+                    counter,
+                    est_usd,
+                    est_tokens,
+                    pause_event: paused.id,
+                },
+            );
+            Err(EngineError::Paused { reason })
+        }
+        Err(e) => Err(EngineError::Router(e)),
+    }
+}
+
+/// The serde name of a budget enum, e.g. `week`, `day_soft`, `usd`.
+pub(crate) fn enum_name<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => "unknown".to_owned(),
+    }
+}

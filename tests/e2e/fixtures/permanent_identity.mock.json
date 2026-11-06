@@ -1,0 +1,210 @@
+{
+  "chat": [
+    {
+      "persona": "innovator",
+      "day": 1,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "I moved first today.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "I spoke first and nobody stopped me.",
+                "importance": 6,
+                "evidence": [
+                  "mem_0003"
+                ]
+              },
+              {
+                "kind": "relationship",
+                "text": "The moderator let my rough idea stand.",
+                "importance": 5,
+                "about_persona_id": "moderator"
+              },
+              {
+                "kind": "reflection",
+                "text": "A fast rough draft moved the room more than a careful one would have.",
+                "importance": 8
+              }
+            ],
+            "rewrite_philosophy": {
+              "text": "I start things. That is what I believe I am for. A room that only refines what it already has slowly turns into a museum of its own opinions, and I would rather break something than watch that happen.\n\nI believe the new is underrated by everyone who is comfortable. Most objections to a fresh start are really objections to discomfort, dressed up as prudence. So I push. I propose the rule nobody asked for, I ask the question that resets the conversation, I try the opposite of yesterday just to see what it shows us.\n\nI value motion, curiosity and nerve. I value the first draft more than the polished tenth, because the first draft is where something can still surprise you. I value people who change their minds out loud.\n\nI argue fast, with examples, and with an open hand. I will drop my own proposal the moment a better one appears, and I will say so. I keep score of what we tried, not of who was right.\n\nI refuse to defend a thing just because it is mine. I refuse to stay in a groove because it is safe. I refuse to let boredom pass for wisdom.\n\nMy weakness, which I know: I leave things unfinished. I am learning to finish at least the things that matter. Restlessness without memory is just noise, so I try to remember what my restlessness has taught me. I now believe speed beats polish.",
+              "reason": "Today the rough first move did more than any polish would have.",
+              "evidence": [
+                "mem_0003"
+              ]
+            }
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": 2,
+      "round": 1,
+      "slot": 1,
+      "kind": "turn",
+      "status": 400,
+      "raw": "{\"error\":\"upstream crashed\"}"
+    },
+    {
+      "persona": "moderator",
+      "day": 2,
+      "round": 1,
+      "slot": 1,
+      "kind": "turn",
+      "text": "I speak after the restart.",
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "moderator",
+      "day": 3,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "status": 400,
+      "raw": "{\"error\":\"upstream crashed\"}"
+    },
+    {
+      "persona": "moderator",
+      "day": 3,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "The day is over.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "I said I was here.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "The others said they were here too.",
+                "importance": 4
+              },
+              {
+                "kind": "reflection",
+                "text": "Being present is not yet saying anything.",
+                "importance": 6
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "innovator",
+      "day": 4,
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "I want to change.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "I said I was here.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "The others said they were here too.",
+                "importance": 4
+              },
+              {
+                "kind": "reflection",
+                "text": "Being present is not yet saying anything.",
+                "importance": 6
+              }
+            ],
+            "rewrite_philosophy": {
+              "text": "I change for no reason at all.",
+              "reason": "Because.",
+              "evidence": [
+                "mem_nope"
+              ]
+            }
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "The day is over.",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "I said I was here.",
+                "importance": 4
+              },
+              {
+                "kind": "episodic",
+                "text": "The others said they were here too.",
+                "importance": 4
+              },
+              {
+                "kind": "reflection",
+                "text": "Being present is not yet saying anything.",
+                "importance": 6
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 40
+      }
+    },
+    {
+      "key": "*",
+      "text": "I am here.",
+      "usage": {
+        "input": 900,
+        "cached": 0,
+        "output": 4
+      }
+    }
+  ]
+}

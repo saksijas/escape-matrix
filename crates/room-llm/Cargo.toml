@@ -1,0 +1,26 @@
+[package]
+name = "room-llm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+room-core.workspace = true
+room-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+room-tools.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+# Final review I1: real-clock waits between retries.
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

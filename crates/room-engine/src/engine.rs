@@ -1,0 +1,782 @@
+//! One room: its store, knobs, router and walls (design §5.1, §5.2;
+//! retarget Task 4).
+//!
+//! [`Engine::start`] records the room's first events: `room.started`, then
+//! the day-1 cast's births, v1 philosophies, seats and seed memories, then
+//! the operator's starter nudge. Every event carries the room id
+//! (`session_id`), so they all land in the room's `events.jsonl`. Turns
+//! are taken by [`crate::turn::take_turn`]; the day loop (plan Task 6)
+//! drives it.
+
+use std::sync::Arc;
+
+use room_core::config::{OuterConfig, RoomKnobs, SeedMemories};
+use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
+use room_core::id::{MemoryId, PersonaId, RoomId, SessionId, prefix};
+use room_core::kinds::{
+    BirthKind, EventKind, HumanNudged, KillPulled, MemoryKind, MemoryWritten, Mutation,
+    PersonaBorn, PersonaSeated, PersonaVersioned, RoomResumed, RoomStarted, RuleSnapshot, Seat,
+};
+use room_core::search::WebSearch;
+use room_core::seed::Seed;
+use room_llm::{Router, RouterError};
+use room_store::{Store, StoreError};
+use room_tools::KillSwitch;
+
+use crate::personas::{INNOVATOR_ID, MODERATOR_ID, SeedError, draw_cast, seed_evidence};
+
+/// Importance of a seed memory (1–10).
+pub const SEED_MEMORY_IMPORTANCE: u8 = 5;
+/// Importance of the operator's starter nudge as the Moderator's memory.
+pub const NUDGE_IMPORTANCE: u8 = 8;
+// v0 Task 8
+/// `persona.seated.reason` of a fixed day-1 seat (resume reads it back).
+pub const FIXED_SEAT_REASON: &str = "day-1 cast: fixed seat";
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    /// The kill switch is pulled; `kill.pulled` was recorded once. Every
+    /// later turn returns this without calling the router.
+    #[error("kill switch pulled")]
+    Killed,
+    /// A budget wall clamped a call; `room.paused` was recorded. Latches
+    /// (v0 Task 6): every later turn returns it without calling the router.
+    #[error("room paused: {reason}")]
+    Paused { reason: String },
+    /// The store already holds a room (ruling D4). `personas.persona_id`
+    /// and `rules.rule_id` are global keys in v0, so a second room in one
+    /// DB would fail mid-start; nothing is written.
+    #[error("room.db already holds a room; use `room resume`")]
+    RoomExists,
+    /// The cast cannot be drawn from these seeds and knobs.
+    #[error("cannot seat the room: {0}")]
+    Cast(String),
+    #[error("{0} is not a living persona of this room")]
+    UnknownPersona(PersonaId),
+    // v0 Task 6
+    /// A sandbox rule is missing or does not fit its schema.
+    #[error("rules: {0}")]
+    Rules(String),
+    // v0 Task 7
+    /// A memory write was refused (empty text, importance outside 1–10).
+    #[error("memory: {0}")]
+    Memory(String),
+    // v0 Task 8
+    /// A `self_rewrite` without evidence; nothing was written.
+    #[error("a self-rewrite needs evidence")]
+    NoEvidence,
+    /// A new philosophy version was refused (blank, or no change).
+    #[error("philosophy: {0}")]
+    Philosophy(String),
+    /// `Engine::resume` found no `room.started` for this room id.
+    #[error("room.db holds no room {0}")]
+    NoRoom(RoomId),
+    /// `Engine::resume` found `room.ended`: an ended room does not resume.
+    #[error("room {0} has ended")]
+    RoomEnded(RoomId),
+    /// The room's recorded config snapshot does not read back.
+    #[error("room config snapshot: {0}")]
+    Snapshot(String),
+    // v0 Task 10 fix round 1 (ruling D14)
+    /// `Engine::resume` without `paths.seeds`: immigrant births would have
+    /// no library to draw from, so the room would starve; nothing is
+    /// written.
+    #[error(
+        "room.toml has no paths.seeds: a resumed room needs the seed library for immigrant births"
+    )]
+    NoSeedsDir,
+    // v0 Task 11
+    /// An operator action was refused (no such action, blank reply, retired
+    /// requester); nothing was written.
+    #[error("action: {0}")]
+    Action(String),
+    /// The day report could not be written to disk.
+    #[error("report: {0}")]
+    Report(String),
+    // v0 Task 12
+    /// `room resume` from another process found no open intervention
+    /// window to end; nothing was written.
+    #[error("room {0} has no open intervention window")]
+    NoWindow(RoomId),
+    /// The export bundle could not be written to disk.
+    #[error("export: {0}")]
+    Export(String),
+    #[error(transparent)]
+    Router(RouterError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Seed(#[from] SeedError),
+}
+
+/// What a new room is seeded with; the rest comes from `room.toml`.
+#[derive(Debug, Clone)]
+pub struct RoomSetup {
+    pub room_id: RoomId,
+    /// Recorded in `room.started`; drives every seeded draw (design §5.11).
+    pub rng_seed: u64,
+    /// The seed library, e.g. `personas::load_seeds("seeds/personas")`.
+    pub seeds: Vec<Seed>,
+    /// `room nudge "<text>"`: lands as the Moderator's first memory.
+    pub nudge: Option<String>,
+}
+
+/// One running room. Fields are public so later tasks (tools, day loop,
+/// memory, evolution) can build on it; `killed` is private so only the
+/// engine sets it.
+pub struct Engine {
+    pub store: Store,
+    pub knobs: RoomKnobs,
+    pub router: Router,
+    pub search: Arc<dyn WebSearch>,
+    pub kill: Arc<KillSwitch>,
+    pub room_id: RoomId,
+    pub rng_seed: u64,
+    /// The sim day the next turn is recorded under. Starts at 1; the day
+    /// loop (plan Task 6) advances it.
+    pub day: u32,
+    /// The round within `day` the next turn is recorded under. Starts at 1.
+    pub round: u32,
+    /// The day-1 cast in seating order (fixed seats first).
+    pub cast: Vec<Seed>,
+    /// The whole seed library (immigrant births draw from it, plan Task 10).
+    pub library: Vec<Seed>,
+    // v0 Task 10
+    /// `paths.seeds` from `room.toml`: where an immigrant birth reads the
+    /// library when `library` is empty. `resume` always loads it.
+    pub seeds_dir: Option<std::path::PathBuf>,
+    // v0 Task 11
+    /// `search.kind` from `room.toml` (`brave`): the search price row.
+    pub search_provider: String,
+    /// `paths.exports` from `room.toml`, as written; reports go under it,
+    /// relative to the store's directory when relative.
+    pub exports: String,
+    killed: bool,
+    // v0 Task 6
+    /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
+    paused: Option<String>,
+    // v0 Task 14 (ruling D22)
+    /// What the latched budget pause waits on; cleared with it.
+    budget_hold: Option<BudgetHold>,
+}
+
+// v0 Task 14 (ruling D22)
+/// A budget pause the running process can wait out: the cap that clamped,
+/// the clamped call's estimate, and the `room.paused` it recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetHold {
+    pub scope: room_core::kinds::BudgetScope,
+    pub counter: room_core::kinds::BudgetCounter,
+    pub est_usd: f64,
+    pub est_tokens: u64,
+    pub pause_event: room_core::id::EventId,
+}
+
+// v0 Task 14 (ruling D21)
+/// Who continues a room in [`Engine::resume_as`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resumer {
+    /// `room resume`: the operator's act. Ends an open intervention window.
+    Operator,
+    /// `room run` after a process (re)start: the system's. Never ends an
+    /// intervention window (only the operator's answer or the timeout
+    /// does); with one open it records nothing and the run waits in it.
+    Restart,
+}
+
+/// A `rooms` row exists, or a cast member is already born in this DB.
+fn holds_a_room(store: &Store, cast: &[Seed]) -> Result<bool, StoreError> {
+    let conn = store.conn();
+    let rooms: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM rooms)", [], |r| r.get(0))?;
+    if rooms {
+        return Ok(true);
+    }
+    for seed in cast {
+        let born: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM personas WHERE persona_id = ?1)",
+            [seed.id.as_str()],
+            |r| r.get(0),
+        )?;
+        if born {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// v0 Task 11
+/// `search.kind`'s serde name (`brave`, `serper`).
+fn search_provider(cfg: &OuterConfig) -> String {
+    match serde_json::to_value(cfg.search.kind) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => "unknown".to_owned(),
+    }
+}
+
+// v0 Task 12 fix round 1
+/// The spend limits a room process enforces: the hard caps and the daily
+/// soft cap (the router reads both from the room.toml it booted with).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapsInForce {
+    pub caps: room_core::config::Caps,
+    pub cost_pressure_usd_per_day: f64,
+}
+
+impl CapsInForce {
+    pub fn of(cfg: &OuterConfig) -> Self {
+        Self {
+            caps: cfg.caps.clone(),
+            cost_pressure_usd_per_day: cfg.knobs.world.cost_pressure_usd_per_day,
+        }
+    }
+}
+
+/// The caps in force for `room` as of `until_seq` (all when `None`): the
+/// latest `room.resumed.caps_in_force` (with its seq), else the
+/// `room.started` snapshot's (seq `None`). A pure read of the log.
+pub fn caps_in_force(
+    store: &Store,
+    room: &RoomId,
+    until_seq: Option<u64>,
+) -> Result<(CapsInForce, Option<u64>), EngineError> {
+    if let Some((seq, v)) = store.caps_in_force_at(room, until_seq)? {
+        let c = serde_json::from_value(v).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        return Ok((c, Some(seq)));
+    }
+    let row = store
+        .room_row(room)?
+        .ok_or_else(|| EngineError::NoRoom(room.clone()))?;
+    let cfg: OuterConfig =
+        serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+    Ok((CapsInForce::of(&cfg), None))
+}
+
+/// `before → now` for every limit that differs, as `name a → b, …`;
+/// `None` when they are the same.
+pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String> {
+    let flat = |c: &CapsInForce| -> Option<serde_json::Map<String, serde_json::Value>> {
+        let mut m = serde_json::to_value(&c.caps).ok()?.as_object()?.clone();
+        m.insert(
+            "cost_pressure_usd_per_day".into(),
+            serde_json::to_value(c.cost_pressure_usd_per_day).ok()?,
+        );
+        Some(m)
+    };
+    let (a, b) = (flat(recorded)?, flat(live)?);
+    // Final review C1: an optional cap (the lifetime session caps) may be
+    // set on one side only; a key on either side counts, missing = unset.
+    let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+    let show = |v: Option<&serde_json::Value>| match v {
+        Some(v) if !v.is_null() => v.to_string(),
+        _ => "unset".to_owned(),
+    };
+    let changes: Vec<String> = keys
+        .into_iter()
+        .filter_map(|k| {
+            let (v, w) = (show(a.get(k)), show(b.get(k)));
+            (v != w).then(|| format!("{k} {v} → {w}"))
+        })
+        .collect();
+    (!changes.is_empty()).then(|| changes.join(", "))
+}
+
+fn seed_provenance(seed: &Seed) -> Provenance {
+    Provenance {
+        by: By {
+            kind: ByKind::System,
+            id: "seed".into(),
+            via: "seed".into(),
+        },
+        reason: "seed".into(),
+        evidence: vec![seed_evidence(seed)],
+    }
+}
+
+impl Engine {
+    /// Starts a new room in `store`: `room.started { rng_seed, seating,
+    /// rules, config }` (config from the parsed `cfg`, never env), then per
+    /// cast member `persona.born` (seed, generation 0) → `persona.versioned`
+    /// v1 (caused by the birth) → `persona.seated`, then its seed memories
+    /// as `memory.written` (episodic, importance 5, day 0) when
+    /// `social.seed_memories = "rich"`; then, with a nudge, `human.nudged`
+    /// and the Moderator's `from_human` memory, both from the operator.
+    ///
+    /// Moderator is always fixed; Innovator is fixed unless
+    /// `social.innovator_fixed = false`. Refuses a population below the
+    /// fixed seats or above the library, and a library without a Moderator.
+    /// Refuses ([`EngineError::RoomExists`]) a store that already holds a
+    /// room or any cast persona, before writing anything (ruling D4).
+    pub fn start(
+        store: Store,
+        cfg: &OuterConfig,
+        router: Router,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        setup: RoomSetup,
+    ) -> Result<Engine, EngineError> {
+        let knobs = cfg.knobs.clone();
+        let RoomSetup {
+            room_id,
+            rng_seed,
+            seeds,
+            nudge,
+        } = setup;
+        let library: Vec<Seed> = seeds
+            .into_iter()
+            .map(|mut s| {
+                if s.id.as_str() == MODERATOR_ID {
+                    s.fixed = true;
+                } else if s.id.as_str() == INNOVATOR_ID {
+                    s.fixed = knobs.social.innovator_fixed;
+                }
+                s
+            })
+            .collect();
+        if !library.iter().any(|s| s.id.as_str() == MODERATOR_ID) {
+            return Err(EngineError::Cast(
+                "the seed library has no moderator".into(),
+            ));
+        }
+        let population = usize::try_from(knobs.world.population).unwrap_or(usize::MAX);
+        let fixed = library.iter().filter(|s| s.fixed).count();
+        if population < fixed || population > library.len() {
+            return Err(EngineError::Cast(format!(
+                "population {population} must be between the {fixed} fixed seats and the {} seeds",
+                library.len()
+            )));
+        }
+        let cast = draw_cast(&library, population, rng_seed);
+        // Ruling D4: refuse before appending anything.
+        if holds_a_room(&store, &cast)? {
+            return Err(EngineError::RoomExists);
+        }
+
+        let mut engine = Engine {
+            store,
+            knobs,
+            router,
+            search,
+            kill,
+            room_id,
+            rng_seed,
+            day: 1,
+            round: 1,
+            cast,
+            library,
+            seeds_dir: cfg.seeds_dir(), // v0 Task 10; ruling D41: resolved
+            search_provider: search_provider(cfg), // v0 Task 11
+            exports: cfg.paths.exports.clone(),
+            killed: false,
+            paused: None,
+            budget_hold: None, // v0 Task 14
+        };
+        let started = RoomStarted {
+            rng_seed,
+            seating: engine
+                .cast
+                .iter()
+                .map(|s| Seat {
+                    persona_id: s.id.clone(),
+                    version: 1,
+                })
+                .collect(),
+            rules: engine
+                .knobs
+                .sandbox_rule_seeds()
+                .into_iter()
+                .map(|(rule, value)| RuleSnapshot {
+                    rule,
+                    version: 1,
+                    value,
+                })
+                .collect(),
+            config: cfg.snapshot(),
+        };
+        let started =
+            engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
+        // v0 Task 6: the sandbox rules as rule.applied v1.
+        crate::rules::seed_rules(&mut engine, &started.id)?;
+
+        for seed in engine.cast.clone() {
+            engine.seat_seed(&seed)?;
+        }
+        if let Some(text) = nudge {
+            engine.record_nudge(text)?;
+        }
+        Ok(engine)
+    }
+
+    // v0 Task 8
+    /// Continues a room after its process stopped (crash, kill, pause):
+    /// the recovery path, never `Engine::start` (ruling D4).
+    ///
+    /// Everything comes from the event log's projections, never from seed
+    /// files (ruling D5): the rng seed and the room's knobs from `rooms`
+    /// (the `room.started` config snapshot; `cfg` built the router and, v0
+    /// Task 10, gives `paths.seeds` for immigrant births),
+    /// the day from the last `day.*` event (an open day is continued by
+    /// [`crate::day::run_day`] at its next slot, an ended one moves to the
+    /// next day), and every persona's self from `current_persona_versions`
+    /// as the turns read it. `cast` is the day-1 cast rebuilt from its
+    /// births (v1 text, birth tools, no seed memories); `library` is read
+    /// from `cfg.paths.seeds` (v0 Task 10 fix round 1; refused with
+    /// [`EngineError::NoSeedsDir`] when unset).
+    /// Appends `room.resumed { reason }` (`system/engine`). The kill switch
+    /// is not cleared and a budget wall is checked again on the next call.
+    ///
+    /// Refuses, writing nothing: no `room.started` for `room_id`
+    /// ([`EngineError::NoRoom`]), or a room that recorded `room.ended`
+    /// ([`EngineError::RoomEnded`]).
+    pub fn resume(
+        store: Store,
+        cfg: &OuterConfig,
+        router: Router,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+    ) -> Result<Engine, EngineError> {
+        Self::resume_as(store, cfg, router, search, kill, room_id, Resumer::Operator)
+    }
+
+    // v0 Task 14 (ruling D21)
+    /// [`Engine::resume`] by `by`. `Resumer::Restart` (`room run`): the
+    /// `room.resumed` is `system/engine` and says it is a restart; an open
+    /// intervention window is left open, and then nothing is recorded (a
+    /// `room.resumed` would end it). The caps check still applies.
+    pub fn resume_as(
+        store: Store,
+        cfg: &OuterConfig,
+        router: Router,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+        by: Resumer,
+    ) -> Result<Engine, EngineError> {
+        let Some(room) = store.room_row(&room_id)? else {
+            return Err(EngineError::NoRoom(room_id));
+        };
+        if store.room_ended(&room_id)? {
+            return Err(EngineError::RoomEnded(room_id));
+        }
+        // v0 Task 10 fix round 1 (ruling D14): the library is read now, so a
+        // missing or unreadable seeds dir is refused before anything is
+        // written, not discovered at the first immigrant birth.
+        let Some(seeds_dir) = cfg.seeds_dir() else {
+            // ruling D41: resolved
+            return Err(EngineError::NoSeedsDir);
+        };
+        let library = crate::personas::load_seeds(&seeds_dir)?;
+        let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
+            .map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        let (day, round, reason) = match store.last_day(&room_id)? {
+            None => (
+                1,
+                1,
+                "resumed from the event log; day 1 has not started".to_owned(),
+            ),
+            Some((d, true)) => (
+                d + 1,
+                1,
+                format!(
+                    "resumed from the event log; day {d} ended, day {} is next",
+                    d + 1
+                ),
+            ),
+            Some((d, false)) => {
+                let r = store.last_round_on(&room_id, d)?.unwrap_or(1);
+                let reason = format!(
+                    "resumed from the event log; day {d} started and did not end, it continues at round {r}"
+                );
+                (d, r, reason)
+            }
+        };
+        // v0 Task 12 (carried item 8; fix round 1): the router enforces the
+        // live room.toml caps. When they differ from the ones in force before
+        // (room.started's, or an earlier resume's), `room.resumed` records
+        // them (`caps_in_force`), so the reports, a pure function of the log,
+        // show the caps in force on each day.
+        let live = CapsInForce::of(cfg);
+        let (before, _) = caps_in_force(&store, &room_id, None)?;
+        let (reason, caps_record) = match caps_change(&before, &live) {
+            Some(change) => (
+                format!(
+                    "{reason}; caps in force are room.toml's, not the ones recorded before: {change}"
+                ),
+                Some(
+                    serde_json::to_value(&live)
+                        .map_err(|e| EngineError::Snapshot(e.to_string()))?,
+                ),
+            ),
+            None => (reason, None),
+        };
+        let mut cast = vec![];
+        for id in &room.seating {
+            let Some(born) = store.born_persona(&room_id, id)? else {
+                return Err(EngineError::UnknownPersona(id.clone()));
+            };
+            cast.push(Seed {
+                id: born.persona_id,
+                name: born.name,
+                philosophy: born.philosophy,
+                seed_memories: vec![],
+                tools_allowed: born.tools_allowed,
+                fixed: born.seated_reason.as_deref() == Some(FIXED_SEAT_REASON),
+            });
+        }
+        let mut engine = Engine {
+            store,
+            knobs: snapshot.knobs,
+            router,
+            search,
+            kill,
+            room_id,
+            rng_seed: room.rng_seed,
+            day,
+            round,
+            cast,
+            // v0 Task 10: the live room.toml's seeds dir (an operational
+            // path, not a room knob). Only immigrant births and
+            // `adopt_foreign_value` read it; no living persona does (D5).
+            library,
+            seeds_dir: Some(seeds_dir),
+            // v0 Task 11: operational, like the seeds dir.
+            search_provider: search_provider(cfg),
+            exports: cfg.paths.exports.clone(),
+            killed: false,
+            paused: None,
+            budget_hold: None, // v0 Task 14
+        };
+        // v0 Task 14 (ruling D21): a restart is the system's, and it never
+        // answers an intervention window for the operator.
+        if by == Resumer::Restart {
+            let window_open = engine
+                .store
+                .last_pause(&engine.room_id, crate::human::INTERVENTION_REASON)?
+                .is_some_and(|p| !p.resumed);
+            if !window_open {
+                let body = EventKind::RoomResumed(RoomResumed {
+                    reason: format!(
+                        "continued by `room run` after the room process started (a restart, \
+                         not an operator resume); {reason}"
+                    ),
+                    caps_in_force: caps_record,
+                });
+                engine.append(engine.event_now(Actor::system("engine"), body))?;
+            }
+            return Ok(engine);
+        }
+        // v0 Task 11: an open intervention window is ended by this resume
+        // (or, past its timeout, recorded as silence first).
+        // Fix round 1: `room resume` is the operator's act, recorded as theirs.
+        if !crate::human::resume_window(&mut engine, &reason, caps_record.clone())? {
+            let body = EventKind::RoomResumed(RoomResumed {
+                reason,
+                caps_in_force: caps_record,
+            });
+            engine.append(engine.event_now(Actor::operator(), body))?;
+        }
+        Ok(engine)
+    }
+
+    /// The room id as the envelope's `session_id` (plan name map).
+    pub fn session_id(&self) -> SessionId {
+        SessionId::new(self.room_id.as_str())
+    }
+
+    /// A new event in this room (envelope `session_id` set).
+    pub fn event(&self, actor: Actor, body: EventKind) -> NewEvent {
+        self.store.new_event(actor, body).session(self.session_id())
+    }
+
+    /// A new event in this room on the current day and round.
+    pub fn event_now(&self, actor: Actor, body: EventKind) -> NewEvent {
+        self.event(actor, body).day(self.day).round(self.round)
+    }
+
+    pub fn append(&mut self, new: NewEvent) -> Result<room_core::event::Event, EngineError> {
+        Ok(self.store.append(new)?)
+    }
+
+    // v0 Task 10
+    /// The seed library: `library` when the engine holds one (a room
+    /// started in this process), else read from `seeds_dir`; empty when
+    /// neither is there.
+    pub fn seed_library(&self) -> Result<Vec<Seed>, EngineError> {
+        if !self.library.is_empty() {
+            return Ok(self.library.clone());
+        }
+        match &self.seeds_dir {
+            Some(dir) => Ok(crate::personas::load_seeds(dir)?),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// Whether this engine has seen the kill switch.
+    pub fn is_killed(&self) -> bool {
+        self.killed
+    }
+
+    /// The wall in front of every turn: once killed, always killed (no
+    /// event); a newly pulled switch records `kill.pulled` from
+    /// `system/engine` once.
+    pub fn check_kill(&mut self) -> Result<(), EngineError> {
+        if self.killed {
+            return Err(EngineError::Killed);
+        }
+        if !self.kill.is_pulled() {
+            return Ok(());
+        }
+        self.killed = true;
+        let body = EventKind::KillPulled(KillPulled {
+            source: "kill_file".into(),
+            reason: None,
+        });
+        self.append(self.event_now(Actor::system("engine"), body))?;
+        Err(EngineError::Killed)
+    }
+
+    // v0 Task 6
+    /// Whether a budget clamp paused this engine.
+    pub fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
+    /// The walls in front of every turn: the kill switch
+    /// ([`Engine::check_kill`]), then a latched budget pause (no event).
+    pub fn check_walls(&mut self) -> Result<(), EngineError> {
+        self.check_kill()?;
+        match &self.paused {
+            Some(reason) => Err(EngineError::Paused {
+                reason: reason.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    // v0 Task 14 (ruling D22)
+    /// A budget clamp recorded `room.paused` (`hold.pause_event`): the
+    /// pause latches, and the running process may wait it out.
+    pub(crate) fn mark_budget_paused(&mut self, reason: String, hold: BudgetHold) {
+        self.paused = Some(reason);
+        self.budget_hold = Some(hold);
+    }
+
+    /// What a latched budget pause waits on (`None`: no budget pause).
+    pub fn budget_hold(&self) -> Option<&BudgetHold> {
+        self.budget_hold.as_ref()
+    }
+
+    /// The pause is released (`room.resumed` was recorded): calls may go
+    /// out again, each checked against the caps as always.
+    pub(crate) fn clear_budget_pause(&mut self) {
+        self.paused = None;
+        self.budget_hold = None;
+    }
+
+    /// The router saw the kill switch and recorded `kill.pulled`.
+    pub(crate) fn mark_killed(&mut self) {
+        self.killed = true;
+    }
+
+    fn seat_seed(&mut self, seed: &Seed) -> Result<(), EngineError> {
+        let actor = || Actor::system("seed");
+        let born = self.append(self.event(
+            actor(),
+            EventKind::PersonaBorn(PersonaBorn {
+                persona_id: seed.id.clone(),
+                name: seed.name.clone(),
+                birth_kind: BirthKind::Seed,
+                parents: vec![],
+                generation: 0,
+                inherited_memory_ids: vec![],
+                tools_allowed: seed.tools_allowed.clone(),
+            }),
+        ))?;
+        let versioned = self.append(
+            self.event(
+                actor(),
+                EventKind::PersonaVersioned(PersonaVersioned {
+                    persona_id: seed.id.clone(),
+                    version: 1,
+                    philosophy: seed.philosophy.clone(),
+                    provenance: seed_provenance(seed),
+                    mutation: Mutation::None,
+                    prev_version: None,
+                    diff: String::new(),
+                }),
+            )
+            .caused_by(born.id.clone()),
+        )?;
+        let reason = if seed.fixed {
+            FIXED_SEAT_REASON
+        } else {
+            "day-1 cast: drawn"
+        };
+        self.append(
+            self.event(
+                Actor::system("chair"),
+                EventKind::PersonaSeated(PersonaSeated {
+                    persona_id: seed.id.clone(),
+                    version: 1,
+                    reason: reason.into(),
+                }),
+            )
+            .caused_by(versioned.id),
+        )?;
+        if self.knobs.social.seed_memories == SeedMemories::Rich {
+            for text in &seed.seed_memories {
+                let memory = self.memory(seed.id.clone(), MemoryKind::Episodic, text.clone());
+                let memory = MemoryWritten {
+                    importance: SEED_MEMORY_IMPORTANCE,
+                    ..memory
+                };
+                self.append(
+                    self.event(actor(), EventKind::MemoryWritten(memory))
+                        .caused_by(born.id.clone()),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_nudge(&mut self, text: String) -> Result<(), EngineError> {
+        let memory = self.memory(
+            PersonaId::new(MODERATOR_ID),
+            MemoryKind::FromHuman,
+            text.clone(),
+        );
+        let nudged = self.append(self.event(
+            Actor::operator(),
+            EventKind::HumanNudged(HumanNudged {
+                text,
+                memory_id: memory.memory_id.clone(),
+            }),
+        ))?;
+        let memory = MemoryWritten {
+            importance: NUDGE_IMPORTANCE,
+            ..memory
+        };
+        self.append(
+            self.event(Actor::operator(), EventKind::MemoryWritten(memory))
+                .caused_by(nudged.id),
+        )?;
+        Ok(())
+    }
+
+    /// A day-0 memory with a fresh id and no links.
+    fn memory(&self, persona_id: PersonaId, kind: MemoryKind, text: String) -> MemoryWritten {
+        MemoryWritten {
+            memory_id: MemoryId::new(self.store.ids().next_id(prefix::MEMORY)),
+            persona_id,
+            kind,
+            text,
+            importance: SEED_MEMORY_IMPORTANCE,
+            day: 0,
+            links: vec![],
+            source_ids: vec![],
+            evidence: vec![],
+            about_persona_id: None,
+        }
+    }
+}

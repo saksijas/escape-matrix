@@ -1,0 +1,430 @@
+//! Shared plumbing of the `room` commands (v0 Task 12).
+//!
+//! Paths in `room.toml` are used as written: a relative path is relative
+//! to the directory `room` runs in. The data dir (reports, exports) is the
+//! directory of `paths.db`, as the engine's reports use it.
+//!
+//! Production ids and time: every store this binary opens uses
+//! `UlidGen` over `SystemClock`, so a restart never mints an id an earlier
+//! process used. `SeqIdGen` and `FakeClock` are for tests only.
+
+pub mod approve;
+pub mod diff;
+pub mod export;
+pub mod read;
+pub mod replay;
+pub mod resume;
+pub mod run; // v0 Task 14
+pub mod start;
+pub mod stop_all;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use room_core::config::OuterConfig;
+use room_core::event::Actor;
+use room_core::id::{RoomId, UlidGen};
+use room_core::kinds::{EventKind, RoomEnded, StopReason};
+use room_core::search::{BoxFuture, SearchError, SearchRequest, SearchResponse, WebSearch};
+use room_core::time::{Clock, SystemClock};
+use room_engine::day::DayOutcome;
+use room_engine::engine::Engine;
+use room_engine::search::{BraveSearch, FakeSearch};
+use room_llm::{HttpGet, MOCK_SCHEME, PriceTable, ReqwestTransport, Router, Secrets};
+use room_store::Store;
+use room_tools::KillSwitch;
+
+/// What every command gets from the global flags.
+pub struct Ctx {
+    pub config: PathBuf,
+}
+
+/// How a successful command exits (see `main.rs` for the codes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Ok,
+    /// A run stopped at a budget wall.
+    Paused,
+    /// A run stopped at the kill switch.
+    Killed,
+    // v0 Task 14 (ruling D21)
+    /// `room run` found a room that has ended (collapsed): nothing to run,
+    /// and a supervisor must not restart around it.
+    Ended,
+}
+
+impl Exit {
+    pub fn code(self) -> u8 {
+        match self {
+            Exit::Ok => 0,
+            Exit::Paused => 3,
+            Exit::Killed => 4,
+            Exit::Ended => 5, // v0 Task 14
+        }
+    }
+}
+
+pub type CmdResult = Result<Exit, String>;
+
+/// `room.toml`, parsed and validated. Parse errors never echo a value the
+/// parser rejected as a secret (room-core's validation).
+pub fn load_config(path: &Path) -> Result<OuterConfig, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read config {}: {e}", path.display()))?;
+    let mut cfg =
+        OuterConfig::from_toml_str(&text).map_err(|e| format!("config {}: {e}", path.display()))?;
+    // Ruling D41: relative `paths.seeds` resolve against the config's dir.
+    cfg.config_dir = Some(match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    });
+    Ok(cfg)
+}
+
+pub fn db_path(cfg: &OuterConfig) -> PathBuf {
+    PathBuf::from(&cfg.paths.db)
+}
+
+/// The directory of `paths.db`: reports and exports go under it.
+pub fn data_dir(cfg: &OuterConfig) -> PathBuf {
+    match db_path(cfg).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+pub fn kill_switch(cfg: &OuterConfig) -> Arc<KillSwitch> {
+    Arc::new(KillSwitch::new(PathBuf::from(&cfg.paths.kill_file)))
+}
+
+/// Opens `paths.db` with production ids and clock. `must_exist`: refuse
+/// instead of creating an empty DB (every command but `start`).
+pub fn open_store(cfg: &OuterConfig, must_exist: bool) -> Result<Store, String> {
+    let path = db_path(cfg);
+    if must_exist && !path.exists() {
+        return Err(format!(
+            "no room database at {} (paths.db); `room start` creates it",
+            path.display()
+        ));
+    }
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let ids = Arc::new(UlidGen::new(clock.clone()));
+    Store::open(&path, clock, ids).map_err(|e| format!("open {}: {e}", path.display()))
+}
+
+/// `--room-id`, or the DB's only room (v0 holds one room per DB).
+pub fn resolve_room(store: &Store, room: Option<&str>) -> Result<RoomId, String> {
+    let rooms = store.room_ids().map_err(|e| e.to_string())?;
+    match room {
+        Some(r) => {
+            let r = RoomId::new(r);
+            if rooms.contains(&r) {
+                Ok(r)
+            } else {
+                Err(format!("room.db holds no room {r}"))
+            }
+        }
+        None => match rooms.as_slice() {
+            [] => Err("room.db holds no room yet; `room start` creates one".into()),
+            [one] => Ok(one.clone()),
+            many => Err(format!(
+                "room.db holds {} rooms; pass --room-id",
+                many.len()
+            )),
+        },
+    }
+}
+
+/// The process lock of a room DB (see [`try_lock`]); dropping it releases it.
+pub struct RoomLock {
+    _conn: rusqlite::Connection,
+}
+
+/// One process runs a room DB at a time: an exclusive SQLite transaction
+/// on the side file `<paths.db>.lock`, held open until the process exits
+/// (the OS drops the file lock when the process dies, so a crash leaves no
+/// stale lock). `Ok(None)` when another process holds it. (`std`'s
+/// `File::try_lock` needs Rust 1.89; the workspace MSRV is 1.85.)
+pub fn try_lock(cfg: &OuterConfig) -> Result<Option<RoomLock>, String> {
+    let path = PathBuf::from(format!("{}.lock", cfg.paths.db));
+    let err = |e: rusqlite::Error| format!("lock {}: {e}", path.display());
+    let conn = rusqlite::Connection::open(&path).map_err(err)?;
+    conn.busy_timeout(Duration::ZERO).map_err(err)?;
+    match conn.execute_batch("BEGIN EXCLUSIVE") {
+        Ok(()) => Ok(Some(RoomLock { _conn: conn })),
+        Err(rusqlite::Error::SqliteFailure(f, _))
+            if matches!(
+                f.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(err(e)),
+    }
+}
+
+/// `room.toml` with every provider (and embeddings) served from the mock
+/// fixture `fixture` — `room start --mock <fixture>`: a run that cannot
+/// reach a provider or spend money.
+pub fn with_mock(mut cfg: OuterConfig, fixture: Option<&str>) -> OuterConfig {
+    if let Some(f) = fixture {
+        let url = format!("{MOCK_SCHEME}{f}");
+        for p in cfg.providers.values_mut() {
+            p.base_url = url.clone();
+        }
+        cfg.embeddings.base_url = url;
+    }
+    cfg
+}
+
+fn is_mock(url: &str) -> bool {
+    url.starts_with(MOCK_SCHEME)
+}
+
+/// Every provider a model role uses is a `mock://` fixture.
+pub fn models_are_mock(cfg: &OuterConfig) -> bool {
+    cfg.models.values().all(|m| {
+        cfg.providers
+            .get(&m.provider)
+            .is_some_and(|p| is_mock(&p.base_url))
+    })
+}
+
+/// Search when `search.base_url` is not a fixture in a `--mock` run: every
+/// query fails, so nothing leaves the machine.
+struct OffSearch;
+
+impl WebSearch for OffSearch {
+    fn search<'a>(
+        &'a self,
+        _req: &'a SearchRequest,
+    ) -> BoxFuture<'a, Result<SearchResponse, SearchError>> {
+        Box::pin(async {
+            Err(SearchError::Transport(
+                "search is off in a --mock run (search.base_url is not mock://)".into(),
+            ))
+        })
+    }
+}
+
+/// What a running room needs besides its store.
+pub struct Boot {
+    pub cfg: OuterConfig,
+    pub router: Router,
+    pub search: Arc<dyn WebSearch>,
+    pub kill: Arc<KillSwitch>,
+}
+
+/// Builds the router and search from `room.toml`, before any DB is touched.
+///
+/// A non-mock run is refused unless the price file has a row for every
+/// configured model (and the search provider), and unless every key it
+/// needs is in env (`Secrets` reads each named var once; a refusal names
+/// the var, never a value). It then prints one warning line naming the
+/// unverified prices in use.
+pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, String> {
+    let text = std::fs::read_to_string(prices)
+        .map_err(|e| format!("cannot read prices {}: {e}", prices.display()))?;
+    let table =
+        PriceTable::from_json(&text).map_err(|e| format!("prices {}: {e}", prices.display()))?;
+    let mock = models_are_mock(&cfg);
+    let search_mock = is_mock(&cfg.search.base_url);
+    let search_kind = match serde_json::to_value(cfg.search.kind) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => "unknown".to_owned(),
+    };
+    if !mock {
+        let mut missing = vec![];
+        let mut unverified = vec![];
+        for (role, m) in &cfg.models {
+            match table.get(&m.provider, &m.model) {
+                None => missing.push(format!("{}/{} (models.{role})", m.provider, m.model)),
+                Some(p) if !p.verified => {
+                    let name = format!("{}/{}", m.provider, m.model);
+                    if !unverified.contains(&name) {
+                        unverified.push(name);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        if !search_mock && !mock_flag {
+            match table.search_price(&search_kind) {
+                None => missing.push(format!("search {search_kind}")),
+                Some(p) if !p.verified => unverified.push(format!("search {search_kind}")),
+                Some(_) => {}
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "{} has no price for {}; a paid run needs a price for every configured model \
+                 so the caps can count its spend",
+                prices.display(),
+                missing.join(", ")
+            ));
+        }
+        if !unverified.is_empty() {
+            eprintln!(
+                "room: warning: unverified prices in use (copy them from the provider pages): {}",
+                unverified.join(", ")
+            );
+        }
+    }
+    let secrets = Secrets::from_env(&cfg);
+    let kill = kill_switch(&cfg);
+    let router = Router::from_config(&cfg, &secrets, table, kill.clone())
+        .map_err(|e| format!("cannot build the model router: {e}"))?;
+    let search: Arc<dyn WebSearch> =
+        if let Some(path) = cfg.search.base_url.strip_prefix(MOCK_SCHEME) {
+            Arc::new(
+                FakeSearch::from_fixture(Path::new(path))
+                    .map_err(|e| format!("search fixture {path}: {e}"))?,
+            )
+        } else if mock_flag || mock {
+            Arc::new(OffSearch)
+        } else {
+            let env = &cfg.search.api_key_env;
+            let Some(key) = secrets.get(env) else {
+                return Err(format!(
+                    "search ({search_kind}) needs its key, but env var {env} is not set"
+                ));
+            };
+            let http: Arc<dyn HttpGet> =
+                Arc::new(ReqwestTransport::new(room_llm::HTTP_TIMEOUT).map_err(|e| e.to_string())?);
+            Arc::new(BraveSearch::new(
+                cfg.search.base_url.clone(),
+                key.clone(),
+                http,
+            ))
+        };
+    Ok(Boot {
+        cfg,
+        router,
+        search,
+        kill,
+    })
+}
+
+/// Why and after which day a room ended, from its `room.ended`.
+pub fn ended_reason(store: &Store, room: &RoomId) -> Result<Option<(String, u32)>, String> {
+    let rows = store
+        .query_json(
+            "SELECT json_extract(json, '$.payload.reason') AS reason, \
+             json_extract(json, '$.payload.days') AS days FROM events \
+             WHERE session_id = ?1 AND kind = 'room.ended' ORDER BY seq LIMIT 1",
+            &[&room.as_str()],
+            &[],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().next().map(|r| {
+        (
+            r.get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?")
+                .to_owned(),
+            r.get("days")
+                .and_then(|v| v.as_u64())
+                .and_then(|d| u32::try_from(d).ok())
+                .unwrap_or(0),
+        )
+    }))
+}
+
+/// The last day that ended (0 when none has).
+fn days_ended(engine: &Engine) -> Result<u32, String> {
+    Ok(
+        match engine
+            .store
+            .last_day(&engine.room_id)
+            .map_err(|e| e.to_string())?
+        {
+            None => 0,
+            Some((d, true)) => d,
+            Some((d, false)) => d - 1,
+        },
+    )
+}
+
+/// Runs the room (D18: waiting through intervention windows, polling every
+/// `POLL_SECONDS` of real time). `room.ended` is recorded only when the
+/// room collapses (D14). Reaching `--days` is a run limit (ruling D19): the
+/// process stops and the room stays alive for `room resume`; so do a kill
+/// and a budget wall.
+pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("tokio runtime: {e}"))?;
+    let poll = Duration::from_secs(room_engine::human::POLL_SECONDS);
+    // v0 Task 14 (ruling D22): a full rolling cap window is re-checked
+    // once a minute.
+    let budget_poll = Duration::from_secs(room_engine::day::BUDGET_POLL_SECONDS);
+    let outcome = rt
+        .block_on(engine.run_attended(days, |w| {
+            tokio::time::sleep(match w {
+                room_engine::day::Wait::Window => poll,
+                room_engine::day::Wait::Budget => budget_poll,
+            })
+        }))
+        .map_err(|e| format!("room {} stopped: {e}", engine.room_id))?;
+    let room = engine.room_id.clone();
+    let end = |engine: &mut Engine, reason: StopReason| -> Result<String, String> {
+        let days = days_ended(engine)?;
+        let body = EventKind::RoomEnded(RoomEnded { reason, days });
+        engine
+            .append(engine.event(Actor::system("room"), body))
+            .map_err(|e| e.to_string())?;
+        let name = match serde_json::to_value(reason) {
+            Ok(serde_json::Value::String(s)) => s,
+            _ => "?".into(),
+        };
+        Ok(format!("room {room} ended: {name} after day {days}"))
+    };
+    match outcome {
+        DayOutcome::Completed => {
+            println!(
+                "room {room} stopped after its --days limit (day {} ended); `room resume` continues it",
+                days_ended(&engine)?
+            );
+            Ok(Exit::Ok)
+        }
+        DayOutcome::Collapsed => {
+            println!("{}", end(&mut engine, StopReason::Collapsed)?);
+            Ok(Exit::Ok)
+        }
+        DayOutcome::Killed => {
+            eprintln!(
+                "room {room} stopped: the kill switch is pulled ({}); \
+                 `room resume` releases it (recorded) and continues",
+                engine.kill.path().display()
+            );
+            Ok(Exit::Killed)
+        }
+        DayOutcome::Paused => {
+            // v0 Task 14 (D22): only a pause no wait can free gets here.
+            // Final review C1: naming the cap and its numbers.
+            let wall = engine
+                .budget_room()
+                .map(|r| r.describe())
+                .unwrap_or_default();
+            let wall = if wall.is_empty() {
+                "a configured lifetime session cap, or a call estimate over a cap by itself"
+                    .to_owned()
+            } else {
+                wall
+            };
+            eprintln!(
+                "room {room} paused at a budget wall that waiting cannot free ({wall}); \
+                 `room read costs` shows the spend; raise or remove the cap in room.toml, \
+                 then `room resume`"
+            );
+            Ok(Exit::Paused)
+        }
+    }
+}
+
+pub fn pretty(v: &serde_json::Value) -> Result<String, String> {
+    serde_json::to_string_pretty(v).map_err(|e| e.to_string())
+}

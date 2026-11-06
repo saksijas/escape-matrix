@@ -1,0 +1,24 @@
+[package]
+name = "room-e2e"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "End-to-end test harness; used by tests only, never by the room binary."
+
+[dependencies]
+room-core.workspace = true
+room-store.workspace = true
+room-llm.workspace = true
+room-tools.workspace = true
+tempfile.workspace = true
+similar.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+room-engine.workspace = true # retarget Task 4
+
+[lints]
+workspace = true

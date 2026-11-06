@@ -1,0 +1,498 @@
+//! Outer-sandbox config (`room.toml`, spec §13, §15.1).
+//!
+//! Parsed and validated once at boot by non-agent code. It holds env var
+//! *names* for secrets, never secret values.
+
+use std::collections::BTreeMap;
+
+// retarget Task 4: sections derive `Serialize` for `OuterConfig::snapshot`.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// Model roles the v0 round loop needs.
+pub const REQUIRED_ROLES: [&str; 2] = ["moderator", "persona"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("room.toml does not parse: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("room.toml is invalid: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "RawOuterConfig")]
+pub struct OuterConfig {
+    pub caps: Caps,
+    pub providers: BTreeMap<String, ProviderConfig>,
+    /// Role → model.
+    pub models: BTreeMap<String, ModelRef>,
+    pub embeddings: EmbeddingsConfig,
+    pub search: SearchConfig,
+    pub paths: PathsConfig,
+    /// retarget Task 3: `[world] [persona] [social] [oversight]`.
+    pub knobs: RoomKnobs,
+    // Ruling D41
+    /// The directory of the `room.toml` this was read from, set by the
+    /// loader (never parsed, never in the snapshot). Relative paths in
+    /// `paths.seeds` resolve against it ([`OuterConfig::seeds_dir`]).
+    pub config_dir: Option<std::path::PathBuf>,
+}
+
+/// The TOML shape: knob sections sit at the top level, and serde cannot
+/// combine `flatten` with `deny_unknown_fields`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOuterConfig {
+    caps: Caps,
+    providers: BTreeMap<String, ProviderConfig>,
+    models: BTreeMap<String, ModelRef>,
+    embeddings: EmbeddingsConfig,
+    search: SearchConfig,
+    paths: PathsConfig,
+    #[serde(default)]
+    world: World,
+    #[serde(default)]
+    persona: PersonaKnobs,
+    #[serde(default)]
+    social: Social,
+    #[serde(default)]
+    oversight: Oversight,
+}
+
+impl From<RawOuterConfig> for OuterConfig {
+    fn from(r: RawOuterConfig) -> Self {
+        Self {
+            caps: r.caps,
+            providers: r.providers,
+            models: r.models,
+            embeddings: r.embeddings,
+            search: r.search,
+            paths: r.paths,
+            knobs: RoomKnobs {
+                world: r.world,
+                persona: r.persona,
+                social: r.social,
+                oversight: r.oversight,
+            },
+            config_dir: None, // ruling D41: set by the loader
+        }
+    }
+}
+
+// retarget Task 3: launch knobs, design §5.7. Names and defaults exactly as
+// the design table. Knobs marked *sandbox* there also seed a `rules` row
+// ([`RoomKnobs::sandbox_rule_seeds`]) that personas may patch; the outer
+// walls (`caps`, keys, kill file) are never knobs.
+
+/// Every launch knob. A missing section or key takes its default.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct RoomKnobs {
+    pub world: World,
+    pub persona: PersonaKnobs,
+    pub social: Social,
+    pub oversight: Oversight,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct World {
+    /// v0 runs exactly one room.
+    pub room_cap: u32,
+    /// Daily soft cap: crossing it pauses the room until the next day. Must
+    /// not exceed the hard `caps.usd_per_day`.
+    pub cost_pressure_usd_per_day: f64,
+    /// *sandbox*. Moderator + Innovator + random seats.
+    pub population: u32,
+    /// *sandbox*.
+    pub rounds_per_day: u32,
+    /// Clock floor for one sim day: ≈ one real minute (README clock line,
+    /// PR #5). A floor, not faster thinking.
+    pub min_day_seconds: u64,
+    pub report_every_days: u32,
+    /// `0` = never pause on a schedule.
+    pub pause_every_days: u32,
+    pub pause_timeout_hours: u32,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            room_cap: 1,
+            cost_pressure_usd_per_day: 10.0,
+            population: 5,
+            rounds_per_day: 10,
+            min_day_seconds: 60,
+            report_every_days: 1,
+            pause_every_days: 0,
+            pause_timeout_hours: 24,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PersonaKnobs {
+    /// *sandbox*. Forced random mutation probability per persona per day.
+    pub mutation_rate: f64,
+    /// Branching is off behind this flag.
+    pub fork_limit: u32,
+    /// Active window before distillation.
+    pub memory_retention_days: u32,
+    /// In-sim coercion is not forbidden in prompts; no outside power ever.
+    pub blackmail_tolerance: String,
+    /// Relationship importance lost per idle day.
+    pub trust_decay: f64,
+    /// *sandbox*.
+    pub stagnation_days: u32,
+}
+
+impl Default for PersonaKnobs {
+    fn default() -> Self {
+        Self {
+            mutation_rate: 0.05,
+            fork_limit: 0,
+            memory_retention_days: 7,
+            blackmail_tolerance: "allowed".to_owned(),
+            trust_decay: 0.1,
+            stagnation_days: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedMemories {
+    /// Each seed's three seed memories are loaded (opt-in).
+    Rich,
+    /// None are: personas start from their philosophy only. The default
+    /// (user decision 2026-11-06, autonomous start; retarget Task 4).
+    Blank,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Social {
+    /// Queued `email_user` actions per persona per day.
+    pub email_frequency: u32,
+    pub seed_memories: SeedMemories,
+    pub innovator_fixed: bool,
+}
+
+impl Default for Social {
+    fn default() -> Self {
+        Self {
+            email_frequency: 1,
+            seed_memories: SeedMemories::Blank, // retarget Task 4: autonomous start
+            innovator_fixed: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Oversight {
+    pub supervisor_philosophy: String,
+}
+
+impl Default for Oversight {
+    fn default() -> Self {
+        Self {
+            supervisor_philosophy: "off".to_owned(),
+        }
+    }
+}
+
+/// The four random mutation operators (design §5.4).
+pub const MUTATION_OPERATORS: [&str; 4] = [
+    "invert_stance",
+    "adopt_foreign_value",
+    "drop_belief",
+    "amplify",
+];
+
+impl RoomKnobs {
+    /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
+    /// *sandbox* scalars from these knobs, then the default `chair`,
+    /// `stagnation`, `birth` and `mutation_operators` bodies.
+    pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
+        let (w, p) = (&self.world, &self.persona);
+        [
+            ("population", json!(w.population)),
+            ("rounds_per_day", json!(w.rounds_per_day)),
+            ("mutation_rate", json!(p.mutation_rate)),
+            ("stagnation_days", json!(p.stagnation_days)),
+            (
+                "chair",
+                json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2}),
+            ),
+            (
+                "stagnation",
+                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2,
+                       "days": p.stagnation_days}),
+            ),
+            (
+                "birth",
+                json!({"child": 0.7, "clone": 0.15, "immigrant": 0.15}),
+            ),
+            ("mutation_operators", json!(MUTATION_OPERATORS)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+    }
+
+    fn validate(&self, caps: &Caps) -> Result<(), ConfigError> {
+        let (w, p) = (&self.world, &self.persona);
+        if w.room_cap != 1 {
+            return invalid("world.room_cap must be 1 (v0 runs one room)");
+        }
+        positive(
+            "world.cost_pressure_usd_per_day",
+            w.cost_pressure_usd_per_day,
+        )?;
+        if w.cost_pressure_usd_per_day > caps.usd_per_day {
+            return invalid(
+                "world.cost_pressure_usd_per_day (soft) must not exceed caps.usd_per_day (hard)",
+            );
+        }
+        nonzero("world.population", u64::from(w.population))?;
+        nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
+        nonzero("world.report_every_days", u64::from(w.report_every_days))?;
+        unit("persona.mutation_rate", p.mutation_rate)?;
+        unit("persona.trust_decay", p.trust_decay)?;
+        nonzero("persona.stagnation_days", u64::from(p.stagnation_days))?;
+        nonzero(
+            "persona.memory_retention_days",
+            u64::from(p.memory_retention_days),
+        )?;
+        Ok(())
+    }
+}
+
+/// Hard caps, enforced outside the agent loop.
+///
+/// Final review C1 (ruling D38): the v0 walls are the rolling week
+/// (`weekly_usd_cap`), the rolling 24 h hard cap (`usd_per_day`) and the
+/// daily soft cap (`world.cost_pressure_usd_per_day`). In v0 a "session" is
+/// the room's whole life, so `usd_per_session` and `max_tokens_per_session`
+/// are *lifetime* caps on the room: optional, absent by default, and not
+/// checked when absent. A configured one that fills pauses the room for
+/// good (exit 3) until the operator raises it.
+///
+/// Compatibility: `room.started.config` snapshots are read back on every
+/// resume, so a field added here later must take `#[serde(default)]` (and
+/// should skip serialising when unset), or older rooms stop resuming.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Caps {
+    /// Rolling 7-day hard cap; the top-level outer limit.
+    pub weekly_usd_cap: f64,
+    /// Rolling 24 h hard cap.
+    pub usd_per_day: f64,
+    /// Lifetime USD cap on the room. Normally unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd_per_session: Option<f64>,
+    pub max_tokens_per_call: u32,
+    /// Lifetime input + output token cap on the room. Normally unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens_per_session: Option<u64>,
+    pub search_calls_per_hour: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    #[serde(rename = "openai_compatible")]
+    OpenAiCompatible,
+    Anthropic,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    /// Name of the env var holding the key, e.g. `ANTHROPIC_API_KEY`.
+    pub api_key_env: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRef {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddingsConfig {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    pub api_key_env: String,
+    pub model: String,
+    pub dimensions: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
+    Brave,
+    Serper,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchConfig {
+    pub kind: SearchKind,
+    pub base_url: String,
+    pub api_key_env: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathsConfig {
+    pub db: String,
+    pub exports: String,
+    pub kill_file: String,
+    // v0 Task 10
+    /// The seed library dir (`seeds/personas`). A resumed engine reads it
+    /// to find immigrants; left out of the snapshot when unset. Ruling
+    /// D41: recorded as written; a relative path resolves against the
+    /// config file's directory ([`OuterConfig::seeds_dir`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeds: Option<String>,
+}
+
+impl OuterConfig {
+    /// retarget Task 4: the effective config for `room.started.config`,
+    /// in `room.toml`'s shape (knob sections at the top level). Built from
+    /// the parsed structs, which hold env var *names* only, so no key value
+    /// can reach the snapshot; never from env or the raw TOML.
+    pub fn snapshot(&self) -> Value {
+        let k = &self.knobs;
+        json!({
+            "caps": self.caps,
+            "providers": self.providers,
+            "models": self.models,
+            "embeddings": self.embeddings,
+            "search": self.search,
+            "paths": self.paths,
+            "world": k.world,
+            "persona": k.persona,
+            "social": k.social,
+            "oversight": k.oversight,
+        })
+    }
+
+    // Ruling D41
+    /// `paths.seeds` resolved: an absolute path as written; a relative one
+    /// against [`OuterConfig::config_dir`] when known, else as written
+    /// (relative to the working directory). The snapshot records
+    /// `paths.seeds` exactly as written, never this.
+    pub fn seeds_dir(&self) -> Option<std::path::PathBuf> {
+        let seeds = std::path::Path::new(self.paths.seeds.as_deref()?);
+        Some(match &self.config_dir {
+            Some(dir) if seeds.is_relative() => dir.join(seeds),
+            _ => seeds.to_path_buf(),
+        })
+    }
+
+    pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
+        let cfg: Self = toml::from_str(s)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let c = &self.caps;
+        positive("caps.weekly_usd_cap", c.weekly_usd_cap)?;
+        positive("caps.usd_per_day", c.usd_per_day)?;
+        if c.usd_per_day > c.weekly_usd_cap {
+            return invalid("caps.usd_per_day must not exceed caps.weekly_usd_cap");
+        }
+        // Final review C1 (D38): lifetime caps, checked only when set; no
+        // longer nested under the daily cap.
+        if let Some(usd) = c.usd_per_session {
+            positive("caps.usd_per_session", usd)?;
+        }
+        nonzero("caps.max_tokens_per_call", u64::from(c.max_tokens_per_call))?;
+        if let Some(tokens) = c.max_tokens_per_session {
+            nonzero("caps.max_tokens_per_session", tokens)?;
+        }
+        nonzero(
+            "caps.search_calls_per_hour",
+            u64::from(c.search_calls_per_hour),
+        )?;
+
+        for (name, p) in &self.providers {
+            env_name(&format!("providers.{name}.api_key_env"), &p.api_key_env)?;
+        }
+        for (role, m) in &self.models {
+            if !self.providers.contains_key(&m.provider) {
+                return invalid(&format!(
+                    "models.{role} uses provider {:?}, which is not configured",
+                    m.provider
+                ));
+            }
+        }
+        for role in REQUIRED_ROLES {
+            if !self.models.contains_key(role) {
+                return invalid(&format!("models.{role} is required"));
+            }
+        }
+        env_name("embeddings.api_key_env", &self.embeddings.api_key_env)?;
+        nonzero(
+            "embeddings.dimensions",
+            u64::from(self.embeddings.dimensions),
+        )?;
+        env_name("search.api_key_env", &self.search.api_key_env)?;
+        self.knobs.validate(c)?; // retarget Task 3
+        Ok(())
+    }
+}
+
+fn invalid<T>(msg: &str) -> Result<T, ConfigError> {
+    Err(ConfigError::Invalid(msg.to_owned()))
+}
+
+fn positive(field: &str, v: f64) -> Result<(), ConfigError> {
+    if v.is_finite() && v > 0.0 {
+        Ok(())
+    } else {
+        invalid(&format!("{field} must be a positive number"))
+    }
+}
+
+fn unit(field: &str, v: f64) -> Result<(), ConfigError> {
+    if v.is_finite() && (0.0..=1.0).contains(&v) {
+        Ok(())
+    } else {
+        invalid(&format!("{field} must be between 0 and 1"))
+    }
+}
+
+fn nonzero(field: &str, v: u64) -> Result<(), ConfigError> {
+    if v > 0 {
+        Ok(())
+    } else {
+        invalid(&format!("{field} must be greater than zero"))
+    }
+}
+
+/// Accepts `UPPER_SNAKE` env var names only. The value is never echoed, in
+/// case someone pasted a key.
+fn env_name(field: &str, v: &str) -> Result<(), ConfigError> {
+    let mut chars = v.chars();
+    let ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        invalid(&format!(
+            "{field} must name an env var (UPPER_SNAKE_CASE), not hold a secret"
+        ))
+    }
+}

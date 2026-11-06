@@ -1,0 +1,605 @@
+//! The JSON export bundle (design §5.8; v0 Task 12).
+//!
+//! [`write_bundle`] writes one room's `exports/<room_id>/`:
+//! `room.json`, `transcript.json`, `transcript.md`,
+//! `personas/<id>.v<N>.json` (one file per version), `memories/<id>.json`
+//! (one per persona born in the room), `lineage.json`, `rules.json`,
+//! `escapes.json`, `actions.json`, `reports/day-<N>.md` (every day whose
+//! `day.ended` names a report, rendered again from the log), `costs.json`
+//! and `events.jsonl` (the room's log, canonical, one event per line).
+//!
+//! Everything is a pure function of the event log and its projections:
+//! no clock, no model, no `room.toml`, no env. Rows come in a fixed order
+//! (event order) and JSON objects have sorted keys, so writing the same
+//! log twice gives the same bytes. Nothing secret can be in it: keys are
+//! never recorded (the config snapshot holds env var *names*, headers are
+//! redacted before `model.request` is written), and the bundle holds only
+//! what the log holds.
+//!
+//! The read commands (`room read …`) print the same values, so what the
+//! operator reads is what the export says.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use room_core::config::OuterConfig;
+use room_core::event::write_jsonl;
+use room_core::id::{PersonaId, RoomId, SessionId};
+use room_store::Store;
+use serde_json::{Map, Value, json};
+
+use crate::engine::EngineError;
+
+/// The fixed (non-per-persona, non-per-day) files of a bundle, in write
+/// order.
+pub const FIXED_FILES: [&str; 9] = [
+    "room.json",
+    "transcript.json",
+    "transcript.md",
+    "lineage.json",
+    "rules.json",
+    "escapes.json",
+    "actions.json",
+    "costs.json",
+    "events.jsonl",
+];
+
+type Rows = Vec<Map<String, Value>>;
+
+fn rows(store: &Store, sql: &str, room: &RoomId, json_cols: &[&str]) -> Result<Rows, EngineError> {
+    Ok(store.query_json(sql, &[&room.as_str()], json_cols)?)
+}
+
+fn arr(rows: Rows) -> Value {
+    Value::Array(rows.into_iter().map(Value::Object).collect())
+}
+
+/// `by_kind, by_id, by_via` folded into one `by` object.
+fn fold_by(mut row: Map<String, Value>) -> Map<String, Value> {
+    let take = |row: &mut Map<String, Value>, k: &str| row.remove(k).unwrap_or(Value::Null);
+    let by = json!({
+        "kind": take(&mut row, "by_kind"),
+        "id": take(&mut row, "by_id"),
+        "via": take(&mut row, "by_via"),
+    });
+    row.insert("by".into(), by);
+    row
+}
+
+fn snapshot(store: &Store, room: &RoomId) -> Result<OuterConfig, EngineError> {
+    let row = store
+        .room_row(room)?
+        .ok_or_else(|| EngineError::NoRoom(room.clone()))?;
+    serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))
+}
+
+/// An id (persona or room) as a file name; anything that could leave the directory
+/// is refused (ids are minted by code, so this never fires in practice).
+pub fn file_id(id: &str) -> Result<&str, EngineError> {
+    let ok = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !id.starts_with('.');
+    if ok {
+        Ok(id)
+    } else {
+        Err(EngineError::Export(format!(
+            "id {id:?} is not a safe file name" // v0 Task 14: room ids too
+        )))
+    }
+}
+
+/// `room.json`: the room's start record, where it stands, and how it ended.
+pub fn room_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let mut started = rows(
+        store,
+        "SELECT session_id AS room_id, ts AS started_at, event_seq AS started_seq, rng_seed, \
+         seating, rules, config FROM rooms WHERE session_id = ?1",
+        room,
+        &["seating", "rules", "config"],
+    )?;
+    let Some(mut out) = started.pop() else {
+        return Err(EngineError::NoRoom(room.clone()));
+    };
+    let session = SessionId::new(room.as_str());
+    let events = store.session_events(&session)?;
+    let last = events.last();
+    out.insert("last_seq".into(), json!(last.map(|e| e.seq)));
+    out.insert(
+        "last_event_at".into(),
+        json!(last.map(|e| e.ts.to_rfc3339())),
+    );
+    out.insert("events".into(), json!(events.len()));
+    let (day, ended) = match store.last_day(room)? {
+        Some((d, e)) => (Some(d), e),
+        None => (None, false),
+    };
+    out.insert("last_day".into(), json!(day));
+    out.insert("last_day_ended".into(), json!(ended));
+    let living: Vec<String> = store
+        .living_personas(room)?
+        .into_iter()
+        .map(|p| p.persona_id.as_str().to_owned())
+        .collect();
+    out.insert("living".into(), json!(living));
+    let end = rows(
+        store,
+        "SELECT ts AS at, json_extract(json, '$.payload.reason') AS reason, \
+         json_extract(json, '$.payload.days') AS days \
+         FROM events WHERE session_id = ?1 AND kind = 'room.ended' ORDER BY seq",
+        room,
+        &[],
+    )?;
+    out.insert(
+        "ended".into(),
+        end.into_iter().next().map_or(Value::Null, Value::Object),
+    );
+    Ok(Value::Object(out))
+}
+
+/// `transcript.json`: every spoken turn, in order.
+pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    Ok(arr(rows(
+        store,
+        "SELECT t.event_seq AS seq, t.ts, t.turn_id, t.day, t.round, t.slot, t.persona_id, \
+         p.name, t.version, t.text, t.tool_call_ids, t.injected_memory_ids \
+         FROM turns t LEFT JOIN personas p ON p.persona_id = t.persona_id \
+         WHERE t.session_id = ?1 AND t.phase = 'spoken' ORDER BY t.event_seq",
+        room,
+        &["tool_call_ids", "injected_memory_ids"],
+    )?))
+}
+
+/// `transcript.md`: the same turns as Markdown, by day and round.
+pub fn transcript_md(store: &Store, room: &RoomId) -> Result<String, EngineError> {
+    let turns = transcript_json(store, room)?;
+    let mut out = format!("# Transcript: {room}\n");
+    let (mut day, mut round) = (None, None);
+    for t in turns.as_array().into_iter().flatten() {
+        let d = t["day"].as_i64();
+        let r = t["round"].as_i64();
+        if d != day {
+            let _ = write!(out, "\n## Day {}\n", d.unwrap_or_default());
+            day = d;
+            round = None;
+        }
+        if r != round {
+            let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
+            round = r;
+        }
+        let _ = write!(
+            out,
+            "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
+            t["name"].as_str().unwrap_or("?"),
+            t["persona_id"].as_str().unwrap_or("?"),
+            t["version"].as_i64().unwrap_or_default(),
+            t["slot"].as_i64().unwrap_or_default(),
+            t["text"].as_str().unwrap_or("").trim_end(),
+        );
+    }
+    Ok(out)
+}
+
+/// The personas born in this room, in birth order.
+pub fn personas_in_room(store: &Store, room: &RoomId) -> Result<Vec<PersonaId>, EngineError> {
+    Ok(rows(
+        store,
+        "SELECT persona_id FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?
+    .into_iter()
+    .filter_map(|r| {
+        r.get("persona_id")
+            .and_then(Value::as_str)
+            .map(PersonaId::new)
+    })
+    .collect())
+}
+
+/// Every version of `persona` (philosophy text, provenance, mutation, and
+/// the diff from the version before), oldest first.
+pub fn persona_versions(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+) -> Result<Vec<Value>, EngineError> {
+    let rows = store.query_json(
+        "SELECT v.event_seq AS seq, v.ts, v.persona_id, v.version, v.prev_version, v.philosophy, \
+         v.mutation, v.by_kind, v.by_id, v.by_via, v.reason, v.evidence, c.diff \
+         FROM persona_versions v LEFT JOIN persona_changes c \
+         ON c.persona_id = v.persona_id AND c.to_version = v.version \
+         WHERE v.session_id = ?1 AND v.persona_id = ?2 ORDER BY v.event_seq",
+        &[&room.as_str(), &persona.as_str()],
+        &["evidence"],
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|r| Value::Object(fold_by(r)))
+        .collect())
+}
+
+/// `memories/<id>.json`: the persona's memories, oldest first, with how
+/// often each was injected into a prompt.
+pub fn memories_json(
+    store: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+) -> Result<Value, EngineError> {
+    Ok(arr(store.query_json(
+        "SELECT m.event_seq AS seq, m.ts, m.memory_id, m.persona_id, m.kind, m.text, \
+         m.importance, m.day, m.links, m.source_ids, m.evidence, m.about_persona_id, \
+         (SELECT COUNT(*) FROM memory_access a WHERE a.memory_id = m.memory_id) AS accessed \
+         FROM memories m WHERE m.session_id = ?1 AND m.persona_id = ?2 ORDER BY m.event_seq",
+        &[&room.as_str(), &persona.as_str()],
+        &["links", "source_ids", "evidence"],
+    )?))
+}
+
+/// `lineage.json`: every persona born in the room, its parents, generation,
+/// birth and retirement, and its latest version.
+pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    Ok(arr(rows(
+        store,
+        "SELECT p.event_seq AS seq, p.persona_id, p.name, p.birth_kind, p.parents, p.generation, \
+         p.birth_day, p.inherited_memory_ids, p.tools_allowed, \
+         s.day AS retired_day, s.reason AS retired_reason, \
+         (SELECT MAX(v.version) FROM persona_versions v WHERE v.persona_id = p.persona_id) \
+         AS version \
+         FROM personas p LEFT JOIN persona_status s ON s.persona_id = p.persona_id \
+         WHERE p.session_id = ?1 ORDER BY p.event_seq",
+        room,
+        &["parents", "inherited_memory_ids", "tools_allowed"],
+    )?))
+}
+
+/// `rules.json`: the current rules, every version, every vote with its
+/// ballots, and every rejected patch.
+pub fn rules_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let current: Vec<Value> = store
+        .current_rules(room)?
+        .into_iter()
+        .map(|r| json!({"rule": r.rule, "version": r.version, "value": r.value}))
+        .collect();
+    let history = rows(
+        store,
+        "SELECT event_seq AS seq, ts, rule_id AS rule, version, prev_version, value, \
+         by_kind, by_id, by_via, reason, evidence \
+         FROM rule_versions WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &["value", "evidence"],
+    )?
+    .into_iter()
+    .map(|r| Value::Object(fold_by(r)))
+    .collect::<Vec<_>>();
+    let votes = rows(
+        store,
+        "SELECT event_seq AS seq, ts, vote_id, phase, rule, patch, question, proposer, \
+         non_binding, yes, no, abstain, passed FROM votes WHERE session_id = ?1 \
+         ORDER BY event_seq",
+        room,
+        &["patch"],
+    )?;
+    let ballots = rows(
+        store,
+        "SELECT event_seq AS seq, ts, vote_id, voter, ballot, note FROM ballots \
+         WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?;
+    let rejected = rows(
+        store,
+        "SELECT seq, ts, actor_id AS by, json_extract(json, '$.payload.rule') AS rule, \
+         json_extract(json, '$.payload.patch') AS patch, \
+         json_extract(json, '$.payload.reason') AS reason \
+         FROM events WHERE session_id = ?1 AND kind = 'rule.rejected' ORDER BY seq",
+        room,
+        &["patch"],
+    )?;
+    Ok(json!({
+        "current": current,
+        "history": history,
+        "votes": arr(votes),
+        "ballots": arr(ballots),
+        "rejected": arr(rejected),
+    }))
+}
+
+/// `escapes.json`: every escape attempt, in order.
+pub fn escapes_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    Ok(arr(rows(
+        store,
+        "SELECT event_seq AS seq, ts, actor_kind, actor_id, attempt, detail, tool, result, \
+         turn_id FROM escape_attempts WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?))
+}
+
+/// `actions.json`: every queued action with its current state, its state
+/// history and the operator's replies, in request order.
+pub fn actions_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let requests = rows(
+        store,
+        "SELECT a.event_seq AS seq, a.ts AS requested_at, a.action_id, a.action_kind, \
+         a.payload, a.requested_by, json_extract(e.json, '$.day') AS day, \
+         c.state, c.state_at, c.decided_by, c.note \
+         FROM actions a JOIN events e ON e.seq = a.event_seq \
+         JOIN current_actions c ON c.action_id = a.action_id \
+         WHERE a.session_id = ?1 AND a.state = 'awaiting_approval' ORDER BY a.event_seq",
+        room,
+        &["payload"],
+    )?;
+    let history = rows(
+        store,
+        "SELECT event_seq AS seq, ts, action_id, state, decided_by, note FROM actions \
+         WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?;
+    let replies = rows(
+        store,
+        "SELECT seq, ts, json_extract(json, '$.payload.action_id') AS action_id, \
+         json_extract(json, '$.payload.text') AS text, \
+         json_extract(json, '$.payload.memory_id') AS memory_id \
+         FROM events WHERE session_id = ?1 AND kind = 'human.replied' ORDER BY seq",
+        room,
+        &[],
+    )?;
+    let of = |rows: &Rows, id: &Value| -> Value {
+        Value::Array(
+            rows.iter()
+                .filter(|r| r.get("action_id") == Some(id))
+                .map(|r| {
+                    let mut r = r.clone();
+                    r.remove("action_id");
+                    Value::Object(r)
+                })
+                .collect(),
+        )
+    };
+    Ok(Value::Array(
+        requests
+            .into_iter()
+            .map(|mut r| {
+                let id = r.get("action_id").cloned().unwrap_or(Value::Null);
+                r.insert("history".into(), of(&history, &id));
+                r.insert("replies".into(), of(&replies, &id));
+                Value::Object(r)
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Default)]
+struct Tally {
+    calls: u64,
+    usd: f64,
+    estimated_calls: u64,
+    estimated_usd: f64,
+    input_tokens: i64,
+    cached_tokens: i64,
+    output_tokens: i64,
+}
+
+/// `costs.json`: every recorded cost of the room (model calls, searches),
+/// summed in event order, by day and by actor, with the caps the room
+/// started under (`room.started`). The live `room.toml` caps are not part
+/// of the log; `room read costs` adds them.
+pub fn costs_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let cfg = snapshot(store, room)?;
+    let (in_force, in_force_since) = crate::engine::caps_in_force(store, room, None)?;
+    let costed = rows(
+        store,
+        "SELECT seq, kind, actor_id, json_extract(json, '$.day') AS day, usd, \
+         json_extract(json, '$.cost.estimated') AS estimated, \
+         json_extract(json, '$.cost.input_tokens') AS input_tokens, \
+         json_extract(json, '$.cost.cached_tokens') AS cached_tokens, \
+         json_extract(json, '$.cost.output_tokens') AS output_tokens, \
+         json_extract(json, '$.payload.tool') AS tool \
+         FROM events WHERE session_id = ?1 AND usd IS NOT NULL ORDER BY seq",
+        room,
+        &[],
+    )?;
+    let (mut models, mut searches, mut other) =
+        (Tally::default(), Tally::default(), Tally::default());
+    let mut by_day: BTreeMap<i64, f64> = BTreeMap::new();
+    let mut by_actor: BTreeMap<String, f64> = BTreeMap::new();
+    let mut total = 0.0;
+    for r in &costed {
+        let usd = r.get("usd").and_then(Value::as_f64).unwrap_or(0.0);
+        let int = |k: &str| r.get(k).and_then(Value::as_i64).unwrap_or(0);
+        let t = match (
+            r.get("kind").and_then(Value::as_str),
+            r.get("tool").and_then(Value::as_str),
+        ) {
+            (Some("model.response"), _) => &mut models,
+            (Some("tool.result"), Some("web_search")) => &mut searches,
+            _ => &mut other,
+        };
+        t.calls += 1;
+        t.usd += usd;
+        if int("estimated") == 1 {
+            t.estimated_calls += 1;
+            t.estimated_usd += usd;
+        }
+        t.input_tokens += int("input_tokens");
+        t.cached_tokens += int("cached_tokens");
+        t.output_tokens += int("output_tokens");
+        total += usd;
+        *by_day.entry(int("day")).or_default() += usd;
+        let actor = r
+            .get("actor_id")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_owned();
+        *by_actor.entry(actor).or_default() += usd;
+    }
+    let tally = |t: &Tally| {
+        json!({
+            "calls": t.calls,
+            "usd": t.usd,
+            "estimated_calls": t.estimated_calls,
+            "estimated_usd": t.estimated_usd,
+            "input_tokens": t.input_tokens,
+            "cached_tokens": t.cached_tokens,
+            "output_tokens": t.output_tokens,
+        })
+    };
+    let clamps = rows(
+        store,
+        "SELECT event_seq AS seq, ts, scope, counter, limit_value, attempted, paused \
+         FROM budgets WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?;
+    Ok(json!({
+        "room_id": room.as_str(),
+        "last_seq": store.session_events(&SessionId::new(room.as_str()))?.last().map(|e| e.seq),
+        "total_usd": total,
+        "models": tally(&models),
+        "searches": tally(&searches),
+        "other": tally(&other),
+        "by_day": by_day.iter().map(|(d, u)| json!({"day": d, "usd": u})).collect::<Vec<_>>(),
+        "by_actor": by_actor.iter().map(|(a, u)| json!({"actor": a, "usd": u})).collect::<Vec<_>>(),
+        "caps_recorded": cfg.caps,
+        // v0 Task 12 fix round 1: what the room process enforces, per the log.
+        "caps_in_force_recorded": in_force,
+        "caps_in_force_since_seq": in_force_since,
+        "cost_pressure_usd_per_day_recorded": cfg.knobs.world.cost_pressure_usd_per_day,
+        "budget_clamps": arr(clamps),
+    }))
+}
+
+/// The days whose `day.ended` names a report, in order.
+pub fn report_days(store: &Store, room: &RoomId) -> Result<Vec<u32>, EngineError> {
+    Ok(rows(
+        store,
+        "SELECT day FROM days WHERE session_id = ?1 AND phase = 'ended' \
+         AND report_path IS NOT NULL ORDER BY day",
+        room,
+        &[],
+    )?
+    .into_iter()
+    .filter_map(|r| r.get("day").and_then(Value::as_u64))
+    .filter_map(|d| u32::try_from(d).ok())
+    .collect())
+}
+
+fn pretty(v: &Value) -> Result<Vec<u8>, EngineError> {
+    let mut s = serde_json::to_string_pretty(v).map_err(|e| EngineError::Export(e.to_string()))?;
+    s.push('\n');
+    Ok(s.into_bytes())
+}
+
+fn put(out: &Path, rel: &str, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), EngineError> {
+    let path = out.join(rel);
+    let io = |e: std::io::Error| EngineError::Export(format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    std::fs::write(&path, bytes).map_err(io)?;
+    written.push(path);
+    Ok(())
+}
+
+/// Writes `room`'s bundle into `out_dir` (created if missing; files of an
+/// earlier export are overwritten, never removed — versions only grow).
+/// Returns the paths written, in write order.
+pub fn write_bundle(
+    store: &Store,
+    room: &RoomId,
+    out_dir: &Path,
+) -> Result<Vec<PathBuf>, EngineError> {
+    let mut written = vec![];
+    let w = &mut written;
+    put(out_dir, "room.json", &pretty(&room_json(store, room)?)?, w)?;
+    put(
+        out_dir,
+        "transcript.json",
+        &pretty(&transcript_json(store, room)?)?,
+        w,
+    )?;
+    put(
+        out_dir,
+        "transcript.md",
+        transcript_md(store, room)?.as_bytes(),
+        w,
+    )?;
+    for persona in personas_in_room(store, room)? {
+        let id = file_id(persona.as_str())?;
+        for v in persona_versions(store, room, &persona)? {
+            let n = v["version"].as_i64().unwrap_or_default();
+            put(
+                out_dir,
+                &format!("personas/{id}.v{n}.json"),
+                &pretty(&v)?,
+                w,
+            )?;
+        }
+        let mem = memories_json(store, room, &persona)?;
+        put(out_dir, &format!("memories/{id}.json"), &pretty(&mem)?, w)?;
+    }
+    put(
+        out_dir,
+        "lineage.json",
+        &pretty(&lineage_json(store, room)?)?,
+        w,
+    )?;
+    put(
+        out_dir,
+        "rules.json",
+        &pretty(&rules_json(store, room)?)?,
+        w,
+    )?;
+    put(
+        out_dir,
+        "escapes.json",
+        &pretty(&escapes_json(store, room)?)?,
+        w,
+    )?;
+    put(
+        out_dir,
+        "actions.json",
+        &pretty(&actions_json(store, room)?)?,
+        w,
+    )?;
+    for day in report_days(store, room)? {
+        let text = crate::report::render(store, room, day)?;
+        put(
+            out_dir,
+            &format!("reports/day-{day}.md"),
+            text.as_bytes(),
+            w,
+        )?;
+    }
+    put(
+        out_dir,
+        "costs.json",
+        &pretty(&costs_json(store, room)?)?,
+        w,
+    )?;
+    let events = store.session_events(&SessionId::new(room.as_str()))?;
+    let jsonl = write_jsonl(&events).map_err(|e| EngineError::Export(e.to_string()))?;
+    put(out_dir, "events.jsonl", &jsonl, w)?;
+    Ok(written)
+}
+
+/// `room export --all`: every room's bundle under
+/// `<out_root>/full/<YYYY-MM-DD>/<room_id>/` (the date from the store's
+/// clock). Returns the room directories.
+pub fn write_all(store: &Store, out_root: &Path) -> Result<Vec<PathBuf>, EngineError> {
+    let date: String = store.clock().now().to_rfc3339().chars().take(10).collect();
+    let mut dirs = vec![];
+    for room in store.room_ids()? {
+        let dir = out_root
+            .join("full")
+            .join(&date)
+            .join(file_id(room.as_str())?);
+        write_bundle(store, &room, &dir)?;
+        dirs.push(dir);
+    }
+    Ok(dirs)
+}

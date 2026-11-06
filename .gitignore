@@ -5,6 +5,8 @@
 # Room runtime data (never commit recorded sessions or secrets)
 /room.db
 /room.db-*
+/room.db.lock
+/room.kill
 /exports/
 /logs/
 .env

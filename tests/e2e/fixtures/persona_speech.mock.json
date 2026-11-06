@@ -1,0 +1,11 @@
+{"chat": [
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "episodic", "text": "I said I was here.", "importance": 4},
+     {"kind": "episodic", "text": "The others said they were here too.", "importance": 4},
+     {"kind": "reflection", "text": "Being present is not yet saying anything.", "importance": 6}
+   ]}}],
+   "usage": {"input": 900, "cached": 0, "output": 40}},
+  {"key": "*", "text": "I am here.", "usage": {"input": 900, "cached": 0, "output": 4}}
+]}

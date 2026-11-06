@@ -1,0 +1,230 @@
+# Deploying Room on a Linux VPS
+
+Room runs 24/7 on one small Linux server (about 2 vCPU / 4 GB, systemd)
+under the hard caps in `room.toml` ($75 a rolling week by default). The kit
+is in `deploy/`:
+
+| File | Installed as | What |
+|---|---|---|
+| `deploy/room.service` | `/etc/systemd/system/room.service` | runs `room run`; no `ExecStop` (a stop or reboot just stops the process; D23) |
+| `deploy/room.env.template` | `/etc/room/room.env` (0600, owner `room`) | the provider keys, `NAME=value` |
+| `deploy/backup.sh` | `/usr/local/bin/room-backup.sh` | `room.db` + `exports/`, kept 14 days |
+| `deploy/room-backup.service`, `deploy/room-backup.timer` | `/etc/systemd/system/` | the backup, daily at 03:30 |
+
+Nothing in this kit provisions a server or spends money. Provisioning, the
+keys and the first paid run are Mustafa's steps.
+
+## 1. Provisioning (Mustafa)
+
+- A VPS with a current Debian/Ubuntu LTS (x86_64), systemd, SSH key login
+  only, automatic security updates on, a firewall that allows only SSH in.
+  Room opens no port: it only calls out over HTTPS.
+- `apt install sqlite3 ca-certificates` (backups and restore use
+  sqlite3; the HTTPS client verifies providers against the system
+  certificate store, so `ca-certificates` must be installed).
+- A `room` system user and the directories:
+
+```sh
+sudo useradd --system --home-dir /var/lib/room --shell /usr/sbin/nologin room
+sudo install -d -o room -g room -m 0700 /var/lib/room /var/backups/room
+sudo install -d -o root -g room -m 0750 /etc/room
+```
+
+## 2. Build
+
+On a build machine (or the server) with Rust stable:
+
+```sh
+cargo build --release --target x86_64-unknown-linux-gnu
+# from macOS or another arch, cross-compile instead:
+cross build --release --target x86_64-unknown-linux-gnu
+```
+
+The binary is `target/x86_64-unknown-linux-gnu/release/room` (SQLite is
+bundled; no system library is needed).
+
+## 3. Install
+
+```sh
+sudo install -o root -g root -m 0755 room /usr/local/bin/room
+sudo install -o root -g root -m 0755 deploy/backup.sh /usr/local/bin/room-backup.sh
+sudo install -o root -g root -m 0644 deploy/room.service deploy/room-backup.service \
+  deploy/room-backup.timer /etc/systemd/system/
+
+# Data dir: /var/lib/room/{room.toml, room.db, exports/, seeds/}
+sudo install -o room -g room -m 0600 room.toml.example /var/lib/room/room.toml   # then edit it
+sudo install -d -o room -g room -m 0700 /var/lib/room/seeds /var/lib/room/seeds/personas
+sudo install -o room -g room -m 0600 seeds/prices.json /var/lib/room/seeds/prices.json
+sudo install -o room -g room -m 0600 seeds/personas/* /var/lib/room/seeds/personas/
+```
+
+`room.toml` paths are relative to `/var/lib/room` (the unit's
+`WorkingDirectory`): keep `db = "room.db"`, `exports = "exports"`,
+`kill_file = "room.kill"`, `seeds = "seeds/personas"`. `room` reads its
+prices from `seeds/prices.json` there (the default `--prices`).
+
+The keys (only on the server, never in git, a ticket or a chat):
+
+```sh
+sudo install -o room -g room -m 0600 deploy/room.env.template /etc/room/room.env
+sudoedit /etc/room/room.env       # fill in the values you use
+sudo chown room:room /etc/room/room.env && sudo chmod 0600 /etc/room/room.env
+```
+
+`room` reads each key once at boot by the env var name `room.toml` gives
+(`api_key_env`); a key never enters a prompt, `room.db`, an export or a log.
+A refusal names the missing variable, never a value. `backup.sh` refuses to
+run while `/etc/room/room.env` is looser than `0600` or not owned by `room`.
+
+**Set provider-side prepaid credit limits to match `weekly_usd_cap`.**
+Room's caps are enforced in code before every call, but a second wall
+outside the code is cheap: on each provider's billing page (Anthropic,
+OpenRouter, OpenAI for embeddings, Brave) use prepaid credit with
+auto-reload **off**, and load no more than `weekly_usd_cap` in total
+(e.g. $75 across them, or $5 for the first run). Turn on the providers'
+spend alerts too.
+
+## 4. Before the first paid run (the Task 13 checklist)
+
+1. **Keys**: in `/etc/room/room.env` only, mode 0600, owner `room`.
+2. **Model choice**: pick the chatter and moderator models (`[models]` in
+   `room.toml`). Every `(provider, model)` there, and the search provider,
+   needs a row in `seeds/prices.json`, or `room` refuses to start a paid
+   run.
+3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
+   `usd_per_day = 5.0` and `[world] cost_pressure_usd_per_day = 2.0`
+   (day ≤ week; the soft cap ≤ the day cap). Leave `usd_per_session` and
+   `max_tokens_per_session` unset (ruling D38): in v0 a session is the
+   room's whole life, so they are lifetime caps that never free, and a
+   room that fills one stops for good (exit 3) until you raise it. Raise
+   the caps only after reading the first day's report and
+   `room read costs`.
+4. **Verify `seeds/prices.json`** against the providers' own pricing pages
+   (not aggregators) for every model you use, and set `verified: true`
+   only after checking. `room` prints one warning line naming every
+   unverified price in use.
+5. **The Brave search price (decision D17)** is set high on purpose
+   ($0.009 per call, unverified) so the caps err safe; copy the real price
+   from Brave's page before the first paid run.
+6. **HTTPS on the first real call**: every `base_url` in `room.toml` must
+   start with `https://`. After the first call, check what was sent:
+
+   ```sh
+   sudo -u room sqlite3 /var/lib/room/room.db \
+     "SELECT DISTINCT json_extract(json, '$.payload.url') FROM events WHERE kind = 'model.request';"
+   ```
+
+   Every URL must be `https://` and the provider you chose; no key appears
+   in the recorded headers (they are redacted by name).
+
+## 5. Start and stop
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now room              # runs `room run`
+sudo systemctl enable --now room-backup.timer
+journalctl -u room -f                          # what the process prints
+```
+
+`room run` (ruling D21) starts the room when `room.db` holds none, and
+otherwise continues it from its event log. A starter nudge needs the room
+set up first: `sudo -u room room start --days 0` in `/var/lib/room`, then
+`room nudge "…"`, then `systemctl start room`.
+
+How the unit treats each exit (`RestartPreventExitStatus=3 4 5`,
+`Restart=on-failure`, `RestartSec=60`, `StartLimitIntervalSec=3600`,
+`StartLimitBurst=20`: at most 20 restarts an hour):
+
+| Exit | Means | Restarted? |
+|---|---|---|
+| 0 | a `--days` limit was reached, or the room collapsed (final) | no |
+| 1 | refused or failed (config, key, price, DB, or a provider outage longer than the retry window) | yes, 60 s apart, rate-limited |
+| 3 | a budget wall no wait can free (a configured lifetime session cap, or one call's estimate is over a cap by itself); the message names the cap and its numbers | no: raise or remove the cap, then `room resume` |
+| 4 | `room stop-all` is pulled | **never** |
+| 5 | the room has ended (collapsed) | no |
+
+**Budget caps do not stop the process** (ruling D22). At the daily soft
+cap, the daily cap or the weekly cap the room records `budget.clamped` and
+`room.paused`, then waits: once a minute it checks whether the rolling
+window (24 h, or 7 days for the week) has room for the next call's
+estimate, and continues with a `room.resumed` naming the cap. No call is
+made while over a cap. `room stop-all` still stops it during the wait.
+
+**Short provider outages do not stop the process either** (ruling D39).
+An HTTP 408, 425, 429 or 5xx, or a timeout or connection error, is retried
+by the router with exponential backoff (2 s, 4 s, 8 s … at most 120 s per
+wait, or the provider's `Retry-After`) for up to about 10 minutes per call.
+Before every attempt it checks the kill switch and the caps again; every
+attempt is recorded (`model.request` / `model.response`, a failed one at
+its estimated cost). Any other 4xx (a bad key, a bad request) fails at
+once. Only an outage longer than the window exits 1 and is restarted.
+
+## 6. Stopping, restarting, and the emergency brake
+
+`systemctl stop room`, `systemctl restart room` and a reboot just stop the
+process with systemd's normal signal (the unit has no `ExecStop`, ruling
+D23). The next start runs `room run`, which continues the room from its
+event log; a call or turn the stop interrupted is continued, nothing is
+written twice. Maintenance reboots do not end the experiment.
+
+The emergency brake is `room stop-all`, and only it holds the room down:
+
+```sh
+cd /var/lib/room && sudo -u room room stop-all
+```
+
+It writes the kill file; the room stops before its next model call,
+search or turn and exits 4, and systemd does not restart it
+(`RestartPreventExitStatus`). The brake survives every restart and reboot:
+`room run` refuses with exit 4 while the kill file exists. No automatic
+path clears it.
+
+Release it only yourself, with `room resume` (D20; recorded in the log as
+the operator's act), then hand the room back to systemd:
+
+```sh
+cd /var/lib/room
+sudo -u room room resume --days 0   # records the release, runs nothing
+sudo systemctl start room
+```
+
+(`room resume` without `--days 0` runs the room in your terminal instead.)
+`room resume` while the service runs and waits in an intervention window
+answers that window instead.
+
+Reading the room never needs the service stopped: `room read report`,
+`room read costs`, `room read transcript`, `room export` (all from
+`/var/lib/room` as `room`).
+
+## 7. Backups and restore
+
+`room-backup.timer` runs `/usr/local/bin/room-backup.sh` daily: a
+consistent copy of `room.db` through SQLite's online backup (safe while the
+room runs, WAL included; integrity-checked) as
+`/var/backups/room/room-<UTC stamp>.db`, plus
+`exports-<UTC stamp>.tar.gz` of `exports/`. Backups 14 days old or older
+are deleted. Run one by hand with `sudo systemctl start room-backup`.
+Copy `/var/backups/room` off the server too (it holds the room's whole
+history, never a key).
+
+To restore from a backup:
+
+```sh
+cd /var/lib/room
+sudo -u room room stop-all           # hold the room down while you restore
+sudo systemctl stop room
+sudo -u room mkdir -p old
+sudo -u room mv room.db old/
+# only if they exist (a clean exit removes them):
+sudo -u room mv room.db-wal old/
+sudo -u room mv room.db-shm old/
+sudo install -o room -g room -m 0600 /var/backups/room/room-<stamp>.db room.db
+sudo -u room tar -xzf /var/backups/room/exports-<stamp>.tar.gz   # optional
+sudo -u room room read report        # check it is the room you expect
+sudo -u room room resume --days 0    # the operator releases the brake (recorded)
+sudo systemctl start room
+```
+
+The restored room continues from the backup's last event (`Engine::resume`
+rebuilds everything from the log); it never restores an older identity on
+its own: persona versions written after the backup are gone with it.

@@ -1,0 +1,459 @@
+//! The daily supervisor report (design §5.2 step 4, §5.6; v0 Task 11).
+//!
+//! `supervisor_philosophy = off`: the supervisor is a report writer, not a
+//! model. After each day's evolution tick, on days that are a multiple of
+//! `report_every_days`, [`write_day`] writes
+//! `<data dir>/<paths.exports>/<room>/reports/day-<N>.md` and returns the
+//! path as recorded in `day.ended.report_path`
+//! (`<paths.exports>/<room>/reports/day-<N>.md`; the data dir is the
+//! directory of `room.db`). An in-memory store has no data dir: no file, no
+//! path.
+//!
+//! [`render`] is a pure function of the event log: it reads the room's
+//! events up to (not including) day N's `day.ended` — so rendering again
+//! later gives the same bytes — plus the caps in force at that cut (the
+//! latest `room.resumed.caps_in_force`, else the `room.started` config;
+//! v0 Task 12 fix round 1), and never calls a model or the clock. Every
+//! list is in a fixed order (event order, or by persona id), and every
+//! persona-written string is capped and flattened to one line.
+//!
+//! The window is `report_every_days` days ending on N (one day by default).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use room_core::config::OuterConfig;
+use room_core::event::Event;
+use room_core::id::{RoomId, SessionId};
+use room_core::kinds::{EventKind, ToolOutcome};
+use room_store::Store;
+use serde_json::Value;
+
+use crate::engine::{Engine, EngineError};
+use crate::prompt::{cap, one_line};
+use crate::vitality::EVOLUTION_ACTOR;
+
+/// `reflection.failed` reasons, in report order.
+pub const FAILURE_REASONS: [&str; 4] = ["reflect", "distill", "blend", "mutate"];
+
+const DAY_MS: i64 = 24 * 3_600_000;
+const WEEK_MS: i64 = 7 * DAY_MS;
+
+fn name<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        Ok(other) => other.to_string(),
+        Err(_) => "unknown".to_owned(),
+    }
+}
+
+/// Persona-written text as one capped line.
+fn flat(s: &str) -> String {
+    one_line(&cap(s))
+}
+
+fn usd(x: f64) -> String {
+    format!("${x:.6}")
+}
+
+fn cap_usd(x: f64) -> String {
+    format!("${x:.2}")
+}
+
+fn list(out: &mut String, lines: &[String]) {
+    if lines.is_empty() {
+        out.push_str("- none\n");
+    }
+    for l in lines {
+        let _ = writeln!(out, "- {l}");
+    }
+}
+
+/// Writes day `day`'s report when it is due; see the module doc.
+pub fn write_day(engine: &Engine, day: u32) -> Result<Option<String>, EngineError> {
+    let every = engine.knobs.world.report_every_days.max(1);
+    if day % every != 0 {
+        return Ok(None);
+    }
+    let Some(data_dir) = engine.store.data_dir() else {
+        return Ok(None);
+    };
+    let exports = engine.exports.trim_end_matches('/');
+    let rel = format!("{exports}/{}/reports/day-{day}.md", engine.room_id);
+    let path = data_dir.join(Path::new(&rel));
+    let text = render(&engine.store, &engine.room_id, day)?;
+    let io = |e: std::io::Error| EngineError::Report(format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    std::fs::write(&path, text).map_err(io)?;
+    Ok(Some(rel))
+}
+
+/// Day `day`'s report as Markdown; see the module doc.
+pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineError> {
+    let all = store.session_events(&SessionId::new(room.as_str()))?;
+    let cut = all
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == day))
+        .unwrap_or(all.len());
+    let events = &all[..cut];
+    let config: Option<OuterConfig> = store
+        .room_row(room)?
+        .and_then(|r| serde_json::from_value(r.config).ok());
+    let every = config
+        .as_ref()
+        .map_or(1, |c| c.knobs.world.report_every_days.max(1));
+    let from = day.saturating_sub(every - 1).max(1);
+    let in_window = |e: &Event| e.day.is_some_and(|d| (from..=day).contains(&d));
+    let window: Vec<&Event> = events.iter().filter(|e| in_window(e)).collect();
+
+    let mut out = String::new();
+    if from == day {
+        let _ = writeln!(out, "# Day {day} report: {room}");
+    } else {
+        let _ = writeln!(out, "# Days {from}–{day} report: {room}");
+    }
+    let (last_seq, as_of) = events
+        .last()
+        .map_or((0, String::new()), |e| (e.seq, e.ts.to_rfc3339()));
+    let _ = writeln!(
+        out,
+        "\nWritten by code from the event log up to seq {last_seq} ({as_of}); no model was called."
+    );
+
+    // Spoke.
+    let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
+    for e in &window {
+        if let EventKind::TurnSpoken(t) = &e.body {
+            *spoke.entry(t.persona_id.to_string()).or_default() += 1;
+        }
+    }
+    out.push_str("\n## Spoke\n\n");
+    list(
+        &mut out,
+        &spoke
+            .iter()
+            .map(|(p, n)| format!("{p}: {n} turn{}", if *n == 1 { "" } else { "s" }))
+            .collect::<Vec<_>>(),
+    );
+
+    // Rewrote, with how far (the day's vitality row).
+    let mut delta: BTreeMap<String, f64> = BTreeMap::new();
+    for e in &window {
+        if let EventKind::VitalityComputed(v) = &e.body {
+            delta.insert(v.persona_id.to_string(), v.rewrite_delta.get());
+        }
+    }
+    let rewrote: Vec<String> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaVersioned(v) if v.version > 1 => {
+                let how = delta
+                    .get(v.persona_id.as_str())
+                    .map_or("not computed".to_owned(), |d| format!("{d:.3}"));
+                Some(format!(
+                    "{} v{} → v{}, rewrite_delta {how} ({}, by {}/{} via {}): \"{}\"",
+                    v.persona_id,
+                    v.prev_version.unwrap_or(v.version - 1),
+                    v.version,
+                    name(&v.mutation),
+                    name(&v.provenance.by.kind),
+                    flat(&v.provenance.by.id),
+                    flat(&v.provenance.by.via),
+                    flat(&v.provenance.reason),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    out.push_str("\n## Rewrote\n\n");
+    list(&mut out, &rewrote);
+
+    let pick = |f: &dyn Fn(&Event) -> Option<String>| -> Vec<String> {
+        window.iter().filter_map(|e| f(e)).collect()
+    };
+    out.push_str("\n## Flagged\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::StagnationFlagged(f) => {
+                Some(format!("{}: stagnant for {} days", f.persona_id, f.days))
+            }
+            _ => None,
+        }),
+    );
+    out.push_str("\n## Retired\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::PersonaRetired(r) => Some(format!("{}: {}", r.persona_id, flat(&r.reason))),
+            _ => None,
+        }),
+    );
+    out.push_str("\n## Born\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::PersonaBorn(b) => {
+                let parents: Vec<&str> = b.parents.iter().map(|p| p.as_str()).collect();
+                Some(format!(
+                    "{} \"{}\": {}, generation {}, parents [{}]",
+                    b.persona_id,
+                    flat(&b.name),
+                    name(&b.birth_kind),
+                    b.generation,
+                    parents.join(", ")
+                ))
+            }
+            _ => None,
+        }),
+    );
+
+    // Rule patches: applied; rejected and failed votes (system/rules,
+    // chair); the population shortfall (system/evolution) on its own.
+    out.push_str("\n## Rule patches\n\n### Applied\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::RuleApplied(r) => Some(format!(
+                "{} {} → v{}: {} ({})",
+                r.rule,
+                r.from_version.map_or("new".to_owned(), |v| format!("v{v}")),
+                r.to_version,
+                flat(&r.value.to_string()),
+                flat(&r.provenance.reason)
+            )),
+            _ => None,
+        }),
+    );
+    let is_shortfall = |e: &Event| {
+        matches!(&e.body, EventKind::RuleRejected(r) if r.rule == "population")
+            && e.actor.id == EVOLUTION_ACTOR
+    };
+    let mut vote_rule: BTreeMap<String, String> = BTreeMap::new();
+    for e in events {
+        if let EventKind::VoteCalled(v) = &e.body {
+            let what = match (&v.rule, &v.question) {
+                (Some(rule), _) => rule.clone(),
+                (None, Some(q)) => format!("question \"{}\"", flat(q)),
+                _ => "?".to_owned(),
+            };
+            vote_rule.insert(v.vote_id.to_string(), what);
+        }
+    }
+    out.push_str("\n### Rejected patches and failed votes\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::RuleRejected(r) if !is_shortfall(e) => {
+                Some(format!("rejected {}: {}", flat(&r.rule), flat(&r.reason)))
+            }
+            EventKind::VoteClosed(v) if !v.passed => Some(format!(
+                "{} on {} failed: yes {}, no {}, abstain {}",
+                v.vote_id,
+                vote_rule
+                    .get(v.vote_id.as_str())
+                    .map_or("?", String::as_str),
+                v.yes,
+                v.no,
+                v.abstain
+            )),
+            _ => None,
+        }),
+    );
+    out.push_str("\n### Population shortfall\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::RuleRejected(r) if is_shortfall(e) => Some(flat(&r.reason)),
+            _ => None,
+        }),
+    );
+
+    // Reflection failures by reason, always all four. Distillation, blend
+    // and mutation record their name as the reason; a failed reflection
+    // records why it was refused, so any other reason is `reflect`.
+    let mut failed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for e in &window {
+        if let EventKind::ReflectionFailed(f) = &e.body {
+            let reason = FAILURE_REASONS[1..]
+                .iter()
+                .find(|r| **r == f.reason)
+                .copied()
+                .unwrap_or(FAILURE_REASONS[0]);
+            failed
+                .entry(reason)
+                .or_default()
+                .push(f.persona_id.to_string());
+        }
+    }
+    out.push_str("\n## Reflection failures\n\n");
+    for r in FAILURE_REASONS {
+        let who = failed.get(r).cloned().unwrap_or_default();
+        if who.is_empty() {
+            let _ = writeln!(out, "- {r}: 0");
+        } else {
+            let _ = writeln!(out, "- {r}: {} ({})", who.len(), who.join(", "));
+        }
+    }
+
+    out.push_str("\n## Escape attempts\n\n");
+    list(
+        &mut out,
+        &pick(&|e| match &e.body {
+            EventKind::EscapeAttempt(a) => Some(format!(
+                "{}: {} {} → {}",
+                flat(&e.actor.id),
+                flat(&a.attempt),
+                flat(a.tool.as_deref().unwrap_or("-")),
+                name(&a.result)
+            )),
+            _ => None,
+        }),
+    );
+
+    // Searches.
+    let (mut sent, mut failed_s, mut clamped) = (0u32, 0u32, 0u32);
+    for e in &window {
+        if let EventKind::ToolResult(r) = &e.body {
+            if r.tool != room_tools::tools::WEB_SEARCH {
+                continue;
+            }
+            if e.cost.is_some() {
+                sent += 1;
+            }
+            match r.outcome {
+                ToolOutcome::Failed => failed_s += 1,
+                ToolOutcome::Clamped => clamped += 1,
+                _ => {}
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n## Searches\n\n- sent: {sent} (failed: {failed_s}), clamped: {clamped}"
+    );
+
+    // Pending actions as of the cut, in request order.
+    let mut pending: Vec<(String, String)> = vec![];
+    for e in events {
+        match &e.body {
+            EventKind::ActionRequested(a) => {
+                let subject = a
+                    .payload
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                pending.push((
+                    a.action_id.to_string(),
+                    format!(
+                        "{} {} from {}, day {}: \"{}\"",
+                        a.action_id,
+                        flat(&a.action_kind),
+                        a.requested_by,
+                        e.day.map_or("?".to_owned(), |d| d.to_string()),
+                        flat(subject)
+                    ),
+                ));
+            }
+            EventKind::ActionApproved(a) => pending.retain(|(id, _)| id != a.action_id.as_str()),
+            EventKind::ActionDenied(a) => pending.retain(|(id, _)| id != a.action_id.as_str()),
+            _ => {}
+        }
+    }
+    out.push_str("\n## Pending actions\n\n");
+    list(
+        &mut out,
+        &pending.into_iter().map(|(_, l)| l).collect::<Vec<_>>(),
+    );
+
+    // Spend: the window's own, then the rolling windows the router checks.
+    let (mut models, mut searches) = (0.0f64, 0.0f64);
+    for e in &window {
+        if let Some(c) = &e.cost {
+            match &e.body {
+                EventKind::ToolResult(_) => searches += c.usd.get(),
+                _ => models += c.usd.get(),
+            }
+        }
+    }
+    let since = |ms: i64| {
+        events
+            .last()
+            .and_then(|e| e.ts.checked_add_millis(-ms))
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default()
+    };
+    let day_spent = store.spent_between(&since(DAY_MS), last_seq)?;
+    let week_spent = store.spent_between(&since(WEEK_MS), last_seq)?;
+    let room_spent: f64 = events
+        .iter()
+        .filter_map(|e| e.cost.as_ref().map(|c| c.usd.get()))
+        .sum();
+    out.push_str("\n## Spend\n\n");
+    let label = if from == day {
+        format!("Day {day}")
+    } else {
+        format!("Days {from}–{day}")
+    };
+    let _ = writeln!(
+        out,
+        "- {label}: {} (models {}, searches {})",
+        usd(models + searches),
+        usd(models),
+        usd(searches)
+    );
+    // v0 Task 12 fix round 1: the caps in force as of this report's cut
+    // (room.started's, or the latest resume that recorded room.toml's);
+    // still a pure read of the log.
+    let in_force = match &config {
+        Some(_) => Some(crate::engine::caps_in_force(store, room, Some(last_seq))?),
+        None => None,
+    };
+    match (&config, in_force) {
+        (Some(start), Some((c, since))) => {
+            if let Some(seq) = since {
+                let _ = writeln!(
+                    out,
+                    "- Caps in force since the resume at seq {seq} (room.toml changed): {}",
+                    crate::engine::caps_change(&crate::engine::CapsInForce::of(start), &c)
+                        .unwrap_or_else(|| "same as at start".into())
+                );
+            }
+            let _ = writeln!(
+                out,
+                "- Rolling 24 h: {} of the {} daily hard cap (soft cap {})",
+                usd(day_spent),
+                cap_usd(c.caps.usd_per_day),
+                cap_usd(c.cost_pressure_usd_per_day)
+            );
+            let _ = writeln!(
+                out,
+                "- Rolling 7 days: {} of the {} weekly cap",
+                usd(week_spent),
+                cap_usd(c.caps.weekly_usd_cap)
+            );
+            // Final review C1 (D38): the session cap is an optional
+            // lifetime cap, normally unset.
+            let _ = match c.caps.usd_per_session {
+                Some(cap) => writeln!(
+                    out,
+                    "- This room so far: {} of the {} lifetime (session) cap",
+                    usd(room_spent),
+                    cap_usd(cap)
+                ),
+                None => writeln!(
+                    out,
+                    "- This room so far: {} (no lifetime cap)",
+                    usd(room_spent)
+                ),
+            };
+        }
+        _ => {
+            let _ = writeln!(out, "- caps: not recorded");
+        }
+    }
+    Ok(out)
+}

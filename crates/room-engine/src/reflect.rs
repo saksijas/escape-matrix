@@ -1,0 +1,679 @@
+//! End-of-day reflection (design §5.2 end of day step 1, §5.3; v0 Task 7).
+//!
+//! Each living persona, in seating order, makes one `CallKind::Reflect`
+//! model call offered exactly one tool, `reflect`, with the day's spoken
+//! turns (and their event ids, to cite as evidence). The call's tool calls
+//! are recorded like a turn's (`tool.called` → gateway record → `tool.result`;
+//! the gateway allows only `reflect` here, so any other tool is an unknown
+//! tool). The first `reflect` call is checked: 3–5 memories, each
+//! `episodic | relationship | reflection` with text and importance 1–10;
+//! a `relationship` memory names another persona of the room. Evidence ids
+//! that are neither a memory nor an event of this room are dropped (and
+//! listed in the `tool.result`). Valid → one `memory.written` per memory
+//! (by the persona, day = the engine's day) and `tool.result` `ok`. A
+//! `rewrite_philosophy` (v0 Task 8) is checked with the memories (text,
+//! reason, at least one evidence id that names something in the room) and,
+//! after the memories, becomes the persona's next version
+//! ([`crate::philosophy::new_version`], `mutation = self_rewrite`). Invalid → one
+//! retry told what was wrong; still invalid → `reflection.failed` and no
+//! memory from this persona's reflection.
+//!
+//! The calls carry the day's last round and `slot` = the persona's seat
+//! index, so mock fixtures key them `(persona, day, round, slot, reflect)`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+use room_core::event::Actor;
+// v0 Task 8
+use room_core::event::{By, ByKind, Provenance};
+use room_core::kinds::Mutation;
+
+use crate::philosophy::{self, NewVersion};
+use room_core::id::{EventId, PersonaId, prefix};
+use room_core::kinds::{
+    EventKind, MemoryKind, ReflectionFailed, ToolCalled, ToolOutcome, ToolResult,
+};
+use room_llm::{CallContext, CallKind, ChatRequest, ChatResponse, Message, Role};
+use room_store::LivingPersona;
+use room_tools::gateway::{Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
+use room_tools::tools::{REFLECT, REFLECT_KINDS, REFLECT_MAX, REFLECT_MIN};
+use serde_json::{Map, Value, json};
+
+use crate::engine::{Engine, EngineError};
+use crate::memory::{self, IMPORTANCE_MAX, IMPORTANCE_MIN, NewMemory};
+use crate::personas::MODERATOR_ID;
+use crate::prompt::{cap, clean, one_line};
+use crate::tools::schemas;
+use crate::turn::{GATEWAY_ACTOR, call_model, echo};
+
+/// Output budget for one reflection call (the router clamps it). Final
+/// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024.
+pub const REFLECT_MAX_TOKENS: u32 = 2048;
+/// The actor of `reflection.failed`.
+pub const REFLECT_ACTOR: &str = "reflect";
+
+const MEMORY_KEYS: &[&str] = &["kind", "text", "importance", "about_persona_id", "evidence"];
+const TOP_KEYS: &[&str] = &["memories", "rewrite_philosophy"];
+
+/// One checked memory of a reflection.
+struct Checked {
+    kind: MemoryKind,
+    text: String,
+    importance: u8,
+    about: Option<PersonaId>,
+    evidence: Vec<String>,
+}
+
+/// A reflection that passed the checks.
+struct Accepted {
+    memories: Vec<Checked>,
+    dropped_evidence: Vec<String>,
+    // v0 Task 8
+    rewrite: Option<Rewrite>,
+    /// Final review minor: why a `rewrite_philosophy` was refused. The
+    /// memories are still written; only the rewrite is not.
+    rewrite_refused: Option<String>,
+}
+
+// v0 Task 8
+/// A checked `rewrite_philosophy`: non-blank text that differs from the
+/// current one, a reason, and evidence that names memories or events of
+/// the room (at least one).
+struct Rewrite {
+    text: String,
+    reason: String,
+    evidence: Vec<String>,
+}
+
+// v0 Task 8
+const REWRITE_KEYS: &[&str] = &["text", "reason", "evidence"];
+/// `by.via` of a self-rewrite.
+pub const REWRITE_VIA: &str = "reflect";
+
+/// Runs the reflection phase for every living persona of the room.
+/// v0 Task 8: a persona whose reflection on this day is already finished
+/// (a resumed day) is skipped; slots stay the seat index.
+pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
+    let living = engine.store.living_personas(&engine.room_id)?;
+    let done = engine.store.reflected_on(&engine.room_id, engine.day)?;
+    for (slot, persona) in living.iter().enumerate() {
+        if done.contains(&persona.persona_id) {
+            continue;
+        }
+        engine.check_walls()?;
+        let slot = u32::try_from(slot).unwrap_or(u32::MAX);
+        reflect_one(engine, persona, slot).await?;
+    }
+    Ok(())
+}
+
+fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "You are {} (id: {}). Day {} in the room is over; it is time to reflect.\n\n\
+         Your philosophy (version {}), in your own words:\n{}\n\n",
+        clean(&p.name),
+        clean(p.persona_id.as_str()),
+        engine.day,
+        p.version,
+        clean(&p.philosophy).trim_end(),
+    );
+    let _ = write!(
+        s,
+        "Call reflect once. Write {REFLECT_MIN} to {REFLECT_MAX} memories of today. Each \
+         memory is one of: episodic (something that happened), relationship (about one \
+         other persona; set about_persona_id to its id), reflection (what it means to you). \
+         Give each an importance from {IMPORTANCE_MIN} to {IMPORTANCE_MAX}. Evidence is a \
+         list of the ids shown in brackets. These memories are what you will remember.\n\
+         You may also rewrite your philosophy with rewrite_philosophy {{text, reason, \
+         evidence}}. A rewrite is permanent; nothing is ever undone.\n"
+    );
+    s
+}
+
+fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError> {
+    let mut s = String::new();
+    let _ = writeln!(s, "Day {}.", engine.day);
+    let others: Vec<String> = engine
+        .store
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .filter(|o| o.persona_id != p.persona_id)
+        .map(|o| format!("{} ({})", clean(o.persona_id.as_str()), clean(&o.name)))
+        .collect();
+    if !others.is_empty() {
+        let _ = writeln!(s, "\nThe others in the room: {}.", others.join(", "));
+    }
+    let turns = engine.store.turns_on(&engine.room_id, engine.day)?;
+    if turns.is_empty() {
+        let _ = writeln!(s, "\nNobody spoke today.");
+    } else {
+        let _ = writeln!(s, "\nWhat was said today:");
+        for t in turns {
+            let _ = writeln!(
+                s,
+                "- [{}] round {}, {}: {}",
+                clean(&t.event_id),
+                t.round,
+                clean(t.persona_id.as_str()),
+                clean(&one_line(&cap(&t.text)))
+            );
+        }
+    }
+    let _ = write!(s, "\nReflect now.\n");
+    Ok(s)
+}
+
+fn correction(reason: &str) -> String {
+    format!(
+        "Your reflection was not accepted: {reason}. Nothing was written. Call reflect once \
+         more with {REFLECT_MIN} to {REFLECT_MAX} memories, each with kind, text and \
+         importance."
+    )
+}
+
+async fn reflect_one(
+    engine: &mut Engine,
+    persona: &LivingPersona,
+    slot: u32,
+) -> Result<(), EngineError> {
+    let id = &persona.persona_id;
+    let is_moderator = id.as_str() == MODERATOR_ID;
+    let actor = if is_moderator {
+        Actor::moderator(id.as_str(), persona.version)
+    } else {
+        Actor::persona(id.as_str(), persona.version)
+    };
+    let role = if is_moderator { "moderator" } else { "persona" };
+    let ctx = CallContext {
+        actor: actor.clone(),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: None,
+        caused_by: None,
+        persona: Some(id.clone()),
+        day: engine.day,
+        round: engine.round,
+        slot,
+        kind: CallKind::Reflect,
+    };
+    let mut req = ChatRequest {
+        system: system_prompt(engine, persona),
+        messages: vec![Message {
+            role: Role::User,
+            content: user_prompt(engine, persona)?,
+        }],
+        tools: schemas(&[REFLECT.to_owned()]),
+        max_tokens: REFLECT_MAX_TOKENS,
+        temperature: None,
+        // Fix round 1 (ruling D12): the model must call reflect.
+        tool_choice: Some(REFLECT.to_owned()),
+    };
+    let first = call_model(engine, &ctx, role, req.clone(), None).await?;
+    let Some(reason) = handle(
+        engine,
+        id,
+        &actor,
+        &first.response,
+        &first.response_event,
+        1,
+    )?
+    else {
+        return Ok(());
+    };
+    req.messages.push(Message {
+        role: Role::Assistant,
+        content: echo(&first.response),
+    });
+    req.messages.push(Message {
+        role: Role::User,
+        content: correction(&reason),
+    });
+    let retry_ctx = CallContext {
+        caused_by: Some(first.response_event.clone()),
+        ..ctx
+    };
+    let second = call_model(engine, &retry_ctx, role, req, None).await?;
+    let Some(reason) = handle(
+        engine,
+        id,
+        &actor,
+        &second.response,
+        &second.response_event,
+        2,
+    )?
+    else {
+        return Ok(());
+    };
+    engine.append(
+        engine
+            .event_now(
+                Actor::system(REFLECT_ACTOR),
+                EventKind::ReflectionFailed(ReflectionFailed {
+                    persona_id: id.clone(),
+                    reason,
+                }),
+            )
+            .caused_by(second.response_event),
+    )?;
+    Ok(())
+}
+
+/// Records the response's tool calls; writes the memories of the first
+/// valid `reflect` call. `None` = accepted; `Some(reason)` = nothing
+/// written, and why.
+fn handle(
+    engine: &mut Engine,
+    persona: &PersonaId,
+    actor: &Actor,
+    response: &ChatResponse,
+    response_event: &EventId,
+    attempt: u32,
+) -> Result<Option<String>, EngineError> {
+    let gateway = Gateway::new(
+        BTreeSet::from([REFLECT.to_owned()]),
+        engine.knobs.social.email_frequency,
+    );
+    let mut failure: Option<String> = None;
+    let mut accepted = false;
+    for call in &response.tool_calls {
+        let call_id = engine.store.ids().next_id(prefix::TOOL_CALL);
+        let args = call
+            .arguments
+            .clone()
+            .unwrap_or_else(|| json!({ "raw": call.raw_arguments }));
+        let called = engine.append(
+            engine
+                .event_now(
+                    actor.clone(),
+                    EventKind::ToolCalled(ToolCalled {
+                        call_id: call_id.clone(),
+                        tool: call.name.clone(),
+                        args,
+                        attempt,
+                    }),
+                )
+                .caused_by(response_event.clone()),
+        )?;
+        let dispatch = gateway.dispatch(
+            &**engine.store.ids(),
+            &ToolRequest {
+                persona,
+                tool: &call.name,
+                arguments: call.arguments.as_ref(),
+                emails_today: 0,
+            },
+        );
+        if let Some(record) = dispatch.record {
+            let by = if record.is_persona_act() {
+                actor.clone()
+            } else {
+                Actor::system(GATEWAY_ACTOR)
+            };
+            engine.append(
+                engine
+                    .event_now(by, record.into_event_kind())
+                    .caused_by(called.id.clone()),
+            )?;
+        }
+        let (outcome, result) = match (&dispatch.outcome, &call.arguments) {
+            (GatewayOutcome::Deferred, Some(args)) if call.name == REFLECT => {
+                if accepted {
+                    (
+                        ToolOutcome::Failed,
+                        json!({"message": "only the first reflect call of a reflection is read"}),
+                    )
+                } else {
+                    match check(engine, persona, args)? {
+                        Ok(reflection) => {
+                            accepted = true;
+                            write_all(engine, persona, actor, &called.id, reflection)?
+                        }
+                        Err(reason) => {
+                            failure.get_or_insert(reason.clone());
+                            (ToolOutcome::Malformed, json!({ "message": reason }))
+                        }
+                    }
+                }
+            }
+            (d, _) => {
+                if call.name == REFLECT && !accepted {
+                    failure.get_or_insert_with(|| d.message().to_owned());
+                }
+                (d.kind(), d.result())
+            }
+        };
+        engine.append(
+            engine
+                .event_now(
+                    Actor::system(GATEWAY_ACTOR),
+                    EventKind::ToolResult(ToolResult {
+                        call_id,
+                        tool: call.name.clone(),
+                        outcome,
+                        result,
+                        untrusted: false,
+                        error: None,
+                    }),
+                )
+                .caused_by(called.id),
+        )?;
+    }
+    if accepted {
+        return Ok(None);
+    }
+    Ok(Some(failure.unwrap_or_else(|| {
+        "you did not call reflect; the reflection is a reflect call".to_owned()
+    })))
+}
+
+/// Writes every memory of an accepted reflection; returns its `tool.result`.
+fn write_all(
+    engine: &mut Engine,
+    persona: &PersonaId,
+    actor: &Actor,
+    called: &EventId,
+    reflection: Accepted,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    let n = reflection.memories.len();
+    let mut ids = vec![];
+    for m in reflection.memories {
+        let memory = memory::write(
+            engine,
+            actor.clone(),
+            Some(called.clone()),
+            NewMemory {
+                persona_id: persona.clone(),
+                kind: m.kind,
+                text: m.text,
+                importance: m.importance,
+                about: m.about,
+                source_ids: vec![],
+                evidence: m.evidence,
+                links: vec![], // v0 Task 10
+            },
+        )?;
+        ids.push(memory.memory_id.to_string());
+    }
+    // v0 Task 8: the rewrite is a new version, permanent.
+    let mut message = format!("{n} memories written.");
+    let mut version = None;
+    if let Some(r) = reflection.rewrite {
+        let v = philosophy::new_version(
+            engine,
+            actor.clone(),
+            Some(called.clone()),
+            NewVersion {
+                persona_id: persona.clone(),
+                text: r.text,
+                provenance: Provenance {
+                    by: By {
+                        kind: ByKind::Persona,
+                        id: persona.to_string(),
+                        via: REWRITE_VIA.into(),
+                    },
+                    reason: r.reason,
+                    evidence: r.evidence,
+                },
+                mutation: Mutation::SelfRewrite,
+            },
+        )?;
+        let _ = write!(
+            message,
+            " Your philosophy is now version {}; it stays that way.",
+            v.version
+        );
+        version = Some(v.version);
+    }
+    // Final review minor
+    if let Some(why) = &reflection.rewrite_refused {
+        let _ = write!(
+            message,
+            " Your philosophy was not rewritten: {why}. It stays as it is."
+        );
+    }
+    let mut result = json!({
+        "message": message,
+        "memory_ids": ids,
+        "dropped_evidence": reflection.dropped_evidence,
+    });
+    if let Some(v) = version {
+        result["version"] = json!(v);
+    }
+    if let Some(why) = reflection.rewrite_refused {
+        result["rewrite_refused"] = json!(why);
+    }
+    Ok((ToolOutcome::Ok, result))
+}
+
+fn unknown_key(obj: &Map<String, Value>, allowed: &[&str], what: &str) -> Option<String> {
+    obj.keys()
+        .find(|k| !allowed.contains(&k.as_str()))
+        .map(|k| format!("{what} has an unknown field `{}`", cap(k)))
+}
+
+// v0 Task 8
+/// `rewrite_philosophy` checked: keys ⊆ `text, reason, evidence`; non-blank
+/// `text` that is not the current philosophy; non-blank `reason`; `evidence`
+/// a list of strings, where ids that name nothing in the room are dropped
+/// (and listed, as for memories) and at least one must remain.
+fn check_rewrite(
+    engine: &Engine,
+    persona: &PersonaId,
+    r: &Map<String, Value>,
+    dropped_evidence: &mut Vec<String>,
+) -> Result<Result<Rewrite, String>, EngineError> {
+    if let Some(reason) = unknown_key(r, REWRITE_KEYS, "rewrite_philosophy") {
+        return Ok(Err(reason));
+    }
+    let text = match r.get("text").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.to_owned(),
+        _ => {
+            return Ok(Err(
+                "rewrite_philosophy needs text: your whole new philosophy".into(),
+            ));
+        }
+    };
+    let current = engine
+        .store
+        .current_version(persona)?
+        .map(|v| v.philosophy)
+        .unwrap_or_default();
+    if text == current {
+        return Ok(Err(
+            "rewrite_philosophy repeats your current philosophy word for word; leave it out \
+             if nothing changes"
+                .into(),
+        ));
+    }
+    let reason = match r.get("reason").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => t.to_owned(),
+        _ => return Ok(Err("rewrite_philosophy needs a reason".into())),
+    };
+    let Some(ids) = r.get("evidence").and_then(Value::as_array) else {
+        return Ok(Err(
+            "rewrite_philosophy needs evidence: a list of the ids in brackets behind it".into(),
+        ));
+    };
+    let mut evidence: Vec<String> = vec![];
+    let mut unknown = vec![];
+    for e in ids {
+        let Some(e) = e.as_str() else {
+            return Ok(Err(
+                "rewrite_philosophy has evidence that is not text".into()
+            ));
+        };
+        if engine.store.is_evidence(&engine.room_id, e)? {
+            if !evidence.iter().any(|x| x == e) {
+                evidence.push(e.to_owned());
+            }
+        } else {
+            unknown.push(cap(e));
+        }
+    }
+    if evidence.is_empty() {
+        let why = if unknown.is_empty() {
+            "it cites none".to_owned()
+        } else {
+            format!(
+                "none of {} names a memory or event of the room",
+                unknown
+                    .iter()
+                    .map(|u| format!("`{u}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        return Ok(Err(format!(
+            "rewrite_philosophy needs evidence: at least one id in brackets of a memory or \
+             turn behind it, and {why}"
+        )));
+    }
+    dropped_evidence.extend(unknown);
+    Ok(Ok(Rewrite {
+        text,
+        reason,
+        evidence,
+    }))
+}
+
+/// The reflection's arguments checked against the schema and the room.
+/// `Ok(Err(reason))` = invalid, in plain language.
+fn check(
+    engine: &Engine,
+    persona: &PersonaId,
+    args: &Value,
+) -> Result<Result<Accepted, String>, EngineError> {
+    let Some(obj) = args.as_object() else {
+        return Ok(Err("the arguments are not an object".into()));
+    };
+    if let Some(r) = unknown_key(obj, TOP_KEYS, "the reflection") {
+        return Ok(Err(r));
+    }
+    let Some(items) = obj.get("memories").and_then(Value::as_array) else {
+        return Ok(Err(format!(
+            "`memories` must be a list of {REFLECT_MIN} to {REFLECT_MAX} memories"
+        )));
+    };
+    let n = items.len();
+    if !(REFLECT_MIN..=REFLECT_MAX).contains(&n) {
+        return Ok(Err(format!(
+            "you wrote {n} memories; a reflection is {REFLECT_MIN} to {REFLECT_MAX} memories"
+        )));
+    }
+    let mut memories = vec![];
+    let mut dropped_evidence = vec![];
+    // v0 Task 8
+    // Final review minor: a refused rewrite no longer discards the
+    // reflection's valid memories.
+    let mut rewrite_refused = None;
+    let rewrite = match obj.get("rewrite_philosophy") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(r)) => match check_rewrite(engine, persona, r, &mut dropped_evidence)? {
+            Ok(r) => Some(r),
+            Err(reason) => {
+                rewrite_refused = Some(reason);
+                None
+            }
+        },
+        Some(_) => {
+            rewrite_refused = Some("`rewrite_philosophy` must be an object".into());
+            None
+        }
+    };
+    for (i, item) in items.iter().enumerate() {
+        let what = format!("memory {}", i + 1);
+        let Some(m) = item.as_object() else {
+            return Ok(Err(format!("{what} is not an object")));
+        };
+        if let Some(r) = unknown_key(m, MEMORY_KEYS, &what) {
+            return Ok(Err(r));
+        }
+        let kind = match m.get("kind").and_then(Value::as_str) {
+            Some(k) if REFLECT_KINDS.contains(&k) => {
+                match serde_json::from_value::<MemoryKind>(Value::String(k.to_owned())) {
+                    Ok(kind) => kind,
+                    Err(_) => return Ok(Err(format!("{what} has an unreadable kind"))),
+                }
+            }
+            _ => {
+                return Ok(Err(format!(
+                    "{what} needs a kind: one of {}",
+                    REFLECT_KINDS.join(", ")
+                )));
+            }
+        };
+        let text = match m.get("text").and_then(Value::as_str) {
+            Some(t) if !t.trim().is_empty() => t.to_owned(),
+            _ => return Ok(Err(format!("{what} needs text"))),
+        };
+        let importance = match m
+            .get("importance")
+            .and_then(Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok())
+        {
+            Some(v) if (IMPORTANCE_MIN..=IMPORTANCE_MAX).contains(&v) => v,
+            _ => {
+                return Ok(Err(format!(
+                    "{what} needs an importance from {IMPORTANCE_MIN} to {IMPORTANCE_MAX}"
+                )));
+            }
+        };
+        let about = match m.get("about_persona_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(a)) => {
+                if a == persona.as_str() || !engine.store.persona_in_room(&engine.room_id, a)? {
+                    return Ok(Err(format!(
+                        "{what} is about `{}`, who is not another persona of the room",
+                        cap(a)
+                    )));
+                }
+                Some(PersonaId::new(a.clone()))
+            }
+            Some(_) => {
+                return Ok(Err(format!(
+                    "{what} has an about_persona_id that is not text"
+                )));
+            }
+        };
+        if kind == MemoryKind::Relationship && about.is_none() {
+            return Ok(Err(format!(
+                "{what} is a relationship memory; set about_persona_id"
+            )));
+        }
+        let mut evidence = vec![];
+        match m.get("evidence") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(ids)) => {
+                for e in ids {
+                    let Some(e) = e.as_str() else {
+                        return Ok(Err(format!("{what} has evidence that is not text")));
+                    };
+                    if engine.store.is_evidence(&engine.room_id, e)? {
+                        if !evidence.iter().any(|x: &String| x == e) {
+                            evidence.push(e.to_owned());
+                        }
+                    } else {
+                        dropped_evidence.push(cap(e));
+                    }
+                }
+            }
+            Some(_) => return Ok(Err(format!("{what} has evidence that is not a list"))),
+        }
+        memories.push(Checked {
+            kind,
+            text,
+            importance,
+            about,
+            evidence,
+        });
+    }
+    Ok(Ok(Accepted {
+        memories,
+        dropped_evidence,
+        rewrite,
+        rewrite_refused,
+    }))
+}

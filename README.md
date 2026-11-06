@@ -6,7 +6,7 @@
 
 Room is a moderated multi-agent ideation chamber. Personas with their own memories debate, invent, reflect, and evolve inside a sandbox they are allowed to break. A hard outer sandbox stays out of their reach. Mustafa watches and approves real-world actions.
 
-No application code is in the repo yet. This file is documentation only.
+Application code is being built on PR #7 (Rust workspace); see *Build status* at the end of this file. This README stays the living spec.
 
 ---
 
@@ -181,21 +181,21 @@ This file at the repository root is that living document.
 
 Answer these before treating related features as locked:
 
-1. **Moderator control plane:** Given §1.5 (conversational writes limited; mostly read-only), who may **spawn / retire / seat / split groups / run elections / apply trait trials / patch in-sandbox rules** — a separate orchestrator process, the limited moderator via *non-conversational* tools, emergent agent votes only, or something else? *(User has not resolved this after the voice narrowing.)*
+1. **Moderator control plane:** Given §1.5 (conversational writes limited; mostly read-only), who may **spawn / retire / seat / split groups / run elections / apply trait trials / patch in-sandbox rules** — a separate orchestrator process, the limited moderator via *non-conversational* tools, emergent agent votes only, or something else? *(User has not resolved this after the voice narrowing.)* **Answered (brainstorm 2026-11-05 late):** the Moderator is a persona with a chair rule; retire/birth/votes are sandbox rules run by code and patchable by vote; no splits, elections or trials in v0. See *Decisions — brainstorm 2026-11-05 late* below.
 2. **$75/week scope:** API-only vs API + VPS/infra?
 3. **Weekly cap enforcement:** Router-only vs provider-native? Accept that providers may only offer balance/monthly limits?
-4. **Idea board / revenue scoring:** Keep as an optional emergent artifact, drop as a default goal, or something else — given **no predefined goals/topics**?
+4. **Idea board / revenue scoring:** Keep as an optional emergent artifact, drop as a default goal, or something else — given **no predefined goals/topics**? **Answered (brainstorm 2026-11-05 late):** dropped; v0 is an evolution room with no board. See *Decisions — brainstorm 2026-11-05 late* below.
 5. **Early “don’t care how moderator does it”** vs **latest write limits:** Confirm control-plane tools are OK even when chat writes are restricted (likely, but not explicit).
 6. **Chinese / open model hosts:** Default to US/EU open-weight hosts for all runs, or allow China-direct APIs for non-sensitive brainstorming?
 7. **Kimi / DeepSeek consumer-app terms:** Still unverified; APIs assumed OK — confirm before any non-API path.
 8. **Promotion replacing the *main* room moderator:** Allowed, or only founding *new* groups?
 9. **Human starter nudge format:** One-shot text at room birth, editable template, or voice-drop each cold start?
 10. **Distillation cadence:** Every N turns, nightly, or on generation boundaries?
-11. **Language and v0 shape:** Rust, headless v0, SQLite, and `room read` (committed draft §15, and the previous root README) versus a Python 3.12+ sketch with a later local UI (this compile’s §6)? The quote ledger does not pick a language. **Do not treat either as locked.** See §3.5.
-12. **Event-store engine:** SQLite WAL with projections, or a JSONL apply log (or both)? Record-everything behavior is the shared direction; the engine is **OPEN**. See §3.5.
+11. **Language and v0 shape:** Rust, headless v0, SQLite, and `room read` (committed draft §15, and the previous root README) versus a Python 3.12+ sketch with a later local UI (this compile’s §6)? The quote ledger does not pick a language. **Do not treat either as locked.** See §3.5. **Answered (brainstorm 2026-11-05 late):** Rust, headless v0, SQLite, `room read`. See *Decisions — brainstorm 2026-11-05 late* below.
+12. **Event-store engine:** SQLite WAL with projections, or a JSONL apply log (or both)? Record-everything behavior is the shared direction; the engine is **OPEN**. See §3.5. **Answered (brainstorm 2026-11-05 late):** both: append-only SQLite (WAL) projections, rebuilt from an `events.jsonl` export. See *Decisions — brainstorm 2026-11-05 late* below.
 13. **Worker spend band:** Does any soft planning target below the **$75/week** hard cap (the draft’s $50 start) still matter, and is the draft’s $150–300 scale-up rejected? See §3.6. Do not implement a second cap while this is open.
 14. **Teammate role-card seed:** May a persona start with a short non-private role card (public job description only), or must memory start empty until the room writes it? Private memories, chats, credentials, and accounts stay forbidden either way (§1.9). See §3.7.
-15. **Phase placement:** Which version owns web search, the approval queue, and the escape log? The committed roadmap and §17 below disagree. See §3.8.
+15. **Phase placement:** Which version owns web search, the approval queue, and the escape log? The committed roadmap and §17 below disagree. See §3.8. **Answered (brainstorm 2026-11-05 late):** web search, the approval queue and the escape log are all v0. See *Decisions — brainstorm 2026-11-05 late* below.
 16. **Optional crew metrics:** The committed draft §15.5 suggests a later optional `room.*` metrics export toward crew. The user said Room is not inside crew. **OPEN** whether that later export is wanted.
 
 ---
@@ -737,6 +737,8 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 | ~20:41 | **Voice relay, not a typed user addendum:** moderator self-discovery nudge; conversational write limits; drift rate; open room with no predefined goals or topics | §1.5 |
 | ~20:50 | Voice relay: distillation / drift | §1.6 |
 | 20:52 | Typed: living README compile rules | §1.10 |
+| ~23:50 | Typed: "1 day is 1 minute" | Clock confirmed |
+| ~00:05 (Nov 6) | Chose 'seed philosophies only' for the autonomous live run | Autonomous start |
 
 ---
 
@@ -746,6 +748,9 @@ The committed draft §17 is a second phasing (Rust v0, search and approvals in v
 |---|---|
 | 2026-11-05 evening | Living spec compiled from typed chat, voice relays, and the same-day draft. Decision layers, reconciliations (moderator conversational limits vs historical orchestrator; open room vs revenue board), open questions, and a **VERIFY** stance on model tables. |
 | 2026-11-05 evening | Placed that living spec at the repo root. Provenance fix: the ~20:41 moderator text is a **voice relay**, not a typed user addendum. Public provenance uses chat and voice dates only (no local workspace paths, no internal agent ids). Conflicts with `docs/spec/room-spec.md` — Rust versus Python, headless SQLite versus the Python/JSONL sketch, $50 / $150–300 versus the $75 cap, teammate “job memory,” and phase placement — are **OPEN** questions, not silent overwrites. Unverified SKU prices and benchmark scores are omitted. 31 personas, evolution, distillation, outer sandbox, $75/week, and the 24/7 Linux VPS stay in the spec. |
+| 2026-11-05 late | Brainstorm in Claude Code chose the **evolution room** shape and vertical-slice build order; design in `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`. Appended *Decisions — brainstorm 2026-11-05 late*; §2.1, §2.4, §2.11, §2.12 and §2.15 marked answered. |
+| 2026-11-05 ~23:50 | Clock confirmed by chat ("1 day is 1 minute"): `min_day_seconds = 60`. Added *Build status* and the PR #8 open items. Merged `main`'s *Accelerator setting* (PR #5) beside the brainstorm decisions. |
+| 2026-11-06 ~00:05 | *Autonomous start* by chat: personas start from their seed philosophy only; `social.seed_memories` default `rich` → `blank`; no topic seeds, ever. Retarget Task 4 landed (32 philosophy seeds, cast draw, prompt, one recorded turn). |
 
 ### Revision recipe for future editors
 
@@ -773,3 +778,91 @@ Voice call, Nov 5, 2026, 21:21 Europe/Sarajevo. Each point is **ACCEPTED / SUPER
 ## Accelerator setting
 
 One simulated day equals approximately one real minute. This supersedes the earlier ten-real-seconds setting; it is a simulation-clock target, not a guarantee of model throughput.
+
+## Decisions — brainstorm 2026-11-05 late (Claude Code)
+
+Brainstorm in Claude Code, Nov 5, 2026, late evening Europe/Sarajevo. Full text and reasons:
+[`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`](docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md)
+(design §4 and §5). Each point is **ACCEPTED**. Where the design marks a point as Claude's call
+rather than Mustafa's, it says so; those stay overridable.
+
+From design §4 (approaches):
+
+1. **ACCEPTED.** v0 product shape is the **evolution room**: personas, memory, permanent mutation, stagnation, retire + birth, one room. The ideation chamber (topic, scored board, trials) is superseded.
+2. **ACCEPTED.** Build order is **vertical slices**, each run end to end with the mock model, then a cheap real model under the cap.
+3. **ACCEPTED.** Persona self is **text first, numbers derived**: a written philosophy the persona rewrites itself; a few numbers computed from behaviour drive stagnation.
+4. **ACCEPTED.** The **Moderator is a persona with a chair rule**; turn order and votes are sandbox rules run by code and patchable by anyone.
+
+From design §5 (the how):
+
+5. **ACCEPTED.** Personas (§5.1): 32 seed files — 30 library philosophies plus Innovator and the Moderator; Moderator and Innovator fixed on day 1, the rest drawn by seeded RNG. Each version is full text with `by`, `reason`, `evidence`, `mutation`; lineage (`parents`, `generation`, `birth_kind`) is recorded. Mustafa's only writes are approve/deny/reply/nudge/stop-all.
+6. **ACCEPTED.** Time (§5.2): a sim `day` of up to `rounds_per_day` rounds; chair rule round-robin with the Moderator last and a challenge turn every other round; end of day = reflection (3–5 memories, optional rewrite), distillation, evolution tick, report. Fewer than 2 living personas = `room.collapsed`. Clock: **one sim day ≈ one real minute** (`world.min_day_seconds = 60`), a floor, not a promise — see *Accelerator setting* above and the 2026-11-05 ~23:50 confirmation below.
+7. **ACCEPTED.** Memory (§5.3): kinds episodic, relationship, distilled, reflection, from_human; access is a row, never an update; v0 retrieval without embeddings (Claude's call).
+8. **ACCEPTED.** Evolution (§5.4): vitality numbers per persona per day; stagnation retires with **no reprieve and no un-retire**; births (child / clone / immigrant) keep the population; forced random mutation as a dial; the rules themselves are patchable by vote.
+9. **ACCEPTED.** Tools and walls (§5.5): `web_search`, `propose_rule`, `vote`, `contact_user`, `reflect` (+ `call_vote` for the Moderator); anything else is an escape attempt; email only queues for approval; the $75/week budget wall, kill switch and secrets stay in code.
+10. **ACCEPTED.** Supervisor (§5.6) is a report writer, not a model; pause timeouts record `human.silent`.
+11. **ACCEPTED.** Launch knobs (§5.7) with the listed defaults; knobs marked *sandbox* are also patchable rules; `weekly_cap_usd` is not.
+12. **ACCEPTED.** Record and read back (§5.8): the v0 event kinds and tables listed there; `events.jsonl` alone rebuilds every projection; exports and the `room` CLI as listed.
+13. **ACCEPTED.** Models (§5.9): one router (OpenRouter), a mock that replays fixtures, prompt caching of the stable prefix.
+14. **ACCEPTED.** Capability discovery (§5.10): every denial is visible to the persona in plain language; commons and environment traces are v1; provisioned scoped capabilities v2.
+15. **ACCEPTED.** Builder-check calls (§5.11, Claude's calls): fixed rule schemas, the Moderator cannot write another persona's philosophy in v0, one model call per turn, escape attempts detected by structure, vote closing rules, `room replay` writes only to a new DB.
+
+## Clock confirmed — chat, Nov 5, 2026, ~23:50 Europe/Sarajevo
+
+> User (`chat:2026-11-05` ~23:50): *"1 day is 1 minute"*
+
+**ACCEPTED.** One simulated day ≈ one real minute. Implemented as the knob `world.min_day_seconds = 60`: a day never runs faster than a minute; it can run slower when model calls take longer. It is not faster thinking and does not raise the $75/week wall. Supersedes the ~21:52 ten-seconds note and the design's earlier 10-second floor.
+
+## Autonomous start — chat, Nov 6, 2026, ~00:05 Europe/Sarajevo
+
+**ACCEPTED.** Personas start from their seed philosophy only — no topic, no nudge, no seed memories (`social.seed_memories = "blank"` is the default; `"rich"` stays as an opt-in that loads each seed's three seed memories). The room chooses its own topics. No topic seeds, ever: no topic list, candidate ideas or drawn premise (Mustafa, chat 2026-11-06: 'this is truee no seed for topics'). The seed philosophies are written by Claude, not by Mustafa. Mustafa's writes remain approve/deny/reply/stop-all (and the optional nudge, unused by default).
+
+## Build status (living — update as tasks land)
+
+| | State |
+|---|---|
+| Design | [`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`](docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md) |
+| Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
+| Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
+| Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
+| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 ✅ Linux VPS deploy kit (`deploy/`: systemd unit running `room run`, env-file keys, daily backups; [`docs/deploy.md`](docs/deploy.md)), `room run` (starts or continues; never releases `stop-all`), the process waits out a daily/weekly budget pause |
+| First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
+| Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
+
+Open from PR #8, to settle after the first real runs (not v0 blockers): parallel rooms need **one shared budget reservation** (two rooms can each see money left and overshoot $75); relationships may need more than one importance number (competence vs liking, two memories of one exchange, grudges a child should not inherit as fact).
+
+### How to run (mock)
+
+No key and no network: `--mock` serves every model call from a fixture and
+turns search off. From the repo root:
+
+```sh
+cargo build --release
+./target/release/room start --config room.toml.example \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1
+./target/release/room --config room.toml.example read transcript
+./target/release/room --config room.toml.example read report --day 1
+```
+
+A day takes at least `min_day_seconds` (60 in the example) of real time.
+The run writes `room.db`, `exports/<room>/reports/` and `room.db.lock` in
+the current directory (all git-ignored); `room export` writes the full
+bundle next to them. `--days N` is a run limit: the process stops after N
+days and the room stays alive, so `room resume --days N` continues it.
+Exit codes: 0 done (the `--days` limit reached, or the room collapsed —
+the only ending), 1 refused, 2 usage, 3 a budget wall no wait can free
+(a session cap; a daily or weekly cap is waited out), 4 kill switch
+(`room resume` releases `stop-all` and records that it did), 5 `room run`
+found an ended room. One `room.db` holds one room: delete `room.db*` to
+start a fresh one (a second `room start` is refused).
+
+`room run` is what the server's systemd unit runs: it starts the room
+when `room.db` holds none and continues it otherwise, but never releases
+`stop-all` (exit 4; only your `room resume` does). Same flags as above:
+
+```sh
+./target/release/room --config room.toml.example run \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1
+```
+
+Deploying on a Linux VPS: [`docs/deploy.md`](docs/deploy.md).

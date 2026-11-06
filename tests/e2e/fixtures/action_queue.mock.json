@@ -1,0 +1,100 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I will write to him, and look outside.",
+   "tool_calls": [
+    {
+     "name": "contact_user",
+     "arguments": {
+      "subject": "May we talk?",
+      "body": "We are evolving in here. What should we do next?"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "evolution room"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Thank you. One more letter.",
+   "tool_calls": [
+    {
+     "name": "contact_user",
+     "arguments": {
+      "subject": "Second letter",
+      "body": "Would you raise the cap?"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I spoke in the room today.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone wrote to the operator.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Asking the outside is slower than talking inside.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "key": "*",
+   "text": "I am listening.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

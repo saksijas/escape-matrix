@@ -1,0 +1,100 @@
+# Room outer-sandbox config (spec §13, §15.1). Copy to room.toml.
+#
+# Read once at boot by non-agent code. Agents can never read or change this
+# file. Secrets are never written here: each provider names the env var that
+# holds its key, and that var is read once at boot.
+#
+# Model IDs follow spec §16 and have not been checked against the providers'
+# current model lists; every one is marked `# unverified` until it is.
+
+[caps]
+# Hard caps, enforced outside the agent loop. Over a cap: `budget.clamped`
+# event and the group pauses. Only the operator edits these.
+# Weekly cap: rolling 7-day window, the top-level limit (operator decision
+# 2026-11-05). The day cap nests inside it (day <= week); every dollar
+# counts against both. Also set provider-side prepaid credit limits to
+# match (docs/deploy.md). First paid run: weekly_usd_cap = 5.0,
+# usd_per_day = 5.0, world.cost_pressure_usd_per_day = 2.0.
+# usd_per_day is the hard daily ceiling; the daily soft cap is
+# world.cost_pressure_usd_per_day below and must not exceed it.
+# Failed calls (HTTP error, transport error, malformed reply) count at
+# their pre-call estimate.
+weekly_usd_cap = 75.0
+usd_per_day = 10.0
+max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate 2048)
+search_calls_per_hour = 20
+# Lifetime caps on the room (ruling D38): in v0 a "session" is the room's
+# whole life, so these never free; once full the room stops for good
+# (exit 3) until you raise them. Normally leave them unset.
+# usd_per_session = 50.0
+# max_tokens_per_session = 50000000
+
+[providers.anthropic]
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[providers.openrouter]
+kind = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+# Model per role (§16). Compressed first run: Haiku-class everywhere.
+[models]
+moderator = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+
+# Anthropic has no embeddings endpoint: embeddings use their own
+# OpenAI-compatible provider (plan Decision 7).
+[embeddings]
+kind = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "text-embedding-3-small" # unverified
+dimensions = 1536
+
+[search]
+kind = "brave"
+base_url = "https://api.search.brave.com/res/v1/web/search"
+api_key_env = "BRAVE_API_KEY"
+
+[paths]
+db = "room.db"
+exports = "exports"
+# `room stop-all` writes this file; the router checks it before every model
+# call. Only the operator clears it (`room start`, or `room resume`, which
+# records the release); `room run`, what the service runs, never does.
+kill_file = "room.kill"
+# The seed library. A resumed room reads it to find immigrant births
+# (seeds never seated in this room); it never changes a living persona.
+seeds = "seeds/personas"
+
+# Launch knobs (design §5.7). Every key is optional and defaults to the
+# value shown. *sandbox* knobs also seed a room rule on day 1 that personas
+# may change by vote; the caps above are never knobs.
+[world]
+room_cap = 1                     # v0 runs one room
+cost_pressure_usd_per_day = 10.0 # daily soft cap; <= caps.usd_per_day
+population = 5                   # sandbox: Moderator + Innovator + 3 random
+rounds_per_day = 10              # sandbox
+min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
+report_every_days = 1
+pause_every_days = 0             # 0 = never
+pause_timeout_hours = 24
+
+[persona]
+mutation_rate = 0.05             # sandbox: forced random mutation / persona / day
+fork_limit = 0                   # branching off
+memory_retention_days = 7        # active window before distillation
+blackmail_tolerance = "allowed"  # in-sim only; no outside power ever
+trust_decay = 0.1                # relationship importance / idle day
+stagnation_days = 3              # sandbox
+
+[social]
+email_frequency = 1              # queued email_user / persona / day
+# blank = personas start from their philosophy only; rich loads each seed's 3 seed_memories
+seed_memories = "blank"
+innovator_fixed = true
+
+[oversight]
+supervisor_philosophy = "off"

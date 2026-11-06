@@ -1,0 +1,359 @@
+//! End-to-end harness (retarget Task 2). Used by tests only.
+//!
+//! A [`Harness`] is one throwaway room: a file `room.db` in a temp dir, a
+//! [`FakeClock`] and a [`SeqIdGen`], so a scenario's `events.jsonl` is
+//! deterministic and *is* the golden artifact
+//! (`tests/e2e/artifacts/<scenario>.e2e.jsonl`). `ROOM_UPDATE_ARTIFACTS=1`
+//! rewrites artifacts after an intended change.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use room_core::config::OuterConfig;
+use room_core::event::write_jsonl;
+use room_core::id::{RoomId, SeqIdGen, SessionId};
+use room_core::search::{BoxFuture, SearchError, SearchRequest, SearchResponse, WebSearch};
+use room_core::time::{FakeClock, Timestamp};
+use room_llm::{
+    ApiKey, Backend, MockTransport, OpenAiCompatible, PriceTable, Router, RouterConfig,
+};
+use room_store::{Store, rebuild};
+use room_tools::KillSwitch;
+use tempfile::TempDir;
+
+/// The fake clock's first instant; each `now()` then steps [`STEP_MS`].
+pub const START: &str = "2026-11-05T00:00:00.000Z";
+pub const STEP_MS: i64 = 1000;
+/// Set to `1` to (re)write artifacts instead of comparing.
+pub const UPDATE_VAR: &str = "ROOM_UPDATE_ARTIFACTS";
+
+/// Fields drop in declaration order: `store` (closing SQLite, which
+/// checkpoints and removes the WAL files) must drop before `dir` deletes the
+/// directory, so `dir` stays last (retarget Task 3).
+pub struct Harness {
+    pub store: Store,
+    pub clock: Arc<FakeClock>,
+    pub ids: Arc<SeqIdGen>,
+    scenario: String,
+    artifacts: PathBuf,
+    pub dir: TempDir,
+}
+
+/// `tests/e2e` at the workspace root.
+fn e2e_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/e2e")
+}
+
+impl Harness {
+    /// A fresh file store (WAL) in a new temp dir.
+    pub fn new(scenario: &str) -> Self {
+        let dir = tempfile::tempdir().expect("e2e temp dir");
+        let start = Timestamp::parse_rfc3339(START).expect("START is RFC 3339");
+        let clock = Arc::new(FakeClock::new(start, STEP_MS));
+        let ids = Arc::new(SeqIdGen::new());
+        let store = Store::open(dir.path().join("room.db"), clock.clone(), ids.clone())
+            .expect("open e2e store");
+        Self {
+            store,
+            clock,
+            ids,
+            scenario: scenario.to_owned(),
+            artifacts: e2e_root().join("artifacts"),
+            dir,
+        }
+    }
+
+    /// Compare against (and write) artifacts in `dir` instead of
+    /// `tests/e2e/artifacts`; the harness's own tests use a temp dir.
+    pub fn artifacts_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.artifacts = dir.into();
+        self
+    }
+
+    /// `tests/e2e/fixtures/<fixture>.mock.json` as a mock transport.
+    pub fn mock(&self, fixture: &str) -> MockTransport {
+        let path = e2e_root()
+            .join("fixtures")
+            .join(format!("{fixture}.mock.json"));
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read mock fixture {}: {e}", path.display()));
+        MockTransport::from_fixture_json(&json)
+            .unwrap_or_else(|e| panic!("parse mock fixture {}: {e}", path.display()))
+    }
+
+    /// retarget Task 4: a second connection to this harness's `room.db`,
+    /// sharing its clock and id generator, for an `Engine` to own. The
+    /// harness's own `store` then reads what the engine wrote (WAL). Drop
+    /// the engine before the harness.
+    pub fn open_store(&self) -> Store {
+        Store::open(
+            self.dir.path().join("room.db"),
+            self.clock.clone(),
+            self.ids.clone(),
+        )
+        .expect("open second e2e store")
+    }
+
+    /// retarget Task 4: the room's kill switch, `<temp dir>/KILL`.
+    pub fn kill_switch(&self) -> Arc<KillSwitch> {
+        Arc::new(KillSwitch::new(self.dir.path().join("KILL")))
+    }
+
+    pub fn artifact_path(&self) -> PathBuf {
+        self.artifacts.join(format!("{}.e2e.jsonl", self.scenario))
+    }
+
+    /// The room's `events.jsonl` against `<scenario>.e2e.jsonl`. With
+    /// `ROOM_UPDATE_ARTIFACTS=1` it writes the file instead; otherwise a
+    /// missing file or any difference panics with a unified diff
+    /// (`-` committed, `+` this run).
+    pub fn assert_artifact(&self, room_id: &RoomId) {
+        let events = self
+            .store
+            .session_events(&SessionId::new(room_id.as_str()))
+            .expect("read room events");
+        let actual = String::from_utf8(write_jsonl(&events).expect("write events.jsonl"))
+            .expect("canonical JSON is UTF-8");
+        let path = self.artifact_path();
+        if std::env::var(UPDATE_VAR).as_deref() == Ok("1") {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create artifacts dir");
+            }
+            std::fs::write(&path, &actual)
+                .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+            return;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "artifact {} unreadable ({e}); run with {UPDATE_VAR}=1 to write it",
+                path.display()
+            )
+        });
+        if expected != actual {
+            let diff = similar::TextDiff::from_lines(&expected, &actual)
+                .unified_diff()
+                .context_radius(2)
+                .header(&path.display().to_string(), "this run")
+                .to_string();
+            panic!(
+                "artifact {} differs from this run; if intended, rerun with {UPDATE_VAR}=1\n{diff}",
+                path.display()
+            );
+        }
+    }
+
+    /// Spec §17: projections rebuilt from the event log equal the live
+    /// tables byte for byte.
+    pub fn assert_replay_equal(&self) {
+        let events = self.store.events(None).expect("read events");
+        let rebuilt = rebuild(&events, None).expect("rebuild from events");
+        let (live, replayed) = (
+            self.store.dump().expect("dump live"),
+            rebuilt.dump().expect("dump replay"),
+        );
+        if live != replayed {
+            let diff = similar::TextDiff::from_lines(&live, &replayed)
+                .unified_diff()
+                .context_radius(1)
+                .header("live", "replay")
+                .to_string();
+            panic!("replay differs from the live store\n{diff}");
+        }
+    }
+}
+
+// retarget Task 4: building an engine against the mock.
+
+/// `seeds/personas` at the workspace root.
+pub fn seeds_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seeds/personas")
+}
+
+/// The env var the mock provider's key is named by in [`mock_config`].
+// v0 Task 10 fix round 1
+/// `cfg` with `paths.seeds` = the repo's seed library: what
+/// `Engine::resume` needs (it refuses without one). Ruling D41: written
+/// relative (`seeds/personas`, as in room.toml.example) with the config
+/// dir at the workspace root, so no golden records a machine path.
+pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
+    cfg.paths.seeds = Some("seeds/personas".to_owned());
+    cfg.config_dir = Some(workspace_root());
+    cfg
+}
+
+// Ruling D41
+/// The workspace root (where `room.toml.example` and `seeds/` live).
+pub fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+pub const MOCK_KEY_ENV: &str = "MOCK_API_KEY";
+/// The mock model's price row (every E2E routes both roles to it).
+/// v0 Task 11: plus a per-call price for `brave` search (the mock
+/// config's `search.kind`).
+pub const MOCK_PRICES: &str = r#"{"models": [{"provider": "mock", "model": "mock-1",
+    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+const MOCK_TOML: &str = r#"
+[caps]
+weekly_usd_cap = 75.0
+usd_per_day = 10.0
+max_tokens_per_call = 4096
+search_calls_per_hour = 20
+
+[providers.mock]
+kind = "openai_compatible"
+base_url = "mock://unused"
+api_key_env = "MOCK_API_KEY"
+
+[models]
+moderator = { provider = "mock", model = "mock-1" }
+persona = { provider = "mock", model = "mock-1" }
+
+[embeddings]
+kind = "openai_compatible"
+base_url = "mock://unused"
+api_key_env = "MOCK_EMBEDDINGS_KEY"
+model = "mock-embed"
+dimensions = 8
+
+[search]
+kind = "brave"
+base_url = "mock://unused"
+api_key_env = "MOCK_SEARCH_KEY"
+
+[paths]
+db = "room.db"
+exports = "exports"
+kill_file = "KILL"
+"#;
+
+/// A valid `room.toml` routing both roles to the mock provider, plus
+/// `knobs_toml` (e.g. `"[world]\npopulation = 2\n"`). Caps as the example.
+pub fn mock_config(knobs_toml: &str) -> OuterConfig {
+    OuterConfig::from_toml_str(&format!("{MOCK_TOML}\n{knobs_toml}")).expect("mock room.toml")
+}
+
+/// [`mock_config`] with both USD caps (week, day) set to `usd`. Final
+/// review C1: the mock room, like the example, has no lifetime session
+/// caps; [`mock_config_session_caps`] sets them.
+pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
+    let toml = MOCK_TOML
+        .replace(
+            "weekly_usd_cap = 75.0",
+            &format!("weekly_usd_cap = {usd:?}"),
+        )
+        .replace("usd_per_day = 10.0", &format!("usd_per_day = {usd:?}"));
+    OuterConfig::from_toml_str(&format!("{toml}\n{knobs_toml}")).expect("capped mock room.toml")
+}
+
+// Final review C1 (ruling D38)
+/// [`mock_config`] with the optional lifetime caps set.
+pub fn mock_config_session_caps(
+    knobs_toml: &str,
+    usd_per_session: Option<f64>,
+    max_tokens_per_session: Option<u64>,
+) -> OuterConfig {
+    let mut cfg = mock_config(knobs_toml);
+    cfg.caps.usd_per_session = usd_per_session;
+    cfg.caps.max_tokens_per_session = max_tokens_per_session;
+    cfg
+}
+
+/// A router over `mock` with `cfg`'s caps, roles and daily soft cap.
+/// `key` (a fake) lets a test prove the router redacts it.
+pub fn mock_router(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    key: Option<ApiKey>,
+) -> Router {
+    mock_router_priced(cfg, mock, kill, key, MOCK_PRICES)
+}
+
+// v0 Task 11
+/// `tests/e2e/fixtures/<name>` (e.g. a fake search fixture).
+pub fn fixture_path(name: &str) -> PathBuf {
+    e2e_root().join("fixtures").join(name)
+}
+
+// v0 Task 11
+/// `tests/e2e/artifacts/<name>` (e.g. a committed report).
+pub fn artifact_file(name: &str) -> PathBuf {
+    e2e_root().join("artifacts").join(name)
+}
+
+// v0 Task 11
+/// [`mock_router`] with its own price table JSON.
+pub fn mock_router_priced(
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    kill: Arc<KillSwitch>,
+    key: Option<ApiKey>,
+    prices: &str,
+) -> Router {
+    Router::new(
+        RouterConfig {
+            caps: cfg.caps.clone(),
+            roles: cfg.models.clone(),
+            embeddings: None,
+            day_soft_cap_usd: Some(cfg.knobs.world.cost_pressure_usd_per_day),
+            kill,
+        },
+        PriceTable::from_json(prices).expect("mock prices"),
+        [(
+            "mock".to_owned(),
+            Backend {
+                adapter: Arc::new(OpenAiCompatible),
+                transport: mock,
+                base_url: "mock://e2e".into(),
+                key,
+            },
+        )]
+        .into(),
+    )
+}
+
+/// Web search that is never reached (scenarios before plan Task 5/12a).
+/// Any call fails loudly instead of inventing results.
+pub struct NoSearch;
+
+impl WebSearch for NoSearch {
+    fn search<'a>(
+        &'a self,
+        req: &'a SearchRequest,
+    ) -> BoxFuture<'a, Result<SearchResponse, SearchError>> {
+        let msg = format!("NoSearch: unexpected search {:?}", req.query);
+        Box::pin(async move { Err(SearchError::Transport(msg)) })
+    }
+}
+
+// v0 Task 11
+/// `actual` against the committed `tests/e2e/artifacts/<name>` (a report,
+/// say). With `ROOM_UPDATE_ARTIFACTS=1` it writes the file instead;
+/// otherwise a missing file or any difference panics with a unified diff.
+pub fn assert_text_artifact(name: &str, actual: &str) {
+    let path = artifact_file(name);
+    if std::env::var(UPDATE_VAR).as_deref() == Ok("1") {
+        std::fs::write(&path, actual).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "artifact {} unreadable ({e}); run with {UPDATE_VAR}=1 to write it",
+            path.display()
+        )
+    });
+    if expected != actual {
+        let diff = similar::TextDiff::from_lines(expected.as_str(), actual)
+            .unified_diff()
+            .context_radius(2)
+            .header(&path.display().to_string(), "this run")
+            .to_string();
+        panic!(
+            "artifact {} differs from this run; if intended, rerun with {UPDATE_VAR}=1\n{diff}",
+            path.display()
+        );
+    }
+}

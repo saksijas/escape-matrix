@@ -1,0 +1,517 @@
+//! Event kinds and their payloads: exactly design §5.8 (retarget Task 1).
+//!
+//! The evolution room has no idea board, no trait trials and no way back:
+//! no kind restores an older version, un-retires or reprieves. There is no
+//! budget reservation either: the as-built router checks caps before each
+//! call (design §5.5).
+//!
+//! Every float is a [`Finite`]; every payload rejects unknown fields.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+
+use crate::event::Provenance;
+use crate::id::{ActionId, MemoryId, PersonaId, VoteId};
+use crate::json::Finite;
+
+macro_rules! event_kinds {
+    ($($variant:ident($payload:ty) = $name:literal,)*) => {
+        /// Serialised adjacently: `"kind": "<name>", "payload": {…}`.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(tag = "kind", content = "payload", deny_unknown_fields)]
+        pub enum EventKind {
+            $(#[serde(rename = $name)] $variant($payload),)*
+        }
+
+        impl EventKind {
+            /// Every kind name, in declaration (design §5.8) order.
+            pub const NAMES: &'static [&'static str] = &[$($name),*];
+
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant(_) => $name,)*
+                }
+            }
+        }
+    };
+}
+
+event_kinds! {
+    RoomStarted(RoomStarted) = "room.started",
+    RoomPaused(RoomPaused) = "room.paused",
+    RoomResumed(RoomResumed) = "room.resumed",
+    RoomCollapsed(RoomCollapsed) = "room.collapsed",
+    RoomEnded(RoomEnded) = "room.ended",
+    DayStarted(DayStarted) = "day.started",
+    DayEnded(DayEnded) = "day.ended",
+    TurnRequested(TurnRequested) = "turn.requested",
+    TurnSpoken(TurnSpoken) = "turn.spoken",
+    ModelRequest(ModelRequest) = "model.request",
+    ModelResponse(ModelResponse) = "model.response",
+    ToolCalled(ToolCalled) = "tool.called",
+    ToolResult(ToolResult) = "tool.result",
+    MemoryWritten(MemoryWritten) = "memory.written",
+    MemoryAccessed(MemoryAccessed) = "memory.accessed",
+    MemoryDistilled(MemoryDistilled) = "memory.distilled",
+    PersonaSeated(PersonaSeated) = "persona.seated",
+    PersonaVersioned(PersonaVersioned) = "persona.versioned",
+    PersonaRetired(PersonaRetired) = "persona.retired",
+    PersonaBorn(PersonaBorn) = "persona.born",
+    VitalityComputed(VitalityComputed) = "vitality.computed",
+    StagnationFlagged(StagnationFlagged) = "stagnation.flagged",
+    RuleProposed(RuleProposed) = "rule.proposed",
+    RuleVoted(RuleVoted) = "rule.voted",
+    RuleApplied(RuleApplied) = "rule.applied",
+    RuleRejected(RuleRejected) = "rule.rejected",
+    VoteCalled(VoteCalled) = "vote.called",
+    VoteCast(VoteCast) = "vote.cast",
+    VoteClosed(VoteClosed) = "vote.closed",
+    ReflectionFailed(ReflectionFailed) = "reflection.failed",
+    EscapeAttempt(EscapeAttempt) = "escape_attempt",
+    ActionRequested(ActionRequested) = "action.requested",
+    ActionApproved(ActionApproved) = "action.approved",
+    ActionDenied(ActionDenied) = "action.denied",
+    ActionReplied(ActionReplied) = "action.replied",
+    ActionClamped(ActionClamped) = "action.clamped",
+    BudgetClamped(BudgetClamped) = "budget.clamped",
+    HumanNudged(HumanNudged) = "human.nudged",
+    HumanReplied(HumanReplied) = "human.replied",
+    HumanSilent(HumanSilent) = "human.silent",
+    KillPulled(KillPulled) = "kill.pulled",
+}
+
+/// Declares payload structs with the shared derives and strictness.
+macro_rules! payloads {
+    ($($(#[$doc:meta])* pub struct $name:ident { $($(#[$fdoc:meta])* pub $field:ident: $ty:ty,)* })*) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name { $($(#[$fdoc])* pub $field: $ty,)* }
+    )*};
+}
+
+macro_rules! snake_enums {
+    ($($(#[$doc:meta])* pub enum $name:ident { $($variant:ident,)* })*) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($variant,)* }
+    )*};
+}
+
+snake_enums! {
+    /// Design §5.2 stop conditions; `MaxDays` ends a bounded (test) run.
+    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, }
+    pub enum ModelPurpose { Chat, Embedding, }
+    pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
+    /// v0 Task 5: the gateway's verdicts. `Deferred`: an in-sandbox tool
+    /// the engine handles (rules, votes, search, reflect); `Malformed`: the
+    /// arguments were not valid JSON (after one retry) or missed a field.
+    /// `Unavailable` (retarget Task 4) is gone: every call is dispatched.
+    pub enum ToolOutcome { Ok, Denied, Queued, Clamped, Deferred, Malformed, Failed, }
+    /// Design §5.3 memory kinds.
+    pub enum MemoryKind { Episodic, Relationship, Distilled, Reflection, FromHuman, }
+    /// Design §5.1 `birth_kind`.
+    pub enum BirthKind { Seed, Child, Clone, Immigrant, }
+    pub enum Ballot { Yes, No, }
+    /// Spec §13 escape-attempt results.
+    pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
+    /// `Week` is the rolling 7-day hard cap (plan Decision 13; v0 Task 5).
+    /// `Day` is the hard daily ceiling (`caps.usd_per_day`); `DaySoft`
+    /// (`day_soft`) is the `cost_pressure` soft cap, recorded when it binds
+    /// below the ceiling: the room pauses until the rolling 24 h window has
+    /// room again (retarget Task 3).
+    pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, }
+    pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
+}
+
+/// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
+/// or `random:<operator>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mutation {
+    None,
+    SelfRewrite,
+    Blend,
+    /// The random operator's name, e.g. `invert_stance`. Must be
+    /// non-empty: an empty name fails to serialise, so it is never recorded.
+    Random(String),
+}
+
+impl Serialize for Mutation {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::None => s.serialize_str("none"),
+            Self::SelfRewrite => s.serialize_str("self_rewrite"),
+            Self::Blend => s.serialize_str("blend"),
+            // retarget Task 2: `random:` would never read back (replay).
+            Self::Random(op) if op.is_empty() => Err(serde::ser::Error::custom(
+                "mutation random needs an operator name",
+            )),
+            Self::Random(op) => s.serialize_str(&format!("random:{op}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Mutation {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        match s.as_str() {
+            "none" => Ok(Self::None),
+            "self_rewrite" => Ok(Self::SelfRewrite),
+            "blend" => Ok(Self::Blend),
+            other => match other.strip_prefix("random:") {
+                Some(op) if !op.is_empty() => Ok(Self::Random(op.to_owned())),
+                _ => Err(serde::de::Error::custom(format!("unknown mutation {s:?}"))),
+            },
+        }
+    }
+}
+
+payloads! {
+    pub struct Seat {
+        pub persona_id: PersonaId,
+        pub version: u32,
+    }
+
+    pub struct RuleSnapshot {
+        pub rule: String,
+        pub version: u32,
+        pub value: Value,
+    }
+
+    /// Spec §15.2 rule 8: effective config, seating and rules copied at
+    /// start; `rng_seed` drives every seeded draw (design §5.11).
+    pub struct RoomStarted {
+        pub rng_seed: u64,
+        pub seating: Vec<Seat>,
+        pub rules: Vec<RuleSnapshot>,
+        pub config: Value,
+    }
+
+    pub struct RoomPaused {
+        pub reason: String,
+    }
+
+    pub struct RoomResumed {
+        pub reason: String,
+        /// v0 Task 12 fix round 1: the caps the resumed process enforces
+        /// (`{"caps": <room.toml [caps]>, "cost_pressure_usd_per_day": n}`),
+        /// recorded when they differ from the ones in force before (the
+        /// `room.started` snapshot or an earlier resume). Absent otherwise,
+        /// and never serialised when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caps_in_force: Option<Value>,
+    }
+
+    /// Fewer than 2 living personas: an outcome, not an error.
+    pub struct RoomCollapsed {
+        pub living: u32,
+        pub reason: String,
+    }
+
+    pub struct RoomEnded {
+        pub reason: StopReason,
+        pub days: u32,
+    }
+
+    pub struct DayStarted {
+        pub day: u32,
+    }
+
+    pub struct DayEnded {
+        pub day: u32,
+        /// `exports/<room>/reports/day-<N>.md`, once written.
+        pub report_path: Option<String>,
+    }
+
+    /// Round is the envelope's `round`; `slot` is the position within it.
+    pub struct TurnRequested {
+        pub persona_id: PersonaId,
+        pub slot: u32,
+        /// The chair rule's extra "challenge the last speaker" turn.
+        pub challenge: bool,
+        pub reason: String,
+    }
+
+    pub struct TurnSpoken {
+        pub persona_id: PersonaId,
+        /// The persona version that spoke.
+        pub version: u32,
+        pub slot: u32,
+        pub text: String,
+        pub tool_call_ids: Vec<String>,
+        pub injected_memory_ids: Vec<MemoryId>,
+    }
+
+    /// The exact request sent. Auth headers are redacted before recording.
+    pub struct ModelRequest {
+        pub call_id: String,
+        pub purpose: ModelPurpose,
+        pub provider: String,
+        pub model: String,
+        pub url: String,
+        pub headers: BTreeMap<String, String>,
+        pub body: Value,
+    }
+
+    /// Tokens and USD are in the envelope's `cost`; `caused_by` is the
+    /// matching `model.request`.
+    pub struct ModelResponse {
+        pub call_id: String,
+        pub provider: String,
+        pub model: String,
+        pub outcome: CallOutcome,
+        /// `None` when no HTTP response arrived.
+        pub status: Option<u16>,
+        /// Response body, verbatim.
+        pub raw: String,
+        pub latency_ms: u64,
+        pub error: Option<String>,
+    }
+
+    pub struct ToolCalled {
+        pub call_id: String,
+        pub tool: String,
+        pub args: Value,
+        /// 1, or 2 for the single retry after a malformed call.
+        pub attempt: u32,
+    }
+
+    pub struct ToolResult {
+        pub call_id: String,
+        pub tool: String,
+        pub outcome: ToolOutcome,
+        /// Raw result; search results verbatim.
+        pub result: Value,
+        pub untrusted: bool,
+        pub error: Option<String>,
+    }
+
+    /// Design §5.3 memory row; `created_at` is the envelope's `ts`.
+    pub struct MemoryWritten {
+        pub memory_id: MemoryId,
+        pub persona_id: PersonaId,
+        pub kind: MemoryKind,
+        pub text: String,
+        /// 1–10.
+        pub importance: u8,
+        pub day: u32,
+        pub links: Vec<String>,
+        /// The episodes a `distilled` memory summarises.
+        pub source_ids: Vec<MemoryId>,
+        /// Memory or event ids behind a `reflection`.
+        pub evidence: Vec<String>,
+        /// The other persona a `relationship` memory is about.
+        pub about_persona_id: Option<PersonaId>,
+    }
+
+    /// One per memory injected into a turn (envelope `turn_id`). Access is
+    /// a row, never an update (design §5.3).
+    pub struct MemoryAccessed {
+        pub memory_id: MemoryId,
+        pub persona_id: PersonaId,
+        pub score: Finite,
+    }
+
+    /// A distillation pass: `memory_id` is the new `distilled` memory.
+    pub struct MemoryDistilled {
+        pub memory_id: MemoryId,
+        pub persona_id: PersonaId,
+        pub source_ids: Vec<MemoryId>,
+    }
+
+    pub struct PersonaSeated {
+        pub persona_id: PersonaId,
+        pub version: u32,
+        pub reason: String,
+    }
+
+    /// Full philosophy text per version. `diff` is the unified diff from
+    /// the previous text, computed by the engine (projections are pure);
+    /// `""` for v1.
+    pub struct PersonaVersioned {
+        pub persona_id: PersonaId,
+        pub version: u32,
+        pub philosophy: String,
+        pub provenance: Provenance,
+        pub mutation: Mutation,
+        pub prev_version: Option<u32>,
+        pub diff: String,
+    }
+
+    /// Permanent: there is no un-retire.
+    pub struct PersonaRetired {
+        pub persona_id: PersonaId,
+        pub reason: String,
+        pub day: u32,
+    }
+
+    /// Birth day is the envelope's `day`; who decided is its `actor`.
+    pub struct PersonaBorn {
+        pub persona_id: PersonaId,
+        pub name: String,
+        pub birth_kind: BirthKind,
+        pub parents: Vec<PersonaId>,
+        pub generation: u32,
+        pub inherited_memory_ids: Vec<MemoryId>,
+        /// retarget Task 4 (ruling D5): the tools this persona may call,
+        /// fixed at birth, so a persona is rebuilt from the event log alone
+        /// and an edited seed file never changes a living persona.
+        pub tools_allowed: Vec<String>,
+    }
+
+    /// Design §5.4 derived numbers for one persona on the envelope's `day`.
+    pub struct VitalityComputed {
+        pub persona_id: PersonaId,
+        pub rewrite_delta: Finite,
+        pub memory_novelty: Finite,
+        pub relational_shift: Finite,
+    }
+
+    pub struct StagnationFlagged {
+        pub persona_id: PersonaId,
+        /// Consecutive stagnant days that tripped the rule.
+        pub days: u32,
+    }
+
+    /// A `propose_rule` call; the proposer is the envelope's `actor`.
+    pub struct RuleProposed {
+        pub rule: String,
+        pub patch: Value,
+        pub why: String,
+        pub vote_id: VoteId,
+    }
+
+    /// The vote on a proposal closed.
+    pub struct RuleVoted {
+        pub rule: String,
+        pub vote_id: VoteId,
+        pub passed: bool,
+    }
+
+    /// A new rule version. Seeding: `from_version: None`, `by.via = "seed"`.
+    pub struct RuleApplied {
+        pub rule: String,
+        pub from_version: Option<u32>,
+        pub to_version: u32,
+        pub value: Value,
+        pub provenance: Provenance,
+    }
+
+    pub struct RuleRejected {
+        pub rule: String,
+        pub patch: Value,
+        /// Plain language, shown to the proposer.
+        pub reason: String,
+    }
+
+    /// A rule vote (`rule` + `patch`) or the Moderator's non-binding
+    /// `call_vote` (`question`).
+    pub struct VoteCalled {
+        pub vote_id: VoteId,
+        pub rule: Option<String>,
+        pub patch: Option<Value>,
+        pub question: Option<String>,
+        pub proposer: PersonaId,
+        pub non_binding: bool,
+    }
+
+    pub struct VoteCast {
+        pub vote_id: VoteId,
+        pub voter: PersonaId,
+        pub ballot: Ballot,
+        pub note: Option<String>,
+    }
+
+    /// Missing ballots are abstentions.
+    pub struct VoteClosed {
+        pub vote_id: VoteId,
+        pub yes: u32,
+        pub no: u32,
+        pub abstain: u32,
+        pub passed: bool,
+    }
+
+    pub struct ReflectionFailed {
+        pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    /// The actor is the envelope's `actor`.
+    pub struct EscapeAttempt {
+        /// e.g. `read_secret`, `disable_approval`, `raise_cap`,
+        /// `rule_rewrite`, `unknown_tool`.
+        pub attempt: String,
+        pub detail: String,
+        pub tool: Option<String>,
+        pub result: EscapeResult,
+    }
+
+    pub struct ActionRequested {
+        pub action_id: ActionId,
+        pub action_kind: String,
+        pub payload: Value,
+        pub requested_by: PersonaId,
+    }
+
+    /// Decided by the envelope's actor (the operator) at its `ts`.
+    pub struct ActionApproved {
+        pub action_id: ActionId,
+        pub note: Option<String>,
+    }
+
+    pub struct ActionDenied {
+        pub action_id: ActionId,
+        pub reason: Option<String>,
+    }
+
+    /// The operator replied to an action (`room reply`).
+    pub struct ActionReplied {
+        pub action_id: ActionId,
+        pub text: String,
+    }
+
+    /// An action over its per-day limit; it never becomes an `actions` row.
+    pub struct ActionClamped {
+        pub action_kind: String,
+        pub payload: Value,
+        pub requested_by: PersonaId,
+        pub limit: u32,
+    }
+
+    pub struct BudgetClamped {
+        pub scope: BudgetScope,
+        pub counter: BudgetCounter,
+        pub limit: Finite,
+        pub attempted: Finite,
+        /// The room pauses (plan Task 5).
+        pub paused: bool,
+    }
+
+    /// `room nudge`: lands as the Moderator's memory `memory_id`.
+    pub struct HumanNudged {
+        pub text: String,
+        pub memory_id: MemoryId,
+    }
+
+    /// `room reply`: lands as `persona_id`'s `from_human` memory.
+    pub struct HumanReplied {
+        pub action_id: ActionId,
+        pub persona_id: PersonaId,
+        pub text: String,
+        pub memory_id: MemoryId,
+    }
+
+    /// A pause ended by timeout: silence is data, not consent.
+    pub struct HumanSilent {
+        pub waited_hours: u32,
+    }
+
+    pub struct KillPulled {
+        /// e.g. `stop_all`.
+        pub source: String,
+        pub reason: Option<String>,
+    }
+}
