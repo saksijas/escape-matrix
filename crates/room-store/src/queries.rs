@@ -2574,6 +2574,25 @@ impl Store {
         )?)
     }
 
+    // v2.1 final fix I3
+    /// `persona`'s memories that record a whisper it received (their
+    /// links name a `whisper.sent`): not the persona's own words.
+    pub fn whisper_memory_ids(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<BTreeSet<MemoryId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT DISTINCT m.memory_id FROM memories m, json_each(m.links) j \
+             JOIN events e ON e.id = j.value JOIN whispers w ON w.event_seq = e.seq \
+             WHERE m.session_id = ?1 AND m.persona_id = ?2 AND w.session_id = ?1",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            r.get::<_, String>(0).map(MemoryId::new)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     // v2.1 Task 4
     fn whispers_where(
         &self,
