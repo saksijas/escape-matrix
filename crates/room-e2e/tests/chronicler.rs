@@ -21,6 +21,11 @@
 //! - The call is not forced, not on the moderator role, not through the
 //!   budget gate (no `budget.reserved`), or not recorded in full.
 //! - Live projections differ from their replay.
+//! - Chronicler role: with `[models] chronicler` set, the story is not
+//!   asked of that model, or the Moderator's (or a persona's) turns move
+//!   to it; absent, the chronicler leaves the moderator role, the default
+//!   switch stops following the moderator's provider, or the snapshot
+//!   gains a `chronicler` model.
 //! - Chronicle lenient: a long field or a long list rejects a good story
 //!   (there are no length caps or item maximums); a reply that writes the
 //!   call as text (`[tool call chronicle: {...}]`) is not read; a faithful
@@ -611,4 +616,90 @@ async fn long_fields_are_kept_text_calls_salvaged_and_smart_quotes_matched() {
 
     h.assert_artifact(&RoomId::new(ROOM));
     h.assert_replay_equal();
+}
+
+// Chronicler role
+/// The mock price table plus the chronicler's own model.
+const ROLE_PRICES: &str = r#"{"models": [
+    {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1,
+     "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-kimi", "input_per_mtok": 2.0, "cached_per_mtok": 0.2,
+     "output_per_mtok": 8.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+/// `cfg` with `[models] chronicler` on the mock provider's `mock-kimi`.
+fn with_chronicler_model(mut c: OuterConfig) -> OuterConfig {
+    c.models.insert(
+        "chronicler".to_owned(),
+        room_core::config::ModelRef {
+            provider: "mock".to_owned(),
+            model: "mock-kimi".to_owned(),
+            reasoning: None,
+        },
+    );
+    c
+}
+
+/// With `[models] chronicler` set, the story goes to that model and every
+/// other call (the Moderator's turns among them) stays on the moderator's
+/// and persona's model.
+#[tokio::test]
+async fn the_chronicler_role_has_its_own_model() {
+    let h = Harness::new("chronicle_role");
+    let cfg = with_chronicler_model(cfg("chronicler = \"on\""));
+    assert_eq!(cfg.chronicler_role(), "chronicler");
+    let mock: Arc<MockTransport> = Arc::new(h.mock("chronicle"));
+    let router = room_e2e::mock_router_priced(&cfg, mock, h.kill_switch(), None, ROLE_PRICES);
+    let mut engine = start_with(&h, &cfg, router);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let models: Vec<(bool, String, String)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) => {
+                Some((is_chronicler(e), e.actor.id.clone(), r.model.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let story: Vec<&String> = models.iter().filter(|m| m.0).map(|m| &m.2).collect();
+    assert_eq!(story, ["mock-kimi"], "the story asks the chronicler model");
+    assert!(
+        models.iter().any(|m| !m.0 && m.1 == "moderator"),
+        "the Moderator spoke"
+    );
+    for (chron, actor, model) in &models {
+        if !chron {
+            assert_eq!(model, "mock-1", "{actor} left its own model");
+        }
+    }
+    assert_eq!(written(&ev).len(), 1);
+    // Set, the role is in the snapshot.
+    assert_eq!(cfg.snapshot()["models"]["chronicler"]["model"], "mock-kimi");
+}
+
+/// Absent, the chronicler runs on the moderator role and nothing in the
+/// snapshot changes; the default switch follows the chronicler's own
+/// provider when it is set, the moderator's when not.
+#[test]
+fn an_absent_chronicler_role_falls_back_to_the_moderator() {
+    let plain = cfg("");
+    assert_eq!(plain.chronicler_role(), "moderator");
+    assert!(plain.snapshot()["models"].get("chronicler").is_none());
+
+    // A real chronicler provider beside a mock moderator: on.
+    let mut c = with_chronicler_model(room_e2e::mock_config(KNOBS));
+    let mut real = c.providers["mock"].clone();
+    real.base_url = "https://api.example.invalid".into();
+    c.providers.insert("real".to_owned(), real);
+    c.models.get_mut("chronicler").unwrap().provider = "real".to_owned();
+    assert!(c.chronicler_on());
+    // A mock chronicler beside a real moderator: off.
+    let mut c = with_chronicler_model(room_e2e::mock_config(KNOBS));
+    let mut real = c.providers["mock"].clone();
+    real.base_url = "https://api.example.invalid".into();
+    c.providers.insert("real".to_owned(), real);
+    c.models.get_mut("moderator").unwrap().provider = "real".to_owned();
+    assert!(!c.chronicler_on());
 }

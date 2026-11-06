@@ -2676,3 +2676,22 @@ so the caps hold across both processes.
 Tests: `room-e2e/tests/chronicle_backfill.rs` (golden
 `chronicle_backfill.e2e.jsonl`), `room-cli/tests/cli.rs`
 (`chronicle_backfills_an_ended_day_once`).
+
+### Chronicler role (`[models] chronicler`)
+
+**Config.** Optional `[models] chronicler = { provider, model, reasoning? }`
+(`room_core::config::CHRONICLER_ROLE`). Validated like every role: its
+provider must be configured, and `room start`/`resume`/`run`/`chronicle`
+refuse a paid boot when it has no price (`models.chronicler` in the
+refusal). `OuterConfig::chronicler_role()` is `chronicler` when set, else
+`moderator`; `Engine::chronicler_role` holds it from the live `room.toml`,
+and both the end-of-day call and `room chronicle` backfill use it. The
+default switch (`chronicler_on()`) follows that resolved role's provider.
+The snapshot's `models` map holds it only when set, so every older golden
+is byte-identical.
+
+Tests: `room-e2e/tests/chronicler.rs` (`the_chronicler_role_has_its_own_model`,
+`an_absent_chronicler_role_falls_back_to_the_moderator`),
+`room-e2e/tests/chronicle_backfill.rs` (`a_backfill_uses_the_chronicler_role`),
+`room-core/tests/config.rs`, `room-cli/tests/cli.rs`
+(`boot_refuses_an_unpriced_chronicler_model`).

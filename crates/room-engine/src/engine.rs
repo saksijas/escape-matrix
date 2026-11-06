@@ -189,6 +189,10 @@ pub struct Engine {
     /// operational switch, like `exports`, so editing it and restarting
     /// takes effect on a running room).
     pub chronicler: bool,
+    // Chronicler role
+    /// The model role the chronicler calls
+    /// ([`OuterConfig::chronicler_role`] of the live `room.toml`).
+    pub chronicler_role: &'static str,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -527,7 +531,8 @@ impl Engine {
             seeds_dir: cfg.seeds_dir(), // v0 Task 10; ruling D41: resolved
             search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(), // chronicler
+            chronicler: cfg.chronicler_on(),        // chronicler
+            chronicler_role: cfg.chronicler_role(), // chronicler role
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -729,7 +734,8 @@ impl Engine {
             // v0 Task 11: operational, like the seeds dir.
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(), // chronicler
+            chronicler: cfg.chronicler_on(),        // chronicler
+            chronicler_role: cfg.chronicler_role(), // chronicler role
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -816,6 +822,7 @@ impl Engine {
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),
+            chronicler_role: cfg.chronicler_role(),
             killed: false,
             paused: None,
             budget_hold: None,

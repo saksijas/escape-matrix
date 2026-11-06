@@ -422,6 +422,44 @@ fn start_refuses_unpriced_model() {
     assert!(!rig.path("room.db").exists(), "nothing written");
 }
 
+// Chronicler role
+/// `[models] chronicler` is priced like any role: unpriced, boot refuses
+/// it (for `start` and for `room chronicle`) before any call.
+#[test]
+fn boot_refuses_an_unpriced_chronicler_model() {
+    let rig = Rig::paid("priced-1");
+    let toml = std::fs::read_to_string(rig.path("room.toml")).unwrap();
+    let persona = "persona = { provider = \"paid\", model = \"priced-1\" }\n";
+    assert!(toml.contains(persona));
+    let toml = toml.replace(
+        persona,
+        &format!("{persona}chronicler = {{ provider = \"paid\", model = \"kimi-unpriced\" }}\n"),
+    );
+    std::fs::write(rig.path("room.toml"), toml).unwrap();
+    for args in [
+        &["start", "--days", "1"][..],
+        &["chronicle", "--day", "1"][..],
+    ] {
+        let out = rig
+            .cmd()
+            .args(args)
+            .arg("--prices")
+            .arg(rig.path("prices.json"))
+            .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
+            .env("ROOM_TEST_SEARCH_KEY", "search-test-value")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err = stderr(&out);
+        assert!(
+            err.contains("paid/kimi-unpriced (models.chronicler)"),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("sk-paid-test-value"), "{err}");
+        assert!(!rig.path("room.db").exists(), "nothing written");
+    }
+}
+
 // v1 Task 5 (D28): with its key in env, the embeddings model is a paid
 // model like any other: unpriced, the run is refused before any call.
 #[test]
