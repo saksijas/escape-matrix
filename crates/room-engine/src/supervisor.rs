@@ -74,7 +74,7 @@
 //! Only [`Verdict::Stagnant`] carries a [`Stagnant`], the one thing the
 //! evolution tick retires a persona for stagnation with.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use room_core::event::Actor;
@@ -311,9 +311,9 @@ pub fn sentences(text: &str) -> Vec<String> {
 /// The repetition in `turns` (one persona's, in the order spoken), as the
 /// module docs define it: `(sentences, repeated, top)`.
 pub fn repetition(turns: &[&str]) -> (u32, u32, Vec<RepeatedSentence>) {
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     // sentence -> (count, first said)
-    let mut counts: HashMap<String, (u32, usize)> = HashMap::new();
+    let mut counts: BTreeMap<String, (u32, usize)> = BTreeMap::new();
     let (mut total, mut repeated) = (0u32, 0u32);
     for turn in turns {
         let said = sentences(turn);
