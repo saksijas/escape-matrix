@@ -107,8 +107,8 @@ review and its single fix wave, built in this session with subagent-driven
 development (one implementer + one task review per task, sequential). Base
 `27b7701` (main, PR #9 merge) ~08:25; first build commit `085a85a` 08:37, last
 `a381449` 13:55 → span ≈ 5 h 30 min from dispatch, active ≈ the same (no gap
-over 90 min), 1 session, 22 commits, no stalls. 5 of 10 tasks needed one fix
-round (2, 3, 5, 7 and none past round 1); final review: 1 Critical (provider
+over 90 min), 1 session, 22 commits, no stalls. 4 of 10 tasks needed one fix
+round (2, 3, 5, 7; none past round 1); final review: 1 Critical (provider
 outage loop), 1 Important (SMTP scrub), fixed in one wave. Tests 245 → 327.
 Against the estimate: inside 6–8.5 h, at the fast end (≈ 33 min per task
 including review, final review + fix wave ≈ 70 min). Lesson: subagent sandboxes
