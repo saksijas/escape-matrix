@@ -2618,3 +2618,52 @@ Tests: `room-e2e/tests/chronicler.rs` (goldens `chronicle.e2e.jsonl`,
 `chronicle_outage.e2e.jsonl`, `chronicle_clamp.e2e.jsonl`,
 `chronicle.day-1.md`), `room-web/tests/web.rs`
 (`report_page_opens_with_the_escaped_story`).
+
+### Chronicle backfill (`room chronicle`)
+
+**Command.** `room chronicle --day N [--day M …] | --days A-B [--room-id R]`
+(`crates/room-cli/src/cmd/chronicle.rs`): tells ended days that have no
+story, one after another, each its own call. Boots the router like
+`room resume` (keys from env, prices), then
+`room_engine::chronicle::backfill` per day.
+
+**Refused, writing nothing** (`chronicle::backfill_refusal`, every day
+checked before the first call; exit 1): the chronicler is off in the live
+`room.toml` (`chronicler_on()`), the kill switch is held (no `kill.pulled`
+is recorded either), or a day has not ended (`Store::day_ended`). A day
+with `chronicle.written` is a no-op ("already has its story"); a day with
+no turns too. A day with only `chronicle.failed` may be asked again
+(decision: the operator's explicit ask is the retry; each attempt is its
+own `chronicle.requested` → call → `chronicle.written|failed`, and the
+report shows the written story, else the latest failure).
+
+**Record.** The operator's `chronicle.requested {day}` (new kind, operator
+only, enforced by the store; event only), then the chronicler's call as at
+a day's end: actor `system/chronicler`, moderator role, forced tool,
+through the gate, envelope day N and the day's last round. Its
+`budget.reserved`/`model.request` are `caused_by` the request; a
+`chronicle.failed` that no reply carries (clamp, provider failure) is too.
+The input is read from the log up to day N's `day.ended`, so it is what
+the chronicler would have seen. Old events are untouched; every older
+golden is byte-identical.
+
+**Report.** `report::render` takes the window's stories from the whole log
+by payload day (written over failed), since a backfilled one sits after
+the cut at `day.ended`; the sections below are unchanged. The command
+rewrites the report file of the window ending the day (when that day has
+ended). `room read report`, the web page and the export render through
+`render`. The daily digest already mailed is not sent again.
+
+**Beside a running service.** Decision: it runs while `room run` holds
+the room lock, as `approve`/`reply`/`nudge` do: it takes no lock and only
+appends (seq assigned in each append's transaction), and nothing it writes
+is read by the running day loop (`last_day` reads `days`, the failure
+streak skips the chronicler, the live chronicler looks only at its own
+day). `Engine::attach` opens the room writing nothing: no `room.resumed`,
+no `settle_open` (which would close the service's in-flight
+reservations). Spend goes through the shared gate under `BEGIN IMMEDIATE`,
+so the caps hold across both processes.
+
+Tests: `room-e2e/tests/chronicle_backfill.rs` (golden
+`chronicle_backfill.e2e.jsonl`), `room-cli/tests/cli.rs`
+(`chronicle_backfills_an_ended_day_once`).

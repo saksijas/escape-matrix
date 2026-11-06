@@ -119,6 +119,11 @@ pub enum EngineError {
     /// The export bundle could not be written to disk.
     #[error("export: {0}")]
     Export(String),
+    // Chronicle backfill
+    /// `room chronicle` was refused (chronicler off, kill switch held, a
+    /// day that has not ended); nothing was written.
+    #[error("{0}")]
+    Chronicle(String),
     #[error(transparent)]
     Router(RouterError),
     #[error(transparent)]
@@ -766,6 +771,57 @@ impl Engine {
             engine.append(engine.event_now(Actor::operator(), body))?;
         }
         Ok(engine)
+    }
+
+    // Chronicle backfill
+    /// An engine over `room_id` for one operator call (`room chronicle`)
+    /// beside the room's own process, which may be running: it writes
+    /// nothing on open (no `room.resumed`, no settle of open reservations,
+    /// no intervention window touched) and never runs a day. The room's
+    /// knobs come from its `room.started` snapshot; `chronicler` and
+    /// `exports` from the live `cfg`, as [`Engine::resume`] reads them.
+    /// `day` and `round` are 0 until the caller sets them. Refuses a room
+    /// the store does not hold ([`EngineError::NoRoom`]).
+    pub fn attach(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room_id: RoomId,
+    ) -> Result<Engine, EngineError> {
+        let row = gate.store().lock().room_row(&room_id)?;
+        let Some(room) = row else {
+            return Err(EngineError::NoRoom(room_id));
+        };
+        let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
+            .map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        let (ids, clock) = shared_parts(&gate);
+        Ok(Engine {
+            store: gate.store().clone(),
+            gate,
+            ids,
+            clock,
+            knobs: snapshot.knobs,
+            router: router.into(),
+            search,
+            kill,
+            room_id,
+            rng_seed: room.rng_seed,
+            day: 0,
+            round: 0,
+            cast: vec![],
+            library: vec![],
+            seeds_dir: None,
+            search_provider: search_provider(cfg),
+            exports: cfg.paths.exports.clone(),
+            chronicler: cfg.chronicler_on(),
+            killed: false,
+            paused: None,
+            budget_hold: None,
+            halt: None,
+            halted: false,
+        })
     }
 
     // v1 Task 3 (moved from the CLI)

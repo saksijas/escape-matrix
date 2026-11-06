@@ -451,6 +451,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         ],
         K::RoomPaused(_)
         | K::ChronicleFailed(_) // chronicler: events only
+        | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only
         | K::AuditFailed(_)

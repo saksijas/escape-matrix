@@ -378,5 +378,7 @@ pub fn all() -> Vec<EventKind> {
             day: 3,
             reason: "no chronicle call".into(),
         }),
+        // Chronicle backfill
+        K::ChronicleRequested(ChronicleRequested { day: 3 }),
     ]
 }

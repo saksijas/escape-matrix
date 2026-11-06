@@ -9,6 +9,7 @@
 //! process used. `SeqIdGen` and `FakeClock` are for tests only.
 
 pub mod approve;
+pub mod chronicle; // chronicle backfill
 pub mod diff;
 pub mod export;
 pub mod read;

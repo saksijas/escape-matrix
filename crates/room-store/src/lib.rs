@@ -569,7 +569,9 @@ fn next_seq(tx: &Transaction<'_>) -> Result<u64, StoreError> {
 fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
     if matches!(
         event.body,
-        EventKind::ActionApproved(_) | EventKind::ActionDenied(_)
+        EventKind::ActionApproved(_)
+            | EventKind::ActionDenied(_)
+            | EventKind::ChronicleRequested(_)
     ) && event.actor.kind != ActorKind::Operator
     {
         return Err(StoreError::Refused(format!(

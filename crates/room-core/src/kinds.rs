@@ -107,6 +107,8 @@ event_kinds! {
     // Chronicler: the daily report's plain-language story.
     ChronicleWritten(ChronicleWritten) = "chronicle.written",
     ChronicleFailed(ChronicleFailed) = "chronicle.failed",
+    // Chronicle backfill: the operator's `room chronicle --day N`.
+    ChronicleRequested(ChronicleRequested) = "chronicle.requested",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -756,5 +758,13 @@ payloads! {
     pub struct ChronicleFailed {
         pub day: u32,
         pub reason: String,
+    }
+
+    // Chronicle backfill
+    /// The operator asked (`room chronicle --day N`) for the story of an
+    /// ended `day` that has none: the chronicler's call for it is
+    /// `caused_by` this event. Operator only; an event, no table.
+    pub struct ChronicleRequested {
+        pub day: u32,
     }
 }
