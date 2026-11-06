@@ -50,8 +50,9 @@ pub use queries::CommonsNote;
 // v1 Task 7
 pub use queries::QuarantineNotice;
 // Final whole-branch review C1
+pub use queries::FailureStreak;
+// v2 Task 5
 pub use queries::ChildWish;
-pub use queries::FailureStreak; // v2 Task 5
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its

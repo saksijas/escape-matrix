@@ -720,3 +720,87 @@ async fn chosen_child_is_an_ordinary_persona() {
     assert_eq!(nominated, stuck, "the numeric rule judges it like anyone");
     h.assert_replay_equal();
 }
+
+// Fix round 1 (ruling V-R13): kin never have a chosen child.
+#[tokio::test]
+async fn kin_wish_is_refused() {
+    // Day 1: innovator + video-desk → persona_0001. Day 2: innovator +
+    // translator → persona_0002 (half-sibling of persona_0001); the child
+    // names its parent innovator, and its parent video-desk names it. Day
+    // 3: the half-siblings name each other.
+    let h = Harness::new("chosen_kin");
+    run(&h, &cfg(""), "chosen_kin", 3).await;
+    let ev = events(&h);
+    let born: Vec<(Option<u32>, Vec<String>)> = chosen_births(&ev)
+        .into_iter()
+        .map(|(e, b)| (e.day, b.parents.iter().map(|p| p.to_string()).collect()))
+        .collect();
+    assert_eq!(
+        born,
+        [
+            (Some(1), vec!["innovator".into(), "video-desk".into()]),
+            (Some(2), vec!["innovator".into(), "translator".into()]),
+        ]
+    );
+    let ids: Vec<String> = chosen_births(&ev)
+        .into_iter()
+        .map(|(_, b)| b.persona_id.to_string())
+        .collect();
+    assert_eq!(ids, ["persona_0001", "persona_0002"]);
+    // Child → parent, parent → child, sibling ↔ sibling: each refused as
+    // kin, never a `child.wished`, and every reflection is kept.
+    for (who, day) in [
+        ("persona_0001", 2),
+        ("video-desk", 2),
+        ("persona_0001", 3),
+        ("persona_0002", 3),
+    ] {
+        let r = reflect_result(&ev, who, day);
+        let why = r["child_wish_refused"].as_str().unwrap_or_default();
+        assert!(why.contains("is your kin"), "{who} day {day}: {r}");
+        assert_eq!(r["memory_ids"].as_array().unwrap().len(), 3, "{who}");
+    }
+    let wishes: Vec<(u32, String, String)> = wished(&ev)
+        .into_iter()
+        .map(|(d, w)| (d, w.persona_id.to_string(), w.with.to_string()))
+        .collect();
+    assert_eq!(
+        wishes,
+        [
+            (1, "innovator".into(), "video-desk".into()),
+            (1, "video-desk".into(), "innovator".into()),
+            (2, "innovator".into(), "translator".into()),
+            (2, "translator".into(), "innovator".into()),
+        ]
+    );
+    assert!(
+        ev.iter()
+            .all(|e| !matches!(e.body, EventKind::ReflectionFailed(_)))
+    );
+    // The prompt never offers kin: video-desk's day-2 list leaves out its
+    // child even though it holds no view of anyone else; the child's own
+    // day-3 list leaves out its half-sibling and both parents.
+    let (_, vd) = reflect_prompt(&ev, "video-desk", 2);
+    assert!(!vd.contains("- persona_0001 ("), "{vd}");
+    assert!(vd.contains("Your kin (parents, children, siblings) cannot be named"));
+    let (_, child) = reflect_prompt(&ev, "persona_0001", 3);
+    for kin in ["persona_0002", "innovator", "video-desk"] {
+        assert!(!child.contains(&format!("- {kin} (")), "{kin}: {child}");
+    }
+    assert!(child.contains("- translator ("), "{child}");
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+
+    // The guard in the tick: kin wishes that reach the log anyway lapse.
+    let h = Harness::new("chosen_kin_guard");
+    let mut engine = start(&h, &cfg(""), Arc::new(h.mock("chosen_birth")));
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    wish(&mut engine, "persona_0001", "innovator");
+    wish(&mut engine, "innovator", "persona_0001");
+    assert_eq!(birth::chosen(&mut engine).await.unwrap(), None);
+    drop(engine);
+    let l = lapsed(&events(&h));
+    assert_eq!(l.len(), 1);
+    assert!(l[0].reason.starts_with(birth::LAPSE_KIN), "{}", l[0].reason);
+    h.assert_replay_equal();
+}

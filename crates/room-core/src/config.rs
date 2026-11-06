@@ -498,9 +498,6 @@ pub const MUTATION_OPERATORS: [&str; 4] = [
 pub const POPULATION_WALL: (u32, u32) = (2, 32);
 
 impl RoomKnobs {
-    /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
-    /// *sandbox* scalars from these knobs, then the default `chair`,
-    /// `stagnation`, `birth` and `mutation_operators` bodies.
     // v2 Task 5 (design v2 §5.7, D54)
     /// The effective `population_max` knob: as set, or `population + 2`,
     /// kept inside D8's 2–32 wall.
@@ -511,6 +508,10 @@ impl RoomKnobs {
             .clamp(POPULATION_WALL.0, POPULATION_WALL.1)
     }
 
+    /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
+    /// *sandbox* scalars from these knobs, then the default `chair`,
+    /// `stagnation`, `birth` and `mutation_operators` bodies (v2 Task 5:
+    /// then `population_max`).
     pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
         let (w, p) = (&self.world, &self.persona);
         [

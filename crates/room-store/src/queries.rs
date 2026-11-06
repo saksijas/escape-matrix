@@ -19,8 +19,6 @@ use room_core::seed::Seed;
 
 use crate::{Store, StoreError};
 
-/// A living persona with its current version (`living_personas` ⋈
-/// `current_persona_versions` ⋈ `personas`).
 // v2 Task 5 (design v2 §5.7, D54)
 /// One `child.wished`: `persona_id` wants a child with `with`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +28,8 @@ pub struct ChildWish {
     pub with: PersonaId,
 }
 
+/// A living persona with its current version (`living_personas` ⋈
+/// `current_persona_versions` ⋈ `personas`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LivingPersona {
     pub persona_id: PersonaId,

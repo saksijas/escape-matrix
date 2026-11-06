@@ -298,8 +298,14 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
 /// respect and warmth, as a prompt block.
 fn candidates(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError> {
     let mut lines = vec![];
+    let mut kin_left_out = false; // fix round 1
     let living = engine.store.lock().living_personas(&engine.room_id)?;
     for o in living.iter().filter(|o| o.persona_id != p.persona_id) {
+        // Fix round 1 (ruling V-R13): kin are never offered.
+        if crate::birth::kin(engine, &p.persona_id, &o.persona_id)? {
+            kin_left_out = true;
+            continue;
+        }
         let views = engine.store.lock().relationships_about(
             &engine.room_id,
             &p.persona_id,
@@ -325,16 +331,27 @@ fn candidates(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError>
             show("warmth", warmth)
         ));
     }
+    // Fix round 1: kin are named as excluded only when there are some, so
+    // prompts without kin stay byte-identical.
+    let kin_note = if kin_left_out {
+        "Your kin (parents, children, siblings) cannot be named for a child.\n"
+    } else {
+        ""
+    };
     if lines.is_empty() {
-        return Ok(
-            "\nYou hold no relationship view of anyone in the room yet; a relationship memory \
-             you write now would let you name that persona for a child.\n"
-                .to_owned(),
-        );
+        let anyone = if kin_left_out {
+            "anyone else"
+        } else {
+            "anyone"
+        };
+        return Ok(format!(
+            "\nYou hold no relationship view of {anyone} in the room yet; a relationship memory \
+             you write now would let you name that persona for a child.\n{kin_note}"
+        ));
     }
     Ok(format!(
         "\nThe personas you could name for a child (you hold a relationship view of each), \
-         with your own current feelings toward them:\n{}\n",
+         with your own current feelings toward them:\n{}\n{kin_note}",
         lines.join("\n")
     ))
 }
@@ -722,6 +739,13 @@ fn wish_check(
             cap(with)
         )));
     };
+    // Fix round 1 (ruling V-R13): never kin (parent, child, sibling).
+    if crate::birth::kin(engine, persona, &other.persona_id)? {
+        return Ok(Err(format!(
+            "{} is your kin (parent, child or sibling); kin cannot have a child together",
+            other.persona_id
+        )));
+    }
     let views =
         engine
             .store

@@ -101,6 +101,9 @@ pub const LAPSE_GONE: &str = "a parent no longer lives";
 /// `child.wish_lapsed.reason` prefix: no valid blend after one retry, or
 /// the provider failed.
 pub const LAPSE_BLEND_FAILED: &str = "blend failed";
+/// `child.wish_lapsed.reason` prefix (fix round 1, ruling V-R13): the two
+/// are kin. The reflection already refuses such a wish; this is the guard.
+pub const LAPSE_KIN: &str = "kin";
 /// `child.wish_lapsed.reason` prefix: this blend call hit a budget wall.
 pub const LAPSE_BLEND_CLAMPED: &str = "blend clamped";
 
@@ -645,17 +648,19 @@ async fn blend(
 /// in the order the second wish was made. Each pair not yet settled today
 /// (a chosen birth or a `child.wish_lapsed`; so a resumed tick never asks
 /// twice) is, in turn:
+/// - (fix round 1) the walls first: a kill, halt or pause that already
+///   holds propagates before anything is recorded;
 /// - lapsed if either parent no longer lives (`a parent no longer lives`);
+/// - lapsed if the two are kin (`kin`; ruling V-R13, a guard: the
+///   reflection already refuses such a wish);
 /// - lapsed if today already has its one chosen birth;
 /// - lapsed if the living population is at `population_max` (`population
 ///   full`), so a chosen birth never takes the room past it;
 /// - otherwise born: [`child_of`] with `origin: chosen`, the gene from one
 ///   parent ([`child_gene`]), no retirement. A blend that fails twice or
-///   whose provider fails lapses the wish. Fix-round lesson of Task 2: the
-///   walls are checked first, so a kill, halt or pause already holding
-///   propagates with no call and no record; only a clamp raised by this
-///   blend call lapses the wish (`blend clamped`), and then the pause
-///   propagates as always.
+///   whose provider fails lapses the wish. Since the walls were clear just
+///   before, only a clamp raised by this blend call lapses the wish
+///   (`blend clamped`), and then the pause propagates as always.
 ///
 /// Returns the child born, if one was.
 pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineError> {
@@ -692,6 +697,10 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
         if this_settled {
             continue;
         }
+        // Fix round 1: a kill, halt or pause that already holds stops here,
+        // before anything is recorded (no lapse, no blend); the wish stays
+        // open for a resumed tick.
+        engine.check_walls()?;
         let living = engine.store.lock().living_personas(&room)?;
         let find = |p: &PersonaId| living.iter().find(|l| &l.persona_id == p).cloned();
         let (Some(pa), Some(pb)) = (find(&a), find(&b)) else {
@@ -704,6 +713,18 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             lapse(engine, &a, &b, &wished, why)?;
             continue;
         };
+        // Fix round 1 (ruling V-R13): kin never have a chosen child. The
+        // reflection refuses such a wish; this guards the log anyway.
+        if kin(engine, &a, &b)? {
+            lapse(
+                engine,
+                &a,
+                &b,
+                &wished,
+                format!("{LAPSE_KIN}: {a} and {b} are kin"),
+            )?;
+            continue;
+        }
         if done_today {
             lapse(engine, &a, &b, &wished, LAPSE_ONE_A_DAY.to_owned())?;
             continue;
@@ -718,9 +739,6 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             continue;
         }
         let index = engine.store.lock().births_on(&room, day)?;
-        // A kill, halt or pause that already holds stops here: no blend, no
-        // record (the wish is still open for a resumed tick).
-        engine.check_walls()?;
         let why = match child_of(
             engine,
             Some(wished.second.clone()),
@@ -776,6 +794,25 @@ fn pair_born(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, Engi
         .child_wishes_settled(&engine.room_id, engine.day)?
         .iter()
         .any(|(x, y, birth)| *birth && ((x == a && y == b) || (x == b && y == a))))
+}
+
+// v2 Task 5 fix round 1 (ruling V-R13)
+/// Whether `a` and `b` are kin: either's `persona.born.parents` names the
+/// other (parent and child; a clone and its original too), or their two
+/// parent lists share a persona (siblings, half-siblings included). The
+/// day-1 cast has no parents, so it is kin to nobody but its children.
+pub fn kin(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, EngineError> {
+    let room = &engine.room_id;
+    let parents = |p: &PersonaId| -> Result<Vec<PersonaId>, EngineError> {
+        Ok(engine
+            .store
+            .lock()
+            .persona_row(room, p)?
+            .map(|r| r.parents)
+            .unwrap_or_default())
+    };
+    let (pa, pb) = (parents(a)?, parents(b)?);
+    Ok(pa.contains(b) || pb.contains(a) || pa.iter().any(|p| pb.contains(p)))
 }
 
 // v2 Task 5
