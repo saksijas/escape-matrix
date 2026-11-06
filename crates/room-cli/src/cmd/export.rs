@@ -2,7 +2,9 @@
 //!
 //! One room: `<data dir>/<paths.exports>/<room>/`. `--all`: every room
 //! under `<data dir>/<paths.exports>/full/<YYYY-MM-DD>/<room>/` (the daily
-//! full export). The data dir is the directory of `paths.db`.
+//! full export). The data dir is the directory of `paths.db`. Final
+//! whole-branch review M1: either way the events that name no room go to
+//! `_shared/events.jsonl` beside the room directories.
 
 use clap::Args;
 use room_engine::export;
@@ -32,8 +34,12 @@ pub fn run(ctx: &Ctx, a: ExportArgs) -> CmdResult {
     }
     let room = resolve_room(&store, a.room_id.as_deref())?;
     // Fix round 1: the room id becomes a directory name.
-    let out = root.join(export::file_id(room.as_str()).map_err(|e| e.to_string())?);
+    let out = root.join(export::room_dir_name(&room).map_err(|e| e.to_string())?);
     let files = export::write_bundle(&store, &room, &out).map_err(|e| e.to_string())?;
     println!("exported {} files to {}", files.len(), out.display());
+    // M1: the room-less events (`store.upgraded`, `digest.*`).
+    let shared = root.join(export::SHARED_DIR);
+    export::write_shared(&store, &shared).map_err(|e| e.to_string())?;
+    println!("exported the shared events to {}", shared.display());
     Ok(Exit::Ok)
 }

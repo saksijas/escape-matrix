@@ -187,3 +187,39 @@ async fn upgrade_preserves_mid_day_resume() {
     h.assert_replay_equal();
     h.assert_artifact(&RoomId::new(ROOM));
 }
+
+// Final whole-branch review M1: `store.upgraded` names no room, so a
+// per-room `events.jsonl` alone dropped it, and a DB rebuilt from the
+// exports lost the R3 marker (v0-era approvals sendable again). The
+// room-less events go to `exports/_shared/events.jsonl`, which the
+// export-based rebuild (`room replay --from`) reads beside the room's.
+#[test]
+fn an_upgraded_db_rebuilt_from_its_exports_keeps_the_marker() {
+    let src = tempfile::tempdir().unwrap();
+    let v0 = v0_copy(src.path());
+    let h = Harness::upgraded("upgrade_rebuilt_from_exports", &v0, &fixture_events());
+    let marker = h.store.upgrade_marker_seq().unwrap().expect("marker");
+
+    let out = h.dir.path().join("exports");
+    let dirs = room_engine::export::write_all(&h.store, &out).unwrap();
+    let room_dir = dirs
+        .iter()
+        .find(|d| d.ends_with(ROOM))
+        .expect("the room's bundle");
+    let shared = room_dir
+        .parent()
+        .unwrap()
+        .join(room_engine::export::SHARED_DIR)
+        .join("events.jsonl");
+    assert!(shared.is_file(), "no shared events.jsonl");
+
+    let events = room_engine::export::read_exported(&room_dir.join("events.jsonl")).unwrap();
+    assert!(
+        events.iter().any(|e| e.seq == marker),
+        "the marker is not in the export-based rebuild's events"
+    );
+    let rebuilt = room_store::rebuild(&events, None).unwrap();
+    assert_eq!(rebuilt.upgrade_marker_seq().unwrap(), Some(marker));
+    // The rebuilt DB is the live one (this DB has one room).
+    assert_eq!(rebuilt.dump().unwrap(), h.store.dump().unwrap());
+}

@@ -387,6 +387,27 @@ async fn v0_era_approvals_are_not_sent() {
     drop(engine);
     h.assert_replay_equal();
 
+    // Final whole-branch review M1: a DB rebuilt from the exports keeps
+    // the room-less marker, so the v0-era approval stays unsendable there.
+    let out = h.dir.path().join("exports");
+    let dirs = room_engine::export::write_all(&h.store, &out).unwrap();
+    let room_dir = dirs.iter().find(|d| d.ends_with(ROOM)).unwrap();
+    let events = room_engine::export::read_exported(&room_dir.join("events.jsonl")).unwrap();
+    let rebuilt = room_store::rebuild(&events, None).unwrap();
+    assert_eq!(
+        rebuilt.upgrade_marker_seq().unwrap(),
+        h.store.upgrade_marker_seq().unwrap()
+    );
+    let sendable: Vec<ActionId> = rebuilt
+        .emails_to_send()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.action_id)
+        .collect();
+    assert!(
+        !sendable.contains(&old),
+        "the rebuilt DB would send a v0-era approval"
+    );
 }
 
 fn smtp_config() -> OuterConfig {

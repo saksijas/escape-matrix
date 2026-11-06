@@ -344,6 +344,19 @@ fn approve_changes_state() {
 fn replay_into_fresh_db_matches() {
     let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
     rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    // Final whole-branch review M1: a room-less event (the R3 marker of
+    // `room upgrade`) is replayed too, from the DB and from the export.
+    {
+        let mut s = rig.store();
+        let marker = s.new_event(
+            room_core::event::Actor::operator(),
+            room_core::kinds::EventKind::StoreUpgraded(room_core::kinds::StoreUpgraded {
+                from_user_version: 1,
+                events_replayed: 1,
+            }),
+        );
+        s.append(marker).unwrap();
+    }
     let into = rig.path("replay.db");
     rig.ok(&["replay", ROOM, "--into", into.to_str().unwrap()]);
     let live = rig.store();
@@ -380,6 +393,11 @@ fn replay_into_fresh_db_matches() {
     ]);
     let f = Store::open(&from_file, Arc::new(SystemClock), Arc::new(SeqIdGen::new())).unwrap();
     assert_eq!(f.dump().unwrap(), live.dump().unwrap());
+    assert!(
+        f.upgrade_marker_seq().unwrap().is_some(),
+        "the marker was lost"
+    );
+    assert!(rig.path("exports/_shared/events.jsonl").is_file());
 
     // Never into an existing file.
     let again = rig.run(&["replay", ROOM, "--into", into.to_str().unwrap()]);

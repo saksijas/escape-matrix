@@ -4,14 +4,19 @@
 //! `events.jsonl`. The events keep their seq, id and ts; the tables are
 //! filled by the same projection code as live appends, so the new DB's
 //! dump equals the live one (up to `--until`).
+//!
+//! Final whole-branch review M1: the events that name no room
+//! (`store.upgraded`, the R3 marker, and `digest.*`) are replayed too:
+//! from this DB's log, or from the export's `_shared/events.jsonl` beside
+//! the room's directory, so a rebuilt upgraded DB keeps its marker.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
-use room_core::event::read_jsonl;
 use room_core::id::{SessionId, UlidGen};
 use room_core::time::{Clock, SystemClock};
+use room_engine::export;
 use room_store::Store;
 
 use super::{CmdResult, Ctx, Exit, load_config, open_store};
@@ -22,7 +27,8 @@ pub struct ReplayArgs {
     /// Stop after this seq.
     #[arg(long)]
     pub until: Option<u64>,
-    /// Read the events from this `events.jsonl` instead of the DB.
+    /// Read the events from this `events.jsonl` instead of the DB (and the
+    /// room-less ones from `../_shared/events.jsonl` beside it, if there).
     #[arg(long)]
     pub from: Option<PathBuf>,
     /// The new database (must not exist).
@@ -39,20 +45,25 @@ pub fn run(ctx: &Ctx, a: ReplayArgs) -> CmdResult {
     }
     let session = SessionId::new(a.room_id.as_str());
     let events = match &a.from {
-        Some(path) => {
-            let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-            read_jsonl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
-        }
+        Some(path) => export::read_exported(path).map_err(|e| e.to_string())?,
         None => {
             let cfg = load_config(&ctx.config)?;
-            open_store(&cfg, true)?
-                .session_events(&session)
-                .map_err(|e| e.to_string())?
+            let store = open_store(&cfg, true)?;
+            let mut events = store.session_events(&session).map_err(|e| e.to_string())?;
+            events.extend(store.roomless_events().map_err(|e| e.to_string())?);
+            events.sort_by_key(|e| e.seq);
+            events
         }
     };
+    if !events
+        .iter()
+        .any(|e| e.session_id.as_ref() == Some(&session))
+    {
+        return Err(format!("no events of room {} to replay", a.room_id));
+    }
     let events: Vec<_> = events
         .into_iter()
-        .filter(|e| e.session_id.as_ref() == Some(&session))
+        .filter(|e| e.session_id.is_none() || e.session_id.as_ref() == Some(&session))
         .filter(|e| a.until.is_none_or(|u| e.seq <= u))
         .collect();
     if events.is_empty() {

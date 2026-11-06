@@ -336,6 +336,17 @@ impl Store {
         )
     }
 
+    // Final whole-branch review M1
+    /// The events that name no room (`session_id` null: `store.upgraded`,
+    /// `digest.*`), in `seq` order: no room's `events.jsonl` holds them.
+    pub fn roomless_events(&self) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json FROM events WHERE session_id IS NULL ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
     // v1 Task 9 (D31)
     /// `room`'s events with `seq > after`, in order: the tail query the
     /// web view's SSE stream and `room read transcript --follow` poll.

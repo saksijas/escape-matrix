@@ -7,6 +7,9 @@
 //! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, `reports/day-<N>.md` (every day whose
 //! `day.ended` names a report, rendered again from the log), `costs.json`
 //! and `events.jsonl` (the room's log, canonical, one event per line).
+//! Final whole-branch review M1: the events that name no room
+//! (`store.upgraded`, `digest.*`) go to `exports/_shared/events.jsonl`
+//! ([`write_shared`]), which [`read_exported`] merges back for a rebuild.
 //!
 //! Everything is a pure function of the event log and its projections:
 //! no clock, no model, no `room.toml`, no env. Rows come in a fixed order
@@ -712,19 +715,78 @@ pub fn write_bundle(
     Ok(written)
 }
 
+// Final whole-branch review M1
+/// The export directory, beside the rooms' bundles, of the events that
+/// name no room (`store.upgraded`, `digest.*`): `<exports>/_shared/`.
+pub const SHARED_DIR: &str = "_shared";
+
+// Final whole-branch review M1
+/// The events of an exported room's `events.jsonl` at `path`, for a
+/// rebuild (`room replay --from`): that file's events and those of
+/// [`shared_beside`]`(path)` when it exists, merged in `seq` order (so the
+/// `store.upgraded` marker and the digests survive the rebuild).
+pub fn read_exported(path: &Path) -> Result<Vec<room_core::event::Event>, EngineError> {
+    let read = |p: &Path| -> Result<Vec<room_core::event::Event>, EngineError> {
+        let bytes = std::fs::read(p)
+            .map_err(|e| EngineError::Export(format!("read {}: {e}", p.display())))?;
+        room_core::event::read_jsonl(&bytes)
+            .map_err(|e| EngineError::Export(format!("{}: {e}", p.display())))
+    };
+    let mut events = read(path)?;
+    if let Some(shared) = shared_beside(path).filter(|p| p.is_file()) {
+        events.extend(read(&shared)?);
+    }
+    events.sort_by_key(|e| e.seq);
+    events.dedup_by_key(|e| e.seq);
+    Ok(events)
+}
+
+/// Where the shared `events.jsonl` of the bundle whose `events.jsonl` is
+/// at `path` sits: `<path>/../../_shared/events.jsonl`.
+pub fn shared_beside(path: &Path) -> Option<PathBuf> {
+    Some(
+        path.parent()?
+            .parent()?
+            .join(SHARED_DIR)
+            .join("events.jsonl"),
+    )
+}
+
+/// Writes the room-less events ([`Store::roomless_events`]) to
+/// `<out_dir>/events.jsonl` (`out_dir` is `<exports>/_shared`), canonical,
+/// one per line; an empty file when there are none.
+pub fn write_shared(store: &Store, out_dir: &Path) -> Result<Vec<PathBuf>, EngineError> {
+    let mut written = vec![];
+    let events = store.roomless_events()?;
+    let jsonl = write_jsonl(&events).map_err(|e| EngineError::Export(e.to_string()))?;
+    put(out_dir, "events.jsonl", &jsonl, &mut written)?;
+    Ok(written)
+}
+
+/// A room's bundle directory name: [`file_id`], and never [`SHARED_DIR`].
+pub fn room_dir_name(room: &RoomId) -> Result<&str, EngineError> {
+    let id = file_id(room.as_str())?;
+    if id == SHARED_DIR {
+        return Err(EngineError::Export(format!(
+            "room id {id:?} is the shared export directory's name"
+        )));
+    }
+    Ok(id)
+}
+
 /// `room export --all`: every room's bundle under
 /// `<out_root>/full/<YYYY-MM-DD>/<room_id>/` (the date from the store's
-/// clock). Returns the room directories.
+/// clock), and (final whole-branch review M1) the room-less events under
+/// `<out_root>/full/<YYYY-MM-DD>/_shared/`. Returns the room directories.
 pub fn write_all(store: &Store, out_root: &Path) -> Result<Vec<PathBuf>, EngineError> {
     let date: String = store.clock().now().to_rfc3339().chars().take(10).collect();
+    let day = out_root.join("full").join(&date);
     let mut dirs = vec![];
     for room in store.room_ids()? {
-        let dir = out_root
-            .join("full")
-            .join(&date)
-            .join(file_id(room.as_str())?);
+        let dir = day.join(room_dir_name(&room)?);
         write_bundle(store, &room, &dir)?;
         dirs.push(dir);
     }
+    write_shared(store, &day.join(SHARED_DIR))?;
     Ok(dirs)
 }

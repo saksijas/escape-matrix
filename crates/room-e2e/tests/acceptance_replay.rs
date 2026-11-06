@@ -276,6 +276,15 @@ async fn acceptance_replay() {
     assert!(dirs[0].starts_with(root.join("full")));
     assert!(dirs[0].ends_with(ROOM));
     assert!(dirs[0].join("events.jsonl").exists());
+    // Final whole-branch review M1: the room-less events beside the rooms.
+    assert!(
+        dirs[0]
+            .parent()
+            .unwrap()
+            .join(export::SHARED_DIR)
+            .join("events.jsonl")
+            .exists()
+    );
 
     h.assert_artifact(&RoomId::new(ROOM));
 }
