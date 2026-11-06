@@ -15,6 +15,8 @@
 //!   does not say so.
 //! - The story reaches a persona: a later day's persona request holds it.
 //! - Live projections differ from their replay.
+//! - Chronicler role: a backfill with `[models] chronicler` set asks the
+//!   moderator's model instead of the chronicler's.
 
 use std::sync::Arc;
 
@@ -231,4 +233,67 @@ async fn an_old_day_is_told_once_and_its_report_opens_with_it() {
 
     h.assert_artifact(&room);
     h.assert_replay_equal();
+}
+
+// Chronicler role
+/// `room chronicle` asks the `[models] chronicler` model when it is set.
+#[tokio::test]
+async fn a_backfill_uses_the_chronicler_role() {
+    const PRICES: &str = r#"{"models": [
+        {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1,
+         "output_per_mtok": 5.0, "verified": false},
+        {"provider": "mock", "model": "mock-kimi", "input_per_mtok": 2.0, "cached_per_mtok": 0.2,
+         "output_per_mtok": 8.0, "verified": false}],
+        "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+    let h = Harness::new("chronicle_backfill_role");
+    let off = cfg("chronicler = \"off\"");
+    let mut on = cfg("chronicler = \"on\"");
+    on.models.insert(
+        "chronicler".to_owned(),
+        room_core::config::ModelRef {
+            provider: "mock".to_owned(),
+            model: "mock-kimi".to_owned(),
+            reasoning: None,
+        },
+    );
+    let mock: Arc<MockTransport> = Arc::new(h.mock("chronicle"));
+    let mut engine = Engine::start(
+        h.open_store(),
+        &off,
+        room_e2e::mock_router(&off, mock.clone(), h.kill_switch(), None),
+        search(),
+        h.kill_switch(),
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(&on, mock, kill.clone(), None, PRICES);
+    let gate = BudgetGate::new(h.open_store(), GateCaps::of(&on));
+    let mut b = Engine::attach(gate, &on, router, search(), kill, RoomId::new(ROOM)).unwrap();
+    assert_eq!(b.chronicler_role, "chronicler");
+    let n = all(&h).len();
+    assert!(matches!(
+        backfill(&mut b, 1).await.unwrap(),
+        Backfilled::Told {
+            told: Told::Written,
+            ..
+        }
+    ));
+    let models: Vec<String> = all(&h)
+        .into_iter()
+        .skip(n)
+        .filter_map(|e| match e.body {
+            EventKind::ModelRequest(r) if is_chronicler(&e) => Some(r.model),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(models, ["mock-kimi"]);
 }

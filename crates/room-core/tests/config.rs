@@ -6,6 +6,8 @@
 //! - A literal secret is pasted where an env var *name* belongs.
 //! - A cap is zero, negative or not finite, so the hard limit is meaningless.
 //! - A model role points at a provider that is not configured.
+//! - (chronicler role) `[models] chronicler` is required, or set on an
+//!   unconfigured provider and accepted.
 //! - A role the v0 loop needs (`moderator`, `persona`) is missing.
 //! - A knob default drifts from design §5.7, a typo'd knob is ignored, or
 //!   a missing knob section fails instead of taking the defaults.
@@ -203,6 +205,35 @@ fn model_with_unknown_provider_is_rejected() {
     assert_ne!(line, bad);
     let err = OuterConfig::from_toml_str(&with(line, &bad)).unwrap_err();
     assert!(matches!(err, ConfigError::Invalid(ref m) if m.contains("models.moderator")));
+}
+
+// Chronicler role
+/// The example's commented `chronicler` line, uncommented, parses as a
+/// role; on a provider that is not configured it is refused.
+#[test]
+fn chronicler_role_is_optional_and_needs_a_configured_provider() {
+    let example = OuterConfig::from_toml_str(EXAMPLE).unwrap();
+    assert!(!example.models.contains_key("chronicler"));
+    assert_eq!(example.chronicler_role(), "moderator");
+    let commented = EXAMPLE
+        .lines()
+        .find(|l| l.starts_with("# chronicler ="))
+        .expect("room.toml.example documents the chronicler role");
+    let line = commented
+        .trim_start_matches("# ")
+        .split("  #")
+        .next()
+        .unwrap();
+    let cfg = OuterConfig::from_toml_str(&with(commented, line)).unwrap();
+    assert_eq!(cfg.chronicler_role(), "chronicler");
+    assert_eq!(cfg.models["chronicler"].model, "moonshotai/kimi-k2-0905");
+    assert_eq!(cfg.models["moderator"].model, "claude-haiku-4-5");
+    let bad = line.replacen("\"openrouter\"", "\"nowhere\"", 1);
+    let err = OuterConfig::from_toml_str(&with(commented, &bad)).unwrap_err();
+    assert!(
+        matches!(err, ConfigError::Invalid(ref m) if m.contains("models.chronicler")),
+        "{err}"
+    );
 }
 
 #[test]

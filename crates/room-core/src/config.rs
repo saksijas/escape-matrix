@@ -12,6 +12,13 @@ use serde_json::{Value, json};
 /// Model roles the v0 round loop needs.
 pub const REQUIRED_ROLES: [&str; 2] = ["moderator", "persona"];
 
+// Chronicler role
+/// The optional model role of the daily chronicler (`[models] chronicler`).
+/// Absent, the chronicler runs on [`MODERATOR_ROLE`].
+pub const CHRONICLER_ROLE: &str = "chronicler";
+/// The Moderator's model role, the chronicler's fallback.
+pub const MODERATOR_ROLE: &str = "moderator";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("room.toml does not parse: {0}")]
@@ -547,18 +554,29 @@ impl OuterConfig {
 
     // Chronicler
     /// Whether the chronicler runs: `[oversight] chronicler` when set;
-    /// absent, on exactly when the moderator role (the chronicler's model)
-    /// is served by a real provider, not a [`MOCK_SCHEME`] fixture. It
-    /// costs one moderator call per room per sim day.
+    /// absent, on exactly when the chronicler's model role
+    /// ([`OuterConfig::chronicler_role`]) is served by a real provider, not
+    /// a [`MOCK_SCHEME`] fixture. It costs one call per room per sim day.
     pub fn chronicler_on(&self) -> bool {
         match self.knobs.oversight.chronicler {
             Some(Switch::On) => true,
             Some(Switch::Off) => false,
             None => self
                 .models
-                .get("moderator")
+                .get(self.chronicler_role())
                 .and_then(|m| self.providers.get(&m.provider))
                 .is_some_and(|p| !p.base_url.starts_with(MOCK_SCHEME)),
+        }
+    }
+
+    // Chronicler role
+    /// The model role the chronicler calls: [`CHRONICLER_ROLE`] when
+    /// `[models] chronicler` is set, else [`MODERATOR_ROLE`].
+    pub fn chronicler_role(&self) -> &'static str {
+        if self.models.contains_key(CHRONICLER_ROLE) {
+            CHRONICLER_ROLE
+        } else {
+            MODERATOR_ROLE
         }
     }
 

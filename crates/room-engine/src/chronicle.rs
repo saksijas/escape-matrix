@@ -19,7 +19,7 @@
 //! records how (`compacted`).
 //!
 //! **How.** One forced-tool call `chronicle` (D12) as `system/chronicler`
-//! on the moderator model role, through the shared budget gate (recorded
+//! on the `chronicler` model role (the moderator's when unset), through the shared budget gate (recorded
 //! in full by the router), [`CHRONICLE_MAX_TOKENS`] output (the router's
 //! one escalation applies). A reply with no tool call whose text holds a
 //! chronicle as a JSON object (`[tool call chronicle: {...}]`, a fenced
@@ -72,8 +72,9 @@ use crate::turn::{echo, enum_name};
 
 /// The chronicler's actor id (`system/chronicler`).
 pub const CHRONICLER_ACTOR: &str = room_llm::CHRONICLER_ACTOR;
-/// The model role the chronicler runs on.
-pub const CHRONICLE_ROLE: &str = "moderator";
+/// The model role the chronicler runs on when `[models] chronicler` is
+/// absent ([`Engine::chronicler_role`] holds the live choice).
+pub const CHRONICLE_ROLE: &str = room_core::config::MODERATOR_ROLE;
 /// Output budget of the chronicle call.
 pub const CHRONICLE_MAX_TOKENS: u32 = 2048;
 /// The most characters of transcript one call carries (~12k tokens).
@@ -698,7 +699,8 @@ async fn call(
     request: &Option<EventId>,
 ) -> Result<Call, EngineError> {
     let router = engine.router.clone();
-    match router.chat(&engine.gate, ctx, CHRONICLE_ROLE, req).await {
+    let role = engine.chronicler_role;
+    match router.chat(&engine.gate, ctx, role, req).await {
         Ok(o) => Ok(Call::Answered(o)),
         Err(RouterError::Killed) => {
             engine.mark_killed();

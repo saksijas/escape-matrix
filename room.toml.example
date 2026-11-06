@@ -48,6 +48,7 @@ api_key_env = "OPENROUTER_API_KEY"
 [models]
 moderator = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+# chronicler = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" }  # the daily story; defaults to the moderator's model # unverified
 # Optional per model: reasoning = "off" | "low" | "medium" | "high". Reasoning
 # models spend output tokens on hidden thinking before they answer, so a
 # 1024-token turn or a 2048-token reflect can run out before the answer (or
