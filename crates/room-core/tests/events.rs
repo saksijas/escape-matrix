@@ -90,6 +90,9 @@ const DESIGN_KINDS: &[&str] = &[
     "persona.gene_recorded",  // v2 Task 3
     "persona.model_fallback", // v2 Task 3
     "persona.model_restored", // v2 Task 3
+    "stagnation.nominated",   // v2 Task 4
+    "supervisor.judged",      // v2 Task 4
+    "supervisor.failed",      // v2 Task 4
 ];
 
 fn clock() -> FakeClock {

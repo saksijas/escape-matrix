@@ -57,10 +57,12 @@ pub enum CallKind {
     Audit,
     // Chronicler: the daily story's call.
     Chronicle,
+    // v2 Task 4 (design v2 §5.4): the supervisor's verdict on a nominee.
+    Judge,
 }
 
 impl CallKind {
-    pub const ALL: [CallKind; 9] = [
+    pub const ALL: [CallKind; 10] = [
         CallKind::Turn,
         CallKind::Challenge,
         CallKind::Reflect,
@@ -70,6 +72,7 @@ impl CallKind {
         CallKind::Vote,
         CallKind::Audit,     // v1 Task 7
         CallKind::Chronicle, // chronicler
+        CallKind::Judge,     // v2 Task 4
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -83,6 +86,7 @@ impl CallKind {
             CallKind::Vote => "vote",
             CallKind::Audit => "audit",         // v1 Task 7
             CallKind::Chronicle => "chronicle", // chronicler
+            CallKind::Judge => "judge",         // v2 Task 4
         }
     }
 }
@@ -103,6 +107,9 @@ impl CallKind {
             // Rebase onto main (V-R8): the chronicler is a system call on
             // the moderator role, never a gene.
             CallKind::Chronicle => false,
+            // v2 Task 4 (D46, D48): the supervisor's call on its own role,
+            // never the nominee's gene, which it must not even see.
+            CallKind::Judge => false,
         }
     }
 }

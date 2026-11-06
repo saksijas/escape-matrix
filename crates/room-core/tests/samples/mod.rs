@@ -409,5 +409,35 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             gene: gene("mock-b"),
         }),
+        // v2 Task 4
+        K::StagnationNominated(StagnationNominated {
+            persona_id: p("skeptic"),
+            signal: StagnationSignal {
+                days: 2,
+                rewrite_delta_lt: f(0.05),
+                memory_novelty_lt: f(0.2),
+                window: vec![
+                    SignalDay {
+                        day: 2,
+                        rewrite_delta: f(0.0),
+                        memory_novelty: f(0.1),
+                    },
+                    SignalDay {
+                        day: 3,
+                        rewrite_delta: f(0.01),
+                        memory_novelty: f(0.0),
+                    },
+                ],
+            },
+        }),
+        K::SupervisorJudged(SupervisorJudged {
+            persona_id: p("skeptic"),
+            verdict: SupervisorVerdict::Evolving,
+            reason: "Its last rewrite turned a stance around.".into(),
+        }),
+        K::SupervisorFailed(SupervisorFailed {
+            persona_id: p("skeptic"),
+            reason: "the judge was clamped".into(),
+        }),
     ]
 }

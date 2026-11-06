@@ -32,7 +32,7 @@ pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation
 // Final review I1
 pub use router::RETRY_TRUNCATED; // token budget
 pub use router::scrub; // v1 Task 8
-pub use router::{AUDITOR_ACTOR, CHRONICLER_ACTOR, HaltSignal}; // final whole-branch review C1, M4; chronicler
+pub use router::{AUDITOR_ACTOR, CHRONICLER_ACTOR, HaltSignal, SUPERVISOR_ACTOR}; // v2 Task 4: SUPERVISOR_ACTOR // final whole-branch review C1, M4; chronicler
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,

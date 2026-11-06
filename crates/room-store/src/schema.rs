@@ -853,6 +853,26 @@ ALTER TABLE personas ADD COLUMN model_origin TEXT
     CHECK ((model_origin IS NULL) = (model_provider IS NULL));
 "#;
 
+// v2 Task 4
+/// Migration 11 (design v2 §5.4; D45, D50): the supervisor's outcomes, one
+/// append-only row per `supervisor.judged` (`stagnant` | `evolving`) or
+/// `supervisor.failed` (`failed`), at most one per room, persona and sim
+/// day: a nominee is judged once a day, and a resumed tick reads the row
+/// instead of asking again. A pure addition, so it runs in place; the
+/// append-only triggers come from the migrate loop.
+pub const V11: &str = r#"
+CREATE TABLE supervisor_verdicts (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('stagnant', 'evolving', 'failed')),
+    reason TEXT NOT NULL,
+    UNIQUE (session_id, persona_id, day)
+);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

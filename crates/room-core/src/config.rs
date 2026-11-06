@@ -19,6 +19,23 @@ pub const CHRONICLER_ROLE: &str = "chronicler";
 /// The Moderator's model role, the chronicler's fallback.
 pub const MODERATOR_ROLE: &str = "moderator";
 
+// v2 Task 4 (design v2 §5.4, §8a; D45, D48, D50)
+/// The supervisor's optional model role, `[models] supervisor`. Absent, the
+/// supervisor runs on the moderator's route ([`supervisor_role`]).
+pub const SUPERVISOR_ROLE: &str = "supervisor";
+
+// v2 Task 4
+/// The role a supervisor call runs on: [`SUPERVISOR_ROLE`] when
+/// `configured` says that role has a model, else `moderator` (the design's
+/// default, §5.4 "Bias guard"). Never a persona's gene.
+pub fn supervisor_role(configured: impl Fn(&str) -> bool) -> &'static str {
+    if configured(SUPERVISOR_ROLE) {
+        SUPERVISOR_ROLE
+    } else {
+        MODERATOR_ROLE
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("room.toml does not parse: {0}")]
@@ -704,6 +721,12 @@ impl OuterConfig {
             Some(dir) if seeds.is_relative() => dir.join(seeds),
             _ => seeds.to_path_buf(),
         })
+    }
+
+    // v2 Task 4
+    /// The role this config's supervisor calls run on ([`supervisor_role`]).
+    pub fn supervisor_role(&self) -> &'static str {
+        supervisor_role(|r| self.models.contains_key(r))
     }
 
     // Chronicler

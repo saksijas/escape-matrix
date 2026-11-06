@@ -40,6 +40,7 @@ pub const TABLES: &[&str] = &[
     "rooms",
     "rule_versions",
     "rules",
+    "supervisor_verdicts", // v2 Task 4
     "tool_calls",
     "turns",
     "vitality",
@@ -459,6 +460,16 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             dropped: vec![],
             compacted: None,
             salvaged: false,
+        }),
+    ));
+    // v2 Task 4: the supervisor's verdict on a nominee.
+    out.push(put(
+        store,
+        Actor::system("supervisor"),
+        EventKind::SupervisorJudged(SupervisorJudged {
+            persona_id: p("skeptic"),
+            verdict: SupervisorVerdict::Evolving,
+            reason: "Its last rewrite turned a stance around.".into(),
         }),
     ));
     // v1 Task 2: a reservation and its settle.

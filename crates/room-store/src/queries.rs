@@ -1240,21 +1240,48 @@ impl Store {
         )?)
     }
 
-    /// The id of the `stagnation.flagged` event for `persona` on `day`.
-    pub fn stagnation_flag(
+    // v2 Task 4 (design v2 §5.4, D45)
+    /// The `stagnation.nominated` event for `persona` on `day`, with its
+    /// signal, if the numeric rule nominated it that day.
+    pub fn stagnation_nomination(
         &self,
         room: &RoomId,
         persona: &PersonaId,
         day: u32,
-    ) -> Result<Option<EventId>, StoreError> {
-        Ok(self
+    ) -> Result<Option<(EventId, room_core::kinds::StagnationSignal)>, StoreError> {
+        let row: Option<(String, String)> = self
             .conn()
             .query_row(
-                "SELECT id FROM events WHERE session_id = ?1 AND kind = 'stagnation.flagged' \
+                "SELECT id, json_extract(json, '$.payload.signal') FROM events \
+                 WHERE session_id = ?1 AND kind = 'stagnation.nominated' \
                  AND json_extract(json, '$.day') = ?2 \
                  AND json_extract(json, '$.payload.persona_id') = ?3 ORDER BY seq LIMIT 1",
                 (room.as_str(), day, persona.as_str()),
-                |r| Ok(EventId::new(r.get::<_, String>(0)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(id, signal)| Ok((EventId::new(id), serde_json::from_str(&signal)?)))
+            .transpose()
+    }
+
+    // v2 Task 4 (D45, D50)
+    /// The supervisor's outcome for `persona` on `day` (its
+    /// `supervisor_verdicts` row): the event id and `stagnant`, `evolving`
+    /// or `failed`.
+    pub fn supervisor_outcome(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Option<(EventId, String)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT e.id, v.verdict FROM supervisor_verdicts v \
+                 JOIN events e ON e.seq = v.event_seq \
+                 WHERE v.session_id = ?1 AND v.persona_id = ?2 AND v.day = ?3",
+                (room.as_str(), persona.as_str(), day),
+                |r| Ok((EventId::new(r.get::<_, String>(0)?), r.get(1)?)),
             )
             .optional()?)
     }
@@ -1281,12 +1308,14 @@ impl Store {
     }
 
     /// Whether the evolution tick of `day` has begun: a vitality row,
-    /// flag, retirement or birth recorded on that day.
+    /// flag, retirement or birth recorded on that day (v2 Task 4: or a
+    /// nomination or supervisor outcome).
     pub fn tick_started(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
         Ok(self.conn().query_row(
             "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
              AND kind IN ('vitality.computed', 'stagnation.flagged', 'persona.retired', \
-             'persona.born') AND json_extract(json, '$.day') = ?2)",
+             'persona.born', 'stagnation.nominated', 'supervisor.judged', \
+             'supervisor.failed') AND json_extract(json, '$.day') = ?2)", // v2 Task 4
             (room.as_str(), day),
             |r| r.get(0),
         )?)

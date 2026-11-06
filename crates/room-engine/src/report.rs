@@ -26,7 +26,7 @@ use std::path::Path;
 use room_core::config::OuterConfig;
 use room_core::event::Event;
 use room_core::id::{RoomId, SessionId};
-use room_core::kinds::{EventKind, ToolOutcome};
+use room_core::kinds::{EventKind, SupervisorVerdict, ToolOutcome}; // v2 Task 4: SupervisorVerdict
 use room_store::Store;
 use serde_json::Value;
 
@@ -196,9 +196,41 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             EventKind::StagnationFlagged(f) => {
                 Some(format!("{}: stagnant for {} days", f.persona_id, f.days))
             }
+            // v2 Task 4 (design v2 §5.4): a nomination, then the verdict.
+            EventKind::StagnationNominated(n) => Some(format!(
+                "{}: nominated, stagnant for {} days",
+                n.persona_id, n.signal.days
+            )),
+            EventKind::SupervisorJudged(j) => Some(format!(
+                "{}: judged {} by the supervisor: \"{}\"",
+                j.persona_id,
+                name(&j.verdict),
+                flat(&j.reason)
+            )),
+            EventKind::SupervisorFailed(f) => Some(format!(
+                "{}: no verdict from the supervisor ({})",
+                f.persona_id,
+                flat(&f.reason)
+            )),
             _ => None,
         }),
     );
+    // v2 Task 4: one line, only when the rule nominated someone. Task 6's
+    // `## Minds` section adds verdicts per persona model.
+    let count = |f: &dyn Fn(&EventKind) -> bool| window.iter().filter(|e| f(&e.body)).count();
+    let nominated = count(&|k| matches!(k, EventKind::StagnationNominated(_)));
+    if nominated > 0 {
+        let verdict = |v: SupervisorVerdict| {
+            count(&|k| matches!(k, EventKind::SupervisorJudged(j) if j.verdict == v))
+        };
+        let _ = writeln!(
+            out,
+            "\nSupervisor: nominated {nominated}, stagnant {}, evolving {}, failed {}",
+            verdict(SupervisorVerdict::Stagnant),
+            verdict(SupervisorVerdict::Evolving),
+            count(&|k| matches!(k, EventKind::SupervisorFailed(_)))
+        );
+    }
     out.push_str("\n## Retired\n\n");
     list(
         &mut out,

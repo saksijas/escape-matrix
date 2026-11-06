@@ -43,9 +43,14 @@ pub const AUDITOR_ACTOR: &str = "auditor";
 /// The chronicler's actor id (`system/chronicler`). Like the auditor's,
 /// its calls fail soft (`chronicle.failed`) and stay out of the streak.
 pub const CHRONICLER_ACTOR: &str = "chronicler";
+// v2 Task 4 (design v2 §5.4, D50)
+/// The supervisor's actor id (`system/supervisor`). Like the auditor's,
+/// its calls fail soft (`supervisor.failed`, no retirement) and stay out
+/// of the streak.
+pub const SUPERVISOR_ACTOR: &str = "supervisor";
 /// The system actors whose calls never start or end a room's failure
 /// streak.
-const SOFT_ACTORS: &[&str] = &[AUDITOR_ACTOR, CHRONICLER_ACTOR];
+const SOFT_ACTORS: &[&str] = &[AUDITOR_ACTOR, CHRONICLER_ACTOR, SUPERVISOR_ACTOR]; // v2 Task 4
 
 // Final whole-branch review M4
 /// A process's halt signal (R12): set once, to the room that failed. The
@@ -636,7 +641,10 @@ impl Router {
         // Final whole-branch review C1: this call shares the room's streak.
         // Chronicler: nor does the chronicler's.
         let streaked = purpose == ModelPurpose::Chat
-            && !matches!(ctx.kind, CallKind::Audit | CallKind::Chronicle);
+            && !matches!(
+                ctx.kind,
+                CallKind::Audit | CallKind::Chronicle | CallKind::Judge // v2 Task 4
+            );
         let mut last_transient: Option<RouterError> = None;
         loop {
             self.check_kill(gate.store(), ctx)?; // retarget Task 3

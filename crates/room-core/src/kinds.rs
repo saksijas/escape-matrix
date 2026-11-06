@@ -114,6 +114,10 @@ event_kinds! {
     PersonaGeneRecorded(PersonaGeneRecorded) = "persona.gene_recorded",
     PersonaModelFallback(PersonaModelFallback) = "persona.model_fallback",
     PersonaModelRestored(PersonaModelRestored) = "persona.model_restored",
+    // v2 Task 4 (design v2 §5.4, §6; D45, D50)
+    StagnationNominated(StagnationNominated) = "stagnation.nominated",
+    SupervisorJudged(SupervisorJudged) = "supervisor.judged",
+    SupervisorFailed(SupervisorFailed) = "supervisor.failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -153,6 +157,9 @@ snake_enums! {
     /// `drifted` (the topic wandered, the facts held) is recorded only;
     /// `corrupted` quarantines the note and its copies.
     pub enum AuditVerdict { Faithful, Drifted, Corrupted, }
+    // v2 Task 4 (D45)
+    /// The supervisor's verdict on a nominated persona.
+    pub enum SupervisorVerdict { Stagnant, Evolving, }
     pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
@@ -477,6 +484,55 @@ payloads! {
     pub struct PersonaModelRestored {
         pub persona_id: PersonaId,
         pub gene: ModelRef,
+    }
+
+    // v2 Task 4 (design v2 §5.4, D45, D50)
+    /// The numeric `stagnation` rule nominated a persona for the
+    /// supervisor's judgement (actor `system/evolution`; `caused_by` = the
+    /// persona's last `vitality.computed`). Not a retirement: only a
+    /// `supervisor.judged { verdict: stagnant }` the same day retires it.
+    /// Replaces v0's `stagnation.flagged`, which old logs keep.
+    pub struct StagnationNominated {
+        pub persona_id: PersonaId,
+        /// The numbers that tripped the rule, exactly as the judge is told.
+        pub signal: StagnationSignal,
+    }
+
+    // v2 Task 4
+    /// The `stagnation` rule as it stood and the persona's vitality over
+    /// its window (consecutive days, oldest first).
+    pub struct StagnationSignal {
+        pub days: u32,
+        pub rewrite_delta_lt: Finite,
+        pub memory_novelty_lt: Finite,
+        pub window: Vec<SignalDay>,
+    }
+
+    // v2 Task 4
+    /// One day of a [`StagnationSignal`]'s window.
+    pub struct SignalDay {
+        pub day: u32,
+        pub rewrite_delta: Finite,
+        pub memory_novelty: Finite,
+    }
+
+    // v2 Task 4 (D45)
+    /// The supervisor (`system/supervisor`) judged a nominated persona
+    /// (`caused_by` = its accepted `tool.called`). `stagnant` retires it
+    /// the same tick; `evolving` is recorded only, and the persona lives.
+    pub struct SupervisorJudged {
+        pub persona_id: PersonaId,
+        pub verdict: SupervisorVerdict,
+        pub reason: String,
+    }
+
+    // v2 Task 4 (D50)
+    /// The supervisor gave no verdict on a nominated persona: a clamp, a
+    /// provider failure, or a malformed reply after one retry. No verdict,
+    /// so no retirement; the persona may be nominated again. One line.
+    pub struct SupervisorFailed {
+        pub persona_id: PersonaId,
+        pub reason: String,
     }
 
     pub struct StagnationFlagged {

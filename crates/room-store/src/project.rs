@@ -466,7 +466,25 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("dropped", json(&p.dropped)?)
                 .set("compacted", opt_string(&p.compacted)),
         ],
+        // v2 Task 4 (D45, D50): the supervisor's outcome, in its room.
+        K::SupervisorJudged(p) => vec![
+            Row::new("supervisor_verdicts", e)?
+                .room(e)?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("day", int(day_required(e)?))
+                .set("verdict", text(enum_str(&p.verdict)?))
+                .set("reason", text(&p.reason)),
+        ],
+        K::SupervisorFailed(p) => vec![
+            Row::new("supervisor_verdicts", e)?
+                .room(e)?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("day", int(day_required(e)?))
+                .set("verdict", text("failed"))
+                .set("reason", text(&p.reason)),
+        ],
         K::RoomPaused(_)
+        | K::StagnationNominated(_) // v2 Task 4: events only
         | K::ChronicleFailed(_) // chronicler: events only
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only

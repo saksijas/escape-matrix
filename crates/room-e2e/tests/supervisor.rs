@@ -1,0 +1,481 @@
+//! v2 Task 4 (design v2 §5.4, §6; D45, D46, D50): the supervisor. The
+//! numeric `stagnation` rule nominates; a model-backed judge rules; a
+//! persona retires only when both agree on the same day.
+//!
+//! The room is selection_birth's: four personas, one round a day,
+//! `stagnation_days = 2`; translator only repeats its seed memories and
+//! never rewrites, so the rule nominates it at day 2's tick.
+//!
+//! Ways it can fail, each covered below:
+//! - A nomination still retires on its own (v0's flag), or a `stagnant`
+//!   verdict does not retire, retires the wrong persona, retires twice, or
+//!   the retirement is not caused by the verdict.
+//! - `stagnation.nominated` does not record the numbers the judge is told,
+//!   or is not caused by the last vitality row.
+//! - An `evolving` verdict, a provider failure (HTTP 503), a budget clamp
+//!   or a malformed reply (after one retry) retires anyway, pauses or
+//!   halts the room, or leaves no `supervisor.judged`/`supervisor.failed`.
+//! - The judge is called without a nomination.
+//! - The judge's call is not forced, not on the `supervisor` role (or the
+//!   moderator's when that is absent), is gene-routed, or its prompt names
+//!   the persona's model or provider.
+//! - A persona judged `evolving` is never nominated or judged again.
+//! - The daily report hides the supervisor's count.
+//! - Live projections (`supervisor_verdicts`) differ from their replay.
+
+use std::sync::Arc;
+
+use room_core::config::{ModelRef, OuterConfig};
+use room_core::event::Event;
+use room_core::id::{PersonaId, RoomId, SessionId};
+use room_core::kinds::{EventKind, StagnationNominated, SupervisorVerdict};
+use room_e2e::{Harness, NoSearch};
+use room_engine::day::DayOutcome;
+use room_engine::engine::{Engine, RoomSetup};
+use room_engine::personas::load_seeds;
+use room_llm::MockTransport;
+
+const ROOM: &str = "room-supervisor";
+
+const KNOBS: &str = "[world]\npopulation = 4\nrounds_per_day = 1\n\
+     [persona]\nstagnation_days = 2\nmutation_rate = 0.0\nmemory_retention_days = 1\n\
+     [social]\nseed_memories = \"rich\"\n";
+
+/// The mock prices plus the pool models and a supervisor model priced so
+/// high that one judge call is over the room's day cap.
+const PRICES: &str = r#"{"models": [
+    {"provider": "mock", "model": "mock-1", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-a", "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 5.0, "verified": false},
+    {"provider": "mock", "model": "mock-b", "input_per_mtok": 2.0, "cached_per_mtok": 0.2, "output_per_mtok": 10.0, "verified": false},
+    {"provider": "mock", "model": "mock-s", "input_per_mtok": 1000.0, "cached_per_mtok": 100.0, "output_per_mtok": 10000.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+fn cfg() -> OuterConfig {
+    room_e2e::mock_config(KNOBS)
+}
+
+fn start(h: &Harness, cfg: &OuterConfig, mock: Arc<MockTransport>) -> Engine {
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(cfg, mock, kill.clone(), None, PRICES);
+    Engine::start(
+        h.open_store(),
+        cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap()
+}
+
+fn events(h: &Harness) -> Vec<Event> {
+    h.store.session_events(&SessionId::new(ROOM)).unwrap()
+}
+
+fn kinds(ev: &[Event], name: &str) -> Vec<Event> {
+    ev.iter()
+        .filter(|e| e.body.name() == name)
+        .cloned()
+        .collect()
+}
+
+fn living(h: &Harness) -> Vec<String> {
+    h.store
+        .living_personas(&RoomId::new(ROOM))
+        .unwrap()
+        .into_iter()
+        .map(|p| p.persona_id.to_string())
+        .collect()
+}
+
+fn nominations(ev: &[Event]) -> Vec<(Event, StagnationNominated)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::StagnationNominated(n) => Some((e.clone(), n.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `(day, persona, verdict)` of every `supervisor.judged`.
+fn verdicts(ev: &[Event]) -> Vec<(u32, String, SupervisorVerdict)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::SupervisorJudged(j) => {
+                Some((e.day.unwrap(), j.persona_id.to_string(), j.verdict))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `(day, persona)` of every `supervisor.failed`.
+fn failures(ev: &[Event]) -> Vec<(u32, String, String)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::SupervisorFailed(f) => {
+                Some((e.day.unwrap(), f.persona_id.to_string(), f.reason.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `model.request` events of judge calls.
+fn judge_requests(ev: &[Event]) -> Vec<(Event, room_core::kinds::ModelRequest)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) if r.body["tool_choice"]["function"]["name"] == "judge" => {
+                Some((e.clone(), r.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn retired(ev: &[Event]) -> Vec<(Event, String)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaRetired(r) => Some((e.clone(), r.persona_id.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn report(h: &Harness, day: u32) -> String {
+    std::fs::read_to_string(
+        h.dir
+            .path()
+            .join(format!("exports/{ROOM}/reports/day-{day}.md")),
+    )
+    .unwrap()
+}
+
+/// `supervisor_verdicts` rows: `(persona, day, verdict)`.
+fn verdict_rows(h: &Harness) -> Vec<(String, u32, String)> {
+    let conn = h.store.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT persona_id, day, verdict FROM supervisor_verdicts \
+             WHERE session_id = ?1 ORDER BY event_seq",
+        )
+        .unwrap();
+    stmt.query_map([ROOM], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn stagnant_and_flag_retires() {
+    let h = Harness::new("supervisor_stagnant");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_stagnant")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+
+    // Day 2's tick nominates translator, with the numbers that tripped it.
+    let noms = nominations(&ev);
+    assert_eq!(noms.len(), 1);
+    let (nom_ev, nom) = &noms[0];
+    assert_eq!(
+        (nom.persona_id.as_str(), nom_ev.day),
+        ("translator", Some(2))
+    );
+    assert_eq!(nom_ev.actor.id, "evolution");
+    let s = &nom.signal;
+    assert_eq!(s.days, 2);
+    assert_eq!(s.rewrite_delta_lt.get(), 0.05);
+    assert_eq!(s.memory_novelty_lt.get(), 0.2);
+    let window: Vec<(u32, f64, f64)> = s
+        .window
+        .iter()
+        .map(|d| (d.day, d.rewrite_delta.get(), d.memory_novelty.get()))
+        .collect();
+    assert_eq!(window, [(1, 0.0, 0.0), (2, 0.0, 0.0)]);
+    let last_vitality = ev
+        .iter()
+        .rfind(|e| {
+            matches!(&e.body, EventKind::VitalityComputed(v)
+                if v.persona_id.as_str() == "translator" && e.day == Some(2))
+        })
+        .unwrap();
+    assert_eq!(nom_ev.caused_by.as_ref(), Some(&last_vitality.id));
+
+    // One forced judge call, as system/supervisor, on the moderator's model
+    // (no `[models] supervisor`), caused by the nomination.
+    let reqs = judge_requests(&ev);
+    assert_eq!(reqs.len(), 1);
+    let (req_ev, req) = &reqs[0];
+    assert_eq!(req_ev.actor.id, "supervisor");
+    assert_eq!(req.model, "mock-1");
+    assert_eq!(req.body["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(req_ev.caused_by.as_ref(), Some(&nom_ev.id));
+    let prompt = req.body["messages"].to_string();
+    assert!(prompt.contains("translator"));
+    assert!(
+        prompt.contains("rewrite_delta stayed below 0.050"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Relationships"));
+
+    // Both agree: translator retires, caused by the verdict, and is
+    // replaced the same tick.
+    assert_eq!(
+        verdicts(&ev),
+        [(2, "translator".into(), SupervisorVerdict::Stagnant)]
+    );
+    let judged = kinds(&ev, "supervisor.judged");
+    let ret = retired(&ev);
+    assert_eq!(ret.len(), 1);
+    assert_eq!(ret[0].1, "translator");
+    assert_eq!(ret[0].0.caused_by.as_ref(), Some(&judged[0].id));
+    assert!(!living(&h).contains(&"translator".to_owned()));
+    assert_eq!(living(&h).len(), 4, "a birth replaced it");
+    assert!(failures(&ev).is_empty());
+    assert!(
+        kinds(&ev, "stagnation.flagged").is_empty(),
+        "v0's flag is gone"
+    );
+    assert_eq!(
+        verdict_rows(&h),
+        [("translator".into(), 2, "stagnant".into())]
+    );
+
+    let day2 = report(&h, 2);
+    assert!(
+        day2.contains("Supervisor: nominated 1, stagnant 1, evolving 0, failed 0"),
+        "{day2}"
+    );
+    assert!(
+        !report(&h, 1).contains("Supervisor:"),
+        "shown only when N > 0"
+    );
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn evolving_and_flag_lives() {
+    let h = Harness::new("supervisor_evolving");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_evolving")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    assert_eq!(nominations(&ev).len(), 1);
+    assert_eq!(
+        verdicts(&ev),
+        [(2, "translator".into(), SupervisorVerdict::Evolving)]
+    );
+    let EventKind::SupervisorJudged(j) = &kinds(&ev, "supervisor.judged")[0].body else {
+        unreachable!()
+    };
+    assert!(j.reason.starts_with("Its words repeat"));
+    assert!(retired(&ev).is_empty(), "no retirement was ever decided");
+    assert!(
+        kinds(&ev, "persona.born")
+            .iter()
+            .all(|e| e.day.is_none() || e.day == Some(0)),
+        "no birth"
+    );
+    assert!(living(&h).contains(&"translator".to_owned()));
+    assert_eq!(
+        verdict_rows(&h),
+        [("translator".into(), 2, "evolving".into())]
+    );
+    assert!(report(&h, 2).contains("Supervisor: nominated 1, stagnant 0, evolving 1, failed 0"));
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn renominated_later_is_judged_again() {
+    let h = Harness::new("supervisor_renominated");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_evolving")));
+    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    // Day 2: evolving, lives. Day 3: still under both thresholds over
+    // days 2–3, nominated again, judged again, stagnant this time.
+    let noms: Vec<(Option<u32>, String)> = nominations(&ev)
+        .into_iter()
+        .map(|(e, n)| (e.day, n.persona_id.to_string()))
+        .collect();
+    assert_eq!(
+        noms,
+        [
+            (Some(2), "translator".into()),
+            (Some(3), "translator".into())
+        ]
+    );
+    assert_eq!(
+        verdicts(&ev),
+        [
+            (2, "translator".into(), SupervisorVerdict::Evolving),
+            (3, "translator".into(), SupervisorVerdict::Stagnant),
+        ]
+    );
+    assert_eq!(judge_requests(&ev).len(), 2);
+    let ret = retired(&ev);
+    assert_eq!(ret.len(), 1);
+    assert_eq!((ret[0].1.as_str(), ret[0].0.day), ("translator", Some(3)));
+    assert_eq!(
+        verdict_rows(&h),
+        [
+            ("translator".into(), 2, "evolving".into()),
+            ("translator".into(), 3, "stagnant".into()),
+        ]
+    );
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn judge_failure_never_retires() {
+    // Review Focus 2: a provider failure (HTTP 503 after the router's
+    // retries), a budget clamp, and a reply malformed twice.
+    for case in ["503", "clamp", "malformed"] {
+        let h = Harness::new(&format!("supervisor_fail_{case}"));
+        let mut cfg = cfg();
+        let fixture = match case {
+            "503" => "supervisor_503",
+            "malformed" => "supervisor_malformed",
+            _ => {
+                // `[models] supervisor`: an expensive model whose one call
+                // is over the room's day cap.
+                cfg.models.insert(
+                    "supervisor".into(),
+                    ModelRef {
+                        provider: "mock".into(),
+                        model: "mock-s".into(),
+                        reasoning: None,
+                    },
+                );
+                "supervisor_stagnant"
+            }
+        };
+        let mut engine = start(&h, &cfg, Arc::new(h.mock(fixture)));
+        assert_eq!(
+            engine.run(Some(2)).await.unwrap(),
+            DayOutcome::Completed,
+            "{case}: the day goes on"
+        );
+        assert!(!engine.is_paused(), "{case}: the room is not paused");
+        assert!(!engine.is_halted(), "{case}");
+        // The room runs on: a soft failure is not part of its streak.
+        assert_eq!(
+            engine.run(Some(1)).await.unwrap(),
+            DayOutcome::Completed,
+            "{case}"
+        );
+        drop(engine);
+        let ev = events(&h);
+        assert!(verdicts(&ev).is_empty(), "{case}");
+        let failed = failures(&ev);
+        // Day 3 nominates translator again (days 2–3) and fails again.
+        let days: Vec<(u32, &str)> = failed.iter().map(|(d, p, _)| (*d, p.as_str())).collect();
+        assert_eq!(days, [(2, "translator"), (3, "translator")], "{case}");
+        assert!(retired(&ev).is_empty(), "{case}: no verdict, no retirement");
+        assert!(living(&h).contains(&"translator".to_owned()), "{case}");
+        let reason = &failed[0].2;
+        match case {
+            "503" => assert!(reason.contains("503"), "{reason}"),
+            "clamp" => {
+                assert!(reason.starts_with("budget clamped"), "{reason}");
+                assert!(!kinds(&ev, "budget.clamped").is_empty());
+                // No judge reply was ever had: the call never left.
+                assert!(
+                    !ev.iter().any(|e| matches!(&e.body,
+                        EventKind::ModelRequest(r) if r.model == "mock-s")),
+                    "a clamped call is never sent"
+                );
+            }
+            _ => {
+                assert!(reason.contains("stagnant or evolving"), "{reason}");
+                // One retry per nomination, then the failure.
+                assert_eq!(judge_requests(&ev).len(), 4);
+            }
+        }
+        assert!(
+            report(&h, 2).contains("Supervisor: nominated 1, stagnant 0, evolving 0, failed 1")
+        );
+        let rows = verdict_rows(&h);
+        assert_eq!(rows.len(), 2, "{case}");
+        assert!(rows.iter().all(|(_, _, v)| v == "failed"), "{case}");
+        h.assert_replay_equal();
+    }
+}
+
+#[tokio::test]
+async fn judge_never_sees_the_model() {
+    // A pooled room: every persona carries a gene (mock-a or mock-b). The
+    // judge goes to the moderator's role (mock-1), never the gene, and its
+    // prompt names neither the nominee's model nor its provider.
+    let h = Harness::new("supervisor_pooled");
+    let cfg = room_e2e::mock_config(&format!(
+        "{KNOBS}\n[models.pool]\nentries = [\n  \
+         {{ provider = \"mock\", model = \"mock-a\", weight = 1 }},\n  \
+         {{ provider = \"mock\", model = \"mock-b\", weight = 1 }},\n]\n"
+    ));
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_stagnant")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let gene = h
+        .store
+        .persona_gene(&RoomId::new(ROOM), &PersonaId::new("translator"))
+        .unwrap()
+        .expect("translator has a gene");
+    assert!(["mock-a", "mock-b"].contains(&gene.model.as_str()));
+    let reqs = judge_requests(&ev);
+    assert_eq!(reqs.len(), 1);
+    let (_, req) = &reqs[0];
+    assert_eq!(req.model, "mock-1", "the judge is never gene-routed");
+    let mut seen = req.body.clone();
+    seen.as_object_mut().unwrap().remove("model");
+    let seen = seen.to_string();
+    for banned in [
+        gene.model.as_str(),
+        gene.provider.as_str(),
+        "mock-a",
+        "mock-b",
+    ] {
+        assert!(!seen.contains(banned), "the judge saw {banned:?}: {seen}");
+    }
+    assert_eq!(
+        verdicts(&ev),
+        [(2, "translator".into(), SupervisorVerdict::Stagnant)]
+    );
+    assert_eq!(retired(&ev).len(), 1);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn no_retirement_without_nomination() {
+    // The judge would say `stagnant` to anyone, but the numeric rule needs
+    // five stagnant days and the room runs two: no nomination, so no judge
+    // call and no retirement. (A judge cannot be called directly either:
+    // `supervisor::judge` takes a `Nomination`, which only the tick can
+    // build; see the `compile_fail` example in `room_engine::supervisor`.)
+    let h = Harness::new("supervisor_no_nomination");
+    let cfg = room_e2e::mock_config(&KNOBS.replace("stagnation_days = 2", "stagnation_days = 5"));
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("supervisor_stagnant")));
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    assert!(nominations(&ev).is_empty());
+    assert!(judge_requests(&ev).is_empty(), "no nomination, no judge");
+    assert!(verdicts(&ev).is_empty());
+    assert!(failures(&ev).is_empty());
+    assert!(retired(&ev).is_empty());
+    assert!(verdict_rows(&h).is_empty());
+    assert!(!report(&h, 2).contains("Supervisor:"));
+    h.assert_replay_equal();
+}

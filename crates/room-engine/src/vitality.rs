@@ -26,8 +26,8 @@ use room_store::Store;
 use crate::engine::{Engine, EngineError};
 use crate::retrieval::{jaccard, tokens};
 
-/// The actor of `vitality.computed`, `stagnation.flagged` and
-/// `persona.retired`.
+/// The actor of `vitality.computed`, `stagnation.nominated` (v2 Task 4;
+/// `stagnation.flagged` before v2) and `persona.retired`.
 pub const EVOLUTION_ACTOR: &str = "evolution";
 
 /// One persona's numbers for one day.

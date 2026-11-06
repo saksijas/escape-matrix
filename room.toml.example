@@ -63,6 +63,12 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 # Example (OpenRouter):
 # moderator = { provider = "openrouter", model = "moonshotai/kimi-k2.6", reasoning = "low" } # unverified
 # persona = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
+# v2 (D45, D50): the supervisor judges each persona the numeric stagnation
+# rule nominates (one forced `judge` call per nomination); a persona retires
+# only when both agree. Optional: absent, it runs on `moderator` above. It
+# must make forced tool calls reliably: prefer a non-reasoning model, or
+# reasoning = "off". It never sees a persona's model.
+# supervisor = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
 
 # v2 (D44, D47): a model pool. With it, every persona gets its own model at
 # first birth: a weighted draw (seeded, deterministic), recorded on its

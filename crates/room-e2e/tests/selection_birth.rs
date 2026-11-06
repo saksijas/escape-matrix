@@ -3,8 +3,9 @@
 //!
 //! Ways it can fail, each covered below:
 //! - A persona that never rewrites and only repeats its seed memories is
-//!   not flagged after `stagnation_days`, is flagged a day early, or is
-//!   flagged without being retired the same tick (or retired twice).
+//!   not nominated after `stagnation_days`, is nominated a day early, or is
+//!   nominated and judged stagnant without being retired the same tick (or
+//!   retired or judged twice; v2 Task 4).
 //! - A retirement is not replaced, is replaced twice, or the birth does not
 //!   say which retirement it replaces (`caused_by`).
 //! - A child's parents are not the two living non-moderators with the
@@ -142,11 +143,11 @@ async fn selection_birth() {
     );
 
     // Day 1: everyone gets vitality; translator is stagnant once, not yet
-    // flagged.
+    // nominated.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     let ev = events(&h, MAIN);
     assert_eq!(kinds(&ev, "vitality.computed").len(), 4);
-    assert!(kinds(&ev, "stagnation.flagged").is_empty());
+    assert!(kinds(&ev, "stagnation.nominated").is_empty());
     let day1 = h
         .store
         .vitality_on(&RoomId::new(MAIN), &PersonaId::new("translator"), 1)
@@ -164,36 +165,40 @@ async fn selection_birth() {
         .unwrap();
     assert!(inno.rewrite_delta > 0.05);
 
-    // Day 2: translator is flagged and retired in the tick; the child's
+    // Day 2: translator is nominated, judged stagnant and retired in the tick; the child's
     // blend call fails with HTTP 400 (not retried, final review I1) and the process stops mid-tick.
     assert!(engine.run(Some(1)).await.is_err());
     drop(engine);
     let ev = events(&h, MAIN);
-    let flagged = kinds(&ev, "stagnation.flagged");
+    // v2 Task 4 (D45): nominated, judged stagnant, and only then retired.
+    let flagged = kinds(&ev, "stagnation.nominated");
     assert_eq!(flagged.len(), 1);
-    let EventKind::StagnationFlagged(f) = &flagged[0].body else {
+    let EventKind::StagnationNominated(f) = &flagged[0].body else {
         unreachable!()
     };
     assert_eq!(
-        (f.persona_id.as_str(), f.days, flagged[0].day),
+        (f.persona_id.as_str(), f.signal.days, flagged[0].day),
         ("translator", 2, Some(2))
     );
+    let judged = kinds(&ev, "supervisor.judged");
+    assert_eq!(judged.len(), 1);
     let ret = retired(&ev);
     assert_eq!(ret.len(), 1);
     assert_eq!(ret[0].1.persona_id.as_str(), "translator");
     assert_eq!(ret[0].1.reason, "stagnation");
-    assert_eq!(ret[0].0.caused_by.as_ref(), Some(&flagged[0].id));
+    assert_eq!(ret[0].0.caused_by.as_ref(), Some(&judged[0].id));
     assert!(births(&ev).is_empty());
     let vit_before = kinds(&ev, "vitality.computed").len();
     assert_eq!(vit_before, 8);
 
-    // Resume: the tick continues; nothing is computed, flagged or retired
+    // Resume: the tick continues; nothing is computed, nominated, judged or retired
     // twice, and exactly one birth replaces the retirement.
     let mut engine = resume(&h, MAIN, &cfg, mock.clone());
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     let ev = events(&h, MAIN);
     assert_eq!(kinds(&ev, "vitality.computed").len(), vit_before);
-    assert_eq!(kinds(&ev, "stagnation.flagged").len(), 1);
+    assert_eq!(kinds(&ev, "stagnation.nominated").len(), 1);
+    assert_eq!(kinds(&ev, "supervisor.judged").len(), 1, "not judged twice");
     assert_eq!(retired(&ev).len(), 1);
     assert_eq!(
         kinds(&ev, "day.started").len(),
