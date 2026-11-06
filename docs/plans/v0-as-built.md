@@ -1477,4 +1477,22 @@ after the first reflection memory into a fresh store, then resumes).
 `memory.distilled` leaves the note without its `memory.distilled` event
 (nothing re-distils; the note's `source_ids` carry the same link). A note
 whose `source_ids` keep only part of the input leaves the rest for a later
-day. One call per persona carries every uncovered episode (no batch cap).
+day.
+
+**Task 9 fix round 1 (ruling D13; review findings):**
+- `distill::DISTILL_BATCH = 20`: `run` takes at most 20 uncovered episodes
+  per persona per call, oldest first (the query's order); the rest wait for
+  the next day, so a backlog (failed day, partial note, lowered retention)
+  drains instead of truncating the reply against `DISTILL_MAX_TOKENS`.
+- **Source of truth for distillation:** the `memories` row (`kind =
+  distilled` + `source_ids`) is what counts — for coverage and for any
+  later count of distilled notes. `memory.distilled` is a link event that
+  may be missing after a crash between the two appends; Tasks 10–12
+  (vitality, clone's distilled notes, reports, exports) must read the
+  `memories` rows and must not count `memory.distilled`.
+- Fixture `distillation.mock.json` gained innovator distill entries for
+  days 39–40. Test (room-e2e `distillation.rs`):
+  `backlog_is_distilled_twenty_at_a_time` (24 episodes pile up on days
+  31–38 under a long retention; retention drops to 1; day 39 distils the
+  oldest 20 in one call with no retry, day 40 the remaining 1 + day 38's 3;
+  no `reflection.failed`; replay equal). 156 pass, 0 ignored.

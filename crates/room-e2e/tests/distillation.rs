@@ -517,3 +517,56 @@ async fn reflection_crash_after_first_memory_is_not_redone() {
     );
     h.assert_replay_equal();
 }
+
+/// Fix round 1 (ruling D13): a backlog of more than `DISTILL_BATCH`
+/// uncovered episodes is distilled over successive days, 20 at a time,
+/// oldest first, without a failure.
+#[tokio::test]
+async fn backlog_is_distilled_twenty_at_a_time() {
+    let h = Harness::new("distill_backlog");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg, Arc::new(h.mock("distillation")));
+    // Days 31–38 keep everything close (a long retention), so 24 of the
+    // innovator's episodes pile up; then retention drops to one day.
+    engine.day = 31;
+    engine.knobs.persona.memory_retention_days = 100;
+    assert_eq!(engine.run(Some(8)).await.unwrap(), DayOutcome::Completed);
+    engine.knobs.persona.memory_retention_days = 1;
+    let ev = events(&h);
+    assert!(distilled(&ev).is_empty());
+    let backlog: Vec<String> = (31..=37)
+        .flat_map(|d| episodes(&ev, "innovator", d))
+        .collect();
+    assert_eq!(backlog.len(), 21);
+    assert_eq!(room_engine::distill::DISTILL_BATCH, 20);
+
+    // Day 39: the oldest 20 only.
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let req = distill_requests(&ev, 39, "innovator");
+    assert_eq!(req.len(), 1, "no retry");
+    let user = req[0]["messages"][1]["content"].as_str().unwrap();
+    assert_eq!(
+        user.lines().filter(|l| l.starts_with("- [mem_")).count(),
+        20
+    );
+    assert!(!user.contains(&format!("[{}]", backlog[20])), "{user}");
+    assert_eq!(
+        distilled(&ev),
+        [("innovator".to_owned(), backlog[..20].to_vec(), 7, 39)]
+    );
+
+    // Day 40: the one left over, then day 38's three.
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let mut rest = vec![backlog[20].clone()];
+    rest.extend(episodes(&ev, "innovator", 38));
+    assert_eq!(distilled(&ev)[1], ("innovator".to_owned(), rest, 7, 40));
+    assert_eq!(distilled(&ev).len(), 2);
+    assert_eq!(
+        count(&ev, |e| matches!(e.body, EventKind::ReflectionFailed(_))),
+        0
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}

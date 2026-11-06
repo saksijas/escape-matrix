@@ -12,6 +12,8 @@
 //! `tool.result ok`. Invalid → one retry told why; still invalid →
 //! `reflection.failed { reason: "distill" }` and nothing written. The raw
 //! episodes are never touched (append-only), so a note is only ever added.
+//! Fix round 1 (ruling D13): one call carries at most [`DISTILL_BATCH`]
+//! episodes, oldest first; a backlog drains over successive days.
 //!
 //! Idempotent across a crash: an episode in any note's `source_ids` is never
 //! offered again ([`room_store::Store::undistilled_episodes_older_than`]),
@@ -50,6 +52,11 @@ pub const DISTILL_IMPORTANCE: u8 = 7;
 pub const DISTILL_ACTOR: &str = "distill";
 /// `reflection.failed.reason` of a failed distillation (plan Task 9).
 pub const DISTILL_FAILED: &str = "distill";
+// Fix round 1 (ruling D13)
+/// Most episodes one distillation call carries, oldest first; the rest wait
+/// for the next day, so the reply (which echoes every id) stays well inside
+/// [`DISTILL_MAX_TOKENS`] and a backlog drains instead of failing forever.
+pub const DISTILL_BATCH: usize = 20;
 
 const KEYS: &[&str] = &["text", "source_ids"];
 
@@ -68,9 +75,12 @@ pub async fn run(engine: &mut Engine) -> Result<(), EngineError> {
         if done.contains(&persona.persona_id) {
             continue;
         }
-        let episodes = engine
+        // Fix round 1 (D13): oldest first (the query's order), at most
+        // DISTILL_BATCH.
+        let mut episodes = engine
             .store
             .undistilled_episodes_older_than(&persona.persona_id, cutoff)?;
+        episodes.truncate(DISTILL_BATCH);
         if episodes.is_empty() {
             continue;
         }
