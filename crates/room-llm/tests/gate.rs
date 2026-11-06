@@ -371,3 +371,61 @@ async fn two_rooms_have_calls_in_flight_at_once() {
         .unwrap();
     assert!((spent - settled).abs() < 1e-12, "{spent} vs {settled}");
 }
+
+// Fix round 1: `reserve` and `cap_room` share one permanence rule. With
+// the week nearly full (time frees it) and the estimate above the room's
+// soft cap by itself (nothing frees it), both say the room is walled for
+// good on `day_soft`, never "wait for the week".
+#[test]
+fn a_permanent_cap_wins_over_a_full_week() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::new(start(), 10));
+    let store = open(&dir, &clock);
+    let gate = BudgetGate::new(
+        store,
+        GateCaps {
+            weekly_usd_cap: 1.0,
+            usd_per_day: 1.0,
+            usd_per_room_day: 1.0,
+            room_soft_usd_per_day: 0.1,
+        },
+    );
+    let spent = gate.reserve(&ctx("room-c"), usd(0.1)).unwrap();
+    gate.settle(spent, Some(usd(0.1))).unwrap();
+    let r = gate.reserve(&ctx("room-d"), usd(0.1)).unwrap();
+    gate.settle(r, Some(usd(0.1))).unwrap();
+    let r = gate.reserve(&ctx("room-e"), usd(0.1)).unwrap();
+    gate.settle(r, Some(usd(0.1))).unwrap();
+    let r = gate.reserve(&ctx("room-f"), usd(0.1)).unwrap();
+    gate.settle(r, Some(usd(0.1))).unwrap();
+    let r = gate.reserve(&ctx("room-g"), usd(0.1)).unwrap();
+    gate.settle(r, Some(usd(0.1))).unwrap();
+    // $0.50 of the $1 week spent; the next estimate ($0.6) overflows the
+    // week (frees with time) and is over room-a's $0.1 soft cap by itself.
+    let err = gate.reserve(&ctx("room-a"), usd(0.6)).unwrap_err();
+    let GateError::Clamped(c) = &err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        (c.scope, c.permanent),
+        (BudgetScope::DaySoft, true),
+        "{c:?}"
+    );
+    let room = gate.cap_room(&RoomId::new("room-a"), 0.6).unwrap();
+    assert!(
+        matches!(
+            room,
+            CapRoom::Never {
+                scope: BudgetScope::DaySoft,
+                ..
+            }
+        ),
+        "{room:?}"
+    );
+    // The same for a room with spend of its own.
+    let err = gate.reserve(&ctx("room-c"), usd(0.6)).unwrap_err();
+    assert!(
+        matches!(&err, GateError::Clamped(c) if c.scope == BudgetScope::DaySoft && c.permanent),
+        "{err:?}"
+    );
+}

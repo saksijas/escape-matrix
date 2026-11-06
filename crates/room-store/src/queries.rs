@@ -1199,13 +1199,23 @@ impl Store {
 
     // v0 Task 11
     /// USD recorded (any room) after `since` (RFC 3339, exclusive) and up
-    /// to `until_seq`: the sum the router's caps check, cut at a seq.
+    /// to `until_seq`: the sum the gate's caps check, cut at a seq (v1 Task
+    /// 2: settled costs plus reservations still open at the cut).
     pub fn spent_between(&self, since: &str, until_seq: u64) -> Result<f64, StoreError> {
         let until = i64::try_from(until_seq).unwrap_or(i64::MAX);
         Ok(self.conn().query_row(
             "SELECT COALESCE(SUM(usd), 0.0) FROM events WHERE ts > ?1 AND seq <= ?2",
             (since, until),
-            |r| r.get(0),
+            |r| r.get::<_, f64>(0),
+        )? + self.conn().query_row(
+            // v1 Task 2 fix round 1: a reservation still open at the cut
+            // counts at its estimate, as the gate counts it.
+            "SELECT COALESCE(SUM(r.usd), 0.0) FROM budget_reservations r \
+             WHERE r.ts > ?1 AND r.event_seq <= ?2 AND NOT EXISTS \
+             (SELECT 1 FROM budget_settlements s \
+              WHERE s.reservation_id = r.reservation_id AND s.event_seq <= ?2)",
+            (since, until),
+            |r| r.get::<_, f64>(0),
         )?)
     }
 

@@ -623,3 +623,49 @@ fn same_seed_lives_in_two_rooms() {
     let replayed = rebuild(&store.events(None).unwrap(), None).unwrap();
     assert_eq!(replayed.dump().unwrap(), store.dump().unwrap());
 }
+
+// v1 Task 2 fix round 1: the report's rolling sums (`spent_between`) count
+// open reservations as spent, cut at a seq like everything else.
+#[test]
+fn spent_between_counts_open_reservations() {
+    use room_core::kinds::{BudgetReserved, BudgetSettled};
+    let mut store = fresh();
+    let since = "2000-01-01T00:00:00.000Z";
+    let cost = |store: &mut Store, body: EventKind, usd: Option<f64>| {
+        let mut new = store
+            .new_event(Actor::system("router"), body)
+            .session(room_core::id::SessionId::new(ROOM));
+        new.cost = usd.map(|u| room_core::event::Cost {
+            input_tokens: 0,
+            cached_tokens: 0,
+            output_tokens: 0,
+            usd: f(u),
+            estimated: false,
+        });
+        store.append(new).unwrap()
+    };
+    let reserve = |id: &str, usd: f64| {
+        EventKind::BudgetReserved(BudgetReserved {
+            reservation_id: id.into(),
+            room: room_core::id::RoomId::new(ROOM),
+            usd: f(usd),
+        })
+    };
+    let a = cost(&mut store, reserve("rsv_a", 0.5), None);
+    assert_eq!(store.spent_between(since, a.seq).unwrap(), 0.5);
+    let settled = cost(
+        &mut store,
+        EventKind::BudgetSettled(BudgetSettled {
+            reservation_id: "rsv_a".into(),
+            usd: f(0.25),
+            estimated: false,
+        }),
+        Some(0.25),
+    );
+    // Settled: its cost, not the estimate. Cut before the settle: open.
+    assert_eq!(store.spent_between(since, settled.seq).unwrap(), 0.25);
+    assert_eq!(store.spent_between(since, a.seq).unwrap(), 0.5);
+    let b = cost(&mut store, reserve("rsv_b", 0.125), None);
+    assert_eq!(store.spent_between(since, b.seq).unwrap(), 0.375);
+    assert_eq!(store.spent_between(since, b.seq - 1).unwrap(), 0.25);
+}

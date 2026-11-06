@@ -165,7 +165,8 @@ impl BudgetGate {
     /// atomic step: lock the store, open a `BEGIN IMMEDIATE` transaction,
     /// sum settled + open spend for week, day, room day and the room's
     /// soft cap, then append `budget.reserved` (all fit) or
-    /// `budget.clamped` (the first that does not, in that order).
+    /// `budget.clamped` for the binding cap ([`binding`]: a permanent one
+    /// first, else the first in that order).
     pub fn reserve(&self, ctx: &CallContext, est_usd: Finite) -> Result<Reservation, GateError> {
         let room = ctx
             .session_id
@@ -188,23 +189,21 @@ impl BudgetGate {
         let caps = self.caps.clone();
         let clamp_room = room.clone();
         let (events, clamp) = store.append_computed(|conn| {
-            for c in checks(&caps, conn, now, &clamp_room, est_usd.get())? {
-                if c.attempted > c.limit {
-                    let finite = |x: f64| {
-                        Finite::new(x).map_err(|_| StoreError::Corrupt(format!("spend {x}")))
-                    };
-                    let clamped = NewEvent {
-                        body: EventKind::BudgetClamped(BudgetClamped {
-                            scope: c.scope,
-                            counter: BudgetCounter::Usd,
-                            limit: finite(c.limit)?,
-                            attempted: finite(c.attempted)?,
-                            paused: true,
-                        }),
-                        ..reserved.clone()
-                    };
-                    return Ok((vec![clamped], Some(c)));
-                }
+            let checks = checks(&caps, conn, now, &clamp_room, est_usd.get())?;
+            if let Some((c, permanent)) = binding(checks) {
+                let finite =
+                    |x: f64| Finite::new(x).map_err(|_| StoreError::Corrupt(format!("spend {x}")));
+                let clamped = NewEvent {
+                    body: EventKind::BudgetClamped(BudgetClamped {
+                        scope: c.scope,
+                        counter: BudgetCounter::Usd,
+                        limit: finite(c.limit)?,
+                        attempted: finite(c.attempted)?,
+                        paused: true,
+                    }),
+                    ..reserved.clone()
+                };
+                return Ok((vec![clamped], Some((c, permanent))));
             }
             Ok((vec![reserved.clone()], None))
         })?;
@@ -213,13 +212,13 @@ impl BudgetGate {
             .next()
             .ok_or_else(|| StoreError::Corrupt("gate appended nothing".into()))?;
         match clamp {
-            Some(c) => Err(GateError::Clamped(Clamped {
+            Some((c, permanent)) => Err(GateError::Clamped(Clamped {
                 scope: c.scope,
                 room,
                 limit: c.limit,
                 attempted: c.attempted,
                 est_usd: c.est,
-                permanent: c.est > c.limit,
+                permanent,
                 event: event.id,
             })),
             None => Ok(Reservation {
@@ -311,26 +310,41 @@ impl BudgetGate {
     pub fn cap_room(&self, room: &RoomId, est_usd: f64) -> Result<CapRoom, StoreError> {
         let store = self.store.lock();
         let now = store.clock().now();
-        let mut wait = None;
-        for c in checks(&self.caps, store.conn(), now, room, est_usd)? {
-            if c.attempted <= c.limit {
-                continue;
-            }
-            if c.est > c.limit {
-                return Ok(CapRoom::Never {
-                    scope: c.scope,
-                    counter: BudgetCounter::Usd,
-                    limit: c.limit,
-                    attempted: c.attempted,
-                });
-            }
-            wait.get_or_insert(CapRoom::Wait {
+        let checks = checks(&self.caps, store.conn(), now, room, est_usd)?;
+        Ok(match binding(checks) {
+            None => CapRoom::Fits,
+            Some((c, true)) => CapRoom::Never {
                 scope: c.scope,
                 counter: BudgetCounter::Usd,
-            });
-        }
-        Ok(wait.unwrap_or(CapRoom::Fits))
+                limit: c.limit,
+                attempted: c.attempted,
+            },
+            Some((c, false)) => CapRoom::Wait {
+                scope: c.scope,
+                counter: BudgetCounter::Usd,
+            },
+        })
     }
+}
+
+// v1 Task 2 fix round 1
+/// The one rule [`BudgetGate::reserve`] and [`BudgetGate::cap_room`] both
+/// use: which failing cap binds, and whether it is permanent. A cap the
+/// estimate alone exceeds (no wait frees it) wins over any cap that time
+/// frees; among equals, check order (week, day, room day, day soft).
+/// `None` when every cap fits.
+fn binding(checks: Vec<CapCheck>) -> Option<(CapCheck, bool)> {
+    let mut wait = None;
+    for c in checks {
+        if c.attempted <= c.limit {
+            continue;
+        }
+        if c.est > c.limit {
+            return Some((c, true));
+        }
+        wait.get_or_insert(c);
+    }
+    wait.map(|c| (c, false))
 }
 
 /// Every cap with what a call of `est` would bring it to, in check order.
