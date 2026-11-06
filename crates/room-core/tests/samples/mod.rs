@@ -512,10 +512,12 @@ pub fn all() -> Vec<EventKind> {
             source: "news.example".into(),
             url: "https://news.example/comet".into(),
             date: Some("2026-11-05T08:00:00".into()),
+            why: Some(NewsWhy::Loop),
         }),
         K::NewsFailed(NewsFailed {
             day: 4,
             reason: "no usable result".into(),
+            why: None,
         }),
     ]
 }

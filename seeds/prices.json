@@ -230,9 +230,9 @@
   "search": [
     {
       "provider": "brave",
-      "usd_per_call": 0.009,
-      "verified": false,
-      "note": "v0 Task 11: USD per Brave web search call; not checked against Brave's current price page (priced at the high plan so the cap errs safe). Must be copied from the provider page before the first paid run."
+      "usd_per_call": 0.0075,
+      "verified": true,
+      "note": "from Mustafa's Brave bill 2026-11-07: 32 calls = $0.24 (web and news search alike)"
     }
   ]
 }

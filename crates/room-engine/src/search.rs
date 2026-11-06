@@ -3,8 +3,10 @@
 //!
 //! A search is the only tool that reaches outside the room. Its walls, in
 //! order: a non-blank `query` (else `malformed`); the per-hour call cap
-//! `caps.search_calls_per_hour`, counted from the event log by clock time
-//! (else `clamped`, nothing sent, no cost); the kill switch and the USD caps
+//! `caps.search_calls_per_hour` and (Brave budget, 2026-11-07) the rolling
+//! 30-day cap `caps.search_calls_per_month`, both counted from the event
+//! log by clock time over every room's news and `web_search` calls (else
+//! `clamped`, nothing sent, no cost; [`cap_used`]); the kill switch and the USD caps
 //! through [`room_llm::Router::reserve_search`] (v1 Task 2: a reservation
 //! at the shared gate; a clamp pauses the room as a model call's would). Then the provider is called once. `tool.result`
 //! keeps the provider's body verbatim in `result.raw`, is marked
@@ -41,6 +43,52 @@ pub const FAKE_PROVIDER: &str = "fake";
 pub const UNTRUSTED_PREFIX: &str = "untrusted web result";
 /// The window of `caps.search_calls_per_hour`.
 pub const HOUR_MS: i64 = 3_600_000;
+// Brave budget (Mustafa 2026-11-07)
+/// The window of `caps.search_calls_per_month`: a rolling 30 days.
+pub const MONTH_MS: i64 = 30 * 24 * HOUR_MS;
+
+// Brave budget
+/// A search cap that is used up: the hourly one or the 30-day one, its
+/// limit, and when its window has room again (RFC 3339, `""` if unknown).
+pub(crate) struct CapUsed {
+    pub month: bool,
+    pub limit: u32,
+    pub again: String,
+}
+
+// Brave budget
+/// The first used-up search cap, hourly then monthly, or `None`. Both are
+/// counted from the log by clock time over every room's sent searches
+/// (news and `web_search`, [`room_store::Store::searches_since`]), so a
+/// restart resets neither. Reads the clock once.
+pub(crate) fn cap_used(engine: &Engine) -> Result<Option<CapUsed>, EngineError> {
+    let caps = engine.router.caps();
+    let walls = [
+        (false, caps.search_calls_per_hour, HOUR_MS),
+        (true, caps.search_calls_per_month(), MONTH_MS),
+    ];
+    let now = engine.clock().now();
+    for (month, limit, window) in walls {
+        let since = now
+            .checked_add_millis(-window)
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default();
+        let (sent, oldest) = engine.store.lock().searches_since(&since)?;
+        if sent >= limit {
+            let again = oldest
+                .and_then(|t| room_core::time::Timestamp::parse_rfc3339(&t).ok())
+                .and_then(|t| t.checked_add_millis(window))
+                .map(|t| t.to_rfc3339())
+                .unwrap_or_default();
+            return Ok(Some(CapUsed {
+                month,
+                limit,
+                again,
+            }));
+        }
+    }
+    Ok(None)
+}
 
 /// `s` percent-encoded for a URL query value (RFC 3986 unreserved kept).
 fn encode(s: &str) -> String {
@@ -449,27 +497,26 @@ pub(crate) async fn run(
         ));
     }
 
-    // Per-hour cap, from the log (a restart does not reset it).
-    let limit = engine.router.caps().search_calls_per_hour;
-    let now = engine.clock().now();
-    let since = now
-        .checked_add_millis(-HOUR_MS)
-        .map(|t| t.to_rfc3339())
-        .unwrap_or_default();
-    let (sent, oldest) = engine.store.lock().searches_since(&since)?;
-    if sent >= limit {
-        let again = oldest
-            .and_then(|t| room_core::time::Timestamp::parse_rfc3339(&t).ok())
-            .and_then(|t| t.checked_add_millis(HOUR_MS))
-            .map(|t| t.to_rfc3339())
-            .unwrap_or_default();
-        return Ok(SearchOutcome::plain(
-            ToolOutcome::Clamped,
+    // Per-hour and (Brave budget) per-30-day caps, from the log (a restart
+    // resets neither).
+    if let Some(CapUsed {
+        month,
+        limit,
+        again,
+    }) = cap_used(engine)?
+    {
+        let message = if month {
+            format!(
+                "web_search is limited to {limit} calls per 30 days across all rooms and they \
+                 are used; nothing was searched. You can search again after {again}."
+            )
+        } else {
             format!(
                 "web_search is limited to {limit} calls per hour and the room has used them; \
                  nothing was searched. You can search again after {again}."
-            ),
-        ));
+            )
+        };
+        return Ok(SearchOutcome::plain(ToolOutcome::Clamped, message));
     }
 
     // Kill switch and USD caps, before anything is sent.

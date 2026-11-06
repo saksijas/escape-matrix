@@ -62,6 +62,7 @@ pub const WALLS: &[&str] = &[
     "max_tokens_per_call",
     "max_tokens_per_session",
     "search_calls_per_hour",
+    "search_calls_per_month", // Brave budget
     "kill_file",
     "keys",
     "api_key",

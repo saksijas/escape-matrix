@@ -198,6 +198,10 @@ snake_enums! {
     /// dropped lifetime caps) is no longer produced; old logs keep it.
     pub enum BudgetScope { Week, Day, Session, Group, Call, DaySoft, RoomDay, }
     pub enum BudgetCounter { Usd, Tokens, SearchCalls, }
+    // Brave budget (Mustafa 2026-11-07)
+    /// Why a day had news: `schedule` (`[news] every_days`) or `loop` (the
+    /// room was circling the day before).
+    pub enum NewsWhy { Schedule, Loop, }
 }
 
 /// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
@@ -710,16 +714,24 @@ payloads! {
         pub url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub date: Option<String>,
+        // Brave budget: why the day had news; absent on older lines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub why: Option<NewsWhy>,
     }
 
     // News from outside
     /// No headline for `day`: no search key, no usable result, a clamp,
-    /// the per-hour search cap, a provider error or the kill switch.
+    /// the per-hour or (Brave budget) per-30-day search cap, a provider
+    /// error or the kill switch. Only a day that has news ([`NewsWhy`])
+    /// records one.
     /// `reason` is one scrubbed line. The day goes on; at most one
     /// `news.arrived` or `news.failed` per room and day.
     pub struct NewsFailed {
         pub day: u32,
         pub reason: String,
+        // Brave budget: why the day was to have news; absent on older lines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub why: Option<NewsWhy>,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

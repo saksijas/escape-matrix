@@ -33,6 +33,7 @@ fn router(h: &Harness, mock: Arc<MockTransport>) -> Router {
                 usd_per_room_day: 1.0,
                 max_tokens_per_call: 256,
                 search_calls_per_hour: 20,
+                search_calls_per_month: None,
             },
             roles: [(
                 "persona".to_owned(),

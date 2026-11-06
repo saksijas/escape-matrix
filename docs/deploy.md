@@ -162,14 +162,17 @@ sim days that fall in one real day share it.
    (not aggregators) for every model you use, and set `verified: true`
    only after checking. `room` prints one warning line naming every
    unverified price in use.
-5. **The Brave search price (decision D17)** is set high on purpose
-   ($0.009 per call, unverified) so the caps err safe; copy the real price
-   from Brave's page before the first paid run.
+5. **The Brave search price (decision D17)** is $0.0075 per call,
+   verified from Mustafa's Brave bill of 2026-11-07 (32 calls = $0.24). Every search
+   (news and `web_search`, every room) also counts toward
+   `caps.search_calls_per_hour` and the rolling 30-day
+   `caps.search_calls_per_month` (default 600, about $4.50).
    **News from outside** uses the same key and price: with `BRAVE_API_KEY`
-   set and no `[news]` section, each room makes one Brave *news* search at
-   the start of every sim day (`…/res/v1/news/search`, past day; one call
-   per room per day at the search price, counted in
-   `search_calls_per_hour`). The headline reaches that day's turn prompts
+   set and no `[news]` section, a room makes one Brave *news* search
+   (`…/res/v1/news/search`, past day) at the start of every 10th sim day,
+   or of the day after it was circling, never within 3 days of its last
+   headline (`[news] every_days`, `loop_threshold`, `min_gap_days`;
+   `docs/decisions/2026-11-07-brave-budget.md`). The headline reaches that day's turn prompts
    as untrusted data. Turn it off with `[news] enabled = false` in
    `room.toml` and restart. Check it with
    `sudo -u room sqlite3 /var/lib/room/room.db "SELECT json FROM events WHERE kind LIKE 'news.%' ORDER BY seq DESC LIMIT 5;"`;

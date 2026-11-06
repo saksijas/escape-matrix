@@ -40,7 +40,9 @@ use room_engine::search::FakeSearch;
 use room_llm::{MockTransport, Router};
 
 const KNOBS: &str = "[world]\npopulation = 3\nrounds_per_day = 2\n[persona]\nmutation_rate = 0.0\n";
-const ON: &str = "[news]\nenabled = true\n";
+// Brave budget (2026-11-07): the older scenarios test a headline every
+// day, so they ask for one every day with no gap.
+const ON: &str = "[news]\nenabled = true\nevery_days = 1\nmin_gap_days = 0\n";
 
 fn cfg(news: &str) -> OuterConfig {
     room_e2e::mock_config(&format!("{KNOBS}{news}"))
@@ -192,6 +194,7 @@ async fn news_arrives_once_per_day_per_room() {
             assert_eq!(e.day, Some(day));
             assert_eq!(e.actor.id, NEWS_ACTOR);
             assert_eq!(n.category, news::category(seed, day, 0));
+            assert_eq!(n.why, Some(NewsWhy::Schedule)); // every_days = 1
             categories.insert(n.category.clone());
             assert!(!n.headline.trim().is_empty() && !n.source.is_empty());
             assert!(!n.source.starts_with("www."), "{}", n.source);
@@ -535,7 +538,7 @@ async fn news_replays_equal_after_two_headlines_a_day() {
     let h = Harness::new("news_two");
     let ev = run(
         &h,
-        &cfg("[news]\nenabled = true\nper_day = 2\n"),
+        &cfg("[news]\nenabled = true\nper_day = 2\nevery_days = 1\nmin_gap_days = 0\n"),
         "room-news",
         7,
         fake("news.search.json"),
@@ -561,4 +564,339 @@ async fn no_model_id_in_any_prompt() {
     let (scanned, models) = common::no_model_in_requests(&all, &["mock-1", "x-subscription-token"]);
     assert!(scanned > 0);
     assert!(models.contains("mock-1"));
+}
+
+// ---------------------------------------------------------------------
+// Brave budget (Mustafa 2026-11-07): news every `every_days` sim days or
+// when the room is circling, never within `min_gap_days` of the last
+// headline; and a rolling 30-day search cap shared with `web_search`.
+//
+// Ways it can fail, each covered below:
+// - News still arrives every day, or on the wrong days (day 1, day 11), or
+//   a skipped day records an event anyway.
+// - The loop trigger reads something other than the recorded turns (so
+//   replay or a resume would decide otherwise), uses a measure of its own
+//   instead of the judge's repetition, or fires on a room that is not
+//   repeating itself.
+// - The gap is ignored for one of the two triggers, or counts the day
+//   itself.
+// - `why` is missing, wrong, or written on older-shaped events.
+// - The monthly cap is not shared (news and web_search counted apart), is
+//   per room, resets on its own, costs money when clamped, pauses the
+//   room, or never opens again after 30 days.
+// - Bad knobs are accepted.
+
+use room_core::kinds::NewsWhy;
+use room_llm::MockTransport as Mock;
+
+/// Rooms long enough for the cadence: no supervisor, no distillation.
+fn long_cfg(rounds: u32, news: &str) -> OuterConfig {
+    room_e2e::mock_config(&format!(
+        "[world]\npopulation = 3\nrounds_per_day = {rounds}\n\
+         [persona]\nmutation_rate = 0.0\nstagnation_days = 60\nmemory_retention_days = 60\n{news}"
+    ))
+}
+
+/// A mock whose turn and challenge texts come from `text(day, round,
+/// kind)` for days `1..=days`, with ten_round_day's reflection and a
+/// plain fallback for anything else.
+fn scripted(days: u32, rounds: u32, text: &dyn Fn(u32, u32, &str) -> String) -> Arc<Mock> {
+    let base: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(room_e2e::fixture_path("ten_round_day.mock.json")).unwrap(),
+    )
+    .unwrap();
+    let reflect = base["chat"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "reflect")
+        .unwrap()
+        .clone();
+    let usage = serde_json::json!({"input": 900, "cached": 0, "output": 30});
+    let mut chat = vec![];
+    for day in 1..=days {
+        for round in 1..=rounds {
+            for kind in ["turn", "challenge"] {
+                chat.push(serde_json::json!({
+                    "persona": "*", "day": day, "round": round, "slot": "*",
+                    "kind": kind, "text": text(day, round, kind), "usage": usage,
+                }));
+            }
+        }
+    }
+    chat.push(reflect);
+    chat.push(serde_json::json!({"key": "*", "text": "I am listening.", "usage": usage}));
+    let fixture = serde_json::json!({ "chat": chat });
+    Arc::new(
+        Mock::from_fixture_json(&fixture.to_string())
+            .unwrap()
+            .requiring_judge(),
+    )
+}
+
+/// Every turn says something it never said before.
+fn varied(day: u32, round: u32, kind: &str) -> String {
+    format!(
+        "On day {day}, round {round}, I {kind} something new. It is thought {day}-{round}-{kind}."
+    )
+}
+
+/// Every turn says the same three sentences.
+fn circling(_: u32, _: u32, _: &str) -> String {
+    "The water is cold. That is still true. I wait here.".to_owned()
+}
+
+async fn run_scripted(h: &Harness, cfg: &OuterConfig, mock: Arc<Mock>, days: u32) -> Vec<Event> {
+    let router = room_e2e::mock_router(cfg, mock, h.kill_switch(), None);
+    let mut engine = Engine::start(
+        h.open_store(),
+        cfg,
+        router,
+        fake("news.search.json"),
+        h.kill_switch(),
+        RoomSetup {
+            room_id: RoomId::new("room-news"),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(days)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    h.store
+        .session_events(&SessionId::new("room-news"))
+        .unwrap()
+}
+
+/// `(day, why)` of every headline.
+fn news_days(ev: &[Event]) -> Vec<(u32, Option<NewsWhy>)> {
+    arrived(ev).iter().map(|(_, n)| (n.day, n.why)).collect()
+}
+
+/// Whether the store says the room circled on `day`, at the default.
+fn circled(h: &Harness, day: u32) -> bool {
+    news::circling(
+        &h.store,
+        &RoomId::new("room-news"),
+        day,
+        room_core::config::DEFAULT_NEWS_LOOP_THRESHOLD,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn news_arrives_every_ten_days() {
+    let h = Harness::new("news_every_ten_days");
+    let cfg = long_cfg(1, "[news]\nenabled = true\n");
+    let cadence = cfg.news_cadence();
+    assert_eq!(
+        (cadence.every_days, cadence.min_gap_days),
+        (10, 3),
+        "the defaults"
+    );
+    let ev = run_scripted(&h, &cfg, scripted(21, 1, &varied), 21).await;
+    assert_eq!(days_ended(&ev), 21);
+    assert_eq!(
+        news_days(&ev),
+        vec![(10, Some(NewsWhy::Schedule)), (20, Some(NewsWhy::Schedule))]
+    );
+    assert!(failed(&ev).is_empty(), "a day without news records nothing");
+    assert_eq!(
+        ev.iter()
+            .filter(|e| matches!(&e.body, EventKind::ToolCalled(c) if c.tool == NEWS_TOOL))
+            .count(),
+        2,
+        "two searches in 21 days"
+    );
+    // A room that keeps saying new things never circles.
+    for day in 1..=21 {
+        assert!(!circled(&h, day), "day {day}");
+    }
+    // Only day 10's and day 20's turns show a headline.
+    for (day, _, user) in turn_prompts(&ev) {
+        assert_eq!(
+            user.contains("News from outside"),
+            day == 10 || day == 20,
+            "day {day}"
+        );
+    }
+    h.assert_artifact(&RoomId::new("room-news"));
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn news_arrives_when_room_circles() {
+    let h = Harness::new("news_when_circling");
+    let cfg = long_cfg(3, "[news]\nenabled = true\n");
+    let ev = run_scripted(&h, &cfg, scripted(7, 3, &circling), 7).await;
+    // Every day circles; a loop headline the day after, then three quiet
+    // days (the gap), then the next one.
+    for day in 1..=7 {
+        assert!(circled(&h, day), "day {day}");
+    }
+    assert_eq!(
+        news_days(&ev),
+        vec![(2, Some(NewsWhy::Loop)), (6, Some(NewsWhy::Loop))]
+    );
+    // The measure is the judge's: recomputed from the store's turns.
+    let store = h.open_store();
+    let room = RoomId::new("room-news");
+    let speakers: std::collections::BTreeSet<_> = store
+        .turns_on(&room, 1)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.persona_id)
+        .collect();
+    assert!(speakers.len() >= 2, "{speakers:?}");
+    for p in &speakers {
+        let turns = store.persona_turns_between(&room, p, 1, 1).unwrap();
+        let texts: Vec<&str> = turns.iter().map(|(_, _, t)| t.as_str()).collect();
+        let (sentences, repeated, _) = room_engine::supervisor::repetition(&texts);
+        assert!(
+            f64::from(repeated) >= 0.5 * f64::from(sentences),
+            "{p:?}: {repeated} of {sentences}"
+        );
+    }
+    // A loop headline is said to be one in the daily report.
+    let report = room_engine::report::render(&store, &room, 2).unwrap();
+    assert!(report.contains("(the room was circling)"), "{report}");
+    h.assert_artifact(&room);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn news_respects_min_gap() {
+    // Every 2 days, a 3-day gap, the loop trigger off: days 2 and 6.
+    let h = Harness::new("news_min_gap");
+    let cfg = long_cfg(
+        1,
+        "[news]\nenabled = true\nevery_days = 2\nmin_gap_days = 3\nloop_threshold = 1.0\n",
+    );
+    let ev = run_scripted(&h, &cfg, scripted(8, 1, &circling), 8).await;
+    assert_eq!(
+        news_days(&ev),
+        vec![(2, Some(NewsWhy::Schedule)), (6, Some(NewsWhy::Schedule))]
+    );
+    assert!(failed(&ev).is_empty());
+    h.assert_artifact(&RoomId::new("room-news"));
+    h.assert_replay_equal();
+
+    // No gap: every scheduled day.
+    let h = Harness::new("news_no_gap");
+    let cfg = long_cfg(
+        1,
+        "[news]\nenabled = true\nevery_days = 2\nmin_gap_days = 0\nloop_threshold = 1.0\n",
+    );
+    let ev = run_scripted(&h, &cfg, scripted(6, 1, &varied), 6).await;
+    let days: Vec<u32> = news_days(&ev).into_iter().map(|(d, _)| d).collect();
+    assert_eq!(days, vec![2, 4, 6]);
+    h.assert_replay_equal();
+
+    // Bad knobs are refused.
+    for bad in [
+        "every_days = 0",
+        "every_days = 366",
+        "min_gap_days = 366",
+        "loop_threshold = 0.0",
+        "loop_threshold = 1.5",
+    ] {
+        let toml = format!("[news]\nenabled = true\n{bad}\n");
+        let refused = std::panic::catch_unwind(|| cfg_quiet(&toml));
+        assert!(refused.is_err(), "{bad} is refused");
+    }
+}
+
+fn cfg_quiet(news: &str) -> OuterConfig {
+    room_e2e::mock_config(&format!("{KNOBS}{news}"))
+}
+
+#[tokio::test]
+async fn monthly_search_cap_clamps_web_search_and_news() {
+    let h = Harness::new("news_monthly_cap");
+    let cfg = room_e2e::mock_config_with_cap(&format!("{KNOBS}{ON}"), "search_calls_per_month = 2");
+    assert_eq!(cfg.caps.search_calls_per_month(), 2);
+    assert_eq!(
+        cfg_quiet("").caps.search_calls_per_month(),
+        room_core::config::DEFAULT_SEARCH_CALLS_PER_MONTH
+    );
+    assert_eq!(room_core::config::DEFAULT_SEARCH_CALLS_PER_MONTH, 600);
+    let zero = std::panic::catch_unwind(|| {
+        room_e2e::mock_config_with_cap(KNOBS, "search_calls_per_month = 0")
+    });
+    assert!(zero.is_err(), "a zero monthly cap is refused");
+
+    let mut engine = start(
+        &h,
+        &cfg,
+        "room-news",
+        7,
+        fake("news_budget.search.json"),
+        room_e2e::MOCK_PRICES,
+    );
+    // Day 1: the headline (1) and the innovator's web_search (2) use the
+    // month. Day 2: both are clamped, nothing is sent, nothing is spent.
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    let ev = h
+        .store
+        .session_events(&SessionId::new("room-news"))
+        .unwrap();
+    let results: Vec<(u32, String, ToolOutcome, bool, String)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == NEWS_TOOL || r.tool == "web_search" => Some((
+                e.day.unwrap(),
+                r.tool.clone(),
+                r.outcome,
+                e.cost.is_some(),
+                r.result["message"].as_str().unwrap_or("").to_owned(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let sent: Vec<_> = results.iter().filter(|r| r.3).collect();
+    assert_eq!(sent.len(), 2, "{results:#?}");
+    assert!(sent.iter().all(|r| r.0 == 1 && r.2 == ToolOutcome::Ok));
+    let clamped: Vec<_> = results
+        .iter()
+        .filter(|r| r.2 == ToolOutcome::Clamped)
+        .collect();
+    assert_eq!(clamped.len(), 1, "{results:#?}");
+    assert_eq!((clamped[0].0, clamped[0].1.as_str()), (2, "web_search"));
+    assert!(!clamped[0].3, "a clamped search costs nothing");
+    assert!(
+        clamped[0].4.contains("2 calls per 30 days"),
+        "{}",
+        clamped[0].4
+    );
+    let f = failed(&ev);
+    assert_eq!(f.len(), 1);
+    assert_eq!((f[0].1.day, f[0].1.why), (2, Some(NewsWhy::Schedule)));
+    assert!(
+        f[0].1
+            .reason
+            .starts_with("clamped: search is limited to 2 calls per 30 days"),
+        "{}",
+        f[0].1.reason
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::RoomPaused(_))),
+        "the month's cap never pauses the room"
+    );
+
+    // Thirty days later the window has room again.
+    h.clock.advance_millis(30 * 24 * 3_600_000);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = h
+        .store
+        .session_events(&SessionId::new("room-news"))
+        .unwrap();
+    assert!(
+        arrived(&ev).iter().any(|(_, n)| n.day == 3),
+        "day 3 has news"
+    );
+    h.assert_artifact(&RoomId::new("room-news"));
+    h.assert_replay_equal();
 }

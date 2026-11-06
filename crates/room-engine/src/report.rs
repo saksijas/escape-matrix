@@ -144,12 +144,18 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         .iter()
         .filter_map(|e| match &e.body {
             EventKind::NewsArrived(n) => Some(format!(
-                "- News: day {} ({}): \"{}\" — {} ({})",
+                "- News: day {} ({}): \"{}\" — {} ({}){}",
                 n.day,
                 flat(&n.category),
                 flat(&n.headline),
                 flat(&n.source),
-                flat(&n.url)
+                flat(&n.url),
+                // Brave budget: a loop headline says why it came.
+                if n.why == Some(room_core::kinds::NewsWhy::Loop) {
+                    " (the room was circling)"
+                } else {
+                    ""
+                }
             )),
             EventKind::NewsFailed(n) => {
                 Some(format!("- News: day {}: none ({})", n.day, flat(&n.reason)))
