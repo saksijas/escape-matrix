@@ -80,7 +80,9 @@ pub(crate) struct Accepted<T> {
 pub(crate) enum Structured<T> {
     Accepted(Accepted<T>),
     /// Both attempts failed (each reason is in its `tool.result`);
-    /// `response` is the second `model.response`.
+    /// `response` is the second `model.response`. Token budget: or the
+    /// first, when it was still cut off at its token budget (no correction
+    /// is sent).
     Failed {
         response: EventId,
     },
@@ -111,6 +113,13 @@ pub(crate) async fn forced_call<T>(
         Ok(a) => return Ok(Structured::Accepted(a)),
         Err(reason) => reason,
     };
+    // Token budget: still cut off after the router's escalation; a
+    // correction at the base budget would be cut off again.
+    if first.response.truncated {
+        return Ok(Structured::Failed {
+            response: first.response_event,
+        });
+    }
     req.messages.push(Message {
         role: Role::Assistant,
         content: echo(&first.response),

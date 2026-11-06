@@ -293,6 +293,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             url: "mock://chat".into(),
             headers: [("authorization".to_owned(), "[redacted]".to_owned())].into(),
             body: json!({"system": "You are Skeptic"}),
+            retry_reason: None,
         }),
     ));
     let mut resp = store

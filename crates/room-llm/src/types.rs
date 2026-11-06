@@ -62,4 +62,8 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     pub usage: Usage,
     pub stop_reason: Option<String>,
+    // Token budget
+    /// The reply was cut off at its `max_tokens` (OpenAI-compatible
+    /// `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`).
+    pub truncated: bool,
 }

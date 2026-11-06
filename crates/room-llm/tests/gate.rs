@@ -288,6 +288,7 @@ async fn two_rooms_have_calls_in_flight_at_once() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),

@@ -458,18 +458,8 @@ fn start_refuses_missing_keys_naming_only_the_env_var() {
     let err = stderr(&out);
     assert!(err.contains("ROOM_TEST_PAID_KEY"), "{err}");
     assert!(!err.contains("search-test-value"), "{err}");
-    // Search key missing.
-    let out = rig
-        .cmd()
-        .args(["start", "--days", "1", "--prices"])
-        .arg(rig.path("prices.json"))
-        .env("ROOM_TEST_PAID_KEY", "sk-paid-test-value")
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let err = stderr(&out);
-    assert!(err.contains("ROOM_TEST_SEARCH_KEY"), "{err}");
-    assert!(!err.contains("sk-paid-test-value"), "{err}");
+    // aaf285e: a missing search key no longer refuses (search is optional;
+    // web_search answers "not available"), so only the model key is checked.
     assert!(!rig.path("room.db").exists(), "nothing written");
     // `resume` refuses the same way before touching the DB.
     let out = rig

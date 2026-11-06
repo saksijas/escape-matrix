@@ -195,32 +195,39 @@ async fn distill_one(
     else {
         return Ok(());
     };
-    req.messages.push(Message {
-        role: Role::Assistant,
-        content: echo(&first.response),
-    });
-    req.messages.push(Message {
-        role: Role::User,
-        content: correction(&reason),
-    });
-    let retry_ctx = CallContext {
-        caused_by: Some(first.response_event.clone()),
-        ..ctx
+    // Token budget: still cut off after the router's escalation; a
+    // correction at the base budget would be cut off again.
+    let failed_at = if first.response.truncated {
+        first.response_event
+    } else {
+        req.messages.push(Message {
+            role: Role::Assistant,
+            content: echo(&first.response),
+        });
+        req.messages.push(Message {
+            role: Role::User,
+            content: correction(&reason),
+        });
+        let retry_ctx = CallContext {
+            caused_by: Some(first.response_event.clone()),
+            ..ctx
+        };
+        let second = call_model(engine, &retry_ctx, role, req, None).await?;
+        if handle(
+            engine,
+            id,
+            &actor,
+            &inputs,
+            &second.response,
+            &second.response_event,
+            2,
+        )?
+        .is_none()
+        {
+            return Ok(());
+        }
+        second.response_event
     };
-    let second = call_model(engine, &retry_ctx, role, req, None).await?;
-    if handle(
-        engine,
-        id,
-        &actor,
-        &inputs,
-        &second.response,
-        &second.response_event,
-        2,
-    )?
-    .is_none()
-    {
-        return Ok(());
-    }
     engine.append(
         engine
             .event_now(
@@ -230,7 +237,7 @@ async fn distill_one(
                     reason: DISTILL_FAILED.to_owned(),
                 }),
             )
-            .caused_by(second.response_event),
+            .caused_by(failed_at),
     )?;
     Ok(())
 }

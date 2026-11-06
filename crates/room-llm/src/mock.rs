@@ -81,6 +81,11 @@ pub struct MockChat {
     /// Final review I1: a `Retry-After` header, in seconds.
     #[serde(default)]
     pub retry_after: Option<u64>,
+    // Token budget
+    /// The reply's `finish_reason` (e.g. `"length"`: cut off at
+    /// `max_tokens`). Default: `"tool_calls"` with tool calls, else `"stop"`.
+    #[serde(default)]
+    pub finish_reason: Option<String>,
 }
 
 /// The file shape: the five parts, or `"key": "*"` instead of all of them.
@@ -105,6 +110,8 @@ struct RawMockChat {
     raw: Option<String>,
     #[serde(default)]
     retry_after: Option<u64>,
+    #[serde(default)]
+    finish_reason: Option<String>, // token budget
 }
 
 impl TryFrom<RawMockChat> for MockChat {
@@ -148,6 +155,7 @@ impl TryFrom<RawMockChat> for MockChat {
             status: r.status,
             raw: r.raw,
             retry_after: r.retry_after,
+            finish_reason: r.finish_reason, // token budget
         })
     }
 }
@@ -373,9 +381,16 @@ fn chat_body(chat: &MockChat) -> String {
     if !tool_calls.is_empty() {
         message["tool_calls"] = tool_calls.into();
     }
+    let finish = chat
+        .finish_reason
+        .as_deref()
+        .unwrap_or(if chat.tool_calls.is_empty() {
+            "stop"
+        } else {
+            "tool_calls"
+        });
     json!({
-        "choices": [{"message": message,
-                     "finish_reason": if chat.tool_calls.is_empty() { "stop" } else { "tool_calls" }}],
+        "choices": [{"message": message, "finish_reason": finish}],
         "usage": {"prompt_tokens": chat.usage.input, "completion_tokens": chat.usage.output,
                   "prompt_tokens_details": {"cached_tokens": chat.usage.cached}},
     })

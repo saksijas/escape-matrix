@@ -143,6 +143,7 @@ fn rig_full(limits: GateCaps, day_soft_cap_usd: Option<f64>, fixture: &str) -> R
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),
@@ -589,6 +590,7 @@ async fn unknown_role_or_price_writes_nothing() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-unpriced".into(),
+                    reasoning: None,
                 },
             )]
             .into(),
@@ -733,7 +735,17 @@ fn seed_price_table_covers_example_models_and_is_unverified() {
     let table = PriceTable::from_json(include_str!("../../../seeds/prices.json")).unwrap();
     assert!(table.get("anthropic", "claude-haiku-4-5").is_some());
     assert!(table.get("openai", "text-embedding-3-small").is_some());
-    assert!(table.entries().iter().all(|p| !p.verified));
+    // aaf285e verified the OpenRouter rows the first paid run uses; a
+    // verified row must say where and when it was checked.
+    assert!(
+        table
+            .entries()
+            .iter()
+            .filter(|p| p.verified)
+            .all(|p| p.note.as_deref().is_some_and(|n| n.contains("2026-"))),
+        "a verified price names its source and date"
+    );
+    assert!(table.entries().iter().any(|p| !p.verified));
     assert!(table.entries().len() >= 17, "spec §16 table 1 has 17 rows");
     assert!(PriceTable::from_json(r#"{"models": [{"provider": "x"}]}"#).is_err());
 }
@@ -1143,6 +1155,7 @@ async fn echoed_key_is_scrubbed_from_errors_and_bodies() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),
@@ -1583,6 +1596,7 @@ async fn kill_pulled_between_attempts_stops_retrying() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),
@@ -1859,6 +1873,7 @@ async fn a_halt_between_attempts_stops_retrying() {
                 ModelRef {
                     provider: "mock".into(),
                     model: "mock-1".into(),
+                    reasoning: None,
                 },
             )]
             .into(),

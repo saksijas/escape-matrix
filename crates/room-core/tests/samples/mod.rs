@@ -96,6 +96,7 @@ pub fn all() -> Vec<EventKind> {
             url: "mock://chat".into(),
             headers: [("x-api-key".to_owned(), "[redacted]".to_owned())].into(),
             body: json!({"system": "You are Skeptic", "max_tokens": 512}),
+            retry_reason: None,
         }),
         K::ModelResponse(ModelResponse {
             call_id: "call_0001".into(),

@@ -48,6 +48,18 @@ api_key_env = "OPENROUTER_API_KEY"
 [models]
 moderator = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
+# Optional per model: reasoning = "off" | "low" | "medium" | "high". Reasoning
+# models spend output tokens on hidden thinking before they answer, so a
+# 1024-token turn or a 2048-token reflect can run out before the answer (or
+# the forced tool call) arrives. Use "off" or "low" for persona and moderator
+# roles. Absent: nothing is sent (the provider's default). OpenRouter
+# (openai_compatible) gets `"reasoning": {"enabled": false}` for "off" and
+# `{"effort": "<level>"}` otherwise; the anthropic kind ignores it. A reply
+# still cut off at its budget is re-sent once at double the budget, up to
+# caps.max_tokens_per_call (`retry_reason = "truncated"` on the request).
+# Example (OpenRouter):
+# moderator = { provider = "openrouter", model = "moonshotai/kimi-k2.6", reasoning = "low" } # unverified
+# persona = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
 
 # Anthropic has no embeddings endpoint: embeddings use their own
 # OpenAI-compatible provider (plan Decision 7).

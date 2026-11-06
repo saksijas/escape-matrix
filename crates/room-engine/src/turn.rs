@@ -561,7 +561,9 @@ pub async fn take_turn(
         .iter()
         .filter(|c| c.arguments.is_none())
         .collect();
-    if !bad.is_empty() {
+    // Token budget: a reply still cut off after the router's escalation is
+    // not corrected at the base budget (it would be cut off again).
+    if !bad.is_empty() && !outcome.response.truncated {
         let correction = malformed_retry_message(&bad);
         req.messages.push(Message {
             role: Role::Assistant,

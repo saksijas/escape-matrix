@@ -273,6 +273,23 @@ async fn reflect_one(
     else {
         return Ok(());
     };
+    // Token budget: still cut off after the router's escalation (or at the
+    // cap). A correction at the base budget would be cut off again, so the
+    // reflection fails now, saying why.
+    if first.response.truncated {
+        engine.append(
+            engine
+                .event_now(
+                    Actor::system(REFLECT_ACTOR),
+                    EventKind::ReflectionFailed(ReflectionFailed {
+                        persona_id: id.clone(),
+                        reason: format!("{reason} (the reply was cut off at its token budget)"),
+                    }),
+                )
+                .caused_by(first.response_event),
+        )?;
+        return Ok(());
+    }
     req.messages.push(Message {
         role: Role::Assistant,
         content: echo(&first.response),
