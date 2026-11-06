@@ -401,11 +401,14 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 }
                 philosophy.insert(id, v.philosophy.clone());
             }
-            EventKind::TurnSpoken(t) if today(e) => turns.push(Turn {
-                persona: t.persona_id.to_string(),
-                round: e.round.unwrap_or(0),
-                text: t.text.clone(),
-            }),
+            // v2.1 Task 7 (A14): a silent turn says nothing to tell.
+            EventKind::TurnSpoken(t) if today(e) && !crate::beat::is_silent_text(&t.text) => {
+                turns.push(Turn {
+                    persona: t.persona_id.to_string(),
+                    round: e.round.unwrap_or(0),
+                    text: t.text.clone(),
+                });
+            }
             EventKind::MemoryWritten(m) => {
                 owner.insert(m.memory_id.to_string(), m.persona_id.to_string());
                 if m.kind != MemoryKind::Relationship {

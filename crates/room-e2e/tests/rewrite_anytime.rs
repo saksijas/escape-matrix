@@ -374,8 +374,8 @@ async fn one_rewrite_per_round() {
     let clamped = &results(&ev)[4].4;
     assert_eq!(
         s(&clamped["message"]),
-        "You can rewrite your philosophy once a round and have already done so this round, \
-         so it was not rewritten. You can rewrite it again next round."
+        "You can rewrite your philosophy once a beat and have already done so this beat, \
+         so it was not rewritten. You can rewrite it again next beat."
     );
     // At most one turn rewrite per persona per round.
     let v = versions(&ev);

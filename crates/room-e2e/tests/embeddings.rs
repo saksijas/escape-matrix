@@ -358,7 +358,7 @@ async fn embed_calls_are_capped_and_recorded() {
         .unwrap_or_else(|| panic!("a recalled-notes block: {accessed:?}\n{user}"));
     let block = &user[start..start + user[start..].find(UNTRUSTED_END).unwrap()];
     assert!(block.contains("The harbour empties when the water goes out."));
-    assert!(block.contains(&format!("] {MODERATOR_ID} (day 1, round 1): The harbour")));
+    assert!(block.contains(&format!("] {MODERATOR_ID} (day 1, beat 1): The harbour")));
     let note_ids: Vec<String> = ev
         .iter()
         .filter_map(|e| match &e.body {

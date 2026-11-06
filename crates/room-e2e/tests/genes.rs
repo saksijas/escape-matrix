@@ -310,7 +310,7 @@ async fn no_pool_is_v1() {
         },
     )
     .unwrap();
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = h
@@ -1062,7 +1062,7 @@ async fn pool_patch_is_an_escape_attempt() {
         Arc::new(h.mock("genes_escape")),
         room_rng_seed(5, 1),
     );
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();

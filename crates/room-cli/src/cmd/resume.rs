@@ -149,7 +149,7 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
     )
     .map_err(|e| e.to_string())?;
     println!(
-        "room {room} resumed at day {}, round {}",
+        "room {room} resumed at day {}, beat {}",
         engine.day, engine.round
     );
     if a.days == Some(0) {

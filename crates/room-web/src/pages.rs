@@ -214,7 +214,7 @@ pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
     // v2.1 Task 4 (design v2.1 A8): a whisper, marked, escaped.
     if t["whisper"] == true {
         w!(h; "<div class=\"turn whisper\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
-           val(&t["day"]), " · round ", val(&t["round"]), " · seq ", val(&t["seq"]),
+           val(&t["day"]), " · beat ", val(&t["round"]), " · seq ", val(&t["seq"]),
            "</div>🔒 whisper <strong>", val(&t["from_name"]), "</strong> (", val(&t["from"]),
            ") → <strong>", val(&t["to_name"]), "</strong> (", val(&t["to"]), ")<pre>",
            val(&t["text"]).trim_end(), "</pre></div>");
@@ -226,8 +226,14 @@ pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
            val(&n["headline"]), " — ", val(&n["source"]), " (", val(&n["url"]), ")</div>");
         return h;
     }
+    // v2.1 Task 7 (A14): a silent turn is one quiet line.
+    if t["text"].as_str().is_none_or(|x| x.trim().is_empty()) {
+        w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
+           val(&t["name"]), " is silent</div>");
+        return h;
+    }
     w!(h; "<div class=\"turn\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
-       val(&t["day"]), " · round ", val(&t["round"]), " · slot ", val(&t["slot"]),
+       val(&t["day"]), " · beat ", val(&t["round"]), " · seat ", val(&t["slot"]),
        " · seq ", val(&t["seq"]), "</div><strong>", val(&t["name"]),
        "</strong> (<a href=\"/rooms/", room, "/personas/", val(&t["persona_id"]), "\">",
        val(&t["persona_id"]), "</a>, v", val(&t["version"]), ")<pre>",

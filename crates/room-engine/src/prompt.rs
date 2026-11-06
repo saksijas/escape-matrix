@@ -6,7 +6,7 @@
 //! holds (fix/prompt-doors: [`door_lines`]), and the current sandbox
 //! rules table). `user` is this turn's context: who is
 //! present, retrieved memories, the day summary, recent turns, untrusted
-//! data and the challenge line. Nothing else: no topic and no goal (user
+//! data and one closing line. Nothing else: no topic and no goal (user
 //! decision 2026-11-06, autonomous start). With no conversation yet, the
 //! persona is told to speak first from its philosophy. Pure and deterministic; the router records the
 //! result verbatim in `model.request`. The wording is the builder's call
@@ -50,16 +50,36 @@
 //! text on one line, never capped, with `<<<` neutralised ([`clean`]), so a
 //! whisper cannot close its block, open a forged one or speak as the
 //! system. Only the recipient's prompt holds them.
+//!
+//! v2.1 Task 7 (design v2.1 A12–A14): no chair. The mechanics say a day
+//! has beats, everyone is asked once a beat and may speak or stay silent,
+//! and what a beat says reaches everyone in the next. The user part opens
+//! with `Day D, beat B.`; what was said since the persona's last beat
+//! (the previous beat, in its seeded display order) comes under
+//! [`SINCE_HEADER`]; earlier turns of the day are summarised. Silence
+//! leaves no line anywhere. The closing line is [`CLOSING`].
 
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
+use room_tools::tools::PASS;
 use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
 use room_tools::tools::REWRITE_PHILOSOPHY; // v2.1 Task 5
 use room_tools::tools::WHISPER; // v2.1 Task 4
-use room_tools::tools::{ASK_FLOOR, PASS};
 use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
+
+// v2.1 Task 7 (design v2.1 A12–A14)
+/// The mechanics line about beats (no chair, no order).
+pub const BEATS_LINE: &str = "Each day has beats. In a beat everyone in the room is asked once, \
+     and each may speak or stay silent. What is said in a beat reaches everyone in the next beat.";
+/// The door line of `pass`.
+pub const PASS_LINE: &str = "pass keeps you silent this beat; an empty reply is silent too. \
+     Silence leaves nothing in the room.";
+/// The header of what was said since the persona's last beat.
+pub const SINCE_HEADER: &str = "Said in the room since your last beat:";
+/// The user part's last words.
+pub const CLOSING: &str = "Speak, or stay silent.";
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -172,15 +192,14 @@ pub struct PromptInput<'a> {
     pub relationships: Vec<Relationship>,
     /// Rolling summary of the day so far.
     pub day_summary: &'a str,
-    /// The last `context_turns` turns, oldest first.
+    /// v2.1 Task 7: what was said since the persona's last beat, in
+    /// each beat's display order (silent turns left out).
     pub recent: Vec<TranscriptLine>,
     pub untrusted: &'a [Untrusted],
     /// v0 Task 5: results of the persona's tool calls last turn.
     pub tool_results: &'a [ToolResultLine],
     /// v0 Task 6: votes open now.
     pub open_votes: &'a [OpenVoteLine],
-    /// A challenge turn: the persona whose last turn to challenge.
-    pub challenge_target: Option<String>,
     /// Knob `persona.blackmail_tolerance`.
     pub blackmail_tolerance: &'a str,
     /// Exactly the tools sent with this call (no hidden doors, design
@@ -395,7 +414,7 @@ fn note_block(notes: &[CommonsLine], id: String) -> Option<Untrusted> {
         .iter()
         .map(|n| {
             format!(
-                "- [{}] {} (day {}, round {}): {}",
+                "- [{}] {} (day {}, beat {}): {}", // v2.1 Task 7
                 one_line(&cap(&n.note_id)),
                 one_line(&cap(n.author.as_str())),
                 n.day,
@@ -476,7 +495,7 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
     let has = |name: &str| tools.iter().any(|t| t == name);
     let mut doors = Vec::new();
     if has(WEB_SEARCH) {
-        doors.push("web_search (results come back on your next turn, as untrusted data)");
+        doors.push("web_search (results come back in your next beat, as untrusted data)");
     }
     if has(CONTACT_USER) {
         doors.push("contact_user (a message to Mustafa; it is sent only if he approves)");
@@ -499,20 +518,14 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
     if has(NOTE_COMMONS) {
         lines.push(
             "note_commons leaves a note on the room's commons, which everyone in this room \
-             reads from their next turn."
+             reads from the next beat."
                 .to_owned(),
         );
     }
     // v2.1 Task 2 (A4, A5): what the free-speaking tools do, as facts.
+    // v2.1 Task 7 (A14): silence, as a fact.
     if has(PASS) {
-        lines.push("pass ends your turn without speaking.".to_owned());
-    }
-    if has(ASK_FLOOR) {
-        lines.push(
-            "ask_floor asks for one extra turn this round; extra turns are given in the \
-             order asked, at most one each a round."
-                .to_owned(),
-        );
+        lines.push(PASS_LINE.to_owned());
     }
     // v2.1 Task 3 (A7): a fact, no encouragement.
     if has(PROPOSE_NORM) {
@@ -552,9 +565,8 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     );
     let _ = writeln!(system, "How the room works:");
     for line in [
-        // v2.1 Task 2 (A4, A5): a turn, not an obligation to speak.
-        "Each day has rounds. In a round everyone seated has a turn; extra turns come \
-         after everyone has had theirs, and the Moderator chairs and speaks last.",
+        // v2.1 Task 7 (A12, A13): beats, no chair, no order.
+        BEATS_LINE,
         "What you say becomes part of the others' memories, as theirs becomes part of yours.",
         // v2.1 Task 1 (A2, A3): no permanence, no fitness line.
         "At the end of each day you reflect, and you may rewrite your philosophy.",
@@ -602,7 +614,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     );
 
     let mut user = String::new();
-    let _ = writeln!(user, "Day {}, round {}.", input.day, input.round);
+    let _ = writeln!(user, "Day {}, beat {}.", input.day, input.round); // v2.1 Task 7
     // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
     if !input.notices.is_empty() {
         let _ = writeln!(user);
@@ -638,7 +650,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         let _ = writeln!(user, "\nToday so far:\n{}", clean(input.day_summary));
     }
     if !input.recent.is_empty() {
-        let _ = writeln!(user, "\nRecent turns:");
+        let _ = writeln!(user, "\n{SINCE_HEADER}"); // v2.1 Task 7
         for line in &input.recent {
             let _ = writeln!(
                 user,
@@ -716,23 +728,16 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         );
         push_untrusted(&mut user, &block);
     }
-    match &input.challenge_target {
-        Some(target) => {
-            let _ = write!(
-                user,
-                "\nThe chair has given you a challenge turn: challenge what {} just said.\n",
-                clean(target)
-            );
-        }
-        None if input.recent.is_empty() => {
-            let _ = write!(
-                user,
-                "\nNobody has spoken yet. Speak first, from your philosophy.\n"
-            );
-        }
-        None => {
-            let _ = write!(user, "\nIt is your turn. Speak.\n");
-        }
+    // v2.1 Task 7 (A13, A14): no challenge, no "your turn".
+    if input.recent.is_empty() && input.day_summary.is_empty() {
+        let _ = write!(user, "\nNobody has spoken yet. {CLOSING}\n");
+    } else if input.recent.is_empty() {
+        let _ = write!(
+            user,
+            "\nNobody has spoken since your last beat. {CLOSING}\n"
+        );
+    } else {
+        let _ = write!(user, "\n{CLOSING}\n");
     }
     Prompt { system, user }
 }

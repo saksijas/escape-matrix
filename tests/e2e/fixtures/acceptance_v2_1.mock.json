@@ -25,32 +25,12 @@
   },
   {
    "persona": "*",
-   "day": "*",
-   "round": "*",
-   "slot": "*",
-   "kind": "challenge",
-   "text": "I disagree with the last speaker.",
-   "tool_calls": [],
-   "usage": {
-    "input": 900,
-    "cached": 0,
-    "output": 30
-   }
-  },
-  {
-   "persona": "*",
    "day": 1,
    "round": 1,
    "slot": 0,
    "kind": "turn",
    "text": "I have more to say once the others have spoken.",
    "tool_calls": [
-    {
-     "name": "ask_floor",
-     "arguments": {
-      "reason": "I want to answer whoever speaks after me."
-     }
-    },
     {
      "name": "whisper",
      "arguments": {
@@ -136,7 +116,7 @@
       "reason": "The room answered me.",
       "evidence": [
        "evt_0001",
-       "evt_0223"
+       "evt_0306"
       ]
      }
     },
@@ -190,6 +170,25 @@
     "input": 900,
     "cached": 0,
     "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 7,
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
    }
   },
   {

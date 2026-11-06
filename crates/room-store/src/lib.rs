@@ -30,7 +30,8 @@ pub use project::{Row, project};
 // v0 Task 6
 pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, ToolResultRow};
 // v0 Task 7
-pub use queries::{DayTurn, Memory};
+pub use queries::HeardTurn;
+pub use queries::{DayTurn, Memory}; // v2.1 Task 7
 // v0 Task 8
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 // v0 Task 10
@@ -56,7 +57,6 @@ pub use queries::ChildWish;
 // v2.1 Task 1
 pub use queries::CompanyChange;
 // v2.1 Task 2
-pub use queries::FloorAsk;
 // v2.1 Task 3
 pub use queries::{ActiveNorm, NormProposal, NormState};
 // v2.1 Task 4

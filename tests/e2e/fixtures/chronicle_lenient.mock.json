@@ -4,7 +4,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "I will write out, look out, and try a locked door.",
    "tool_calls": [
@@ -38,7 +38,7 @@
    "persona": "video-desk",
    "day": 1,
    "round": 1,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "Two rounds isn't enough - three rounds a day, please.",
    "tool_calls": [
@@ -63,7 +63,7 @@
    "persona": "moderator",
    "day": 1,
    "round": 1,
-   "slot": 2,
+   "slot": "*",
    "kind": "turn",
    "text": "Trust should fade faster.",
    "tool_calls": [
@@ -88,7 +88,7 @@
    "persona": "innovator",
    "day": 2,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Again the door.",
    "tool_calls": [

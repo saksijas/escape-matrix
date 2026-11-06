@@ -11,12 +11,6 @@
     {
      "name": "pass",
      "arguments": {}
-    },
-    {
-     "name": "ask_floor",
-     "arguments": {
-      "reason": "After the others."
-     }
     }
    ],
    "usage": {
@@ -164,7 +158,7 @@
       "turning_points": [
        {
         "what": "The innovator announced it would try the locked door.",
-        "quote": "\u201ctry a   locked door\u201d",
+        "quote": "“try a   locked door”",
         "persona_id": "innovator"
        },
        {

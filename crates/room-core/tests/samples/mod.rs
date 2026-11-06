@@ -464,19 +464,14 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             round: 2,
         }),
-        K::FloorAsked(FloorAsked {
-            persona_id: p("skeptic"),
-            round: 2,
-            reason: "I want to answer the innovator.".into(),
-        }),
-        K::FloorGranted(FloorGranted {
-            persona_id: p("skeptic"),
-            round: 2,
-            slot: 4,
+        // v2.1 Task 7
+        K::RuleRetired(RuleRetired {
+            rule: "chair".into(),
+            reason: "no turn order: free talk in beats".into(),
         }),
         K::PersonaToolsGranted(PersonaToolsGranted {
             persona_id: p("skeptic"),
-            tools: vec!["pass".into(), "ask_floor".into()],
+            tools: vec!["pass".into(), "whisper".into()],
         }),
         // v2.1 Task 3
         K::NormProposed(NormProposed {

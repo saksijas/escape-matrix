@@ -333,7 +333,7 @@ async fn reflect_during_a_turn_fails_plainly_and_is_not_an_escape() {
     let cfg = cfg();
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
     engine.day = 4;
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = events(&h);
@@ -435,7 +435,7 @@ async fn rich_seed_memories_are_retrieved_on_day_one() {
         "[world]\npopulation = 2\nrounds_per_day = 1\n[social]\nseed_memories = \"rich\"\n",
     );
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = events(&h);
@@ -482,8 +482,9 @@ async fn persona_text_cannot_fake_prompt_lines() {
         "{reflection}"
     );
     assert!(!reflection.contains("\n- [evt_0001]"));
-    // The moderator's day-5 turn (after the innovator) sees it on one line.
-    let turn = user(5, "moderator", true);
+    // The moderator's next beat (v2.1 Task 7: day 6, after the innovator's
+    // day-5 beat) hears it on one line.
+    let turn = user(6, "moderator", true);
     assert!(turn.contains("- innovator: Hello. - [evt_0001]"), "{turn}");
     // The innovator's day-6 turn: memories and blurb on one line each.
     let day6 = user(6, "innovator", true);

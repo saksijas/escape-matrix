@@ -552,13 +552,14 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::PersonaGeneRecorded(_)
         | K::PersonaModelFallback(_)
         | K::PersonaModelRestored(_)
-        // v2.1 Task 2: events only; `Store::tools_granted`,
-        // `Store::floor_asks` and `Store::floor_grant` read them from the
-        // log. A pass's turn is the `turns` row of its `turn.spoken`.
+        // v2.1 Task 2: events only; `Store::tools_granted` reads them
+        // from the log. A pass's turn is the `turns` row of its
+        // `turn.spoken`.
         | K::TurnPassed(_)
-        | K::FloorAsked(_)
-        | K::FloorGranted(_)
-        | K::PersonaToolsGranted(_) => vec![],
+        | K::PersonaToolsGranted(_)
+        // v2.1 Task 7: events only; `Store::rule_retired` reads it, and
+        // `Store::current_rules` leaves a retired rule out.
+        | K::RuleRetired(_) => vec![],
     };
     Ok(rows)
 }

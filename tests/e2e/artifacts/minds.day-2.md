@@ -39,7 +39,7 @@ What to watch next:
 
 - Will the room vote for three rounds a day?
 
-The sections below are written by code from the event log up to seq 297 (2026-11-05T00:06:14.000Z); only the story above came from a model.
+The sections below are written by code from the event log up to seq 296 (2026-11-05T00:06:13.000Z); only the story above came from a model.
 
 ## Spoke
 

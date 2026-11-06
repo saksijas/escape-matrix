@@ -3220,3 +3220,58 @@ adds `whispers`; both run in place. Rulings O-R1…O-R8 are in
   secrets)`.
 - **`norms.json` in the bundle** (Task 3 carry): `write_bundle` writes
   `export::norms_json` beside `commons.json`; `FIXED_FILES` has 11 entries.
+
+## v2.1 Task 7 — free talk in beats (A12–A16)
+
+Supersedes Task 2's `ask_floor` and the chair (Task 6 above, v0 Task 6/10).
+
+- **No chair (A12).** `chair.rs` and `floor.rs` are gone. `chair` is off
+  `rules::RULES` and never seeded (`sandbox_rule_seeds`); a patch to it is
+  refused like any rule off the list. A room seeded before v2.1 records
+  one `rule.retired { rule: "chair", reason }` (`system/rules`) at its
+  first v2.1 start (`rules::retire_chair`, called in both
+  `Engine::resume` paths after the tool grants); `Store::current_rules`
+  leaves a retired rule out, `Store::rule_retired(room, rule)`. The
+  hand-off (`chair::hand_off`) is removed; old hand-off events stay in old
+  logs and replay as data. Births no longer skip the Moderator as a parent.
+  The Moderator keeps its id, name, philosophy, gene, actor kind and
+  model role; it has no turn privilege.
+- **Beats (A13; `room_engine::beat`).** `day::run_day` runs up to
+  `rounds_per_day` beats (the rule keeps its name, counts beats, stays
+  votable). Each beat asks every living persona once, in seat order;
+  `turn.requested` is `system/beat`, reason `beat: everyone is asked once`,
+  `challenge: false`; `slot` is the seat index and the envelope `round` is
+  the beat (mock keys unchanged in shape). A resumed beat skips personas
+  already heard in it (`Store::spoken_on(room, day)`, by persona, so an old
+  room resumed mid-round is safe).
+- **Snapshot (A13, A16).** `turn::snapshot` gives `[from, before)`:
+  `before` = the beat's first `turn.requested` (`round_first_seq`), `from`
+  = the first request of the persona's last spoken beat (else the room's
+  previous beat). The prompt's "Said in the room since your last beat:"
+  block is `heard_between(from, before)`, the day summary
+  (`- beat R, who: text`) is today's turns before `from`; whispers
+  (`whispers_to_between`), commons notes (`commons_latest_before`) and
+  open votes (`called_seq < before`) stop at `before`; a whisper memory
+  written during the beat is not recalled either. Each beat's messages are
+  shown in `beat::display_order(seed, day, beat, n)` (stream `beat`).
+- **Sequential, not concurrent (A16).** Calls of a beat run one after
+  another against that snapshot: same semantics as concurrent calls
+  recorded in seat order, no change to the single-writer store or the
+  gate. Per-round limits (one whisper, one mid-day rewrite, one commons
+  note) are per beat because round = beat; norms stay one a day.
+- **Silence (A14).** `pass` records `turn.passed`, then `turn.spoken` with
+  empty text (was "(passed)"); an empty reply is silent too (no
+  `turn.passed`). No persona prompt (turns, summary, reflection) shows a
+  silent turn; the chronicler skips it; transcript.md / the web show
+  `· <Name> is silent`; transcripts say "Beat N"/"seat". Report: `Silent
+  turns: N` when > 0 (replaces `Passes: …; extra turns: …`).
+- **Day length and votes (A15).** After each beat `votes::close_ready`
+  runs (not after each turn); a vote closes once every living persona has
+  cast or been asked in a beat after the call's (`Store::spoke_after_beat_of`).
+  Two fully silent beats in a row end the day (`beat::QUIET_BEATS`),
+  derived from the log (no event); the report says `The day ended quietly
+  after beat B: beats A and B were silent.`
+- **`ask_floor` removed (A16):** tool, registry, `ROOM_TOOLS`, prompt line,
+  report line, store queries and the `floor.asked` / `floor.granted` kinds.
+- Tests: `room-e2e/tests/beats.rs` (golden `beats.e2e.jsonl`);
+  `acceptance_v2_1` runs 3 beats a day with a silent day 7.

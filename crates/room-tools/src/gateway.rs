@@ -422,8 +422,8 @@ impl Gateway {
             PROPOSE_NORM => self.propose_norm(args),
             // v2.1 Task 4
             WHISPER => self.whisper(args),
-            // web_search, vote, call_vote, reflect (v2.1 Task 2: pass,
-            // ask_floor): in-sandbox, the engine's.
+            // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):
+            // in-sandbox, the engine's.
             _ => Dispatch {
                 outcome: ToolOutcome::Deferred,
                 record: None,
@@ -652,9 +652,9 @@ fn note_commons(args: &serde_json::Map<String, Value>, notes_this_round: u32) ->
     if notes_this_round >= 1 {
         return Dispatch {
             outcome: ToolOutcome::Clamped {
-                message: "You can write one note a round on the commons and have already \
-                          written this round's, so this one was not noted. You can note it \
-                          next round, or say it in the room now."
+                message: "You can write one note a beat on the commons and have already \
+                          written this beat's, so this one was not noted. You can note it \
+                          next beat, or say it in the room now."
                     .to_owned(),
             },
             record: None,

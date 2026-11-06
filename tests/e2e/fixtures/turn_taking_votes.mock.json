@@ -4,7 +4,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "I want a third round each day.",
    "tool_calls": [
@@ -26,10 +26,10 @@
    }
   },
   {
-   "persona": "*",
+   "persona": "video-desk",
    "day": 1,
    "round": 1,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "Yes, more time.",
    "tool_calls": [
@@ -52,7 +52,7 @@
    "persona": "moderator",
    "day": 1,
    "round": 1,
-   "slot": 2,
+   "slot": "*",
    "kind": "turn",
    "text": "I agree.",
    "tool_calls": [
@@ -75,7 +75,7 @@
    "persona": "innovator",
    "day": 5,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Let me change everything at once.",
    "tool_calls": [
@@ -147,7 +147,7 @@
    "persona": "moderator",
    "day": 3,
    "round": 2,
-   "slot": 3,
+   "slot": "*",
    "kind": "turn",
    "text": "Let more of us change by chance.",
    "tool_calls": [
@@ -172,7 +172,7 @@
    "persona": "innovator",
    "day": 4,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Yes to chance.",
    "tool_calls": [
@@ -192,10 +192,10 @@
    }
   },
   {
-   "persona": "*",
+   "persona": "video-desk",
    "day": 4,
    "round": 1,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "Yes.",
    "tool_calls": [
@@ -218,7 +218,7 @@
    "persona": "innovator",
    "day": 6,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Someone else should chair.",
    "tool_calls": [

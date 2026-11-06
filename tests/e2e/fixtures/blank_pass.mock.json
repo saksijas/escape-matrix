@@ -4,7 +4,7 @@
    "persona": "video-desk",
    "day": 1,
    "round": 1,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "",
    "tool_calls": [
@@ -23,7 +23,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "",
    "tool_calls": [

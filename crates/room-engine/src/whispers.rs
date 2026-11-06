@@ -75,8 +75,8 @@ pub(crate) fn send(
         return Ok((
             ToolOutcome::Clamped,
             message(
-                "You can send one whisper a round and have already sent this round's, so this \
-                 one was not sent. You can whisper again next round, or say it in the room now."
+                "You can send one whisper a beat and have already sent this beat's, so this \
+                 one was not sent. You can whisper again next beat, or say it in the room now."
                     .to_owned(),
             ),
         ));
@@ -149,18 +149,24 @@ pub(crate) fn send(
     Ok((
         ToolOutcome::Ok,
         message(format!(
-            "Whispered to {} ({target}). Only they see it; it reaches them on their next turn.",
+            "Whispered to {} ({target}). Only they see it; it reaches them in the next beat.",
             one_line(&cap(&recipient_name))
         )),
     ))
 }
 
 /// The whispers `persona` has not yet been shown, for its turn prompt.
-pub fn prompt_lines(engine: &Engine, persona: &PersonaId) -> Result<Vec<WhisperLine>, EngineError> {
+/// v2.1 Task 7 (A13): those sent since its last beat began and before this
+/// beat did ("next turn" is the next beat).
+pub(crate) fn prompt_lines(
+    engine: &Engine,
+    persona: &PersonaId,
+    snap: crate::turn::Snapshot,
+) -> Result<Vec<WhisperLine>, EngineError> {
     Ok(engine
         .store
         .lock()
-        .whispers_to(&engine.room_id, persona)?
+        .whispers_to_between(&engine.room_id, persona, snap.from, snap.before)?
         .into_iter()
         .map(|w| WhisperLine {
             from_name: w.from_name.unwrap_or_else(|| w.from.to_string()),

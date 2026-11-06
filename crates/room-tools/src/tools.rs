@@ -44,10 +44,8 @@ pub const NOTE_COMMONS: &str = "note_commons";
 pub const NOTE_MAX_CHARS: usize = 500;
 
 // v2.1 Task 2 (design v2.1 A4, A5): free speaking.
-/// Pass the turn: say nothing this turn.
+/// Stay silent this beat (v2.1 Task 7: `ask_floor` is gone, A16).
 pub const PASS: &str = "pass";
-/// Ask for one extra turn in the same round.
-pub const ASK_FLOOR: &str = "ask_floor";
 // v2.1 Task 3 (design v2.1 A7): room norms.
 /// Propose a new norm, an amendment or a repeal; the room votes.
 pub const PROPOSE_NORM: &str = "propose_norm";
@@ -72,7 +70,7 @@ pub const REWRITE_PHILOSOPHY: &str = "rewrite_philosophy";
 /// here is granted it once by a recorded `persona.tools_granted`. Later
 /// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
 /// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
-pub const ROOM_TOOLS: &[&str] = &[PASS, ASK_FLOOR, PROPOSE_NORM, WHISPER, REWRITE_PHILOSOPHY]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper; v2.1 Task 5: rewrite_philosophy
+pub const ROOM_TOOLS: &[&str] = &[PASS, PROPOSE_NORM, WHISPER, REWRITE_PHILOSOPHY]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper; v2.1 Task 5: rewrite_philosophy
 
 // v2.1 Task 2 (O-R4)
 /// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
@@ -112,7 +110,6 @@ pub const REGISTRY: &[&str] = &[
     NOTE_COMMONS,
     // v2.1 Task 2
     PASS,
-    ASK_FLOOR,
     // v2.1 Task 3
     PROPOSE_NORM,
     // v2.1 Task 4
@@ -260,7 +257,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             PROPOSE_RULE,
             "Propose a change to one of the room's rules (the table in your prompt). \
              The patch is {\"value\": <the rule's whole new value>}. The room votes on it; \
-             if it passes it applies from the next round.",
+             if it passes it applies from the next beat.",
             object(
                 json!({
                     "rule": {"type": "string"},
@@ -399,16 +396,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         // v2.1 Task 2 (A4)
         PASS => (
             PASS,
-            "Pass your turn: you say nothing this turn.",
+            "Stay silent this beat: you say nothing, and nothing of yours reaches the room.",
             object(json!({}), &[]),
-        ),
-        // v2.1 Task 2 (A5, O-R2)
-        ASK_FLOOR => (
-            ASK_FLOOR,
-            "Ask for one extra turn this round. Extra turns come after everyone has had a \
-             turn, in the order asked, at most one per persona a round; the Moderator still \
-             speaks last.",
-            object(json!({"reason": {"type": "string"}}), &["reason"]),
         ),
         // v2.1 Task 3 (A7)
         PROPOSE_NORM => (
@@ -430,7 +419,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         WHISPER => (
             WHISPER,
             "Say something to one other persona of the room only: `to` is its id. Nobody \
-             else in the room sees it. At most one whisper a round.",
+             else in the room sees it. At most one whisper a beat.",
             object(
                 json!({
                     "to": {"type": "string"},
@@ -443,8 +432,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         REWRITE_PHILOSOPHY => (
             REWRITE_PHILOSOPHY,
             "Rewrite your philosophy now: text is the whole new philosophy, in your own words; \
-             reason is why; evidence is the ids in brackets behind it. At most once a round. \
-             Your next turn speaks from it.",
+             reason is why; evidence is the ids in brackets behind it. At most once a beat. \
+             Your next beat speaks from it.",
             rewrite_schema(),
         ),
         _ => return None,
@@ -485,7 +474,6 @@ pub fn example(name: &str) -> &'static str {
         NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
         // v2.1 Task 2
         PASS => "{}",
-        ASK_FLOOR => r#"{"reason": "…"}"#,
         // v2.1 Task 3
         PROPOSE_NORM => {
             r#"{"text": "…"} or {"replaces": "norm_…", "text": "…"} or {"repeal": "norm_…"}"#

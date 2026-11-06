@@ -4,7 +4,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Twenty-one searches.",
    "tool_calls": [
@@ -145,7 +145,7 @@
    "persona": "innovator",
    "day": "*",
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "One more search.",
    "tool_calls": [

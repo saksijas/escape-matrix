@@ -4,7 +4,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Day one: <script>alert(\"pwn\")</script>\"'><img src=x onerror=alert(1)></textarea></pre></title>&amp;",
    "tool_calls": [
@@ -26,7 +26,7 @@
    "persona": "innovator",
    "day": 2,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Day two: fresh words.",
    "usage": {

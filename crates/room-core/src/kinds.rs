@@ -125,8 +125,8 @@ event_kinds! {
     StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
     // v2.1 Task 2 (design v2.1 A4, A5; ruling O-R4)
     TurnPassed(TurnPassed) = "turn.passed",
-    FloorAsked(FloorAsked) = "floor.asked",
-    FloorGranted(FloorGranted) = "floor.granted",
+    // v2.1 Task 7 (design v2.1 A12): a rule taken out of the room.
+    RuleRetired(RuleRetired) = "rule.retired",
     PersonaToolsGranted(PersonaToolsGranted) = "persona.tools_granted",
     // v2.1 Task 3 (design v2.1 A7): room norms.
     NormProposed(NormProposed) = "norm.proposed",
@@ -608,32 +608,21 @@ payloads! {
     // v2.1 Task 2 (design v2.1 A4)
     /// The persona passed its turn with the `pass` tool (actor: the
     /// persona; `caused_by` = its `pass` tool call). Recorded just before
-    /// the turn's `turn.spoken`, whose text is then "(passed)". Not an
-    /// error and not a failure; an empty reply without `pass` is no pass.
+    /// the turn's `turn.spoken`. v2.1 Task 7 (A14): that text is empty
+    /// (silence leaves nothing in the room); before Task 7 it was
+    /// "(passed)". Not an error and not a failure.
     pub struct TurnPassed {
         pub persona_id: PersonaId,
         pub round: u32,
     }
 
-    // v2.1 Task 2 (A5, O-R2)
-    /// The persona asked for one extra turn in this round (actor: the
-    /// persona; `caused_by` = its `ask_floor` tool call). At most one per
-    /// persona per round, and only on a turn the chair's order gave it.
-    pub struct FloorAsked {
-        pub persona_id: PersonaId,
-        pub round: u32,
+    // v2.1 Task 7 (design v2.1 A12)
+    /// A rule taken out of the room for good (actor `system/rules`): it
+    /// leaves the rules table and can no longer be voted on. Recorded once,
+    /// at a room's first v2.1 start, for the `chair` rule (no turn order).
+    pub struct RuleRetired {
+        pub rule: String,
         pub reason: String,
-    }
-
-    // v2.1 Task 2 (A5)
-    /// The chair grants an asked extra turn, in request order, after every
-    /// turn of the round's order and before a last-speaking Moderator
-    /// (actor `system/chair`; `caused_by` = the `floor.asked`). `slot` is
-    /// the extra turn's slot: after the order's own slots.
-    pub struct FloorGranted {
-        pub persona_id: PersonaId,
-        pub round: u32,
-        pub slot: u32,
     }
 
     // v2.1 Task 2 (ruling O-R4)

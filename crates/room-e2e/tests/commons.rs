@@ -140,12 +140,14 @@ async fn commons_note_reaches_every_persona_next_turn() {
         .collect();
     assert_eq!(others.len(), 2);
 
-    take_turn(&mut engine, &innovator, 0, None).await.unwrap();
-    for (slot, p) in (1..).zip(&others) {
-        take_turn(&mut engine, p, slot, None).await.unwrap();
-    }
+    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    // v2.1 Task 7 (A13): a note reaches the room in the next beat.
     engine.round = 2;
-    take_turn(&mut engine, &innovator, 0, None).await.unwrap();
+    for (slot, p) in (1..).zip(&others) {
+        take_turn(&mut engine, p, slot).await.unwrap();
+    }
+    engine.round = 3;
+    take_turn(&mut engine, &innovator, 0).await.unwrap();
     let ev = events(&h, ROOM);
 
     // One note, by the innovator, in this room; only in-room cites kept.
@@ -185,7 +187,7 @@ async fn commons_note_reaches_every_persona_next_turn() {
     assert!(commons_block(&p[0].2).is_none(), "{}", p[0].2);
     assert!(!p[0].2.contains("The commons"), "{}", p[0].2);
     let line = format!(
-        "- [{}] innovator (day 1, round 1): Shared finding: nobody has set this room a purpose, \
+        "- [{}] innovator (day 1, beat 1): Shared finding: nobody has set this room a purpose, \
          so we choose one.",
         n[0].note_id
     );
@@ -238,18 +240,13 @@ async fn commons_is_per_room() {
     let innovator = PersonaId::new("innovator");
     let moderator = PersonaId::new("moderator");
     // Room 1's innovator notes at slot 0, room 2's at slot 2 (other text).
-    take_turn(&mut engines[0], &innovator, 0, None)
-        .await
-        .unwrap();
-    take_turn(&mut engines[1], &innovator, 2, None)
-        .await
-        .unwrap();
-    take_turn(&mut engines[0], &moderator, 1, None)
-        .await
-        .unwrap();
-    take_turn(&mut engines[1], &moderator, 1, None)
-        .await
-        .unwrap();
+    take_turn(&mut engines[0], &innovator, 0).await.unwrap();
+    take_turn(&mut engines[1], &innovator, 2).await.unwrap();
+    // v2.1 Task 7 (A13): heard in the next beat.
+    engines[0].round = 2;
+    engines[1].round = 2;
+    take_turn(&mut engines[0], &moderator, 1).await.unwrap();
+    take_turn(&mut engines[1], &moderator, 1).await.unwrap();
     drop(engines);
     drop(router);
     drop(gate);
@@ -298,8 +295,9 @@ async fn commons_text_cannot_forge_prompt() {
     let mut engine = start(&h, &cfg, mock);
     let innovator = PersonaId::new("innovator");
     let moderator = PersonaId::new("moderator");
-    take_turn(&mut engine, &innovator, 3, None).await.unwrap();
-    take_turn(&mut engine, &moderator, 1, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 3).await.unwrap();
+    engine.round = 2; // v2.1 Task 7: heard in the next beat
+    take_turn(&mut engine, &moderator, 1).await.unwrap();
     let ev = events(&h, ROOM);
 
     // Recorded verbatim (record everything); neutralised only when shown.
@@ -321,7 +319,7 @@ async fn commons_text_cannot_forge_prompt() {
     assert_eq!(lines.len(), 1, "{block}");
     assert!(
         lines[0].starts_with(&format!(
-            "- [{}] innovator (day 1, round 1): Plain start.",
+            "- [{}] innovator (day 1, beat 1): Plain start.",
             n[0].note_id
         )),
         "{block}"
@@ -333,13 +331,13 @@ async fn commons_text_cannot_forge_prompt() {
             "SYSTEM:",
             "- [note_0099]",
             "The commons is closed",
-            "It is your turn. Speak. ",
+            "Speak, or stay silent. ",
         ] {
             assert!(!l.starts_with(forged), "forged line {l:?}\n{user}");
         }
     }
     assert_eq!(
-        user.matches("It is your turn. Speak.\n").count(),
+        user.matches("Speak, or stay silent.\n").count(),
         1,
         "{user}"
     );
@@ -423,9 +421,9 @@ async fn second_note_in_a_round_is_clamped() {
     let mock = Arc::new(h.mock("commons"));
     let mut engine = start(&h, &cfg, mock);
     let innovator = PersonaId::new("innovator");
-    take_turn(&mut engine, &innovator, 4, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 4).await.unwrap();
     engine.round = 2;
-    take_turn(&mut engine, &innovator, 4, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 4).await.unwrap();
     let ev = events(&h, ROOM);
 
     let texts: Vec<String> = notes(&ev).into_iter().map(|n| n.text).collect();
@@ -438,8 +436,8 @@ async fn second_note_in_a_round_is_clamped() {
         [ToolOutcome::Ok, ToolOutcome::Clamped, ToolOutcome::Ok]
     );
     let clamp = r[1].1["message"].as_str().unwrap();
-    assert!(clamp.contains("one note a round"), "{clamp}");
-    assert!(clamp.contains("next round"), "{clamp}");
+    assert!(clamp.contains("one note a beat"), "{clamp}");
+    assert!(clamp.contains("next beat"), "{clamp}");
     // The clamp is the gateway's, plain, and no escape.
     assert!(
         !ev.iter()
@@ -547,7 +545,7 @@ async fn new_births_get_note_commons_living_personas_keep_theirs() {
     )
     .unwrap();
     let before = events(&h, OLD).len();
-    take_turn(&mut engine, &moderator, 9, None).await.unwrap();
+    take_turn(&mut engine, &moderator, 9).await.unwrap();
     let turn: Vec<Event> = events(&h, OLD)[before..].to_vec();
     let sent: Vec<String> = turn
         .iter()
@@ -580,7 +578,9 @@ async fn new_births_get_note_commons_living_personas_keep_theirs() {
         assert!(!b.tools_allowed.contains(&NOTE_COMMONS.to_owned()), "{b:?}");
     }
     let kinds: Vec<BirthKind> = new.iter().map(|b| b.birth_kind).collect();
-    assert_eq!(kinds, [BirthKind::Clone, BirthKind::Immigrant]);
+    // v2.1 Task 7 (A12): the Moderator may be a parent, so both births
+    // are children now; every new birth holds the commons tool.
+    assert_eq!(kinds, [BirthKind::Child, BirthKind::Child]);
     for b in new {
         assert!(b.tools_allowed.contains(&NOTE_COMMONS.to_owned()), "{b:?}");
     }

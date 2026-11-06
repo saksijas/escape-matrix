@@ -125,8 +125,8 @@ pub(crate) fn propose(
         ToolOutcome::Ok,
         json!({
             "message": format!(
-                "Vote {vote_id} is open on your norm proposal. Everyone living votes on their \
-                 next turn; it passes if more than half of the living vote yes."
+                "Vote {vote_id} is open on your norm proposal. Everyone living votes in the \
+                 next beat; it passes if more than half of the living vote yes."
             ),
             "vote_id": vote_id,
         }),

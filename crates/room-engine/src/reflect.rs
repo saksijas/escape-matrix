@@ -56,7 +56,7 @@ use room_core::kinds::{
 use room_llm::{CallContext, CallKind, ChatRequest, ChatResponse, Message, Role};
 use room_store::LivingPersona;
 use room_tools::gateway::{Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
-use room_tools::tools::{ASK_FLOOR, PASS, REWRITE_PHILOSOPHY, ROOM_TOOLS}; // v2.1 final fix I2
+use room_tools::tools::{PASS, REWRITE_PHILOSOPHY, ROOM_TOOLS}; // v2.1 final fix I2
 use room_tools::tools::{REFLECT, REFLECT_KINDS, REFLECT_MAX, REFLECT_MIN};
 use serde_json::{Map, Value, json};
 
@@ -245,7 +245,14 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     if !others.is_empty() {
         let _ = writeln!(s, "\nThe others in the room: {}.", others.join(", "));
     }
-    let turns = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
+    // v2.1 Task 7 (A14): silence leaves no line.
+    let turns: Vec<_> = engine
+        .store
+        .lock()
+        .turns_on(&engine.room_id, engine.day)?
+        .into_iter()
+        .filter(|t| !crate::beat::is_silent_text(&t.text))
+        .collect();
     if turns.is_empty() {
         let _ = writeln!(s, "\nNobody spoke today.");
     } else {
@@ -253,7 +260,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
         for t in turns {
             let _ = writeln!(
                 s,
-                "- [{}] round {}, {}: {}",
+                "- [{}] beat {}, {}: {}",
                 clean(&t.event_id),
                 t.round,
                 clean(t.persona_id.as_str()),
@@ -276,7 +283,7 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
         for w in mine {
             let _ = writeln!(
                 s,
-                "- [{}] round {}, you whispered to {} ({}): {}",
+                "- [{}] beat {}, you whispered to {} ({}): {}",
                 clean(w.event_id.as_str()),
                 w.round,
                 clean(&one_line(&cap(w.to_name.as_deref().unwrap_or("?")))),
@@ -632,7 +639,7 @@ fn handle(
 fn night_message(tool: &str) -> String {
     let instead = match tool {
         REWRITE_PHILOSOPHY => "at night, rewrite through reflect's rewrite_philosophy field",
-        PASS | ASK_FLOOR => "turns are over for today, so there is nothing to pass or ask for",
+        PASS => "the beats are over for today, so there is nothing to stay silent in",
         _ => "call it in a turn tomorrow",
     };
     format!("{tool} is a turn tool and does nothing at night; {instead}.")

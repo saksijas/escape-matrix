@@ -136,8 +136,8 @@ fn propose(
         json!({
             "message": format!(
                 "Vote {vote_id} is open on your proposal to set {rule} to {value}. Everyone \
-                 living votes on their next turn; it passes if more than half of the living \
-                 vote yes, and applies from the next round."
+                 living votes in the next beat; it passes if more than half of the living \
+                 vote yes, and applies from the beat after it closes."
             ),
             "vote_id": vote_id,
         }),
@@ -266,11 +266,12 @@ pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
     let living = living_ids(engine)?;
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched {
-        let spoke = engine.store.lock().spoke_since(
-            &engine.room_id,
-            vote.called_seq,
-            vote.called_turn.as_deref(),
-        )?;
+        // v2.1 Task 7 (A15): asked in a later beat than the call's (the
+        // call's own beat did not see it).
+        let spoke = engine
+            .store
+            .lock()
+            .spoke_after_beat_of(&engine.room_id, vote.called_seq)?;
         let ballots = engine.store.lock().ballots_for(&vote.vote_id)?;
         let done = living
             .iter()
@@ -402,10 +403,11 @@ fn applied_value(e: &room_core::event::Event) -> Value {
 pub fn prompt_lines(
     engine: &Engine,
     persona: &PersonaId,
+    before: i64, // v2.1 Task 7: votes called before the beat began
 ) -> Result<Vec<OpenVoteLine>, EngineError> {
     let mut lines = vec![];
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
-    for vote in fetched {
+    for vote in fetched.into_iter().filter(|v| v.called_seq < before) {
         // v2.1 Task 3 (A7): a norm vote shows the proposal, uncapped.
         let norm = match (&vote.rule, &vote.question) {
             (None, None) => crate::norms::proposal_of(engine, &vote.vote_id)?,

@@ -135,7 +135,7 @@ fn turn_prompts(events: &[Event]) -> Vec<(u32, String, String)> {
             EventKind::ModelRequest(r) => {
                 let m = r.body["messages"].as_array()?;
                 let user = m.get(1)?["content"].as_str()?;
-                if !user.starts_with("Day ") || !user.contains(", round ") {
+                if !user.starts_with("Day ") || !user.contains(", beat ") {
                     return None;
                 }
                 let system = m.first()?["content"].as_str()?;
@@ -256,7 +256,7 @@ async fn news_arrives_once_per_day_per_room() {
         }
         let day1 = md.find("## Day 1").unwrap();
         let news1 = md.find("📰").unwrap();
-        let round1 = md.find("### Round 1").unwrap();
+        let round1 = md.find("### Beat 1").unwrap();
         assert!(day1 < news1 && news1 < round1, "{md}");
         let report = room_engine::report::render(&store, &id, 2).unwrap();
         assert!(
@@ -318,7 +318,7 @@ async fn news_reaches_every_turn_prompt_that_day() {
             let text = r.body.to_string();
             let is_turn = r.body["messages"][1]["content"]
                 .as_str()
-                .is_some_and(|u| u.starts_with("Day ") && u.contains(", round "));
+                .is_some_and(|u| u.starts_with("Day ") && u.contains(", beat "));
             if !is_turn {
                 assert!(!text.contains("News from outside ("), "{text}");
             }

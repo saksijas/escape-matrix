@@ -173,8 +173,8 @@ fn second_note_in_a_round_is_clamped_plainly() {
     let ToolOutcome::Clamped { message } = &d.outcome else {
         panic!("{:?}", d.outcome)
     };
-    assert!(message.contains("one note a round"), "{message}");
-    assert!(message.contains("next round"), "{message}");
+    assert!(message.contains("one note a beat"), "{message}");
+    assert!(message.contains("next beat"), "{message}");
     assert_eq!(d.record, None, "a clamp is no escape attempt");
 }
 

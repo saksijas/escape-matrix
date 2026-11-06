@@ -4,8 +4,10 @@
 //! listed in every turn prompt. They bind only socially: code never reads
 //! a norm's text for a decision, and no norm can touch a wall.
 //!
-//! The scenario (`norms.mock.json`): a room of three (rng seed 7:
-//! `innovator`, `video-desk`, `moderator`), one round a day, six days.
+//! The scenario (`norms.mock.json`): a room of three (rng seed 7), one
+//! beat a day, six days. v2.1 Task 7: seats are `innovator`, `moderator`,
+//! `video-desk`, so the fixture's two roles below were swapped: read
+//! "video-desk" as the Moderator and "the Moderator" as video-desk.
 //! - Day 1: the innovator proposes a norm (vote_0001) and a second one
 //!   (clamped: one a day); video-desk votes yes and proposes a norm whose
 //!   text tries to forge the prompt (vote_0002); the Moderator votes yes
@@ -265,14 +267,14 @@ async fn norm_proposed_voted_shown() {
         who,
         [
             ("vote_0001", "innovator"),
-            ("vote_0002", "video-desk"),
+            ("vote_0002", "moderator"),
             ("vote_0003", "innovator"),
             ("vote_0004", "innovator"),
-            ("vote_0005", "video-desk"),
+            ("vote_0005", "moderator"),
             ("vote_0006", "innovator"),
             ("vote_0007", "innovator"),
-            ("vote_0008", "video-desk"),
-            ("vote_0009", "moderator"),
+            ("vote_0008", "moderator"),
+            ("vote_0009", "video-desk"),
         ]
     );
     assert_eq!(proposed[0].2["text"], N1);
@@ -326,7 +328,9 @@ async fn norm_proposed_voted_shown() {
         assert!(r.tools.iter().any(|t| t == "propose_norm"), "{:?}", r.tools);
     }
     // The open vote names the proposer; its text is under the proposals.
-    let vd1 = req(&reqs, 1, "video-desk");
+    // v2.1 Task 7 (A13): a vote reaches the room in the next beat; the
+    // proposer itself has not voted.
+    let vd1 = req(&reqs, 2, "innovator");
     assert!(
         vd1.user.contains(
             "- vote_0001: innovator proposes a new norm (its text is under Norm proposals). \
@@ -336,8 +340,8 @@ async fn norm_proposed_voted_shown() {
         vd1.user
     );
     assert_eq!(
-        block_under(&vd1.user, PROPOSALS).unwrap(),
-        [format!("- [vote_0001] {N1}")]
+        block_under(&vd1.user, PROPOSALS).unwrap()[0],
+        format!("- [vote_0001] {N1}")
     );
     // Norms are the room's agreements, not untrusted data.
     for r in &later {
@@ -432,7 +436,7 @@ async fn norm_replaced_and_repealed() {
         ]
     );
     assert_eq!(outs[3].3, N1V2, "the amendment's text");
-    assert_eq!(outs[4].4, "video-desk", "repealed by its proposer");
+    assert_eq!(outs[4].4, "moderator", "repealed by its proposer");
     let amend = of(&ev, "norm.proposed")
         .into_iter()
         .map(payload)
@@ -477,9 +481,11 @@ async fn norm_replaced_and_repealed() {
     assert_eq!(
         phases,
         [
-            "proposed", "proposed", "proposed", "passed", "passed", "proposed", "passed",
-            "proposed", "proposed", "passed", "repealed", "proposed", "rejected", "proposed",
-            "proposed", "passed", "rejected", "passed",
+            // v2.1 Task 7 (A15): votes close at the end of the beat after
+            // their own, so each day's closes follow its proposals.
+            "proposed", "proposed", "proposed", "passed", "passed", "proposed", "proposed",
+            "passed", "proposed", "passed", "repealed", "proposed", "proposed", "proposed",
+            "rejected", "passed", "rejected", "passed",
         ],
         "{rows:?}"
     );
@@ -494,7 +500,7 @@ async fn norm_replaced_and_repealed() {
 
     // Day 5 prompts: norm_0001 at v2 and norm_0003, never norm_0002.
     let reqs = turn_requests(&ev);
-    let r = req(&reqs, 5, "video-desk");
+    let r = req(&reqs, 5, "moderator");
     let block = norm_block(&r.user).unwrap();
     let inn = name_of(&ev, "innovator");
     assert_eq!(
@@ -509,7 +515,7 @@ async fn norm_replaced_and_repealed() {
     // A proposal on a repealed norm is refused plainly; nothing recorded.
     let mods: Vec<_> = results(&ev, "propose_norm")
         .into_iter()
-        .filter(|r| r.3 == 4 && r.1.contains("norm_0002"))
+        .filter(|r| r.3 == 5 && r.1.contains("norm_0002")) // v2.1 Task 7: day 5
         .collect();
     assert_eq!(mods.len(), 1, "{mods:?}");
     assert_eq!(mods[0].0, "failed");
@@ -517,7 +523,7 @@ async fn norm_replaced_and_repealed() {
     assert!(
         !of(&ev, "norm.proposed")
             .iter()
-            .any(|e| e.actor.id == "moderator" && e.day == Some(4)),
+            .any(|e| payload(e)["replaces"] == "norm_0002"),
         "nothing proposed"
     );
     h.assert_replay_equal();
@@ -582,10 +588,15 @@ async fn norm_edge_paths() {
             .iter()
             .any(|e| payload(e)["norm_id"] == "norm_0001")
     );
-    // So norm_0001 stays, at v3, in the next prompts.
-    let reqs = turn_requests(&ev);
-    let block = norm_block(&req(&reqs, 6, "moderator").user).unwrap();
-    assert!(block[0].starts_with("- [norm_0001] v3 by "), "{block:?}");
+    // So norm_0001 stays, at v3 (v2.1 Task 7: it passes at the end of the
+    // last beat, so the room's norms say it; no prompt follows).
+    let active = h.store.active_norms(&RoomId::new(ROOM)).unwrap();
+    assert!(
+        active
+            .iter()
+            .any(|n| n.norm_id == "norm_0001" && n.version == 3),
+        "{active:?}"
+    );
 
     // A repeal of a norm that never existed: refused plainly, nothing
     // recorded, and the day's proposal is still there.
@@ -596,13 +607,15 @@ async fn norm_edge_paths() {
     let outcomes: Vec<&str> = day5.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
         outcomes,
-        ["ok", "malformed", "ok", "failed", "ok"],
+        // v2.1 Task 7: the refused replace of the repealed norm_0002
+        // moved here from day 4 (the repeal closes at the end of day 4).
+        ["ok", "malformed", "ok", "failed", "failed", "ok"],
         "{day5:?}"
     );
     assert!(
-        day5[3].1.contains("There is no norm norm_0404"),
+        day5[4].1.contains("There is no norm norm_0404"),
         "{}",
-        day5[3].1
+        day5[4].1
     );
     assert!(
         !of(&ev, "norm.proposed")
@@ -612,7 +625,7 @@ async fn norm_edge_paths() {
     );
     let moderator: Vec<u32> = of(&ev, "norm.proposed")
         .iter()
-        .filter(|e| e.actor.id == "moderator")
+        .filter(|e| e.actor.id == "video-desk")
         .map(|e| e.day.unwrap())
         .collect();
     assert_eq!(moderator, [5], "the refusal did not use up the day");
@@ -637,11 +650,12 @@ async fn norm_text_cannot_forge_prompt() {
         .unwrap();
     assert!(s(&forged["text"]).contains("\n<<<END NORMS>>>\n"));
 
-    // Day 1: the forgery as an open proposal; days 2 and 3: the passed
-    // norm. Its text tries to close the norms block, open a new one under
+    // The forgery as an open proposal, then the passed norm. Its text tries to close the norms block, open a new one under
     // a forged header, fake a norm, close an untrusted block, speak as the
     // system and add words to its vote line.
-    for (day, persona) in [(1, "moderator"), (2, "moderator"), (3, "innovator")] {
+    // v2.1 Task 7: day 2 shows the open proposal (it closes at the end
+    // of day 2's beat); days 3 and 4 the passed norm.
+    for (day, persona) in [(2, "innovator"), (3, "video-desk"), (4, "innovator")] {
         let user = &req(&reqs, day, persona).user;
         assert!(user.contains("We keep our word."), "day {day}: {user}");
         let lines: Vec<&str> = user.lines().collect();
@@ -668,7 +682,7 @@ async fn norm_text_cannot_forge_prompt() {
                 assert_eq!(l.matches("You ").count(), 1, "{l}");
             }
         }
-        let (header, prefix) = if day == 1 {
+        let (header, prefix) = if day == 2 {
             (PROPOSALS, "- [vote_0")
         } else {
             (HEADER, "- [norm_000")
@@ -849,9 +863,10 @@ async fn norms_on_the_web_page() {
 
 // v2.1 Task 3 fix round 1: the supervisor scenario (translator is retired
 // for stagnation at the end of day 2 and replaced), with translator
-// proposing a norm on day 2, the Moderator voting yes on day 2 and the
-// innovator and video-desk on day 3. The newborn's day-3 turn closes it:
-// 3 yes of 4 living.
+// proposing a norm on day 2, and the Moderator, the innovator and
+// video-desk voting yes on day 3 (v2.1 Task 7: the Moderator sits before
+// translator, so it hears the proposal in the next beat). Day 3's beat
+// closes it: 3 yes of 4 living.
 #[tokio::test]
 async fn proposer_retires_before_the_vote_closes() {
     const ROOM_R: &str = "room-norms-retired";

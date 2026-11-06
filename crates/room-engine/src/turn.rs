@@ -60,10 +60,9 @@ use crate::retrieval::{Query, score_memories, score_notes};
 use room_core::json::Embedding;
 // v2.1 Task 1
 use crate::prompt::RoomNotice;
-// v2.1 Task 2
-use crate::floor::{self, PASSED_TEXT, TurnKind};
+// v2.1 Task 2 (v2.1 Task 7: no floor, no "(passed)")
 use room_core::kinds::TurnPassed;
-use room_tools::tools::{ASK_FLOOR, PASS};
+use room_tools::tools::PASS;
 // v2.1 Task 3
 use crate::norms;
 use room_tools::tools::PROPOSE_NORM;
@@ -76,8 +75,6 @@ use room_tools::tools::REWRITE_PHILOSOPHY;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
-/// Recent turns shown in the prompt (design §5.2 `context_turns`).
-pub const CONTEXT_TURNS: u32 = 6;
 /// The actor of `tool.result` and of the gateway's action events.
 pub const GATEWAY_ACTOR: &str = "gateway";
 
@@ -338,7 +335,7 @@ pub const DAY_SUMMARY_CAP: usize = 4000;
 
 // Final review I2 (ruling D40)
 /// The rolling day summary, built in code (no model call): one line
-/// `- round R, <persona>: <text>` per `(round, persona, text)`, oldest
+/// `- beat R, <persona>: <text>` per `(beat, persona, text)`, oldest
 /// first, each text on one line and capped at [`crate::prompt::ECHO_CAP`].
 /// Over [`DAY_SUMMARY_CAP`] in all it keeps the most recent whole entries
 /// and starts with one line saying how many earlier turns it leaves out.
@@ -348,7 +345,7 @@ pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
         .iter()
         .map(|(round, who, text)| {
             format!(
-                "- round {round}, {}: {}",
+                "- beat {round}, {}: {}", // v2.1 Task 7
                 one_line(&cap(who)),
                 one_line(&cap(text))
             )
@@ -384,38 +381,87 @@ pub fn summarize_day(turns: &[(u32, String, String)]) -> String {
     out.join("\n")
 }
 
-// Final review I2 (ruling D40)
-/// Today's spoken turns that `recent` does not already show, as the day
-/// summary. `recent` is the last [`CONTEXT_TURNS`] turns of the room and
-/// today's turns are the latest ones, so the turns to summarise are
-/// today's minus its last `recent_len`.
-fn day_summary(engine: &Engine, recent_len: usize) -> Result<String, StoreError> {
-    let today = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
-    let earlier = today.len().saturating_sub(recent_len);
-    let turns: Vec<(u32, String, String)> = today
+// v2.1 Task 7 (design v2.1 A13, A16)
+/// What a call of a beat may see: events with `from <= seq < before`
+/// are what was said since the persona's last beat began; `before` is the
+/// current beat's first `turn.requested` (the pre-beat snapshot, the same
+/// for every call of the beat and on resume). `from` is the first request
+/// of the persona's last spoken beat, else of the room's previous beat
+/// (a newborn hears the beat before its first), else `before`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Snapshot {
+    pub from: i64,
+    pub before: i64,
+}
+
+// v2.1 Task 7
+pub(crate) fn snapshot(engine: &Engine, persona: &PersonaId) -> Result<Snapshot, StoreError> {
+    let store = engine.store.lock();
+    let room = &engine.room_id;
+    let before = store
+        .round_first_seq(room, engine.day, engine.round)?
+        .unwrap_or(i64::MAX);
+    let last = match store.last_beat_of(room, persona, before)? {
+        Some(b) => Some(b),
+        None => store.beat_before(room, before)?,
+    };
+    let from = match last {
+        Some((d, r)) => store.round_first_seq(room, d, r)?.unwrap_or(before),
+        None => before,
+    };
+    Ok(Snapshot { from, before })
+}
+
+// v2.1 Task 7 (A13, A14)
+/// `turns` minus silence (a pass, or no words), each beat in its seeded
+/// display order.
+fn heard(engine: &Engine, turns: Vec<room_store::HeardTurn>) -> Vec<crate::beat::Heard> {
+    let said = turns
         .into_iter()
-        .take(earlier)
-        .map(|t| (t.round, t.persona_id.to_string(), t.text))
+        .filter(|t| !t.passed && !crate::beat::is_silent_text(&t.text))
+        .map(|t| crate::beat::Heard {
+            day: t.day,
+            beat: t.round,
+            speaker: t.persona_id,
+            text: t.text,
+        })
+        .collect();
+    crate::beat::arrange(engine.rng_seed, said)
+}
+
+// Final review I2 (ruling D40); v2.1 Task 7: today's turns said before
+// the persona's last beat (what `recent` does not show), as the day
+// summary.
+fn day_summary(engine: &Engine, snap: Snapshot) -> Result<String, StoreError> {
+    let today = engine
+        .store
+        .lock()
+        .heard_on_before(&engine.room_id, engine.day, snap.from)?;
+    let turns: Vec<(u32, String, String)> = heard(engine, today)
+        .into_iter()
+        .map(|t| (t.beat, t.speaker.to_string(), t.text))
         .collect();
     Ok(summarize_day(&turns))
 }
 
-/// The room's last [`CONTEXT_TURNS`] spoken turns, oldest first.
-fn recent(engine: &Engine) -> Result<Vec<TranscriptLine>, StoreError> {
-    Ok(engine
+/// v2.1 Task 7 (A13): what was said since the persona's last beat, every
+/// beat in its display order, silence left out.
+fn recent(engine: &Engine, snap: Snapshot) -> Result<Vec<TranscriptLine>, StoreError> {
+    let turns = engine
         .store
         .lock()
-        .recent_turns(&engine.room_id, CONTEXT_TURNS)?
+        .heard_between(&engine.room_id, snap.from, snap.before)?;
+    Ok(heard(engine, turns)
         .into_iter()
         .map(|t| TranscriptLine {
-            speaker: t.persona_id,
+            speaker: t.speaker,
             text: t.text,
         })
         .collect())
 }
 
-/// `persona_id` speaks in `slot` of the engine's current day and round.
-/// `challenge` is the persona to challenge (the chair's extra turn).
+/// `persona_id` is asked once in the engine's current day and beat
+/// (`engine.round`); `slot` is its seat index (v2.1 Task 7, A13).
 ///
 /// Errors: [`EngineError::Killed`] (kill switch, before or inside the
 /// call; recorded once), [`EngineError::Paused`] (a budget wall clamped
@@ -425,22 +471,6 @@ pub async fn take_turn(
     engine: &mut Engine,
     persona_id: &PersonaId,
     slot: u32,
-    challenge: Option<&PersonaId>,
-) -> Result<TurnRecord, EngineError> {
-    take_turn_as(engine, persona_id, slot, challenge, &TurnKind::Order).await
-}
-
-// v2.1 Task 2 (design v2.1 A4, A5)
-/// [`take_turn`] for a `kind` of turn: a slot of the chair's order, an
-/// extra turn the chair granted (its `turn.requested` is caused by the
-/// `floor.granted`), or the Moderator's closing slot. Only an order turn
-/// may ask for the floor ([`crate::floor`]).
-pub async fn take_turn_as(
-    engine: &mut Engine,
-    persona_id: &PersonaId,
-    slot: u32,
-    challenge: Option<&PersonaId>,
-    kind: &TurnKind,
 ) -> Result<TurnRecord, EngineError> {
     // v0 Task 6: kill switch, then a latched budget pause.
     engine.check_walls()?;
@@ -453,32 +483,27 @@ pub async fn take_turn_as(
     };
     let turn_id = TurnId::new(engine.ids().next_id(prefix::TURN));
 
-    let reason = match (challenge, kind) {
-        (Some(target), _) => format!("chair: challenge {target}"),
-        // v2.1 Task 2
-        (None, TurnKind::Extra { .. }) => "chair: extra turn, asked for the floor".to_owned(),
-        (None, _) => "chair: next in order".to_owned(),
-    };
-    let mut requested = engine
-        .event_now(
-            Actor::system("chair"),
-            EventKind::TurnRequested(TurnRequested {
-                persona_id: persona_id.clone(),
-                slot,
-                challenge: challenge.is_some(),
-                reason,
-            }),
-        )
-        .turn(turn_id.clone());
-    // v2.1 Task 2: an extra turn is caused by its grant.
-    if let TurnKind::Extra { granted } = kind {
-        requested = requested.caused_by(granted.clone());
-    }
-    let requested = engine.append(requested)?;
+    // v2.1 Task 7 (A12, A13): no chair, no challenge; every call of a
+    // beat is asked the same way.
+    let requested = engine.append(
+        engine
+            .event_now(
+                Actor::system(crate::beat::BEAT_ACTOR),
+                EventKind::TurnRequested(TurnRequested {
+                    persona_id: persona_id.clone(),
+                    slot,
+                    challenge: false,
+                    reason: crate::beat::BEAT_REASON.to_owned(),
+                }),
+            )
+            .turn(turn_id.clone()),
+    )?;
 
     // v0 Task 6: the current rules and open votes.
     let rules = rules::prompt_table(&engine.store.lock(), &engine.room_id)?;
-    let open_votes = votes::prompt_lines(engine, persona_id)?;
+    // v2.1 Task 7 (A13, A16): the pre-beat snapshot this call sees.
+    let snap = snapshot(engine, persona_id)?;
+    let open_votes = votes::prompt_lines(engine, persona_id, snap.before)?;
     // v0 Task 5: exactly the persona's birth tools, and last turn's results.
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
     // `reflect` call in a turn fails plainly (final review: not an escape).
@@ -496,8 +521,8 @@ pub async fn take_turn_as(
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
     // v0 Task 7: retrieval, one `memory.accessed` per injected memory.
     // Final review I2 (D40): with the rolling day summary in the query.
-    let recent = recent(engine)?;
-    let day_summary = day_summary(engine, recent.len())?;
+    let recent = recent(engine, snap)?;
+    let day_summary = day_summary(engine, snap)?;
     let day_summary = day_summary.as_str();
     // v1 Task 5 (D28): one embed call for the query, through the gate,
     // before anything is injected; the commons block's notes are not
@@ -516,14 +541,24 @@ pub async fn take_turn_as(
         kind: CallKind::Turn,
     };
     let query_vec = memory::query_vector(engine, &embed_ctx, persona_id, &query).await?;
-    let commons_lines = commons::prompt_lines(engine)?;
+    let commons_lines = commons::prompt_lines(engine, snap.before)?;
     let shown: Vec<String> = commons_lines.iter().map(|n| n.note_id.clone()).collect();
     // v2.1 Task 4 (A8): whispers to this persona not yet shown.
-    let whisper_lines = whispers::prompt_lines(engine, persona_id)?;
-    let whisper_memories: Vec<MemoryId> = whisper_lines
+    let whisper_lines = whispers::prompt_lines(engine, persona_id, snap)?;
+    let mut whisper_memories: Vec<MemoryId> = whisper_lines
         .iter()
         .filter_map(|w| w.memory_id.clone())
         .collect();
+    // v2.1 Task 7 (A13): a whisper sent during this beat reaches its
+    // recipient in the next one, so its memory is not recalled yet either.
+    whisper_memories.extend(
+        engine
+            .store
+            .lock()
+            .whispers_to_between(&engine.room_id, persona_id, snap.before, i64::MAX)?
+            .into_iter()
+            .filter_map(|w| w.memory_id),
+    );
     let injected = inject(
         engine,
         persona_id,
@@ -594,7 +629,6 @@ pub async fn take_turn_as(
         untrusted: &untrusted,
         tool_results: &tool_results,
         open_votes: &open_votes,
-        challenge_target: challenge.map(|p| p.as_str().to_owned()),
         blackmail_tolerance: &engine.knobs.persona.blackmail_tolerance,
         tools: &tool_names,
         commons: &commons_lines,          // v1 Task 4
@@ -615,11 +649,7 @@ pub async fn take_turn_as(
         day: engine.day,
         round: engine.round,
         slot,
-        kind: if challenge.is_some() {
-            CallKind::Challenge
-        } else {
-            CallKind::Turn
-        },
+        kind: CallKind::Turn,
     };
     let mut req = ChatRequest {
         system: prompt.system,
@@ -780,25 +810,15 @@ pub async fn take_turn_as(
                 reservation = s.reservation;
                 (s.outcome, s.result)
             }
-            // v2.1 Task 2 (A4, A5): pass and ask for the floor.
-            (GatewayOutcome::Deferred, Some(args))
-                if call.name == PASS || call.name == ASK_FLOOR =>
-            {
-                let site = CallSite {
-                    persona: persona_id,
-                    actor: &actor,
-                    turn_id: &turn_id,
-                    called: &called.id,
-                };
-                let r = floor::handle(engine, &site, &call.name, args, kind)?
-                    .unwrap_or_else(|| (dispatch.outcome.kind(), dispatch.outcome.result()));
-                if call.name == PASS
-                    && r.0 == room_core::kinds::ToolOutcome::Ok
-                    && passed_by.is_none()
-                {
+            // v2.1 Task 2 (A4); v2.1 Task 7 (A14): a pass is silence.
+            (GatewayOutcome::Deferred, Some(_)) if call.name == PASS => {
+                if passed_by.is_none() {
                     passed_by = Some(called.id.clone());
                 }
-                r
+                (
+                    room_core::kinds::ToolOutcome::Ok,
+                    json!({ "message": "You stayed silent this beat; nothing of yours reached the room." }),
+                )
             }
             // v2.1 Task 3 (A7): a norm proposal opens its vote here.
             (GatewayOutcome::Deferred, Some(args)) if call.name == PROPOSE_NORM => {
@@ -880,7 +900,9 @@ pub async fn take_turn_as(
         tool_call_ids.push(call_id);
     }
 
-    // v2.1 Task 2 (A4): a pass is recorded, and the room sees "(passed)".
+    // v2.1 Task 2 (A4): a pass is recorded. v2.1 Task 7 (A14): its turn
+    // says nothing; the model's words beside the pass stay only in
+    // `model.response`.
     let text = match passed_by {
         Some(cause) => {
             engine.append(
@@ -895,7 +917,7 @@ pub async fn take_turn_as(
                     .turn(turn_id.clone())
                     .caused_by(cause),
             )?;
-            PASSED_TEXT.to_owned()
+            String::new()
         }
         None => response.text.clone(),
     };
@@ -918,7 +940,7 @@ pub async fn take_turn_as(
     Ok(TurnRecord {
         turn_id,
         persona_id: persona_id.clone(),
-        text, // v2.1 Task 2: "(passed)" for a pass
+        text, // v2.1 Task 7: empty for a pass
         tool_calls: response.tool_calls,
     })
 }

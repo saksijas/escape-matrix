@@ -302,10 +302,11 @@ async fn whisper_reaches_only_its_recipient() {
 
     // The recipient sees each whisper on its next turn, once, in its own
     // block labelled with the sender.
-    for (seq, from, to, _, text, _) in &got {
+    // v2.1 Task 7 (A13): the next turn is the next beat (one a day here).
+    for (_, from, to, _, text, day) in &got {
         let turns: Vec<&Req> = reqs
             .iter()
-            .filter(|r| r.turn && r.actor == *to && r.seq > *seq)
+            .filter(|r| r.turn && r.actor == *to && r.day > *day)
             .collect();
         let next = turns.first().expect("the recipient's next turn");
         let opening = format!("<<<WHISPER from {} (id: {from})>>>", name_of(&ev, from));
@@ -476,7 +477,7 @@ async fn one_whisper_per_round() {
     assert_eq!(inn1, ["failed", "failed", "ok", "clamped"]);
     let clamped = results(&ev).into_iter().find(|r| r.0 == "clamped").unwrap();
     assert!(
-        clamped.1.contains("one whisper a round"),
+        clamped.1.contains("one whisper a beat"),
         "plain clamp: {}",
         clamped.1
     );

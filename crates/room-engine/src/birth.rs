@@ -5,7 +5,7 @@
 //! recorded that day, so a resumed tick draws the same), tries that kind
 //! first and then the others in the order child → clone → immigrant:
 //!
-//! - **child**: parents are the two living non-chair personas with the
+//! - **child**: parents are the two living personas with the
 //!   highest mean `rewrite_delta` over the last `stagnation_days` (only
 //!   personas with at least one vitality row, so not today's newborns).
 //!   One `CallKind::Blend` call, forced to `blend {name, text}` (D12),
@@ -58,7 +58,6 @@ use room_tools::tools::BLEND;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::chair::ChairRule;
 use crate::engine::{Engine, EngineError, SEED_MEMORY_IMPORTANCE};
 use crate::memory::{IMPORTANCE_MAX, IMPORTANCE_MIN};
 use crate::mutation::{self, STRUCTURED_MAX_TOKENS, Structured, forced_call, text_fields};
@@ -213,7 +212,7 @@ pub async fn one(
 
 /// The two parent candidates, best first.
 fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
-    let chair: ChairRule = rules::get(&engine.store.lock(), &engine.room_id, "chair")?;
+    // v2.1 Task 7 (A12): no chair; the Moderator may be a parent too.
     // Fix round 1: the one stagnation window (`stagnation.days`).
     let window = rules::get::<crate::evolution::StagnationRule>(
         &engine.store.lock(),
@@ -231,9 +230,6 @@ fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
         .into_iter()
         .enumerate();
     for (i, p) in fetched {
-        if p.persona_id.as_str() == chair.moderator_id {
-            continue;
-        }
         let rows = engine
             .store
             .lock()

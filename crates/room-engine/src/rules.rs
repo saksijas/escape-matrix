@@ -29,7 +29,7 @@ pub const RULES: &[&str] = &[
     "rounds_per_day",
     "mutation_rate",
     "stagnation_days",
-    "chair",
+    // v2.1 Task 7 (A12): `chair` is retired ([`retire_chair`]).
     "stagnation",
     "birth",
     "mutation_operators",
@@ -48,8 +48,6 @@ pub const POOL_RULES: &[&str] = &["model_mutation_rate"];
 pub const POPULATION_RANGE: (u64, u64) = (2, 32);
 pub const ROUNDS_PER_DAY_RANGE: (u64, u64) = (1, 50);
 pub const STAGNATION_DAYS_RANGE: (u64, u64) = (1, 30);
-/// Longest `chair.moderator_id` a patch may set (ruling D11).
-pub const MAX_PERSONA_ID_CHARS: usize = 64;
 /// `birth` weights must sum to 1 within this tolerance.
 pub const BIRTH_SUM_TOLERANCE: f64 = 1e-6;
 
@@ -91,6 +89,36 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
                 .caused_by(caused_by.clone()),
         )?;
     }
+    Ok(())
+}
+
+// v2.1 Task 7 (design v2.1 A12)
+/// The reason recorded on the chair's retirement.
+pub const CHAIR_RETIRED_REASON: &str =
+    "no turn order: everyone is asked once a beat (v2.1 free talk, Mustafa 2026-11-06)";
+
+// v2.1 Task 7 (design v2.1 A12)
+/// At a room's first v2.1 start (`Engine::resume`): a room that still has
+/// a `chair` rule (seeded before v2.1) gets one `rule.retired { rule:
+/// "chair" }` from `system/rules`. From then on the rule is out of the
+/// rules table ([`room_store::Store::current_rules`]) and off [`RULES`],
+/// so it cannot be voted on. Exactly once: a retired rule is not retired
+/// again, and a room seeded by v2.1 code never had one. Old `rule.*`
+/// events of the chair (votes, hand-offs) stay in the log as they were.
+pub fn retire_chair(engine: &mut Engine) -> Result<(), EngineError> {
+    let had = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, "chair")?
+        .is_some();
+    if !had || engine.store.lock().rule_retired(&engine.room_id, "chair")? {
+        return Ok(());
+    }
+    let body = EventKind::RuleRetired(room_core::kinds::RuleRetired {
+        rule: "chair".into(),
+        reason: CHAIR_RETIRED_REASON.into(),
+    });
+    engine.append(engine.event_now(Actor::system("rules"), body))?;
     Ok(())
 }
 
@@ -283,9 +311,11 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 }
 
 /// What `patch` makes `name`'s new value, or a plain-language reason why
-/// it cannot be applied. `living` is the room's living personas now: a
-/// `chair.moderator_id` must name one of them (ruling D11).
+/// it cannot be applied. `living` is the room's living personas now (ruling
+/// D11 checked `chair.moderator_id` against it; v2.1 Task 7 retired the
+/// chair, so no rule reads it today).
 pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
+    let _ = living;
     if !RULES.contains(&name) && !POOL_RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
@@ -309,7 +339,6 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),
         "model_mutation_rate" => unit(name, "the value", value), // v2 Task 2
-        "chair" => chair(value, living),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
         "mutation_operators" => operators(value),
@@ -394,42 +423,6 @@ fn exact<'a>(name: &str, v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, 
         return Err(shape());
     }
     Ok(o)
-}
-
-fn chair(v: &Value, living: &[PersonaId]) -> Result<(), String> {
-    let o = exact(
-        "chair",
-        v,
-        &["moderator_id", "moderator_last", "challenge_every"],
-    )?;
-    let Some(id) = o["moderator_id"].as_str().filter(|s| !s.is_empty()) else {
-        return Err("In `chair`, moderator_id must be a persona id.".into());
-    };
-    if id.chars().count() > MAX_PERSONA_ID_CHARS {
-        return Err(format!(
-            "In `chair`, moderator_id must be at most {MAX_PERSONA_ID_CHARS} characters."
-        ));
-    }
-    if !living.iter().any(|p| p.as_str() == id) {
-        let names: Vec<&str> = living.iter().map(PersonaId::as_str).collect();
-        return Err(format!(
-            "In `chair`, moderator_id must name a living persona; {id:?} is not one. \
-             Living: {}.",
-            names.join(", ")
-        ));
-    }
-    if !o["moderator_last"].is_boolean() {
-        return Err("In `chair`, moderator_last must be true or false.".into());
-    }
-    if !o["challenge_every"]
-        .as_u64()
-        .is_some_and(|n| u32::try_from(n).is_ok())
-    {
-        return Err(
-            "In `chair`, challenge_every must be a whole number (0 = no challenge turns).".into(),
-        );
-    }
-    Ok(())
 }
 
 fn stagnation(v: &Value) -> Result<(), String> {

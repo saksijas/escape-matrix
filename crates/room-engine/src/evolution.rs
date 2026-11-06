@@ -67,7 +67,7 @@ use crate::engine::{Engine, EngineError};
 use crate::rng::Rng;
 use crate::supervisor::{self, Stagnant, Verdict}; // v2 Task 4
 use crate::vitality::{self, EVOLUTION_ACTOR};
-use crate::{birth, chair, mutation, rules};
+use crate::{birth, mutation, rules};
 
 /// The `stagnation` rule's value (design §5.11).
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -281,8 +281,7 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         }
     }
 
-    // 3. The chair passes on if its holder retired.
-    chair::hand_off(engine)?;
+    // 3. (v2.1 Task 7, A12: the chair is retired; no hand-off.)
 
     // 4a. A child (or, v2 Task 2, a mixed newcomer) born before a crash,
     // without its mutation yet.
@@ -340,13 +339,6 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
             break;
         }
     }
-
-    // v2 final fix wave (I1): a chair whose holder retired while nobody
-    // else was living stayed put at step 3; now that the births have
-    // seated someone, it passes on. A no-op when the chair is living. (With
-    // the one-a-day cap a whole-room retirement cannot happen through
-    // stagnation any more; this is the guard.)
-    chair::hand_off(engine)?;
 
     // 4c. v2 Task 5 (design v2 §5.7, D54): chosen births, after the
     // retirements (a parent retired today cannot be one) and after the

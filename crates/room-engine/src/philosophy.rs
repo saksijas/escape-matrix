@@ -193,9 +193,9 @@ pub(crate) fn rewrite_in_turn(
         return Ok((
             ToolOutcome::Clamped,
             json!({
-                "message": "You can rewrite your philosophy once a round and have already done \
-                            so this round, so it was not rewritten. You can rewrite it again \
-                            next round."
+                "message": "You can rewrite your philosophy once a beat and have already done \
+                            so this beat, so it was not rewritten. You can rewrite it again \
+                            next beat."
             }),
         ));
     }

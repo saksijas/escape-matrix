@@ -161,18 +161,27 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         let _ = write!(out, "\n{}\n", news.join("\n"));
     }
 
-    // Spoke. v2.1 Task 2 (A4): a passed turn is not speech.
+    // Spoke. v2.1 Task 2 (A4): a passed turn is not speech. v2.1 Task 7
+    // (A14): nor is a turn with no words; both are silence.
     let passed: Vec<&room_core::id::TurnId> = window
         .iter()
         .filter(|e| matches!(e.body, EventKind::TurnPassed(_)))
         .filter_map(|e| e.turn_id.as_ref())
         .collect();
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
+    let mut silent = 0usize;
+    // v2.1 Task 7 (A15): per beat, whether anyone spoke.
+    let mut beats: BTreeMap<u32, bool> = BTreeMap::new();
     for e in &window {
         if let EventKind::TurnSpoken(t) = &e.body {
-            if e.turn_id.as_ref().is_some_and(|id| passed.contains(&id)) {
+            let quiet = e.turn_id.as_ref().is_some_and(|id| passed.contains(&id))
+                || crate::beat::is_silent_text(&t.text);
+            let heard = beats.entry(e.round.unwrap_or(0)).or_default();
+            if quiet {
+                silent += 1;
                 continue;
             }
+            *heard = true;
             *spoke.entry(t.persona_id.to_string()).or_default() += 1;
         }
     }
@@ -185,25 +194,18 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             .collect::<Vec<_>>(),
     );
 
-    // v2.1 Task 2 (A4, A5): one line, only when someone passed or had an
-    // extra turn, so reports of rooms without either stay byte-identical.
-    let extra = window
-        .iter()
-        .filter(|e| matches!(e.body, EventKind::FloorGranted(_)))
-        .count();
-    let mut free = vec![];
-    if !passed.is_empty() {
-        free.push(format!("Passes: {}", passed.len()));
+    // v2.1 Task 7 (A14, A15): one line, only when someone was silent, so
+    // reports of rooms where everyone spoke stay as they were; then the
+    // quiet end, derived from the log (the day's last two beats silent).
+    if silent > 0 {
+        let _ = writeln!(out, "\nSilent turns: {silent}");
     }
-    if extra > 0 {
-        free.push(format!("extra turns: {extra}"));
-    }
-    if !free.is_empty() {
-        let mut line = free.join("; ");
-        if let Some(c) = line.get(..1) {
-            line = format!("{}{}", c.to_uppercase(), &line[1..]);
-        }
-        let _ = writeln!(out, "\n{line}");
+    let tail: Vec<(u32, bool)> = beats.iter().rev().take(2).map(|(b, h)| (*b, *h)).collect();
+    if let [(last, false), (before, false)] = tail.as_slice() {
+        let _ = writeln!(
+            out,
+            "The day ended quietly after beat {last}: beats {before} and {last} were silent."
+        );
     }
 
     // Rewrote, with how far (the day's vitality row).

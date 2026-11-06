@@ -4,11 +4,11 @@
 //!
 //! The fixture (`acceptance_v2_1.mock.json`) is keyed by day and slot,
 //! not by persona, so it acts the same in both rooms (base seed 21, five
-//! seats: the innovator always speaks first). Two `room run`s: days 1–3,
-//! then a restart for days 4–7.
-//! - Day 1: the first speaker asks for the floor, whispers to the
-//!   Moderator and proposes a norm; the second speaker passes; everyone
-//!   else votes yes. Ids are global across rooms, so each voter names both
+//! seats). Two `room run`s: days 1–3, then a restart for days 4–7.
+//! v2.1 Task 7: up to three beats a day; slot is the seat index.
+//! - Day 1: the first seat whispers to the Moderator and proposes a norm;
+//!   the second seat passes; everyone else votes yes (by id: nobody hears
+//!   the proposal before the next beat). Ids are global across rooms, so each voter names both
 //!   rooms' votes (`vote_0001` in room_1, `vote_0002` in room_2): the other
 //!   room's id is a plain "no open vote" refusal. The norm passes.
 //! - Day 2: the first speaker rewrites its philosophy mid-day (evidence
@@ -17,6 +17,7 @@
 //!   room's id is refused plainly and uses up nothing). It passes on day 3
 //!   as version 2.
 //! - Reflections write 3 memories, but 1 on day 2 and 6 on day 3.
+//! - Day 7: everyone stays silent, so the day ends after beat 2 of 3.
 //! - `stagnation_days = 2`: on day 3 the supervisor judges every nominee
 //!   but the Moderator `stagnant`, so one persona a room retires and a
 //!   newcomer is born; the room is told "<Name> (id: …) has left / joined
@@ -24,7 +25,7 @@
 //!
 //! Ways it can fail, each covered below:
 //! - A v2.1 feature silently stops being exercised in a room: no
-//!   `turn.passed`, no `floor.granted`, no `norm.passed` and no amendment
+//!   `turn.passed`, no `norm.passed` and no amendment
 //!   or repeal, no `whisper.sent`, no mid-day rewrite (`via: "turn"`), no
 //!   reflection of 1 memory or of more than 5, no leave/join notice.
 //! - A room's log does not replay to exactly its own rows, or the whole
@@ -37,6 +38,10 @@
 //!   sender's own reflection that day, the chronicler's (O-R3) and the
 //!   supervisor's or auditor's (operator-side).
 //! - A persona prompt still carries a removed steering line (A1, A2, A11).
+//! - v2.1 Task 7 (A12–A16): a beat does not ask every living persona once
+//!   at its seat; a prompt hears its own beat, or shows "(passed)" or a
+//!   chair; a `floor.*` event or `ask_floor` survives; two silent beats do
+//!   not end the day.
 
 mod common;
 
@@ -157,7 +162,7 @@ kill_file = "KILL"
 [world]
 room_cap = 2
 population = 5
-rounds_per_day = 1
+rounds_per_day = 3
 min_day_seconds = 0
 [persona]
 mutation_rate = 0.0
@@ -265,12 +270,7 @@ fn request(e: &Event) -> Option<(String, Vec<String>)> {
 /// Every v2.1 feature happened in this room at least once.
 fn features_live(room: &RoomId, ev: &[Event]) {
     let of = |kind: &str| -> Vec<&Event> { ev.iter().filter(|e| e.body.name() == kind).collect() };
-    for kind in [
-        "turn.passed",
-        "floor.granted",
-        "norm.passed",
-        "whisper.sent",
-    ] {
+    for kind in ["turn.passed", "norm.passed", "whisper.sent"] {
         assert!(!of(kind).is_empty(), "{room}: no {kind}");
     }
     // A norm amended (a passed version 2+) or repealed.
@@ -329,6 +329,43 @@ fn features_live(room: &RoomId, ev: &[Event]) {
                 "{room}: nobody was told {line}"
             );
         }
+    }
+}
+
+/// v2.1 Task 7 (A12–A16): the room talks in beats.
+fn beats_hold(room: &RoomId, ev: &[Event]) {
+    // Every beat asks each living persona once, at its seat index.
+    let mut beats: std::collections::BTreeMap<(u32, u32), Vec<(u64, String)>> =
+        std::collections::BTreeMap::new();
+    for e in ev {
+        if let EventKind::TurnRequested(t) = &e.body {
+            assert!(!t.challenge, "{room}: a challenge turn");
+            assert_eq!(e.actor.id, "beat", "{room}");
+            beats
+                .entry((e.day.unwrap(), e.round.unwrap()))
+                .or_default()
+                .push((u64::from(t.slot), t.persona_id.to_string()));
+        }
+    }
+    for ((day, beat), seats) in &beats {
+        let slots: Vec<u64> = seats.iter().map(|s| s.0).collect();
+        let want: Vec<u64> = (0..seats.len() as u64).collect();
+        assert_eq!(slots, want, "{room} day {day} beat {beat}");
+    }
+    // Day 7 is silent: it ends after beat 2; every other day runs 3.
+    let last: std::collections::BTreeMap<u32, u32> = beats.keys().map(|(d, b)| (*d, *b)).collect();
+    for (day, beat) in &last {
+        assert_eq!(*beat, if *day == 7 { 2 } else { 3 }, "{room} day {day}");
+    }
+    // No floor, no "(passed)", no chair in any persona prompt.
+    assert!(ev.iter().all(|e| !e.body.name().starts_with("floor.")));
+    for e in ev.iter().filter(|e| e.actor.kind == ActorKind::Persona) {
+        let Some((text, tools)) = request(e) else {
+            continue;
+        };
+        assert!(!text.contains("(passed)"), "{room} seq {}", e.seq);
+        assert!(!text.contains("- chair (v"), "{room} seq {}", e.seq);
+        assert!(!tools.iter().any(|t| t == "ask_floor"), "{room}");
     }
 }
 
@@ -400,6 +437,7 @@ async fn acceptance_v2_1() {
         );
         features_live(&room, &ev);
         whispers_stay_private(&room, &ev);
+        beats_hold(&room, &ev);
     }
     for kind in [
         "supervisor.failed",

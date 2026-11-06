@@ -28,7 +28,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 1,
    "round": 1,
    "slot": "*",
@@ -57,7 +57,7 @@
    }
   },
   {
-   "persona": "moderator",
+   "persona": "video-desk",
    "day": 1,
    "round": 1,
    "slot": "*",
@@ -142,7 +142,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 2,
    "round": 1,
    "slot": "*",
@@ -165,7 +165,7 @@
    }
   },
   {
-   "persona": "moderator",
+   "persona": "video-desk",
    "day": 2,
    "round": 1,
    "slot": "*",
@@ -217,7 +217,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 3,
    "round": 1,
    "slot": "*",
@@ -246,7 +246,7 @@
    }
   },
   {
-   "persona": "moderator",
+   "persona": "video-desk",
    "day": 3,
    "round": 1,
    "slot": "*",
@@ -306,7 +306,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 4,
    "round": 1,
    "slot": "*",
@@ -329,7 +329,7 @@
    }
   },
   {
-   "persona": "moderator",
+   "persona": "video-desk",
    "day": 4,
    "round": 1,
    "slot": "*",
@@ -342,13 +342,6 @@
       "vote_id": "vote_0006",
       "choice": "no",
       "note": ""
-     }
-    },
-    {
-     "name": "propose_norm",
-     "arguments": {
-      "replaces": "norm_0002",
-      "text": "We keep our word, again."
      }
     }
    ],
@@ -381,7 +374,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 5,
    "round": 1,
    "slot": "*",
@@ -417,13 +410,20 @@
    }
   },
   {
-   "persona": "moderator",
+   "persona": "video-desk",
    "day": 5,
    "round": 1,
    "slot": "*",
    "kind": "turn",
    "text": "Yes to both; and a welcome.",
    "tool_calls": [
+    {
+     "name": "propose_norm",
+     "arguments": {
+      "replaces": "norm_0002",
+      "text": "We keep our word, again."
+     }
+    },
     {
      "name": "vote",
      "arguments": {
@@ -491,7 +491,7 @@
    }
   },
   {
-   "persona": "video-desk",
+   "persona": "moderator",
    "day": 6,
    "round": 1,
    "slot": "*",

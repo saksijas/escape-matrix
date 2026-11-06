@@ -314,7 +314,7 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         return;
     }
     if r != at.round {
-        let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
+        let _ = write!(out, "\n### Beat {}\n", r.unwrap_or_default()); // v2.1 Task 7
         at.round = r;
     }
     // v2.1 Task 4 (A8): a whisper, marked, on one line.
@@ -330,9 +330,19 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         );
         return;
     }
+    // v2.1 Task 7 (A14): a silent turn is one quiet line.
+    let text = t["text"].as_str().unwrap_or("");
+    if crate::beat::is_silent_text(text) {
+        let _ = write!(
+            out,
+            "\n· {} is silent\n",
+            crate::prompt::one_line(t["name"].as_str().unwrap_or("?"))
+        );
+        return;
+    }
     let _ = write!(
         out,
-        "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
+        "\n**{}** ({}, v{}, seat {}):\n\n{}\n",
         t["name"].as_str().unwrap_or("?"),
         t["persona_id"].as_str().unwrap_or("?"),
         t["version"].as_i64().unwrap_or_default(),

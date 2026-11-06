@@ -20,7 +20,7 @@
 //! - `mutation_rate = 1` leaves a persona unmutated, or a mutation version
 //!   lacks `by = {mutation, <op>, random}`.
 //! - A vote counts the ballot of a persona that retired before it closed.
-//! - A retired Moderator keeps the chair.
+//! - A retired Moderator leaves a chair behind (v2.1 Task 7: none).
 //! - A process stopped mid-tick computes vitality twice, retires twice or
 //!   births twice when it resumes.
 //! - Live projections differ from their replay.
@@ -320,6 +320,22 @@ async fn selection_birth() {
     h.assert_replay_equal();
 }
 
+// v2.1 Task 7 (A12): the Moderator is an ordinary persona and may be a
+// parent, so a room of three always has two parents after one stagnation
+// retirement. To reach the fallbacks, the Moderator retires before day 2
+// (it stands in for an earlier stagnation retirement, as in
+// `vote_majority_counts_living_at_close`).
+fn retire_moderator(engine: &mut Engine) {
+    let body = EventKind::PersonaRetired(PersonaRetired {
+        persona_id: PersonaId::new("moderator"),
+        reason: "stagnation".into(),
+        day: 1,
+    });
+    engine
+        .append(engine.event(Actor::system("evolution"), body).day(1))
+        .unwrap();
+}
+
 #[tokio::test]
 async fn birth_falls_back_when_one_parent() {
     const ROOM: &str = "room-birth-fallback";
@@ -338,10 +354,12 @@ async fn birth_falls_back_when_one_parent() {
     // A resumed engine has no library in memory: it reads the seeds dir.
     cfg = room_e2e::with_seeds(cfg); // ruling D41: relative, resolved
     let mut engine = resume(&h, ROOM, &cfg, mock);
+    retire_moderator(&mut engine); // v2.1 Task 7
     // Day 2: the room votes population to 4, then one non-moderator
     // retires (v2 final fix wave: one stagnation retirement a day; the
-    // other is deferred). Two births: no two parents → a clone, then
-    // (every retired persona cloned) an immigrant.
+    // other is deferred). Three births (v2.1 Task 7: the Moderator retired
+    // first): one parent → two clones, then (every retired persona cloned)
+    // an immigrant.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     let ev = events(&h, ROOM);
@@ -349,17 +367,21 @@ async fn birth_falls_back_when_one_parent() {
         .into_iter()
         .map(|(_, r)| r.persona_id.to_string())
         .collect();
-    assert_eq!(ret, ["innovator"]);
+    assert_eq!(ret, ["moderator", "innovator"]); // v2.1 Task 7: see retire_moderator
     assert_eq!(kinds(&ev, "stagnation.deferred").len(), 1);
     let born = births(&ev);
     let got: Vec<BirthKind> = born.iter().map(|(_, b)| b.birth_kind).collect();
-    assert_eq!(got, [BirthKind::Clone, BirthKind::Immigrant]);
-    let cloned: Vec<String> = born[..1]
+    assert_eq!(
+        got,
+        [BirthKind::Clone, BirthKind::Clone, BirthKind::Immigrant]
+    );
+    let mut cloned: Vec<String> = born[..2]
         .iter()
         .map(|(_, b)| b.parents[0].to_string())
         .collect();
-    assert_eq!(cloned, ["innovator"]);
-    for (_, b) in &born[..1] {
+    cloned.sort();
+    assert_eq!(cloned, ["innovator", "moderator"]);
+    for (_, b) in &born[..2] {
         let orig = h
             .store
             .current_version(&RoomId::new(ROOM), &b.parents[0])
@@ -375,7 +397,7 @@ async fn birth_falls_back_when_one_parent() {
         assert_eq!(v[0].provenance.by.via, "clone");
         assert_eq!(b.generation, 1);
     }
-    let (imm_ev, imm) = &born[1];
+    let (imm_ev, imm) = &born[2];
     assert!(imm.parents.is_empty());
     // v2 Task 2 (D53): a mixed newcomer, a blend of two library seeds
     // never seated here, with both seeds' tools.
@@ -402,8 +424,8 @@ async fn birth_falls_back_when_one_parent() {
                 && matches!(&e.body, EventKind::ToolCalled(t) if t.tool == "blend")),
         "the second birth replaces no retirement"
     );
-    // The first birth replaces the retirement.
-    let mut causes: Vec<_> = born[..1].iter().map(|(e, _)| e.caused_by.clone()).collect();
+    // The clones replace the retirements.
+    let mut causes: Vec<_> = born[..2].iter().map(|(e, _)| e.caused_by.clone()).collect();
     causes.sort();
     let mut rids: Vec<_> = retired(&ev).into_iter().map(|(e, _)| Some(e.id)).collect();
     rids.sort();
@@ -482,7 +504,7 @@ async fn vote_majority_counts_living_at_close() {
 }
 
 #[tokio::test]
-async fn retired_moderator_hands_off_the_chair() {
+async fn retired_moderator_needs_no_hand_off() {
     const ROOM: &str = "room-chair-handoff";
     let h = Harness::new("chair_handoff");
     let cfg = room_e2e::mock_config(
@@ -497,39 +519,20 @@ async fn retired_moderator_hands_off_the_chair() {
     let ret = retired(&ev);
     assert_eq!(ret.len(), 1);
     assert_eq!(ret[0].1.persona_id.as_str(), "moderator");
-    // video-desk had the highest relational_shift on day 2.
-    let applied: Vec<_> = ev
-        .iter()
-        .filter_map(|e| match &e.body {
-            EventKind::RuleApplied(r) if r.rule == "chair" && r.from_version.is_some() => {
-                Some((e.clone(), r.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(applied.len(), 1);
-    let (applied_ev, rule) = &applied[0];
-    assert_eq!(rule.value["moderator_id"], "video-desk");
-    assert_eq!(rule.provenance.by.kind, ByKind::System);
-    assert_eq!(rule.provenance.by.id, "chair");
-    assert_eq!(rule.provenance.by.via, "handoff");
-    assert_eq!(applied_ev.caused_by.as_ref(), Some(&ret[0].0.id));
-    // On day 3 video-desk speaks last.
-    let last_day3 = ev
-        .iter()
-        .filter_map(|e| match &e.body {
-            EventKind::TurnSpoken(t) if e.day == Some(3) => Some(t.persona_id.to_string()),
-            _ => None,
-        })
-        .next_back()
-        .unwrap();
-    assert_eq!(last_day3, "video-desk");
+    // v2.1 Task 7 (A12): there is no chair, so nothing is handed off and
+    // the day goes on in beats.
+    assert!(ev.iter().all(|e| !matches!(&e.body,
+        EventKind::RuleApplied(r) if r.rule == "chair")));
+    assert!(
+        ev.iter()
+            .any(|e| e.day == Some(3) && matches!(e.body, EventKind::TurnSpoken(_)))
+    );
     // The replacement is a child of the two other non-moderators.
     let born = births(&ev);
     assert_eq!(born.len(), 1);
     let mut parents: Vec<&str> = born[0].1.parents.iter().map(PersonaId::as_str).collect();
     parents.sort_unstable();
-    assert_eq!(parents, ["innovator", "translator"]);
+    assert_eq!(parents, ["innovator", "video-desk"]); // v2.1 Task 7: beats change the ranking
     assert!(kinds(&ev, "reflection.failed").is_empty());
     drop(engine);
     h.assert_replay_equal();
@@ -586,12 +589,14 @@ async fn no_birth_possible_leaves_the_room_short() {
     let dir = seeds_subset(&h, &["innovator", "moderator", "video-desk"]);
     cfg.paths.seeds = Some(dir.display().to_string());
     let mut engine = resume_with(&h, ROOM, &cfg, mock).unwrap();
+    retire_moderator(&mut engine); // v2.1 Task 7
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     let ev = events(&h, ROOM);
     let got: Vec<BirthKind> = births(&ev).iter().map(|(_, b)| b.birth_kind).collect();
-    // v2 final fix wave: one stagnation retirement a day, so one clone.
-    assert_eq!(got, [BirthKind::Clone]);
+    // v2 final fix wave: one stagnation retirement a day. v2.1 Task 7:
+    // with the Moderator retired first, both retirements are cloned.
+    assert_eq!(got, [BirthKind::Clone, BirthKind::Clone]);
     assert!(kinds(&ev, "room.collapsed").is_empty());
     assert_eq!(living(&h, ROOM).len(), 3);
     // The shortfall is recorded once.

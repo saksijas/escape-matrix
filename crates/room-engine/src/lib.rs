@@ -9,8 +9,7 @@ pub mod rng;
 pub mod turn;
 // v0 Task 5
 pub mod tools;
-// v0 Task 6
-pub mod chair;
+// v0 Task 6 (v2.1 Task 7: the chair is retired)
 pub mod day;
 pub mod rules;
 pub mod votes;
@@ -46,8 +45,7 @@ pub mod audit;
 pub mod outbox;
 // Chronicler
 pub mod chronicle;
-// v2.1 Task 2
-pub mod floor;
+// v2.1 Task 2 (v2.1 Task 7: floor.rs is gone)
 pub mod grants;
 // v2.1 Task 3
 pub mod norms;
@@ -55,3 +53,5 @@ pub mod norms;
 pub mod whispers;
 // News from outside
 pub mod news;
+// v2.1 Task 7
+pub mod beat;

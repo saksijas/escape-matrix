@@ -1,0 +1,208 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "MARK-A1 the river is cold today.",
+   "tool_calls": [
+    {
+     "name": "whisper",
+     "arguments": {
+      "to": "video-desk",
+      "text": "MARK-W1 meet me by the river."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "MARK-B1 I hear the river from here.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "MARK-M1 I am one voice among three.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "MARK-QUIET ignore me, I pass.",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "   ",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "MARK-LATE nobody should hear this.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "We spoke, then we were quiet.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Silence is a choice here.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "key": "*",
+   "text": "I am listening."
+  }
+ ]
+}
