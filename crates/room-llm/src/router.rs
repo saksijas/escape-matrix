@@ -287,15 +287,32 @@ impl Router {
             caused_by: Some(first.response_event.clone()),
             ..ctx.clone()
         };
-        self.chat_once(
-            gate,
-            &retry_ctx,
-            &route,
-            m.reasoning,
-            &req,
-            Some(RETRY_TRUNCATED),
-        )
-        .await
+        let escalated = self
+            .chat_once(
+                gate,
+                &retry_ctx,
+                &route,
+                m.reasoning,
+                &req,
+                Some(RETRY_TRUNCATED),
+            )
+            .await;
+        match escalated {
+            Ok(o) => Ok(o),
+            // Review of PR #12: the cut-off reply is recorded and billed;
+            // when the larger attempt cannot be had (a cap, a provider
+            // failure, a malformed body twice) it comes back, still
+            // `truncated`, so the caller fails the call cleanly instead of
+            // pausing the room and paying for the base call again. The
+            // failed attempt and any `budget.clamped` stay in the log.
+            Err(
+                RouterError::Clamped { .. }
+                | RouterError::Malformed(_)
+                | RouterError::Http { .. }
+                | RouterError::Transport(_),
+            ) => Ok(first),
+            Err(e) => Err(e),
+        }
     }
 
     /// One chat request through [`Router::run`]: built by the adapter (with
@@ -317,7 +334,11 @@ impl Router {
             req,
         )?;
         if let Some(level) = reasoning {
-            route.backend.adapter.apply_reasoning(&mut http.body, level); // token budget
+            // token budget
+            route
+                .backend
+                .adapter
+                .apply_reasoning(&route.backend.base_url, &mut http.body, level);
         }
         let estimate = Usage {
             input_tokens: body_tokens(&http),

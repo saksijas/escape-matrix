@@ -30,9 +30,10 @@ pub trait Adapter: Send + Sync {
     fn parse_chat(&self, body: &str) -> Result<ChatResponse, AdapterError>;
 
     // Token budget
-    /// Adds the model's reasoning level to a chat request body. The
-    /// default ignores it (a provider with no such parameter).
-    fn apply_reasoning(&self, _body: &mut Value, _level: Reasoning) {}
+    /// Adds the model's reasoning level to a chat request body sent to
+    /// `base_url`. The default ignores it (a provider with no such
+    /// parameter).
+    fn apply_reasoning(&self, _base_url: &str, _body: &mut Value, _level: Reasoning) {}
 
     fn embed_request(
         &self,
@@ -75,6 +76,17 @@ fn role(r: Role) -> &'static str {
         Role::User => "user",
         Role::Assistant => "assistant",
     }
+}
+
+// Review of PR #12
+/// Whether `base_url`'s host is `openrouter.ai` (or a subdomain of it).
+fn is_openrouter(base_url: &str) -> bool {
+    let rest = base_url
+        .split_once("://")
+        .map_or(base_url, |(_, rest)| rest);
+    let host = rest.split(['/', ':', '?']).next().unwrap_or_default();
+    let host = host.to_ascii_lowercase();
+    host == "openrouter.ai" || host.ends_with(".openrouter.ai")
 }
 
 /// OpenAI chat-completions format: OpenRouter, DeepSeek, Together, Groq…
@@ -189,8 +201,13 @@ impl Adapter for OpenAiCompatible {
         })
     }
 
-    // Token budget: OpenRouter's unified `reasoning` parameter.
-    fn apply_reasoning(&self, body: &mut Value, level: Reasoning) {
+    // Token budget: OpenRouter's unified `reasoning` parameter. Review of
+    // PR #12: OpenRouter only; plain OpenAI and other compatible hosts may
+    // reject an unknown `reasoning` object, so they get nothing.
+    fn apply_reasoning(&self, base_url: &str, body: &mut Value, level: Reasoning) {
+        if !is_openrouter(base_url) {
+            return;
+        }
         body["reasoning"] = match level {
             Reasoning::Off => json!({"enabled": false}),
             Reasoning::Low => json!({"effort": "low"}),
@@ -302,9 +319,15 @@ impl Adapter for Anthropic {
             .get("content")
             .and_then(Value::as_array)
             .ok_or_else(|| malformed("no content"))?;
+        // Review of PR #12: `input` arrives parsed, so a `tool_use` cut off
+        // at `max_tokens` can look whole with partial (or empty) input.
+        // Only the last block can have been cut off: its `arguments` are
+        // `None` (raw input kept), as an unparseable OpenAI-format call's.
+        let cut_off = v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
+        let last = content.len().saturating_sub(1);
         let mut text = String::new();
         let mut tool_calls = vec![];
-        for block in content {
+        for (i, block) in content.iter().enumerate() {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => text.push_str(
                     block
@@ -326,7 +349,7 @@ impl Adapter for Anthropic {
                             .ok_or_else(|| malformed("tool_use without name"))?
                             .into(),
                         raw_arguments: input.to_string(),
-                        arguments: Some(input),
+                        arguments: (!(cut_off && i == last)).then_some(input),
                     });
                 }
                 _ => {}

@@ -12,6 +12,8 @@
 //! - A reply still cut off at the larger budget is retried again (more
 //!   paid attempts), or the correction is sent anyway at the small budget.
 //! - The daily report does not show that a model is running out of tokens.
+//! - (review of PR #12) An escalation the caps refuse pauses the room and
+//!   drops the paid cut-off reply (a resume would pay the base call again).
 //! - The live projections and their replay differ.
 
 use std::sync::Arc;
@@ -139,5 +141,75 @@ async fn a_reflection_still_cut_off_at_the_larger_budget_fails_without_more_atte
         md.contains("- token budget escalations: 1 (mock/mock-1 1, still cut off 1)"),
         "{md}"
     );
+    h.assert_replay_equal();
+}
+
+// Review of PR #12: output priced so the reservations are about
+// max_tokens × $1/k. The cut-off 2048-token reflect fits the $5 room day
+// and bills ≈ $2.05; its 4096-token escalation (≈ $4.10 on top) does not.
+const PRICEY_OUTPUT: &str = r#"{"models": [{"provider": "mock", "model": "mock-1",
+    "input_per_mtok": 1.0, "cached_per_mtok": 0.1, "output_per_mtok": 1000.0, "verified": false}],
+    "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
+
+#[tokio::test]
+async fn an_escalation_over_the_cap_fails_the_reflection_without_pausing_the_room() {
+    const ROOM: &str = "room-token-budget-clamped";
+    let h = Harness::new("token_budget_clamped");
+    let cfg = room_e2e::mock_config_caps(
+        "[world]\npopulation = 3\nrounds_per_day = 1\nroom_cap = 1\n\
+         cost_pressure_usd_per_day = 5.0\n",
+        75.0,
+        12.0,
+        5.0,
+    );
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(
+        &cfg,
+        Arc::new(h.mock("token_budget_cut_off")),
+        kill.clone(),
+        None,
+        PRICEY_OUTPUT,
+    );
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    let outcome = engine.run(Some(1)).await.unwrap();
+    drop(engine);
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    assert_eq!(outcome, DayOutcome::Completed);
+
+    let reflects = moderator_reflects(&ev);
+    assert_eq!(reflects.len(), 1, "the escalation was sent past the cap");
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e.body, EventKind::BudgetClamped(_))),
+        "the refused escalation is recorded"
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.body, EventKind::RoomPaused(_))),
+        "the room must not pause"
+    );
+    let failed: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ReflectionFailed(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].persona_id.as_str(), "moderator");
+    assert!(failed[0].reason.contains("cut off"), "{}", failed[0].reason);
     h.assert_replay_equal();
 }
