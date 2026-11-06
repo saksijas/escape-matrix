@@ -175,6 +175,8 @@ pub fn all() -> Vec<EventKind> {
             tools_allowed: vec!["web_search".into(), "vote".into()],
             model: None, // v2 Task 1
             model_origin: None,
+            seeds: vec![], // v2 Task 2
+            mix_fallback: None,
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),

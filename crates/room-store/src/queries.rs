@@ -1205,15 +1205,50 @@ impl Store {
     }
 
     /// The seeds of `library` never born in this room (living or retired),
-    /// in library order.
+    /// in library order. v2 Task 2 (D53): nor used by an immigrant's
+    /// `persona.born.seeds` (a mixed newcomer seats both of its seeds).
     pub fn unseated_seeds(&self, room: &RoomId, library: &[Seed]) -> Result<Vec<Seed>, StoreError> {
+        let used = self.seeds_used(room)?; // v2 Task 2
         let mut out = vec![];
         for seed in library {
-            if !self.persona_in_room(room, seed.id.as_str())? {
+            if !self.persona_in_room(room, seed.id.as_str())? && !used.contains(&seed.id) {
                 out.push(seed.clone());
             }
         }
         Ok(out)
+    }
+
+    // v2 Task 2 (design v2 §5.2, D53)
+    /// Every library seed an immigrant of `room` was made from
+    /// (`persona.born.seeds`), read from the log.
+    pub fn seeds_used(&self, room: &RoomId) -> Result<BTreeSet<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.value FROM events e, json_each(e.json, '$.payload.seeds') s \
+             WHERE e.session_id = ?1 AND e.kind = 'persona.born'",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 2
+    /// The library seeds `persona` of `room` was made from (its
+    /// `persona.born.seeds`; empty for any birth but an immigrant).
+    pub fn born_seeds(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.value FROM events e, json_each(e.json, '$.payload.seeds') s \
+             WHERE e.session_id = ?1 AND e.kind = 'persona.born' \
+             AND json_extract(e.json, '$.payload.persona_id') = ?2 ORDER BY s.key",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 

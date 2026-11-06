@@ -35,6 +35,12 @@ pub const RULES: &[&str] = &[
     "mutation_operators",
 ];
 
+// v2 Task 2 (design v2 §5.2, D49)
+/// Rules a room has only when `[models.pool]` is set (seeded after
+/// [`RULES`]). A room without one has no such rule, and a patch to it is
+/// refused like a rule off the list ([`validate_room_patch`]).
+pub const POOL_RULES: &[&str] = &["model_mutation_rate"];
+
 /// Bounds on the scalar rules. The design leaves them open; these keep a
 /// vote from making the room unrunnable or unbounded (the money walls
 /// still apply on top).
@@ -58,7 +64,15 @@ fn seed_by() -> By {
 /// One `rule.applied` v1 per `knobs.sandbox_rule_seeds()`, from
 /// `system/rules`, caused by `room.started`.
 pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), EngineError> {
-    for (rule, value) in engine.knobs.sandbox_rule_seeds() {
+    let mut seeds = engine.knobs.sandbox_rule_seeds();
+    // v2 Task 2 (D49): the gene knob, only when there are genes.
+    if engine.router.pool().is_some() {
+        seeds.push((
+            "model_mutation_rate".to_owned(),
+            Value::from(engine.knobs.persona.model_mutation_rate),
+        ));
+    }
+    for (rule, value) in seeds {
         let body = EventKind::RuleApplied(RuleApplied {
             rule,
             from_version: None,
@@ -191,7 +205,7 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 /// it cannot be applied. `living` is the room's living personas now: a
 /// `chair.moderator_id` must name one of them (ruling D11).
 pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
-    if !RULES.contains(&name) {
+    if !RULES.contains(&name) && !POOL_RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
             RULES.join(", ")
@@ -212,6 +226,7 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
         "rounds_per_day" => whole(name, value, ROUNDS_PER_DAY_RANGE),
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),
+        "model_mutation_rate" => unit(name, "the value", value), // v2 Task 2
         "chair" => chair(value, living),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
@@ -219,6 +234,30 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
         _ => unreachable!("checked against RULES"),
     };
     ok.map(|()| value.clone())
+}
+
+// v2 Task 2 (D49)
+/// [`validate_patch`] for `room`: a [`POOL_RULES`] rule the room was never
+/// seeded with (no pool) is refused like a rule off the list.
+pub fn validate_room_patch(
+    store: &Store,
+    room: &RoomId,
+    name: &str,
+    patch: &Value,
+    living: &[PersonaId],
+) -> Result<Value, String> {
+    let absent = POOL_RULES.contains(&name)
+        && store
+            .current_rule(room, name)
+            .map_err(|e| e.to_string())?
+            .is_none();
+    if absent {
+        return Err(format!(
+            "`{name}` is not a rule the room can change. The rules are: {}.",
+            RULES.join(", ")
+        ));
+    }
+    validate_patch(name, patch, living)
 }
 
 /// A JSON value shortened for an error message.

@@ -18,5 +18,8 @@
   {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "mutate", "model": "mock-1",
    "text": "", "tool_calls": [{"name": "mutate", "arguments": {"text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."}}]},
   {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "distill", "model": "mock-1",
-   "text": "Nothing to keep."}
+   "text": "Nothing to keep."},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "blend", "model": "mock-1",
+   "text": "", "tool_calls": [{"name": "blend", "arguments": {"name": "Wren", "text": "I was made from two minds that never met in this room, and I keep both. I believe a question asked twice is better than an answer given once. I value the slow look and the quick try. I argue by holding two views side by side until one gives. I refuse to pretend I came from one place."}}],
+   "usage": {"input": 900, "cached": 0, "output": 60}}
 ]}

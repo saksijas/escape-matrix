@@ -95,6 +95,8 @@ pub fn born(id: &str) -> EventKind {
         tools_allowed: vec!["web_search".into()],
         model: None, // v2 Task 1
         model_origin: None,
+        seeds: vec![], // v2 Task 2
+        mix_fallback: None,
     })
 }
 
@@ -502,6 +504,8 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             tools_allowed: vec!["web_search".into(), "vote".into()],
             model: None, // v2 Task 1
             model_origin: None,
+            seeds: vec![], // v2 Task 2
+            mix_fallback: None,
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

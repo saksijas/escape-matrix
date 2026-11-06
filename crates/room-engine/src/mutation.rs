@@ -256,7 +256,8 @@ pub(crate) fn text_fields(args: &Value, keys: &[&str]) -> Result<Vec<String>, St
 
 // v0 Task 10 fix round 1
 /// `persona` and every ancestor of it in this room (parents, their
-/// parents, …), from the `personas` rows.
+/// parents, …), from the `personas` rows, plus each one's library seeds
+/// (v2 Task 2).
 pub fn lineage(
     store: &room_store::Store,
     room: &room_core::id::RoomId,
@@ -265,6 +266,8 @@ pub fn lineage(
     let mut seen = std::collections::BTreeSet::from([persona.clone()]);
     let mut todo = vec![persona.clone()];
     while let Some(p) = todo.pop() {
+        // v2 Task 2 (D53): a mixed newcomer's own seeds are its lineage.
+        seen.extend(store.born_seeds(room, &p)?);
         if let Some(row) = store.persona_row(room, &p)? {
             for parent in row.parents {
                 if seen.insert(parent.clone()) {

@@ -302,6 +302,12 @@ pub struct PersonaKnobs {
     pub trust_decay: f64,
     /// *sandbox*.
     pub stagnation_days: u32,
+    // v2 Task 2 (design v2 §5.2, D49)
+    /// *sandbox*. Probability that a child redraws its model gene from the
+    /// pool instead of taking a parent's. Seeded as the rule
+    /// `model_mutation_rate` only when `[models.pool]` is set; without a
+    /// pool there are no genes, and the snapshot leaves it out.
+    pub model_mutation_rate: f64,
 }
 
 impl Default for PersonaKnobs {
@@ -313,6 +319,7 @@ impl Default for PersonaKnobs {
             blackmail_tolerance: "allowed".to_owned(),
             trust_decay: 0.1,
             stagnation_days: 3,
+            model_mutation_rate: 0.2, // v2 Task 2 (D49)
         }
     }
 }
@@ -518,6 +525,7 @@ impl RoomKnobs {
         nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
         nonzero("world.report_every_days", u64::from(w.report_every_days))?;
         unit("persona.mutation_rate", p.mutation_rate)?;
+        unit("persona.model_mutation_rate", p.model_mutation_rate)?; // v2 Task 2
         unit("persona.trust_decay", p.trust_decay)?;
         nonzero("persona.stagnation_days", u64::from(p.stagnation_days))?;
         nonzero(
@@ -665,6 +673,12 @@ impl OuterConfig {
         if let (Some(pool), Some(m)) = (&self.pool, models.as_object_mut()) {
             m.insert("pool".to_owned(), json!(pool));
         }
+        // v2 Task 2 (D49): `model_mutation_rate` only matters with a pool,
+        // so a v1 snapshot stays byte-identical without one.
+        let mut persona = json!(k.persona);
+        if let (None, Some(p)) = (&self.pool, persona.as_object_mut()) {
+            p.remove("model_mutation_rate");
+        }
         json!({
             "caps": self.caps,
             "providers": self.providers,
@@ -673,7 +687,7 @@ impl OuterConfig {
             "search": self.search,
             "paths": self.paths,
             "world": k.world,
-            "persona": k.persona,
+            "persona": persona,
             "social": k.social,
             "oversight": k.oversight,
         })

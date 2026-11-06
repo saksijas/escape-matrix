@@ -134,6 +134,7 @@ memory_retention_days = 7        # active window before distillation
 blackmail_tolerance = "allowed"  # in-sim only; no outside power ever
 trust_decay = 0.1                # relationship importance / idle day
 stagnation_days = 3              # sandbox
+model_mutation_rate = 0.2        # sandbox (v2, D49): a child redraws its model gene from [models.pool]; only with a pool
 
 [social]
 email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)

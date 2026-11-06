@@ -15,6 +15,7 @@
 //! - Too few parents does not fall back to a clone, a clone pool that is
 //!   used up does not fall back to an immigrant, an immigrant is a seed
 //!   already seated, or a resumed engine (empty library) cannot find one.
+//!   v2 Task 2 (D53): the immigrant is a mix of two unseated seeds.
 //! - `mutation_rate = 1` leaves a persona unmutated, or a mutation version
 //!   lacks `by = {mutation, <op>, random}`.
 //! - A vote counts the ballot of a persona that retired before it closed.
@@ -368,15 +369,29 @@ async fn birth_falls_back_when_one_parent() {
     }
     let (imm_ev, imm) = &born[2];
     assert!(imm.parents.is_empty());
-    let seed = load_seeds(&room_e2e::seeds_dir())
-        .unwrap()
-        .into_iter()
-        .find(|s| s.id == imm.persona_id)
-        .expect("the immigrant is a library seed");
-    assert!(!["innovator", "moderator", "video-desk"].contains(&seed.id.as_str()));
-    assert_eq!(imm.tools_allowed, seed.tools_allowed);
-    assert_eq!(
-        imm_ev.caused_by, None,
+    // v2 Task 2 (D53): a mixed newcomer, a blend of two library seeds
+    // never seated here, with both seeds' tools.
+    let library = load_seeds(&room_e2e::seeds_dir()).unwrap();
+    assert_eq!(imm.seeds.len(), 2, "{:?}", imm.seeds);
+    assert_eq!(imm.mix_fallback, None);
+    for s in &imm.seeds {
+        let seed = library
+            .iter()
+            .find(|l| &l.id == s)
+            .expect("the immigrant's seeds are library seeds");
+        assert!(!["innovator", "moderator", "video-desk"].contains(&seed.id.as_str()));
+        for t in &seed.tools_allowed {
+            assert!(imm.tools_allowed.contains(t), "{t}");
+        }
+    }
+    assert!(!library.iter().any(|l| l.id == imm.persona_id));
+    // The third birth replaces no retirement: v2 Task 2, as a child, a
+    // mixed newcomer is then caused by its accepted blend call.
+    let cause = imm_ev.caused_by.clone().expect("caused by its blend");
+    assert!(
+        ev.iter()
+            .any(|e| e.id == cause
+                && matches!(&e.body, EventKind::ToolCalled(t) if t.tool == "blend")),
         "the third birth replaces no retirement"
     );
     // The first two births each replace one retirement.
@@ -659,6 +674,8 @@ async fn birth_batch_failure_writes_nothing() {
         tools_allowed: vec![],
         model: None, // v2 Task 1
         model_origin: None,
+        seeds: vec![], // v2 Task 2
+        mix_fallback: None,
     });
     let squatter = engine
         .store

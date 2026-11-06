@@ -131,13 +131,23 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
     // 3. The chair passes on if its holder retired.
     chair::hand_off(engine)?;
 
-    // 4a. A child born before a crash, without its mutation yet.
+    // 4a. A child (or, v2 Task 2, a mixed newcomer) born before a crash,
+    // without its mutation yet.
     let fetched = engine.store.lock().living_personas(&room)?;
     for p in fetched {
         let Some(row) = engine.store.lock().persona_row(&room, &p.persona_id)? else {
             continue;
         };
-        if row.birth_kind == BirthKind::Child
+        // v2 Task 2 (D53): a mixed newcomer (v1 is a blend) too.
+        let blended = row.birth_kind == BirthKind::Child
+            || (row.birth_kind == BirthKind::Immigrant
+                && p.version == 1
+                && engine
+                    .store
+                    .lock()
+                    .current_version(&room, &p.persona_id)?
+                    .is_some_and(|v| v.mutation == room_core::kinds::Mutation::Blend));
+        if blended
             && row.birth_day == Some(day)
             && p.version == 1
             && !engine.store.lock().mutated_on(&room, &p.persona_id, day)?

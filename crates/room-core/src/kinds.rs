@@ -426,6 +426,17 @@ payloads! {
         /// is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub model_origin: Option<ModelOrigin>,
+        // v2 Task 2 (design v2 §5.2, D53)
+        /// An immigrant's library seeds: `[a, b]` for a mixed newcomer
+        /// (a blend of two seeds never seated in the room), `[a]` when it
+        /// fell back to one seed. Empty (and not serialised) for every
+        /// other birth and every pre-v2 event.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub seeds: Vec<PersonaId>,
+        /// v2 Task 2: why an immigrant is one seed, not a mix (fewer than
+        /// two unseated seeds, or the blend failed or was clamped).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mix_fallback: Option<String>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.

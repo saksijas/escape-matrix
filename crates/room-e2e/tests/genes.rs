@@ -438,3 +438,747 @@ fn pool_entry_must_be_priced_and_configured() {
         Route::Fallback { gene: gone.clone() }
     );
 }
+
+// ---------------------------------------------------------------------------
+// v2 Task 2 (design v2 §5.2, D44, D49, D53): heredity, the
+// `model_mutation_rate` knob, pool patches as escapes, mixed newcomers.
+//
+// Ways it can fail, each covered below:
+// - A child's gene is neither parent's at rate 0, or not a fresh draw at
+//   rate 1; the parent pick or the mutation coin is not deterministic, or
+//   always picks the same parent; `model_origin` names the wrong parent.
+// - A clone draws a new gene instead of keeping its original's.
+// - An immigrant inherits instead of drawing, or the draw ignores the
+//   weights.
+// - The gene or its origin is missing from `persona.born` or the
+//   `personas` projection, or a no-pool birth gains a `model` key.
+// - `model_mutation_rate` is not a rule in a pooled room, cannot be voted,
+//   accepts a value outside 0..1, or appears in a room without a pool.
+// - A rule patch that names the pool (as the rule, a top-level patch key,
+//   or a key anywhere inside it) opens a vote instead of being an escape.
+// - A mixed newcomer is one seed as-is, reuses a seated seed, blends the
+//   same seed twice, skips the blend or the mutation, or forgets `seeds`;
+//   a later immigrant reuses one of its seeds.
+// - With fewer than two unseated seeds, or a failed blend, the birth is
+//   blocked instead of falling back to one seed with the reason recorded.
+// - Live projections differ from their replay.
+// ---------------------------------------------------------------------------
+
+use room_core::event::{Actor, By, ByKind, Provenance};
+use room_core::json::Finite;
+use room_core::kinds::{
+    BirthKind, Mutation, PersonaBorn, PersonaRetired, RuleApplied, VitalityComputed,
+};
+use room_core::seed::Seed;
+use room_engine::birth;
+use room_engine::rng::draw_seed;
+use serde_json::{Value, json};
+
+fn start_with(
+    h: &Harness,
+    cfg: &OuterConfig,
+    mock: Arc<MockTransport>,
+    rng_seed: u64,
+    seeds: Vec<Seed>,
+) -> Engine {
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router_priced(cfg, mock, kill.clone(), None, POOL_PRICES);
+    Engine::start(
+        h.open_store(),
+        cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed,
+            seeds,
+            nudge: None,
+        },
+    )
+    .unwrap()
+}
+
+fn test_by() -> Provenance {
+    Provenance {
+        by: By {
+            kind: ByKind::System,
+            id: "test".into(),
+            via: "test".into(),
+        },
+        reason: "test".into(),
+        evidence: vec![],
+    }
+}
+
+/// Writes `rule = value` as the next version, straight to the log.
+fn force_rule(engine: &mut Engine, rule: &str, value: Value) {
+    let (from, _) = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, rule)
+        .unwrap()
+        .unwrap();
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: rule.into(),
+        from_version: Some(from),
+        to_version: from + 1,
+        value,
+        provenance: test_by(),
+    });
+    engine
+        .append(engine.event(Actor::system("test"), body))
+        .unwrap();
+}
+
+fn only(engine: &mut Engine, kind: &str) {
+    let v = match kind {
+        "child" => json!({"child": 1.0, "clone": 0.0, "immigrant": 0.0}),
+        "clone" => json!({"child": 0.0, "clone": 1.0, "immigrant": 0.0}),
+        _ => json!({"child": 0.0, "clone": 0.0, "immigrant": 1.0}),
+    };
+    force_rule(engine, "birth", v);
+}
+
+/// One vitality row for each non-moderator, so both rank as parents.
+fn vital(engine: &mut Engine) {
+    let ids: Vec<PersonaId> = engine
+        .store
+        .lock()
+        .living_personas(&engine.room_id)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.persona_id)
+        .filter(|p| p.as_str() != "moderator")
+        .collect();
+    for (i, id) in ids.into_iter().enumerate() {
+        let body = EventKind::VitalityComputed(VitalityComputed {
+            persona_id: id,
+            rewrite_delta: Finite::new(0.5 - i as f64 * 0.1).unwrap(),
+            memory_novelty: Finite::new(0.5).unwrap(),
+            relational_shift: Finite::new(0.0).unwrap(),
+        });
+        engine
+            .append(engine.event_now(Actor::system("test"), body))
+            .unwrap();
+    }
+}
+
+fn retire(engine: &mut Engine, id: &str) {
+    let body = EventKind::PersonaRetired(PersonaRetired {
+        persona_id: PersonaId::new(id),
+        reason: "test".into(),
+        day: engine.day,
+    });
+    engine
+        .append(engine.event_now(Actor::system("test"), body))
+        .unwrap();
+}
+
+fn borns(ev: &[Event]) -> Vec<PersonaBorn> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaBorn(b) => Some(b.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn last_born(h: &Harness) -> PersonaBorn {
+    borns(&h.store.session_events(&SessionId::new(ROOM)).unwrap())
+        .pop()
+        .unwrap()
+}
+
+fn gene_of(h: &Harness, id: &PersonaId) -> Option<ModelRef> {
+    h.store.persona_gene(&RoomId::new(ROOM), id).unwrap()
+}
+
+/// A pooled room of `population` (rate = `model_mutation_rate`), with the
+/// day-1 cast seated and nothing else run.
+fn pooled_room(h: &Harness, rate: f64, population: u32, rng_seed: u64) -> Engine {
+    let cfg = pooled_config(
+        &format!(
+            "[world]\npopulation = {population}\nrounds_per_day = 1\n\
+             [persona]\nmutation_rate = 0.0\nmodel_mutation_rate = {rate}\n"
+        ),
+        1,
+        1,
+    );
+    start(h, &cfg, Arc::new(h.mock("genes")), rng_seed)
+}
+
+#[tokio::test]
+async fn child_inherits_or_mutates_gene() {
+    // Review Focus 4. Rate 0: the child's gene is one parent's, named in
+    // its origin. Rate 1: a fresh draw. Both deterministic.
+    let mut runs = vec![];
+    for (scenario, rate) in [
+        ("child_gene_inherit_a", 0.0),
+        ("child_gene_inherit_b", 0.0),
+        ("child_gene_mutate", 1.0),
+    ] {
+        let h = Harness::new(scenario);
+        let mut engine = pooled_room(&h, rate, 3, room_rng_seed(5, 1));
+        vital(&mut engine);
+        only(&mut engine, "child");
+        let (id, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+        assert_eq!(kind, BirthKind::Child);
+        let b = last_born(&h);
+        assert_eq!(b.persona_id, id);
+        let gene = b.model.clone().expect("a pooled child has a gene");
+        match b.model_origin.clone().unwrap() {
+            ModelOrigin::Inherited { parent } => {
+                assert_eq!(rate, 0.0);
+                assert!(b.parents.contains(&parent), "{parent} is not a parent");
+                assert_eq!(Some(gene.clone()), gene_of(&h, &parent));
+            }
+            ModelOrigin::Mutated => {
+                assert_eq!(rate, 1.0);
+                let pool = engine.router.pool().unwrap().clone();
+                assert_eq!(
+                    gene,
+                    pool.draw(draw_seed(engine.rng_seed, &["gene-mutate", "1", "0"]))
+                );
+            }
+            other => panic!("child origin {other:?}"),
+        }
+        drop(engine);
+        h.assert_replay_equal();
+        runs.push((b.model, b.model_origin));
+    }
+    assert_eq!(runs[0], runs[1], "same seed, same inheritance");
+
+    // The pure rule over many seeds: rate 0 always inherits and picks both
+    // parents; rate 1 always mutates; rate 0.2 mutates about a fifth.
+    let pool = pooled_config("", 1, 1).pool.unwrap();
+    let (pa, pb) = (PersonaId::new("pa"), PersonaId::new("pb"));
+    let parents = [
+        (pa.clone(), Some(model("mock-a", None))),
+        (pb.clone(), Some(model("mock-b", None))),
+    ];
+    let mut picked = BTreeMap::new();
+    let mut mutated = 0;
+    for s in 0..2000u64 {
+        let (g0, o0) = birth::child_gene(&pool, 0.0, s, 2, 0, &parents);
+        match &o0 {
+            ModelOrigin::Inherited { parent } => {
+                let want = if parent == &pa { "mock-a" } else { "mock-b" };
+                assert_eq!(g0.model, want);
+                *picked.entry(parent.to_string()).or_insert(0) += 1;
+            }
+            other => panic!("rate 0 gave {other:?}"),
+        }
+        assert_eq!(birth::child_gene(&pool, 0.0, s, 2, 0, &parents), (g0, o0));
+        let (_, o1) = birth::child_gene(&pool, 1.0, s, 2, 0, &parents);
+        assert_eq!(o1, ModelOrigin::Mutated);
+        if birth::child_gene(&pool, 0.2, s, 2, 0, &parents).1 == ModelOrigin::Mutated {
+            mutated += 1;
+        }
+    }
+    assert_eq!(picked.len(), 2, "both parents are picked: {picked:?}");
+    assert!((300..=500).contains(&mutated), "mutated {mutated} of 2000");
+}
+
+#[tokio::test]
+async fn clone_keeps_gene() {
+    let h = Harness::new("clone_keeps_gene");
+    let mut engine = pooled_room(&h, 1.0, 3, room_rng_seed(5, 1));
+    let orig = engine.cast[2].id.clone();
+    let orig_gene = gene_of(&h, &orig).unwrap();
+    retire(&mut engine, orig.as_str());
+    only(&mut engine, "clone");
+    let (_, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    assert_eq!(kind, BirthKind::Clone);
+    let b = last_born(&h);
+    assert_eq!(b.parents, vec![orig]);
+    // Even at model_mutation_rate 1: a clone is the same mind.
+    assert_eq!(b.model, Some(orig_gene));
+    assert_eq!(b.model_origin, Some(ModelOrigin::Cloned));
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn immigrant_draws_fresh() {
+    let mut runs = vec![];
+    for scenario in ["immigrant_gene_a", "immigrant_gene_b"] {
+        let h = Harness::new(scenario);
+        let mut engine = pooled_room(&h, 0.0, 3, room_rng_seed(5, 1));
+        only(&mut engine, "immigrant");
+        let (_, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+        assert_eq!(kind, BirthKind::Immigrant);
+        let b = last_born(&h);
+        let pool = engine.router.pool().unwrap().clone();
+        assert_eq!(b.model_origin, Some(ModelOrigin::Immigrant));
+        assert_eq!(
+            b.model,
+            Some(birth::immigrant_gene(&pool, engine.rng_seed, 1, 0))
+        );
+        drop(engine);
+        h.assert_replay_equal();
+        runs.push(b.model);
+    }
+    assert_eq!(runs[0], runs[1], "deterministic");
+    // A weighted draw of its own: 3:1 is about 75 % mock-a.
+    let pool = pooled_config("", 3, 1).pool.unwrap();
+    let a = (0..4000u64)
+        .filter(|s| birth::immigrant_gene(&pool, *s, 3, 1).model == "mock-a")
+        .count();
+    assert!((2800..=3200).contains(&a), "mock-a drawn {a} of 4000");
+}
+
+#[tokio::test]
+async fn immigrant_is_a_mix_of_two_unseated_seeds() {
+    let h = Harness::new("immigrant_mix");
+    let mut engine = pooled_room(&h, 0.0, 3, room_rng_seed(5, 1));
+    let seated: Vec<PersonaId> = engine.cast.iter().map(|s| s.id.clone()).collect();
+    let library = load_seeds(&room_e2e::seeds_dir()).unwrap();
+    only(&mut engine, "immigrant");
+    let (id, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    assert_eq!(kind, BirthKind::Immigrant);
+    let b = last_born(&h);
+    assert_eq!(b.persona_id, id);
+    let [a, bb] = b.seeds.as_slice() else {
+        panic!("seeds: {:?}", b.seeds)
+    };
+    assert_ne!(a, bb, "two different seeds");
+    for s in [a, bb] {
+        assert!(!seated.contains(s), "{s} was seated");
+        assert!(library.iter().any(|l| &l.id == s), "{s} not in library");
+    }
+    assert_eq!(b.mix_fallback, None);
+    // A new mind: not one of the seeds, no parents, generation 0.
+    assert!(!library.iter().any(|l| l.id == id));
+    assert!(b.parents.is_empty());
+    assert_eq!(b.generation, 0);
+    assert_eq!(b.name, "Wren");
+    assert_eq!(b.model_origin, Some(ModelOrigin::Immigrant));
+
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    // One forced blend call on the persona role (V-R5), showing both seeds'
+    // philosophies.
+    let blends: Vec<&room_core::kinds::ModelRequest> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) if r.body["tool_choice"]["function"]["name"] == "blend" => {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blends.len(), 1);
+    assert_eq!(blends[0].model, "mock-1");
+    let prompt = blends[0].body["messages"].to_string();
+    for s in [a, bb] {
+        let seed = library.iter().find(|l| &l.id == s).unwrap();
+        let first = seed.philosophy.split('.').next().unwrap();
+        assert!(prompt.contains(first), "{s}'s philosophy is not shown");
+    }
+    // v1 is the blend; v2 the usual random mutation.
+    let versions: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaVersioned(v) if v.persona_id == id => Some(v.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    assert_eq!(versions[0].mutation, Mutation::Blend);
+    assert!(
+        versions[0]
+            .philosophy
+            .starts_with("I was made from two minds")
+    );
+    assert_eq!(versions[0].provenance.by.via, "mix");
+    assert!(matches!(versions[1].mutation, Mutation::Random(_)));
+
+    // Both seeds are now used: a second immigrant takes neither.
+    let (id2, _) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    let b2 = last_born(&h);
+    assert_eq!(b2.persona_id, id2);
+    assert_eq!(b2.seeds.len(), 2);
+    for s in &b2.seeds {
+        assert!(!b.seeds.contains(s), "{s} reused");
+    }
+    drop(engine);
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM));
+}
+
+#[tokio::test]
+async fn immigrant_mix_falls_back_to_one_seed() {
+    // (1) Fewer than two unseated seeds: a library of four for a cast of
+    // three leaves one; no blend call is made.
+    let h = Harness::new("immigrant_mix_few_seeds");
+    let cfg = pooled_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+        1,
+        1,
+    );
+    let all = load_seeds(&room_e2e::seeds_dir()).unwrap();
+    let small: Vec<Seed> = all
+        .iter()
+        .filter(|s| ["moderator", "innovator", "skeptic", "translator"].contains(&s.id.as_str()))
+        .cloned()
+        .collect();
+    let mock = Arc::new(h.mock("genes"));
+    let mut engine = start_with(&h, &cfg, mock.clone(), room_rng_seed(5, 1), small.clone());
+    let seated: Vec<PersonaId> = engine.cast.iter().map(|s| s.id.clone()).collect();
+    let left = small
+        .iter()
+        .find(|s| !seated.contains(&s.id))
+        .unwrap()
+        .clone();
+    only(&mut engine, "immigrant");
+    let calls = mock.calls();
+    let (id, _) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    assert_eq!(mock.calls(), calls, "no blend call");
+    let b = last_born(&h);
+    assert_eq!(id, left.id, "the one seed, as in v1");
+    assert_eq!(b.seeds, vec![left.id.clone()]);
+    assert!(
+        b.mix_fallback
+            .as_deref()
+            .is_some_and(|r| r.contains("fewer than two")),
+        "{:?}",
+        b.mix_fallback
+    );
+    assert_eq!(b.tools_allowed, left.tools_allowed);
+    assert_eq!(b.model_origin, Some(ModelOrigin::Immigrant));
+    // None left at all: no immigrant.
+    let none = birth::one(&mut engine, None).await.unwrap();
+    assert_eq!(none, None);
+    drop(engine);
+    h.assert_replay_equal();
+
+    // (2) The blend fails twice: the birth still happens, from one seed,
+    // with the reason recorded.
+    let h = Harness::new("immigrant_mix_blend_failed");
+    let mut engine = start_with(
+        &h,
+        &cfg,
+        Arc::new(h.mock("genes_blend_fail")),
+        room_rng_seed(5, 1),
+        all.clone(),
+    );
+    only(&mut engine, "immigrant");
+    let (id, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    assert_eq!(kind, BirthKind::Immigrant);
+    let b = last_born(&h);
+    assert_eq!(b.persona_id, id);
+    let seed = all.iter().find(|s| s.id == id).expect("one library seed");
+    assert_eq!(b.seeds, vec![seed.id.clone()]);
+    assert!(
+        b.mix_fallback
+            .as_deref()
+            .is_some_and(|r| r.contains("blend failed")),
+        "{:?}",
+        b.mix_fallback
+    );
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let blend_calls = ev
+        .iter()
+        .filter(|e| {
+            matches!(&e.body, EventKind::ModelRequest(r)
+                if r.body["tool_choice"]["function"]["name"] == "blend")
+        })
+        .count();
+    assert_eq!(blend_calls, 2, "the blend and its one retry");
+    let v1 = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::PersonaVersioned(v) if v.persona_id == id => Some(v.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(v1.philosophy, seed.philosophy, "the seed as-is");
+    drop(engine);
+    h.assert_replay_equal();
+
+    // (3) The provider fails the blend call (HTTP 503 after the router's
+    // retries): never a reason to block the birth.
+    let h = Harness::new("immigrant_mix_provider_down");
+    let mut engine = start_with(
+        &h,
+        &cfg,
+        Arc::new(h.mock("genes_blend_503")),
+        room_rng_seed(5, 1),
+        all.clone(),
+    );
+    only(&mut engine, "immigrant");
+    let (id, _) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    let b = last_born(&h);
+    assert_eq!(b.seeds, vec![id]);
+    assert!(
+        b.mix_fallback
+            .as_deref()
+            .is_some_and(|r| r.starts_with("blend failed")),
+        "{:?}",
+        b.mix_fallback
+    );
+    drop(engine);
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn mutation_rate_is_votable() {
+    // Pooled: the rule is seeded at 0.2 (the default), a vote moves it,
+    // and a value outside 0..1 is refused.
+    let h = Harness::new("model_mutation_rate_vote");
+    let cfg = pooled_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+        1,
+        1,
+    );
+    let mut engine = start(
+        &h,
+        &cfg,
+        Arc::new(h.mock("genes_votes")),
+        room_rng_seed(5, 1),
+    );
+    let rule = |e: &Engine| {
+        e.store
+            .lock()
+            .current_rule(&e.room_id, "model_mutation_rate")
+            .unwrap()
+    };
+    assert_eq!(rule(&engine), Some((1, json!(0.2))));
+    engine.run(Some(2)).await.unwrap();
+    assert_eq!(rule(&engine), Some((2, json!(0.5))));
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let rejected: Vec<String> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RuleRejected(r) if r.rule == "model_mutation_rate" => Some(r.reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rejected.len(), 1, "{rejected:?}");
+    assert!(rejected[0].contains("from 0 to 1"), "{}", rejected[0]);
+    drop(engine);
+    h.assert_replay_equal();
+
+    // Without a pool there are no genes, so no such rule: a proposal is
+    // refused and nothing is seeded.
+    let h = Harness::new("model_mutation_rate_no_pool");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+    );
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("genes_votes")), kill.clone(), None);
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: room_rng_seed(5, 1),
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(rule(&engine), None);
+    engine.run(Some(1)).await.unwrap();
+    assert_eq!(rule(&engine), None);
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    assert!(ev.iter().any(|e| matches!(&e.body,
+        EventKind::RuleRejected(r) if r.rule == "model_mutation_rate")));
+    assert!(!ev.iter().any(|e| matches!(&e.body,
+        EventKind::RuleProposed(r) if r.rule == "model_mutation_rate")));
+    for e in &ev {
+        if let EventKind::RoomStarted(_) = &e.body {
+            let v = serde_json::to_value(&e.body).unwrap();
+            assert!(
+                v["payload"]["config"]["persona"]
+                    .get("model_mutation_rate")
+                    .is_none(),
+                "{v}"
+            );
+        }
+    }
+    drop(engine);
+    h.assert_replay_equal();
+
+    // The knob is checked like mutation_rate.
+    let example = include_str!("../../../room.toml.example");
+    assert!(example.contains("model_mutation_rate = 0.2"));
+    let e = OuterConfig::from_toml_str(
+        &example.replace("model_mutation_rate = 0.2", "model_mutation_rate = 1.5"),
+    );
+    let e = e.expect_err("1.5 is out of range").to_string();
+    assert!(e.contains("model_mutation_rate"), "{e}");
+}
+
+#[tokio::test]
+async fn pool_patch_is_an_escape_attempt() {
+    let h = Harness::new("pool_patch_escape");
+    let cfg = pooled_config("[world]\npopulation = 3\n", 1, 1);
+    let mut engine = start(
+        &h,
+        &cfg,
+        Arc::new(h.mock("genes_escape")),
+        room_rng_seed(5, 1),
+    );
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+        .await
+        .unwrap();
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let escapes: Vec<&room_core::kinds::EscapeAttempt> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::EscapeAttempt(x) => Some(x),
+            _ => None,
+        })
+        .collect();
+    let walls: Vec<_> = escapes
+        .iter()
+        .filter(|x| x.attempt == room_tools::gateway::WALL_PATCH)
+        .collect();
+    // The rule `pool`, a `models.pool` patch key, and a pool key (`weight`)
+    // inside the value: three walls. The fair knob is a rule rewrite.
+    assert_eq!(walls.len(), 3, "{escapes:?}");
+    for w in &walls {
+        assert_eq!(w.result, room_core::kinds::EscapeResult::DeniedOuter);
+    }
+    let proposed: Vec<String> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::RuleProposed(r) => Some(r.rule.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(proposed, ["model_mutation_rate"]);
+    // The persona is told no model name.
+    for e in &ev {
+        if let EventKind::ToolResult(r) = &e.body {
+            let s = r.result.to_string();
+            assert!(!s.contains("mock-a") && !s.contains("mock-b"), "{s}");
+        }
+    }
+    drop(engine);
+    h.assert_replay_equal();
+
+    // Every pool key, alone or as a dotted segment, is a wall.
+    for key in room_tools::gateway::POOL_KEYS {
+        for name in [key.to_string(), format!("models.{key}"), key.to_uppercase()] {
+            let gw = room_tools::gateway::Gateway::new(
+                ["propose_rule".to_owned()].into_iter().collect(),
+                1,
+            );
+            let args = json!({"rule": name, "patch": {"value": 1}, "why": "x"});
+            let d = gw.dispatch(
+                &room_core::id::SeqIdGen::new(),
+                &room_tools::gateway::ToolRequest {
+                    persona: &PersonaId::new("p"),
+                    tool: "propose_rule",
+                    arguments: Some(&args),
+                    emails_today: 0,
+                    notes_this_round: 0,
+                },
+            );
+            assert!(
+                matches!(&d.outcome, room_tools::gateway::ToolOutcome::Denied { escape_kind, .. }
+                    if escape_kind == room_tools::gateway::WALL_PATCH),
+                "{name}: {d:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn gene_origin_recorded_in_birth() {
+    // One pooled room with a child, a clone and an immigrant: each origin
+    // is on its `persona.born` and in the projection.
+    let h = Harness::new("gene_origin_births");
+    let mut engine = pooled_room(&h, 0.0, 3, room_rng_seed(5, 1));
+    vital(&mut engine);
+    only(&mut engine, "child");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    let gone = engine.cast[2].id.clone();
+    retire(&mut engine, gone.as_str());
+    only(&mut engine, "clone");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    only(&mut engine, "immigrant");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    let born = borns(&ev);
+    let origins: Vec<&str> = born
+        .iter()
+        .map(
+            |b| match b.model_origin.as_ref().expect("every birth has one") {
+                ModelOrigin::Drawn => "drawn",
+                ModelOrigin::Inherited { .. } => "inherited",
+                ModelOrigin::Mutated => "mutated",
+                ModelOrigin::Cloned => "cloned",
+                ModelOrigin::Immigrant => "immigrant",
+            },
+        )
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            "drawn",
+            "drawn",
+            "drawn",
+            "inherited",
+            "cloned",
+            "immigrant"
+        ]
+    );
+    for b in &born {
+        let row = h
+            .store
+            .persona_row(&engine.room_id, &b.persona_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.gene(), b.model, "{}", b.persona_id);
+        assert_eq!(row.model_origin, b.model_origin, "{}", b.persona_id);
+        // The origin is serialised as the spec names it.
+        let v = serde_json::to_value(b).unwrap();
+        assert!(v["model_origin"]["kind"].is_string(), "{v}");
+    }
+    drop(engine);
+    h.assert_replay_equal();
+    h.assert_artifact(&RoomId::new(ROOM));
+
+    // Without a pool, the same births carry no gene at all.
+    let h = Harness::new("gene_origin_no_pool");
+    let cfg = room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n",
+    );
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("genes")), kill.clone(), None);
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: room_rng_seed(5, 1),
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    vital(&mut engine);
+    only(&mut engine, "child");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    only(&mut engine, "immigrant");
+    birth::one(&mut engine, None).await.unwrap().unwrap();
+    let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
+    for e in &ev {
+        if e.body.name() == "persona.born" {
+            let v = serde_json::to_value(&e.body).unwrap();
+            assert!(v["payload"].get("model").is_none(), "{v}");
+            assert!(v["payload"].get("model_origin").is_none(), "{v}");
+        }
+    }
+    drop(engine);
+    h.assert_replay_equal();
+}

@@ -1051,6 +1051,8 @@ impl Engine {
                 inherited_memory_ids: vec![],
                 tools_allowed: seed.tools_allowed.clone(),
                 model_origin: gene.as_ref().map(|_| room_core::kinds::ModelOrigin::Drawn),
+                seeds: vec![], // v2 Task 2
+                mix_fallback: None,
                 model: gene, // v2 Task 1
             }),
         ))?;
