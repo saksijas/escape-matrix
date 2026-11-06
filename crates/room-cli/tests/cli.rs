@@ -145,8 +145,13 @@ impl Rig {
              api_key_env = \"ROOM_TEST_EMBED_KEY\"\nmodel = \"mock-embed\"\ndimensions = 8\n\n\
              [search]\nkind = \"brave\"\nbase_url = \"{search_url}\"\napi_key_env = \"{search_env}\"\n\n\
              [paths]\ndb = \"{db}\"\nexports = \"exports\"\nkill_file = \"{kill}\"\nseeds = \"{seeds}\"\n\n\
-             [world]\npopulation = 3\nrounds_per_day = 2\nmin_day_seconds = 0\n{world}\n\
+             [world]\n{population}rounds_per_day = 2\nmin_day_seconds = 0\n{world}\n\
              [persona]\nmutation_rate = 0.0\n",
+            population = if knobs.contains("population") {
+                ""
+            } else {
+                "population = 3\n"
+            },
             db = self.path("room.db").display(),
             kill = self.path("KILL").display(),
             seeds = repo().join("seeds/personas").display(),
@@ -224,7 +229,8 @@ fn stderr(out: &Output) -> String {
 fn start_with_mock_runs_two_days_and_read_transcript_prints_turns() {
     let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
     let out = rig.ok(&["start", "--room-id", ROOM, "--days", "2", "--seed", "7"]);
-    assert!(out.contains("max_days"), "{out}");
+    // D19: `--days` is a run limit, not an ending.
+    assert!(out.contains("--days limit"), "{out}");
 
     let transcript = rig.ok(&["read", "transcript"]);
     assert!(transcript.contains("## Day 1"), "{transcript}");
@@ -266,7 +272,7 @@ fn start_with_mock_runs_two_days_and_read_transcript_prints_turns() {
 
     let kinds = rig.kinds();
     assert_eq!(kinds.iter().filter(|k| *k == "day.ended").count(), 2);
-    assert_eq!(kinds.last().map(String::as_str), Some("room.ended"));
+    assert!(!kinds.iter().any(|k| k == "room.ended"), "{kinds:?}");
 
     // Export: the bundle under the data dir, and `--all` by date.
     rig.ok(&["export"]);
@@ -281,7 +287,7 @@ fn start_with_mock_runs_two_days_and_read_transcript_prints_turns() {
     }
     let room_json: Value =
         serde_json::from_slice(&std::fs::read(bundle.join("room.json")).unwrap()).unwrap();
-    assert_eq!(room_json["ended"]["reason"], "max_days");
+    assert!(room_json["ended"].is_null());
     rig.ok(&["export", "--all"]);
     let full = rig.path("exports/full");
     let dates: Vec<_> = std::fs::read_dir(&full).unwrap().collect();
@@ -446,15 +452,22 @@ fn second_start_is_refused_and_keeps_the_kill_switch() {
 }
 
 #[test]
-fn resume_of_an_ended_room_is_refused_with_its_reason() {
-    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
-    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+fn resume_of_a_collapsed_room_is_refused_with_its_reason() {
+    // One living persona: the room collapses before day 1 (D14: final).
+    let rig = Rig::mock(
+        "persona_speech.mock.json",
+        "action_queue.search.json",
+        "population = 1\n[social]\ninnovator_fixed = false\n",
+    );
+    let out = rig.ok(&["start", "--room-id", ROOM]);
+    assert!(out.contains("collapsed"), "{out}");
+    assert_eq!(rig.kinds().last().map(String::as_str), Some("room.ended"));
     let before = rig.store().last_seq().unwrap();
     let out = rig.run(&["resume"]);
     assert_eq!(out.status.code(), Some(1));
     let err = stderr(&out);
     assert!(
-        err.contains("has ended") && err.contains("max_days"),
+        err.contains("has ended") && err.contains("collapsed"),
         "{err}"
     );
     assert_eq!(rig.store().last_seq().unwrap(), before);
@@ -634,20 +647,32 @@ fn running_process_waits_resumes_stops_and_a_restart_mints_fresh_ids() {
     assert_eq!(status.code(), Some(4));
     assert_eq!(rig.kinds().last().map(String::as_str), Some("kill.pulled"));
 
-    // With the kill file still there, resume refuses and writes nothing.
-    let before = rig.store().last_seq().unwrap();
-    let refused = rig.run(&["resume", "--days", "1"]);
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(stderr(&refused).contains("kill"), "{}", stderr(&refused));
-    assert_eq!(rig.store().last_seq().unwrap(), before);
-
-    // A real restart: a fresh process, fresh id generator and clock, same
-    // DB. Every id it mints is new.
+    // D20 + a real restart: a fresh process (fresh id generator and
+    // clock, same DB) releases stop-all as a recorded operator act, then
+    // runs. Every id it mints is new.
+    assert!(rig.path("KILL").exists());
     let before_ids = ids(&rig.store());
-    std::fs::remove_file(rig.path("KILL")).unwrap();
-    rig.ok(&["resume", "--days", "1"]);
+    let out = rig.ok(&["resume", "--days", "1"]);
+    assert!(out.contains("stop-all released"), "{out}");
+    assert!(!rig.path("KILL").exists(), "the operator released it");
     let store = rig.store();
     let events = store.events(None).unwrap();
+    let release = events
+        .iter()
+        .position(|e| {
+            matches!(&e.body, room_core::kinds::EventKind::RoomResumed(r) if r.reason.contains("released stop-all"))
+        })
+        .expect("the release is in the log");
+    assert_eq!(
+        events[release].actor.kind,
+        room_core::event::ActorKind::Operator
+    );
+    assert!(
+        events[release..]
+            .iter()
+            .any(|e| matches!(e.body, room_core::kinds::EventKind::DayEnded(_))),
+        "the room ran after the release"
+    );
     assert_eq!(count(&rig, "day.ended"), 3);
     let all = ids(&store);
     let new: Vec<_> = all.iter().skip(before_ids.len()).collect();
@@ -715,4 +740,34 @@ fn a_paid_start_names_its_unverified_prices() {
     assert!(!err.contains("sk-paid-test-value") && !err.contains("search-test-value"));
     let kinds = rig.kinds();
     assert!(!kinds.iter().any(|k| k.starts_with("model.")), "{kinds:?}");
+}
+
+#[test]
+fn days_is_a_run_limit_and_resume_continues() {
+    // Ruling D19.
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    rig.ok(&["start", "--room-id", ROOM, "--days", "1"]);
+    assert_eq!(count(&rig, "day.ended"), 1);
+    let out = rig.ok(&["resume", "--days", "1"]);
+    assert!(out.contains("resumed at day 2"), "{out}");
+    assert_eq!(count(&rig, "day.ended"), 2);
+    assert_eq!(count(&rig, "room.ended"), 0);
+    let resumed = rig
+        .store()
+        .events(None)
+        .unwrap()
+        .into_iter()
+        .find(|e| matches!(e.body, room_core::kinds::EventKind::RoomResumed(_)))
+        .unwrap();
+    assert_eq!(resumed.actor.kind, room_core::event::ActorKind::Operator);
+}
+
+#[test]
+fn unsafe_room_ids_are_refused_before_anything_is_written() {
+    let rig = Rig::mock("persona_speech.mock.json", "action_queue.search.json", "");
+    for bad in ["../escape", "a/b", ".hidden", ""] {
+        let out = rig.run(&["start", "--room-id", bad, "--days", "0"]);
+        assert_eq!(out.status.code(), Some(1), "{bad:?}");
+        assert!(!rig.path("room.db").exists(), "{bad:?}");
+    }
 }

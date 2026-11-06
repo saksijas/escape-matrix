@@ -58,6 +58,7 @@ pub fn all() -> Vec<EventKind> {
             reason: "pause_every_days".into(),
         }),
         K::RoomResumed(RoomResumed {
+            caps_in_force: None,
             reason: "room resume".into(),
         }),
         K::RoomCollapsed(RoomCollapsed {

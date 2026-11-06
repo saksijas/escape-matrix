@@ -186,18 +186,58 @@ fn search_provider(cfg: &OuterConfig) -> String {
     }
 }
 
-// v0 Task 12
-/// `recorded → live` for every cap that differs, as `name a → b, …`;
+// v0 Task 12 fix round 1
+/// The spend limits a room process enforces: the hard caps and the daily
+/// soft cap (the router reads both from the room.toml it booted with).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapsInForce {
+    pub caps: room_core::config::Caps,
+    pub cost_pressure_usd_per_day: f64,
+}
+
+impl CapsInForce {
+    pub fn of(cfg: &OuterConfig) -> Self {
+        Self {
+            caps: cfg.caps.clone(),
+            cost_pressure_usd_per_day: cfg.knobs.world.cost_pressure_usd_per_day,
+        }
+    }
+}
+
+/// The caps in force for `room` as of `until_seq` (all when `None`): the
+/// latest `room.resumed.caps_in_force` (with its seq), else the
+/// `room.started` snapshot's (seq `None`). A pure read of the log.
+pub fn caps_in_force(
+    store: &Store,
+    room: &RoomId,
+    until_seq: Option<u64>,
+) -> Result<(CapsInForce, Option<u64>), EngineError> {
+    if let Some((seq, v)) = store.caps_in_force_at(room, until_seq)? {
+        let c = serde_json::from_value(v).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+        return Ok((c, Some(seq)));
+    }
+    let row = store
+        .room_row(room)?
+        .ok_or_else(|| EngineError::NoRoom(room.clone()))?;
+    let cfg: OuterConfig =
+        serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))?;
+    Ok((CapsInForce::of(&cfg), None))
+}
+
+/// `before → now` for every limit that differs, as `name a → b, …`;
 /// `None` when they are the same.
-pub fn caps_change(
-    recorded: &room_core::config::Caps,
-    live: &room_core::config::Caps,
-) -> Option<String> {
-    let (a, b) = (
-        serde_json::to_value(recorded).ok()?,
-        serde_json::to_value(live).ok()?,
-    );
-    let (a, b) = (a.as_object()?, b.as_object()?);
+pub fn caps_change(recorded: &CapsInForce, live: &CapsInForce) -> Option<String> {
+    let flat = |c: &CapsInForce| -> Option<serde_json::Map<String, serde_json::Value>> {
+        let mut m = serde_json::to_value(&c.caps).ok()?.as_object()?.clone();
+        m.insert(
+            "cost_pressure_usd_per_day".into(),
+            serde_json::to_value(c.cost_pressure_usd_per_day).ok()?,
+        );
+        Some(m)
+    };
+    let (a, b) = (flat(recorded)?, flat(live)?);
+    let (a, b) = (&a, &b);
     let changes: Vec<String> = a
         .iter()
         .filter_map(|(k, v)| {
@@ -399,14 +439,24 @@ impl Engine {
                 (d, r, reason)
             }
         };
-        // v0 Task 12 (carried item 8): the router enforces the live room.toml
-        // caps; the room's reports show the ones `room.started` recorded. When
-        // they differ, the resume says which are in force, in the log.
-        let reason = match caps_change(&snapshot.caps, &cfg.caps) {
-            Some(change) => {
-                format!("{reason}; caps in force are room.toml's, not room.started's: {change}")
-            }
-            None => reason,
+        // v0 Task 12 (carried item 8; fix round 1): the router enforces the
+        // live room.toml caps. When they differ from the ones in force before
+        // (room.started's, or an earlier resume's), `room.resumed` records
+        // them (`caps_in_force`), so the reports, a pure function of the log,
+        // show the caps in force on each day.
+        let live = CapsInForce::of(cfg);
+        let (before, _) = caps_in_force(&store, &room_id, None)?;
+        let (reason, caps_record) = match caps_change(&before, &live) {
+            Some(change) => (
+                format!(
+                    "{reason}; caps in force are room.toml's, not the ones recorded before: {change}"
+                ),
+                Some(
+                    serde_json::to_value(&live)
+                        .map_err(|e| EngineError::Snapshot(e.to_string()))?,
+                ),
+            ),
+            None => (reason, None),
         };
         let mut cast = vec![];
         for id in &room.seating {
@@ -446,9 +496,13 @@ impl Engine {
         };
         // v0 Task 11: an open intervention window is ended by this resume
         // (or, past its timeout, recorded as silence first).
-        if !crate::human::resume_window(&mut engine, &reason)? {
-            let body = EventKind::RoomResumed(RoomResumed { reason });
-            engine.append(engine.event_now(Actor::system("engine"), body))?;
+        // Fix round 1: `room resume` is the operator's act, recorded as theirs.
+        if !crate::human::resume_window(&mut engine, &reason, caps_record.clone())? {
+            let body = EventKind::RoomResumed(RoomResumed {
+                reason,
+                caps_in_force: caps_record,
+            });
+            engine.append(engine.event_now(Actor::operator(), body))?;
         }
         Ok(engine)
     }

@@ -39,8 +39,10 @@ impl KillSwitch {
         }
     }
 
-    /// Removes a kill file left by an earlier `stop-all`. Only `room start`
-    /// calls this; an absent file is not an error.
+    /// Removes a kill file left by an earlier `stop-all`. Only the
+    /// operator's commands call this: `room start`, and `room resume`
+    /// after recording the release (v0 Task 12, ruling D20). An absent file
+    /// is not an error.
     pub fn clear_for_start(&self) -> io::Result<()> {
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),

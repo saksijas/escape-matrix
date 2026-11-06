@@ -188,3 +188,48 @@ pub fn nudge(store: &mut Store, room: &RoomId, text: &str) -> Result<MemoryId, E
     store.append_all(vec![nudged, memory])?;
     Ok(memory_id)
 }
+
+// v0 Task 12 fix round 1 (ruling D20)
+/// `room resume` after `room stop-all`: the operator releases the kill
+/// switch. Records `room.resumed { reason: "the operator released stop-all
+/// …" }` from the operator first (in the room's current day), then removes
+/// the kill file. Only this operator command and `room start` ever clear
+/// it; nothing a persona or the room process can reach calls either.
+/// Refused, writing nothing, when the switch is not pulled. (Reuses
+/// `room.resumed` instead of a new kind: event kinds are exactly design
+/// §5.8. Like any `room.resumed`, it also ends an intervention window that
+/// was open when the switch was pulled.)
+pub fn release_stop_all(
+    store: &mut Store,
+    room: &RoomId,
+    kill: &room_tools::KillSwitch,
+) -> Result<Event, EngineError> {
+    if !kill.is_pulled() {
+        return Err(EngineError::Action("the kill switch is not pulled".into()));
+    }
+    let day = room_day(store, room)?;
+    let reason = format!(
+        "the operator released stop-all: the kill file {} is removed and the room continues",
+        kill.path().display()
+    );
+    let event = store.append(
+        store
+            .new_event(
+                Actor::operator(),
+                EventKind::RoomResumed(room_core::kinds::RoomResumed {
+                    reason,
+                    caps_in_force: None,
+                }),
+            )
+            .session(SessionId::new(room.as_str()))
+            .day(day),
+    )?;
+    kill.clear_for_start().map_err(|e| {
+        EngineError::Action(format!(
+            "release recorded ({}), but the kill file {} could not be removed: {e}",
+            event.id,
+            kill.path().display()
+        ))
+    })?;
+    Ok(event)
+}

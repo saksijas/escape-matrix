@@ -847,7 +847,10 @@ cargo build --release
 A day takes at least `min_day_seconds` (60 in the example) of real time.
 The run writes `room.db`, `exports/<room>/reports/` and `room.db.lock` in
 the current directory (all git-ignored); `room export` writes the full
-bundle next to them. Exit codes: 0 done (`--days` reached or collapsed),
-1 refused, 2 usage, 3 budget wall, 4 kill switch. One `room.db` holds one
-room: delete `room.db*` to start a fresh one (a second `room start` is
-refused; `room resume` continues the existing room unless it has ended).
+bundle next to them. `--days N` is a run limit: the process stops after N
+days and the room stays alive, so `room resume --days N` continues it.
+Exit codes: 0 done (the `--days` limit reached, or the room collapsed —
+the only ending), 1 refused, 2 usage, 3 budget wall, 4 kill switch
+(`room resume` releases `stop-all` and records that it did). One `room.db`
+holds one room: delete `room.db*` to start a fresh one (a second
+`room start` is refused).

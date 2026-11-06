@@ -142,13 +142,15 @@ async fn operator_resume_from_another_connection_ends_the_wait() {
     let k = kinds(&h);
     assert!(!k.iter().any(|k| k == "human.silent"), "{k:?}");
     let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
-    let resumed = ev
+    let (resumed, actor) = ev
         .iter()
         .find_map(|e| match &e.body {
-            EventKind::RoomResumed(r) => Some(r.reason.clone()),
+            EventKind::RoomResumed(r) => Some((r.reason.clone(), e.actor.kind)),
             _ => None,
         })
         .unwrap();
+    // Fix round 1: the operator's resume is recorded as the operator's.
+    assert_eq!(actor, room_core::event::ActorKind::Operator);
     assert!(
         resumed.contains("operator ended the intervention window after day 1"),
         "{resumed}"

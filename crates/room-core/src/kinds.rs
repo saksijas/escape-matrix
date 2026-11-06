@@ -196,6 +196,13 @@ payloads! {
 
     pub struct RoomResumed {
         pub reason: String,
+        /// v0 Task 12 fix round 1: the caps the resumed process enforces
+        /// (`{"caps": <room.toml [caps]>, "cost_pressure_usd_per_day": n}`),
+        /// recorded when they differ from the ones in force before (the
+        /// `room.started` snapshot or an earlier resume). Absent otherwise,
+        /// and never serialised when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caps_in_force: Option<Value>,
     }
 
     /// Fewer than 2 living personas: an outcome, not an error.

@@ -256,3 +256,98 @@ async fn operator_resume_inside_the_window_is_not_silence() {
     );
     h.assert_replay_equal();
 }
+
+// v0 Task 12 fix round 1 (review finding 1): a resume with changed caps
+// records them in `room.resumed.caps_in_force`, and the report — still a
+// pure read of the log — shows the caps in force on its day.
+#[tokio::test]
+async fn report_shows_the_caps_in_force_after_a_resume() {
+    const ROOM: &str = "room-report-caps";
+    let h = Harness::new("report_caps");
+    let knobs = "[world]\npopulation = 2\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n";
+    let cfg = room_e2e::with_seeds(room_e2e::mock_config(knobs));
+    let mut engine = start(&h, ROOM, &cfg, "persona_speech");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    // room.toml edited: every USD cap 5, soft cap 4.
+    let knobs2 = "[world]\npopulation = 2\nrounds_per_day = 1\ncost_pressure_usd_per_day = 4.0\n\
+                  [persona]\nmutation_rate = 0.0\n";
+    let cfg2 = room_e2e::with_seeds(room_e2e::mock_config_capped(knobs2, 5.0));
+    let kill = h.kill_switch();
+    let mock: Arc<MockTransport> = Arc::new(h.mock("persona_speech"));
+    let router = room_e2e::mock_router(&cfg2, mock, kill.clone(), None);
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg2,
+        router,
+        Arc::new(room_e2e::NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+
+    let ev = events(&h, ROOM);
+    let resumed = ev
+        .iter()
+        .find(|e| matches!(e.body, EventKind::RoomResumed(_)))
+        .unwrap();
+    assert_eq!(resumed.actor.kind, room_core::event::ActorKind::Operator);
+    let EventKind::RoomResumed(r) = &resumed.body else {
+        unreachable!()
+    };
+    let caps = r.caps_in_force.as_ref().expect("caps recorded");
+    assert_eq!(caps["caps"]["weekly_usd_cap"], 5.0);
+    assert_eq!(caps["cost_pressure_usd_per_day"], 4.0);
+    assert!(
+        r.reason.contains("weekly_usd_cap 75.0 → 5.0"),
+        "{}",
+        r.reason
+    );
+
+    let day1 = report::render(&h.store, &RoomId::new(ROOM), 1).unwrap();
+    assert!(
+        day1.contains("daily hard cap")
+            && day1.contains("of the $10.00 daily hard cap (soft cap $10.00)"),
+        "{day1}"
+    );
+    assert!(day1.contains("of the $75.00 weekly cap"), "{day1}");
+    assert!(!day1.contains("Caps in force since"), "{day1}");
+    let day2 = report::render(&h.store, &RoomId::new(ROOM), 2).unwrap();
+    assert!(
+        day2.contains("of the $5.00 daily hard cap (soft cap $4.00)"),
+        "{day2}"
+    );
+    assert!(day2.contains("of the $5.00 weekly cap"), "{day2}");
+    assert!(day2.contains("of the $5.00 session cap"), "{day2}");
+    assert!(
+        day2.contains(&format!(
+            "- Caps in force since the resume at seq {}",
+            resumed.seq
+        )),
+        "{day2}"
+    );
+
+    // A second resume with the same caps records nothing new.
+    let kill = h.kill_switch();
+    let mock: Arc<MockTransport> = Arc::new(h.mock("persona_speech"));
+    let router = room_e2e::mock_router(&cfg2, mock, kill.clone(), None);
+    let engine = Engine::resume(
+        h.open_store(),
+        &cfg2,
+        router,
+        Arc::new(room_e2e::NoSearch),
+        kill,
+        RoomId::new(ROOM),
+    )
+    .unwrap();
+    drop(engine);
+    let last = events(&h, ROOM).pop().unwrap();
+    let EventKind::RoomResumed(r) = &last.body else {
+        panic!("{:?}", last.body)
+    };
+    assert!(r.caps_in_force.is_none());
+    h.assert_replay_equal();
+}

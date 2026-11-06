@@ -2039,3 +2039,64 @@ named; diff/history over a harness-built DB; D18 across processes
 → exit 4 → resume refused while the kill file stays → fresh-process
 restart, all ids unique); the unverified-price warning (`--days 0`, no
 call).
+
+**Task 12 fix round 1 (review finding 1; rulings D19, D20; minors).** Supersedes the lines above where they differ.
+- **Caps in force are in the log.** `RoomResumed` gains `caps_in_force: Option<Value>`
+  (`#[serde(default, skip_serializing_if = "Option::is_none")]`, so every
+  earlier event and golden serialises unchanged):
+  `{"caps": <room.toml [caps]>, "cost_pressure_usd_per_day": n}`.
+  `Engine::resume` records it when the live room.toml's limits differ from
+  the ones in force before (`engine::caps_in_force(store, room, until_seq)`:
+  the latest recorded `caps_in_force`, else the `room.started` snapshot's),
+  and its reason says "caps in force are room.toml's, not the ones recorded
+  before: <name a → b, …>". `engine::CapsInForce { caps, cost_pressure_usd_per_day }`;
+  `caps_change(&CapsInForce, &CapsInForce)`. `Store::caps_in_force_at`.
+- **Report:** `render` uses the caps in force at its cut for the daily hard
+  cap, soft cap, weekly and session lines; after a recorded change it adds
+  `- Caps in force since the resume at seq S (room.toml changed): <changes>`.
+  Still a pure function of the log. `costs.json` gains
+  `caps_in_force_recorded` / `caps_in_force_since_seq`; `room read costs`
+  prints `caps_in_force` (from the log), `cost_pressure_usd_per_day_in_force`,
+  `room_toml_caps` (live file) and a `caps_note` (also says when room.toml
+  now differs and takes effect at the next start or resume).
+- **D19: `--days N` is a run limit.** Reaching it prints "stopped after its
+  --days limit (day d ended); `room resume` continues it" and exits 0 with
+  no `room.ended`. `room.ended` is written only on collapse (`collapsed`,
+  final). `room resume --days N` runs N more days.
+- **D20: `room resume` releases `stop-all`.** With the kill file present
+  (and no other process holding the lock) it calls
+  `actions::release_stop_all(store, room, kill)`: appends `room.resumed
+  { reason: "the operator released stop-all: the kill file <path> is
+  removed and the room continues" }` from the **operator** (envelope day =
+  the room's current day), then removes the file, then resumes and runs.
+  No new kind (kinds stay exactly design §5.8); like any `room.resumed`, it
+  also ends an intervention window that was open when stop-all was pulled.
+  The room process never clears the file. `KillSwitch::clear_for_start` doc
+  updated; the Killed message now points at `room resume`.
+- **Operator actor:** `room.resumed` written by `Engine::resume` (plain and
+  "operator ended the intervention window") and by `human::end_window` is
+  `Actor::operator()`. After a timeout, `human.silent` stays `system/engine`;
+  the following `room.resumed` is the operator's on the resume paths and
+  `system/engine` in the waiting process's gate. Goldens regenerated:
+  `permanent_identity` (3 lines) and `selection_birth` (1 line), only the
+  `room.resumed` actor.
+- **Race closed:** `Store::append_all_if(cond, events)` checks `cond` and
+  writes in one `BEGIN IMMEDIATE` transaction (`Ok(None)` = nothing
+  written); `room_store::resumed_after(conn, room, seq)`. Used by the
+  silence path (gate and resume), `resume_window` and `end_window`
+  (`NoWindow` when the guard fails), so two processes never both close one
+  window.
+- **Ids as file names:** `export::file_id` is public; the CLI applies it to
+  the room id of a single-room export and validates `start --room-id` before
+  anything is touched.
+- **Tests:** 206 pass, 0 ignored. New: room-store
+  `append_all_if_writes_only_when_the_guard_holds`; room-e2e
+  `report_shows_the_caps_in_force_after_a_resume`; room-cli
+  `days_is_a_run_limit_and_resume_continues`,
+  `unsafe_room_ids_are_refused_before_anything_is_written`. Changed:
+  `start_with_mock_runs_two_days…` (no `room.ended`),
+  `resume_of_a_collapsed_room_is_refused_with_its_reason` (was the ended
+  `max_days` room; population 1 collapses before day 1),
+  `running_process_waits…` (resume after stop-all releases it, the release
+  is an operator `room.resumed` and the room runs day 3),
+  `operator_resume_from_another_connection_ends_the_wait` (operator actor).

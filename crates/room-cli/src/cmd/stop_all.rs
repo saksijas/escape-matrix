@@ -2,8 +2,9 @@
 //!
 //! Writes `paths.kill_file`. Every room process checks it before each
 //! model call, search and turn, records `kill.pulled` once and stops
-//! (exit 4). Only `room start` clears it; `room resume` refuses while it is
-//! there. Needs no key and no database.
+//! (exit 4). Only operator commands clear it: `room start`, and
+//! `room resume`, which records the release first (ruling D20); the room
+//! process never does. Needs no key and no database.
 
 use super::{CmdResult, Ctx, Exit, kill_switch, load_config};
 

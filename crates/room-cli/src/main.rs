@@ -1,14 +1,16 @@
 //! `room` — the Room binary (spec §15.1, §15.4; design §5.8).
 //!
 //! v0 Task 12: the commands. Exit codes:
-//! - `0` the command did what it says (a run reached `--days` or the room
-//!   collapsed; both record `room.ended`);
+//! - `0` the command did what it says (a run reached its `--days` limit —
+//!   the room stays alive for `room resume`, ruling D19 — or the room
+//!   collapsed, which records `room.ended` and is final);
 //! - `1` refused or failed (the message says why; nothing secret is
 //!   printed, only env var names);
 //! - `2` usage (clap);
 //! - `3` a run stopped at a budget wall (`room.paused`; `room resume`
 //!   continues it once the caps have room);
-//! - `4` a run stopped at the kill switch (`room stop-all`).
+//! - `4` a run stopped at the kill switch (`room stop-all`; `room resume`
+//!   releases it as a recorded operator act, ruling D20).
 
 use std::path::PathBuf;
 use std::process::ExitCode;

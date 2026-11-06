@@ -501,3 +501,36 @@ fn append_all_is_one_transaction() {
         store.dump().unwrap()
     );
 }
+
+// v0 Task 12 fix round 1: a guarded batch is checked and written in one
+// IMMEDIATE transaction; a false guard writes nothing.
+#[test]
+fn append_all_if_writes_only_when_the_guard_holds() {
+    let mut store = fresh();
+    put_system(&mut store, born("revenue"));
+    let before = (events(&store), store.dump().unwrap());
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let none = store
+        .append_all_if(
+            |c| {
+                let n: i64 = c.query_row("SELECT COUNT(*) FROM personas", [], |r| r.get(0))?;
+                Ok(n == 0)
+            },
+            vec![a],
+        )
+        .unwrap();
+    assert!(none.is_none());
+    assert_eq!((events(&store), store.dump().unwrap()), before);
+    let a = store.new_event(Actor::system("test"), born("skeptic"));
+    let some = store
+        .append_all_if(
+            |c| {
+                let n: i64 = c.query_row("SELECT COUNT(*) FROM personas", [], |r| r.get(0))?;
+                Ok(n == 1)
+            },
+            vec![a],
+        )
+        .unwrap();
+    assert_eq!(some.map(|v| v.len()), Some(1));
+    assert_eq!(events(&store), before.0 + 1);
+}

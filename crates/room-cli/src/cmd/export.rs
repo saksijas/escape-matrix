@@ -31,7 +31,8 @@ pub fn run(ctx: &Ctx, a: ExportArgs) -> CmdResult {
         return Ok(Exit::Ok);
     }
     let room = resolve_room(&store, a.room_id.as_deref())?;
-    let out = root.join(room.as_str());
+    // Fix round 1: the room id becomes a directory name.
+    let out = root.join(export::file_id(room.as_str()).map_err(|e| e.to_string())?);
     let files = export::write_bundle(&store, &room, &out).map_err(|e| e.to_string())?;
     println!("exported {} files to {}", files.len(), out.display());
     Ok(Exit::Ok)

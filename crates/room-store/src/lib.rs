@@ -33,6 +33,8 @@ pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
 // v0 Task 11
 pub use queries::{ActionRequest, PauseRow};
+// v0 Task 12 fix round 1
+pub use queries::resumed_after;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -155,6 +157,32 @@ impl Store {
         }
         tx.commit()?;
         Ok(out)
+    }
+
+    // v0 Task 12 fix round 1
+    /// [`Store::append_all`] guarded by `cond`, checked inside the same
+    /// `BEGIN IMMEDIATE` transaction (the write lock is taken first), so
+    /// two processes cannot both pass the check and both append. `Ok(None)`
+    /// when `cond` is false: nothing is written.
+    pub fn append_all_if(
+        &mut self,
+        cond: impl FnOnce(&Connection) -> Result<bool, StoreError>,
+        events: Vec<NewEvent>,
+    ) -> Result<Option<Vec<Event>>, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !cond(&tx)? {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(events.len());
+        for new in events {
+            let event = new.with_seq(next_seq(&tx)?);
+            write(&tx, &event)?;
+            out.push(event);
+        }
+        tx.commit()?;
+        Ok(Some(out))
     }
 
     /// Writes an already-recorded event (replay). Its `seq` must be above

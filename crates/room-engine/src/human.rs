@@ -22,7 +22,7 @@ use room_core::config::OuterConfig;
 use room_core::event::{Actor, Event};
 use room_core::id::{RoomId, SessionId};
 use room_core::kinds::{EventKind, HumanSilent, RoomPaused, RoomResumed};
-use room_store::{PauseRow, Store, StoreError};
+use room_store::{PauseRow, Store, StoreError, resumed_after};
 
 use crate::engine::{Engine, EngineError};
 use crate::search::HOUR_MS;
@@ -61,13 +61,19 @@ fn timed_out_at(
     Ok((waited >= limit).then(|| u32::try_from(waited / HOUR_MS).unwrap_or(u32::MAX)))
 }
 
-/// `human.silent` then `room.resumed`, one transaction.
+/// `human.silent` (`system/engine`) then `room.resumed` (`resumer`), one
+/// transaction, written only if nothing resumed the room after the pause
+/// meanwhile (fix round 1: checked inside the transaction, so a waiting
+/// process and an operator `room resume` never both close one window).
+/// `false` when someone else already did.
 fn record_silence(
     engine: &mut Engine,
     pause: &PauseRow,
     waited_hours: u32,
     reason_prefix: &str,
-) -> Result<(), EngineError> {
+    resumer: Actor,
+    caps_in_force: Option<serde_json::Value>,
+) -> Result<bool, EngineError> {
     let day = pause.day.unwrap_or(engine.day);
     let silent = engine
         .event(
@@ -82,12 +88,20 @@ fn record_silence(
     );
     let resumed = engine
         .event_now(
-            Actor::system("engine"),
-            EventKind::RoomResumed(RoomResumed { reason }),
+            resumer,
+            EventKind::RoomResumed(RoomResumed {
+                reason,
+                caps_in_force,
+            }),
         )
         .caused_by(silent.id.clone());
-    engine.store.append_all(vec![silent, resumed])?;
-    Ok(())
+    let room = engine.room_id.clone();
+    let seq = pause.seq;
+    let written = engine.store.append_all_if(
+        |c| Ok(!resumed_after(c, &room, seq)?),
+        vec![silent, resumed],
+    )?;
+    Ok(written.is_some())
 }
 
 /// The gate before and after every day. `true` = the room is paused: a
@@ -107,7 +121,9 @@ pub(crate) fn gate(engine: &mut Engine) -> Result<bool, EngineError> {
             }
             match timed_out(engine, &p)? {
                 Some(hours) => {
-                    record_silence(engine, &p, hours, "")?;
+                    // Written, or someone resumed it meanwhile: either way
+                    // the window is closed.
+                    record_silence(engine, &p, hours, "", Actor::system("engine"), None)?;
                     Ok(false)
                 }
                 None => Ok(true),
@@ -131,7 +147,11 @@ pub(crate) fn gate(engine: &mut Engine) -> Result<bool, EngineError> {
 /// `room resume` with an open window: `room.resumed { reason }` caused by
 /// the pause, or, past the timeout, the silence first. `false` when no
 /// window is open (the caller records its own `room.resumed`).
-pub(crate) fn resume_window(engine: &mut Engine, reason: &str) -> Result<bool, EngineError> {
+pub(crate) fn resume_window(
+    engine: &mut Engine,
+    reason: &str,
+    caps_in_force: Option<serde_json::Value>,
+) -> Result<bool, EngineError> {
     let Some(p) = engine
         .store
         .last_pause(&engine.room_id, INTERVENTION_REASON)?
@@ -139,20 +159,30 @@ pub(crate) fn resume_window(engine: &mut Engine, reason: &str) -> Result<bool, E
     else {
         return Ok(false);
     };
+    // Fix round 1: the operator resumes; the silence stays the system's.
     if let Some(hours) = timed_out(engine, &p)? {
-        record_silence(engine, &p, hours, &format!("{reason}; "))?;
-        return Ok(true);
+        return record_silence(
+            engine,
+            &p,
+            hours,
+            &format!("{reason}; "),
+            Actor::operator(),
+            caps_in_force,
+        );
     }
     let day = p.day.unwrap_or(engine.day);
     let body = EventKind::RoomResumed(RoomResumed {
         reason: format!("{reason}; the operator ended the intervention window after day {day}"),
+        caps_in_force,
     });
-    engine.append(
-        engine
-            .event_now(Actor::system("engine"), body)
-            .caused_by(p.event_id),
-    )?;
-    Ok(true)
+    let resumed = engine
+        .event_now(Actor::operator(), body)
+        .caused_by(p.event_id);
+    let room = engine.room_id.clone();
+    let written = engine
+        .store
+        .append_all_if(|c| Ok(!resumed_after(c, &room, p.seq)?), vec![resumed])?;
+    Ok(written.is_some())
 }
 
 // v0 Task 12 (ruling D18): the long-running process waits through a window.
@@ -211,15 +241,24 @@ pub fn end_window(store: &mut Store, room: &RoomId) -> Result<Event, EngineError
             format!("{reason}; the operator ended the intervention window after day {day}"),
         ),
     };
+    // Fix round 1: the operator's act, by the operator; written only if
+    // the waiting process did not close the window in the same instant.
     let resumed = store
         .new_event(
-            Actor::system("engine"),
-            EventKind::RoomResumed(RoomResumed { reason: cause.1 }),
+            Actor::operator(),
+            EventKind::RoomResumed(RoomResumed {
+                reason: cause.1,
+                caps_in_force: None,
+            }),
         )
         .session(session)
         .day(next)
         .caused_by(cause.0);
     batch.push(resumed);
-    let mut written = store.append_all(batch)?;
-    Ok(written.pop().expect("one room.resumed"))
+    let seq = p.seq;
+    let written = store.append_all_if(|c| Ok(!resumed_after(c, room, seq)?), batch)?;
+    match written.and_then(|mut w| w.pop()) {
+        Some(e) => Ok(e),
+        None => Err(EngineError::NoWindow(room.clone())),
+    }
 }

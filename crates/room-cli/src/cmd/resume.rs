@@ -23,8 +23,8 @@ pub struct ResumeArgs {
     /// The room (default: the DB's only room).
     #[arg(long)]
     pub room_id: Option<String>,
-    /// Run this many more days, then record `room.ended` (max_days); `0`
-    /// records the resume and runs nothing.
+    /// Run at most this many more days, then stop the process; the room
+    /// stays alive (ruling D19). `0` records the resume and runs nothing.
     #[arg(long)]
     pub days: Option<u32>,
     /// The price table.
@@ -80,14 +80,18 @@ pub fn run(ctx: &Ctx, a: ResumeArgs) -> CmdResult {
             "room {room} has ended ({reason} after day {days}); an ended room does not resume"
         ));
     }
-    // A pulled switch would only record `kill.pulled` again; the operator
-    // removes the file on purpose (only `room start` clears it).
+    // Ruling D20: `room resume` is the operator's decision to release
+    // `stop-all`. The release is recorded first, then the file removed.
+    let mut store = store;
     let kill = kill_switch(cfg);
     if kill.is_pulled() {
-        return Err(format!(
-            "the kill switch is pulled ({}); remove that file to resume",
+        let e = room_engine::actions::release_stop_all(&mut store, &room, &kill)
+            .map_err(|e| e.to_string())?;
+        println!(
+            "room {room}: stop-all released ({}); {} removed",
+            e.id,
             kill.path().display()
-        ));
+        );
     }
     // `cfg` builds nothing here (the router and search came from `boot`);
     // `Engine::resume` reads from it only the operational paths

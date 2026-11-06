@@ -1327,3 +1327,47 @@ impl Store {
         Ok(out)
     }
 }
+
+// v0 Task 12 fix round 1
+/// Whether `room` recorded a `room.resumed` after `seq` (on `conn`, so it
+/// can run inside [`Store::append_all_if`]'s transaction).
+pub fn resumed_after(
+    conn: &rusqlite::Connection,
+    room: &RoomId,
+    seq: i64,
+) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+         AND kind = 'room.resumed' AND seq > ?2)",
+        (room.as_str(), seq),
+        |r| r.get(0),
+    )?)
+}
+
+impl Store {
+    /// The latest `room.resumed.caps_in_force` of `room` at or before
+    /// `until_seq` (all when `None`), with its seq.
+    pub fn caps_in_force_at(
+        &self,
+        room: &RoomId,
+        until_seq: Option<u64>,
+    ) -> Result<Option<(u64, Value)>, StoreError> {
+        let until = i64::try_from(until_seq.unwrap_or(i64::MAX as u64)).unwrap_or(i64::MAX);
+        let row: Option<(i64, String)> = self
+            .conn()
+            .query_row(
+                "SELECT seq, json_extract(json, '$.payload.caps_in_force') FROM events \
+                 WHERE session_id = ?1 AND kind = 'room.resumed' AND seq <= ?2 \
+                 AND json_extract(json, '$.payload.caps_in_force') IS NOT NULL \
+                 ORDER BY seq DESC LIMIT 1",
+                (room.as_str(), until),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(seq, json)| {
+            let seq = u64::try_from(seq).map_err(|_| StoreError::Corrupt(format!("seq {seq}")))?;
+            Ok((seq, serde_json::from_str(&json)?))
+        })
+        .transpose()
+    }
+}

@@ -11,8 +11,9 @@
 //!
 //! [`render`] is a pure function of the event log: it reads the room's
 //! events up to (not including) day N's `day.ended` — so rendering again
-//! later gives the same bytes — plus the room's recorded caps
-//! (`room.started` config), and never calls a model or the clock. Every
+//! later gives the same bytes — plus the caps in force at that cut (the
+//! latest `room.resumed.caps_in_force`, else the `room.started` config;
+//! v0 Task 12 fix round 1), and never calls a model or the clock. Every
 //! list is in a fixed order (event order, or by persona id), and every
 //! persona-written string is capped and flattened to one line.
 //!
@@ -404,14 +405,29 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         usd(models),
         usd(searches)
     );
-    match &config {
-        Some(c) => {
+    // v0 Task 12 fix round 1: the caps in force as of this report's cut
+    // (room.started's, or the latest resume that recorded room.toml's);
+    // still a pure read of the log.
+    let in_force = match &config {
+        Some(_) => Some(crate::engine::caps_in_force(store, room, Some(last_seq))?),
+        None => None,
+    };
+    match (&config, in_force) {
+        (Some(start), Some((c, since))) => {
+            if let Some(seq) = since {
+                let _ = writeln!(
+                    out,
+                    "- Caps in force since the resume at seq {seq} (room.toml changed): {}",
+                    crate::engine::caps_change(&crate::engine::CapsInForce::of(start), &c)
+                        .unwrap_or_else(|| "same as at start".into())
+                );
+            }
             let _ = writeln!(
                 out,
                 "- Rolling 24 h: {} of the {} daily hard cap (soft cap {})",
                 usd(day_spent),
                 cap_usd(c.caps.usd_per_day),
-                cap_usd(c.knobs.world.cost_pressure_usd_per_day)
+                cap_usd(c.cost_pressure_usd_per_day)
             );
             let _ = writeln!(
                 out,
@@ -426,7 +442,7 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
                 cap_usd(c.caps.usd_per_session)
             );
         }
-        None => {
+        _ => {
             let _ = writeln!(out, "- caps: not recorded");
         }
     }

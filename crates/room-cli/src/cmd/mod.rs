@@ -335,9 +335,10 @@ fn days_ended(engine: &Engine) -> Result<u32, String> {
 }
 
 /// Runs the room (D18: waiting through intervention windows, polling every
-/// `POLL_SECONDS` of real time) and records `room.ended` when the run
-/// reached `--days` or the room collapsed. A kill or a budget wall leaves
-/// the room resumable (no `room.ended`).
+/// `POLL_SECONDS` of real time). `room.ended` is recorded only when the
+/// room collapses (D14). Reaching `--days` is a run limit (ruling D19): the
+/// process stops and the room stays alive for `room resume`; so do a kill
+/// and a budget wall.
 pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -362,7 +363,10 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
     };
     match outcome {
         DayOutcome::Completed => {
-            println!("{}", end(&mut engine, StopReason::MaxDays)?);
+            println!(
+                "room {room} stopped after its --days limit (day {} ended); `room resume` continues it",
+                days_ended(&engine)?
+            );
             Ok(Exit::Ok)
         }
         DayOutcome::Collapsed => {
@@ -372,7 +376,7 @@ pub fn run_room(mut engine: Engine, days: Option<u32>) -> CmdResult {
         DayOutcome::Killed => {
             eprintln!(
                 "room {room} stopped: the kill switch is pulled ({}); \
-                 remove that file and `room resume` to continue",
+                 `room resume` releases it (recorded) and continues",
                 engine.kill.path().display()
             );
             Ok(Exit::Killed)

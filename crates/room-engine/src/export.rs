@@ -74,9 +74,9 @@ fn snapshot(store: &Store, room: &RoomId) -> Result<OuterConfig, EngineError> {
     serde_json::from_value(row.config).map_err(|e| EngineError::Snapshot(e.to_string()))
 }
 
-/// A persona id as a file name; anything that could leave the directory
+/// An id (persona or room) as a file name; anything that could leave the directory
 /// is refused (ids are minted by code, so this never fires in practice).
-fn file_id(id: &str) -> Result<&str, EngineError> {
+pub fn file_id(id: &str) -> Result<&str, EngineError> {
     let ok = !id.is_empty()
         && id
             .chars()
@@ -390,6 +390,7 @@ struct Tally {
 /// of the log; `room read costs` adds them.
 pub fn costs_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     let cfg = snapshot(store, room)?;
+    let (in_force, in_force_since) = crate::engine::caps_in_force(store, room, None)?;
     let costed = rows(
         store,
         "SELECT seq, kind, actor_id, json_extract(json, '$.day') AS day, usd, \
@@ -464,6 +465,9 @@ pub fn costs_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
         "by_day": by_day.iter().map(|(d, u)| json!({"day": d, "usd": u})).collect::<Vec<_>>(),
         "by_actor": by_actor.iter().map(|(a, u)| json!({"actor": a, "usd": u})).collect::<Vec<_>>(),
         "caps_recorded": cfg.caps,
+        // v0 Task 12 fix round 1: what the room process enforces, per the log.
+        "caps_in_force_recorded": in_force,
+        "caps_in_force_since_seq": in_force_since,
         "cost_pressure_usd_per_day_recorded": cfg.knobs.world.cost_pressure_usd_per_day,
         "budget_clamps": arr(clamps),
     }))

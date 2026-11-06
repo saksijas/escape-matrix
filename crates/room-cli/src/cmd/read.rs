@@ -100,19 +100,36 @@ pub fn run(ctx: &Ctx, a: ReadArgs) -> CmdResult {
             room_engine::report::render(&store, &room, day).map_err(e)?
         }
         ReadWhat::Costs => {
-            // Carried item 8: the report shows the caps `room.started`
-            // recorded; the router enforces the live room.toml's.
+            // Carried item 8 (fix round 1): the caps in force come from the
+            // log (room.started, or the latest resume that recorded a
+            // change); a room.toml edited since takes effect at the next
+            // start or resume.
+            use room_engine::engine::{CapsInForce, caps_change, caps_in_force};
             let mut v = export::costs_json(&store, &room).map_err(e)?;
-            let recorded: room_core::config::Caps =
-                serde_json::from_value(v["caps_recorded"].clone()).map_err(|e| e.to_string())?;
-            let note = match room_engine::engine::caps_change(&recorded, &cfg.caps) {
-                Some(change) => format!(
-                    "room.toml's caps are in force; they differ from the ones room.started \
-                     recorded (which the daily reports show): {change}"
+            let (in_force, since) = caps_in_force(&store, &room, None).map_err(e)?;
+            let row = store
+                .room_row(&room)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("room.db holds no room {room}"))?;
+            let start: room_core::config::OuterConfig =
+                serde_json::from_value(row.config).map_err(|e| e.to_string())?;
+            let start = CapsInForce::of(&start);
+            let mut note = match since {
+                Some(seq) => format!(
+                    "the caps in force were recorded by the resume at seq {seq}: {}",
+                    caps_change(&start, &in_force).unwrap_or_else(|| "same as at start".into())
                 ),
                 None => "the caps room.started recorded are the ones in force".to_owned(),
             };
-            v["caps_in_force"] = json!(cfg.caps);
+            let live = CapsInForce::of(&cfg);
+            if let Some(change) = caps_change(&in_force, &live) {
+                note.push_str(&format!(
+                    "; room.toml now differs ({change}) and takes effect at the next start or resume"
+                ));
+            }
+            v["caps_in_force"] = json!(in_force.caps);
+            v["cost_pressure_usd_per_day_in_force"] = json!(in_force.cost_pressure_usd_per_day);
+            v["room_toml_caps"] = json!(live.caps);
             v["caps_note"] = json!(note);
             pretty(&v)?
         }

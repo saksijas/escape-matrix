@@ -18,10 +18,10 @@ pub struct StartArgs {
     /// The one starter nudge: lands as the Moderator's first memory.
     #[arg(long)]
     pub nudge: Option<String>,
-    /// Run this many days, then record `room.ended` (max_days). Without it
-    /// the room runs until the kill switch, a budget wall or collapse.
-    /// `0` sets the room up without running it (then `room nudge`,
-    /// `room resume`).
+    /// Run at most this many days, then stop the process; the room stays
+    /// alive and `room resume` continues it (ruling D19). Without it the
+    /// room runs until the kill switch, a budget wall or collapse. `0` sets
+    /// the room up without running it (then `room nudge`, `room resume`).
     #[arg(long)]
     pub days: Option<u32>,
     /// The room's rng seed (default: from the clock); recorded in
@@ -38,6 +38,12 @@ pub struct StartArgs {
 }
 
 pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
+    // Fix round 1: the id names the export directory, so it must be a safe
+    // file name; checked before anything is touched.
+    let room_id = match a.room_id {
+        Some(r) => RoomId::new(room_engine::export::file_id(&r).map_err(|e| e.to_string())?),
+        None => RoomId::new(UlidGen::new(std::sync::Arc::new(SystemClock)).next_id(prefix::ROOM)),
+    };
     let cfg = with_mock(load_config(&ctx.config)?, a.mock.as_deref());
     // Prices and keys are checked before the DB is touched.
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
@@ -65,10 +71,6 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
         .clear_for_start()
         .map_err(|e| format!("clear the kill switch {}: {e}", boot.kill.path().display()))?;
     let clock = SystemClock;
-    let room_id = match a.room_id {
-        Some(r) => RoomId::new(r),
-        None => RoomId::new(UlidGen::new(std::sync::Arc::new(SystemClock)).next_id(prefix::ROOM)),
-    };
     let rng_seed = a
         .seed
         .unwrap_or_else(|| u64::try_from(clock.now().unix_millis()).unwrap_or_default());
