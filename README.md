@@ -825,7 +825,7 @@ From design §5 (the how):
 | Plan | [`docs/plans/v0-plan.md`](docs/plans/v0-plan.md) — 14 tasks; real interfaces in [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | Foundation | PR #7: workspace, append-only SQLite store with replay, model router with weekly/daily/session caps, mock, adapters, prices |
 | Retarget (plan Tasks 1–4) | Task 1 event kinds ✅ · Task 2 schema + E2E harness ✅ · Task 3 kill switch, knobs, real transport, failed-call cost ✅ · Task 4 philosophy seeds, cast draw, prompt, first recorded turn ✅ |
-| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 planned |
+| Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 ✅ Linux VPS deploy kit (`deploy/`: systemd unit running `room run`, env-file keys, daily backups; [`docs/deploy.md`](docs/deploy.md)), `room run` (starts or continues; never releases `stop-all`), the process waits out a daily/weekly budget pause |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 
@@ -850,7 +850,19 @@ the current directory (all git-ignored); `room export` writes the full
 bundle next to them. `--days N` is a run limit: the process stops after N
 days and the room stays alive, so `room resume --days N` continues it.
 Exit codes: 0 done (the `--days` limit reached, or the room collapsed —
-the only ending), 1 refused, 2 usage, 3 budget wall, 4 kill switch
-(`room resume` releases `stop-all` and records that it did). One `room.db`
-holds one room: delete `room.db*` to start a fresh one (a second
-`room start` is refused).
+the only ending), 1 refused, 2 usage, 3 a budget wall no wait can free
+(a session cap; a daily or weekly cap is waited out), 4 kill switch
+(`room resume` releases `stop-all` and records that it did), 5 `room run`
+found an ended room. One `room.db` holds one room: delete `room.db*` to
+start a fresh one (a second `room start` is refused).
+
+`room run` is what the server's systemd unit runs: it starts the room
+when `room.db` holds none and continues it otherwise, but never releases
+`stop-all` (exit 4; only your `room resume` does). Same flags as above:
+
+```sh
+./target/release/room --config room.toml.example run \
+  --mock tests/e2e/fixtures/persona_speech.mock.json --days 1
+```
+
+Deploying on a Linux VPS: [`docs/deploy.md`](docs/deploy.md).

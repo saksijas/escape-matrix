@@ -1,0 +1,16 @@
+# Daily backup of room.db and exports/ (deploy/backup.sh; docs/deploy.md).
+[Unit]
+Description=Room backup (room.db + exports)
+
+[Service]
+Type=oneshot
+User=room
+Group=room
+ExecStart=/usr/local/bin/room-backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/room
+ReadOnlyPaths=/var/lib/room /etc/room
+UMask=0077

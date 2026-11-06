@@ -2100,3 +2100,96 @@ call).
   `running_process_waits…` (resume after stop-all releases it, the release
   is an operator `room.resumed` and the room runs day 3),
   `operator_resume_from_another_connection_ends_the_wait` (operator actor).
+
+## Task 14 — as built: `room run`, budget wait, Linux VPS deploy kit
+
+Rulings D21 (`room run`; restarts never release stop-all) and D22 (wait
+out budget pauses) extend the plan's Task 14. Supersedes Task 12's lines
+where they differ.
+
+**CLI `room run [--room-id] [--days N] [--prices P] [--mock F]`**
+(`cmd/run.rs`): kill file pulled → exit 4, nothing read or written, the
+file stays (checked before boot and again after the lock); prices + keys
+(`boot`) → open/create DB → process lock → no room in the DB: `room
+start`'s path (`start::begin`, seed from the clock, no nudge) but the kill
+file is never cleared → else `resolve_room`; `room.ended` → exit 5 ("has
+ended (<reason> after day d)"), nothing written; else
+`Engine::resume_as(.., Resumer::Restart)` and `run_room`. Prints
+`room <id> continued at day d, round r`. `start.rs` gains the shared
+`begin`, `new_room_id`, `load_cast`. **Exit codes:** 0, 1, 2 as before;
+3 = a budget wall no wait can free; 4 = kill switch (also `room run`'s
+refusal); 5 = `room run` found an ended room (`Exit::Ended`).
+
+**Engine:**
+- `Engine::resume_as(store, cfg, router, search, kill, room, Resumer)`;
+  `Engine::resume` = `resume_as(.., Resumer::Operator)` (unchanged).
+  `Resumer::Restart`: `room.resumed` from `system/engine`, reason
+  "continued by `room run` after the room process started (a restart, not
+  an operator resume); <resume reason>[; caps change]", with
+  `caps_in_force` when the caps changed. With an intervention window open
+  it writes **nothing** (any `room.resumed` after the pause would close
+  it, `last_pause.resumed`); the D18 gate then holds the run in the window.
+- `day::Wait { Window, Budget }`; `run_attended(max_days, wait: FnMut(Wait)
+  -> F)`. `day::BUDGET_POLL_SECONDS = 60` (the CLI's budget poll;
+  `human::POLL_SECONDS = 2` for windows).
+- Budget wait (D22): a clamp in `turn::call_model` or `search` now calls
+  `mark_budget_paused(reason, BudgetHold { scope, counter, est_usd,
+  est_tokens, pause_event })` (`Engine::budget_hold()`). In
+  `run_attended`, `Paused` with a hold: `Router::cap_room` first — `Never`
+  → return `Paused` at once (exit 3); else loop { `wait(Wait::Budget)`;
+  `check_kill` (→ `Killed`); `cap_room`: `Fits` → `room.resumed
+  { "budget pause released: the <scope> <counter> cap's <rolling 24 h |
+  rolling 7 days> window has room again for the clamped call's estimate
+  ($x); …" }` (`system/engine`, caused by the budget `room.paused`), latch
+  cleared, the day continues (resume-safe `run_day`); `Wait` → poll again
+  (writes nothing); `Never` → `Paused` }. The retried call goes through
+  `check_caps` as always.
+- `actions::release_stop_all`: with an intervention window open and past
+  `pause_timeout_hours` (from the room's snapshot), `human.silent`
+  (`system/engine`, caused by the pause, envelope day = the pause's day)
+  then the operator's `room.resumed` (caused by the silence, reason adds
+  "the intervention window after day d timed out after h h …"), one
+  `append_all`. `human::timed_out_at` is `pub(crate)`.
+- `export::file_id` error: `id "<x>" is not a safe file name`.
+
+**Router (room-llm):** `RouterError::Clamped` gains `est_usd: f64,
+est_tokens: u64`. `check_caps` is split: `cap_checks(store, session, est,
+est_tokens) -> Vec<CapCheck>` (reads only, same order and sums) and
+`Router::cap_room(&Store, Option<&SessionId>, est_usd, est_tokens) ->
+CapRoom { Fits | Wait {scope, counter} | Never {scope, counter} }` (pub,
+re-exported). `Never`: a session cap, or the estimate alone over the
+limit.
+
+**Deploy kit:** `deploy/room.service` (`User=room`,
+`WorkingDirectory=/var/lib/room`, `EnvironmentFile=/etc/room/room.env`,
+`ExecStart=/usr/local/bin/room run --config /var/lib/room/room.toml`,
+`ExecStop=/usr/local/bin/room stop-all`, `Restart=on-failure`,
+`RestartSec=30`, `RestartPreventExitStatus=3 4 5`,
+`StartLimitIntervalSec=600`/`StartLimitBurst=5`, systemd hardening with
+`ReadWritePaths=/var/lib/room`, `UMask=0077`); `deploy/room.env.template`
+(`ANTHROPIC_API_KEY=`, `OPENROUTER_API_KEY=`, `OPENAI_API_KEY=`,
+`BRAVE_API_KEY=`, = room.toml.example's `api_key_env`s);
+`deploy/backup.sh` (bash; refuses unless the env file's mode has no bit
+outside 0600 and its owner is `room`, GNU or BSD `stat`; `sqlite3 .backup`
+to a partial file, `PRAGMA integrity_check`, rename to
+`/var/backups/room/room-<UTC>.db`; `exports-<UTC>.tar.gz`; deletes
+`room-*.db` / `exports-*.tar.gz` with `-mtime +13`; test-only overrides
+`ROOM_ENV_FILE`, `ROOM_ENV_OWNER`, `ROOM_DATA_DIR`, `ROOM_BACKUP_DIR`);
+`deploy/room-backup.service` (oneshot, `/usr/local/bin/room-backup.sh`)
+and `.timer` (daily 03:30, `Persistent=true`); `docs/deploy.md`.
+
+**Tests:** 222 pass, 0 ignored (206 before). room-cli `cli.rs` +4:
+`run_starts_then_continues_and_never_releases_stop_all`,
+`run_on_an_empty_db_with_stop_all_pulled_is_refused`,
+`run_of_a_collapsed_room_exits_5_and_writes_nothing`,
+`run_leaves_an_open_intervention_window_open`; the unsafe-id test also
+checks the generic message. room-e2e `budget_wait.rs` (2, golden
+`budget_wait.e2e.jsonl`): a day-soft clamp on day 2 waited out (released
+24 h later, no model request in between) and the room completes 2 days;
+stop-all during the wait → `Killed`, no release. `intervention_wait.rs`
++2: release past the timeout records `human.silent` first; inside it, no
+silence. `deploy_kit.rs` (8): no secret values, the template's names =
+room.toml.example's, unit directives, backup refuses loose modes (644,
+640, 604, 700) and a wrong owner writing nothing, a real backup (db +
+tarball, 14-day retention, 0600 copies; skipped with a note without
+`sqlite3`), shellcheck (skipped with a note without it), docs coverage.

@@ -1,0 +1,60 @@
+# Room: the 24/7 evolution room (v0 Task 14; rulings D21, D22).
+# Install: docs/deploy.md. Copy to /etc/systemd/system/room.service.
+#
+# `room run` starts the room when room.db holds none and continues it
+# otherwise. It never releases `room stop-all`: with the kill file present
+# it exits 4 and writes nothing. Only the operator's `room resume` releases
+# the brake (recorded as the operator's act, D20).
+#
+# Exit codes (crates/room-cli/src/main.rs):
+#   0  stopped as asked (a --days limit) or the room collapsed (final)
+#   1  refused or failed (config, keys, prices, DB): restarted, rate-limited
+#   3  a budget wall no wait can free (session cap, or one call's estimate
+#      over a cap by itself): raise the cap, then `room resume`
+#   4  stop-all is pulled: never restarted around
+#   5  the room has ended (collapsed): nothing to run
+# A daily/weekly cap does not exit: the process waits for the rolling
+# window to have room (D22).
+
+[Unit]
+Description=Room evolution room
+After=network-online.target
+Wants=network-online.target
+# Five failed starts in ten minutes stop the restarts (a bad key or config
+# must not loop forever).
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=room
+Group=room
+WorkingDirectory=/var/lib/room
+# Keys only: NAME=value lines, mode 0600, owner room (deploy/room.env.template).
+EnvironmentFile=/etc/room/room.env
+ExecStart=/usr/local/bin/room run --config /var/lib/room/room.toml
+# `room stop-all` (room.toml from WorkingDirectory) writes the kill file,
+# then systemd sends SIGTERM; an interrupted call or turn is continued by
+# the next run (crash-safe resume). The kill file stays: `systemctl stop`,
+# a restart and a reboot all leave the brake pulled, and the room stays
+# down until the operator's `room resume` (docs/deploy.md, "Start again").
+ExecStop=/usr/local/bin/room stop-all
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=3 4 5
+
+# Hardening: the room writes only its data dir.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/room
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

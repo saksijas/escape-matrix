@@ -1,0 +1,11 @@
+# Runs room-backup.service once a day.
+[Unit]
+Description=Daily Room backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
