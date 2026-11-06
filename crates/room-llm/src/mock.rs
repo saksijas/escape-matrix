@@ -270,7 +270,13 @@ impl MockChat {
 #[serde(deny_unknown_fields)]
 pub struct MockToolCall {
     pub name: String,
+    #[serde(default)]
     pub arguments: Value,
+    // v2.1 final fix I1
+    /// Sent verbatim as the call's `arguments` string instead of
+    /// `arguments` (e.g. `""`, as some providers send for no parameters).
+    #[serde(default)]
+    pub raw_arguments: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -418,7 +424,10 @@ fn chat_body(chat: &MockChat) -> String {
         .enumerate()
         .map(|(i, c)| {
             json!({"id": format!("call_{i}"), "type": "function",
-                   "function": {"name": c.name, "arguments": c.arguments.to_string()}})
+                   "function": {"name": c.name, "arguments": c
+                       .raw_arguments
+                       .clone()
+                       .unwrap_or_else(|| c.arguments.to_string())}})
         })
         .collect();
     let mut message = json!({"role": "assistant", "content": chat.text});

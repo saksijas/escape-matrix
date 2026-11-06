@@ -828,6 +828,7 @@ From design §5 (the how):
 | Features (Tasks 5–12, 14) | Task 5 ✅ tool registry, gateway (visible denials, escape log, approval queue), malformed-call retry · Task 6 ✅ sandbox rules, chair rule with challenge turns, day loop, votes that patch rules · Task 7 ✅ memory stream, access-row recency, lexical retrieval, 3–5 reflection memories · Task 8 ✅ self-rewritten philosophy versions with diffs and evidence, `Engine::resume` continues a crashed day with the mutated identity · Task 9 ✅ distillation of episodes past `memory_retention_days` into source-linked notes, idempotent across a crash · Task 10 ✅ daily vitality numbers, stagnation retires (no reprieve), births by blend + random mutation, clone or immigrant, forced mutation dial, chair hand-off, idempotent across a crash mid-tick · Task 11 ✅ Brave web search (raw results stored untrusted, priced, under the USD caps and a clock-based per-hour cap), `approve`/`deny`/`reply` on queued actions (reply lands as the requester's `from_human` memory), daily code-only report `reports/day-<N>.md`, intervention pause where a timeout is recorded as `human.silent` · Task 12 ✅ JSON export bundle (`exports/<room>/`), the `room` CLI (start, stop-all, resume, read, diff, approve/deny/reply, nudge, export, replay), replay acceptance over the whole DB, the running process waits through an intervention window · Task 14 ✅ Linux VPS deploy kit (`deploy/`: systemd unit running `room run`, env-file keys, daily backups; [`docs/deploy.md`](docs/deploy.md)), `room run` (starts or continues; never releases `stop-all`), the process waits out a daily/weekly budget pause |
 | v1 (plan [`docs/plans/v1-plan.md`](docs/plans/v1-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md)) | **Built** on branch `v1-build` (Tasks 1–10 ✅): room-keyed schema and `room upgrade` from v0 · one shared budget gate (reserve before a call, settle after; week and day shared, per-room hard and soft day caps) · up to `world.room_cap` rooms (default 3) in one `room run` process · room commons (`note_commons`) · meaning-based retrieval with embeddings, word overlap as the fallback · relationship `respect` and `warmth` · weekly drift auditor with quarantine · real email of approved `email_user` actions, at most once, sent by the service · read-only web view `room serve` and `room read transcript --follow` · v1 acceptance (3 rooms × 7 sim days on the mock). Real interfaces: the v1 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | v2 (plan [`docs/plans/v2-plan.md`](docs/plans/v2-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md)) | **Built** on branch `v2-build` (Tasks 1–7 ✅): a model per persona from `[models.pool]`, drawn at first birth and inherited as a gene (a child takes one parent's, `model_mutation_rate` redraws it; a clone keeps it; a newcomer draws a fresh one) · mixed newcomers (a blend of two unseated library seeds) · fallback to the role's model while a gene's model is out of the pool, restored when it is back · a model-backed supervisor (`[models] supervisor`) that must agree with the numeric rule before anyone retires · chosen parenthood (two personas who name each other in the same day's reflection get a child) · new stagnation default "no rewrite for 3 days" · a `## Minds` section in the daily report, the gene in `room read`, exports and the web view, and never in a prompt · v2 acceptance (3 rooms × 10 sim days on the mock). Real interfaces: the v2 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
+| v2.1 (plan [`docs/plans/v2.1-plan.md`](docs/plans/v2.1-plan.md), design [`docs/superpowers/specs/2026-11-06-escape-matrix-v2.1-open-room-design.md`](docs/superpowers/specs/2026-11-06-escape-matrix-v2.1-open-room-design.md)) | **Built** on branch `v2.1-build` (Tasks 1–6 ✅), the current build: the prompt states the room's mechanics and nothing about who to be · `pass` and `ask_floor` (one extra turn per persona per round) · room norms written, amended and repealed by vote · private whispers (the operator and the chronicler see them) · `rewrite_philosophy` during turns · reflections of 1 to 8 memories · leave/join notices · v2.1 acceptance (2 rooms × 7 sim days on the mock). Real interfaces: the v2.1 sections of [`docs/plans/v0-as-built.md`](docs/plans/v0-as-built.md) |
 | First paid day (Task 13) | Waits on Mustafa: model choice, first-run cap, verified prices ([`docs/HANDOVER.md`](docs/HANDOVER.md) has the checklist) |
 | Simulations | PR #8 (open): scripted full-night and relationship stories with bookkeeping mocks; illustrative, not evidence |
 
@@ -982,3 +983,30 @@ entries = [
   gene (`persona.gene_recorded`: the Moderator's `moderator` route, everyone
   else's `persona` route). A recorded gene that is not in the pool runs on
   the fallback, as above.
+
+### What's new in v2.1
+
+v2.1 opens the room up; every wall (caps, kill switch, approvals,
+`room.toml`, the pool, append-only, no secrets in prompts) is unchanged.
+
+- **No steering.** The turn prompt no longer says who to become or that a
+  persona that stops changing is retired, and no longer asks for "a few
+  sentences". Retirements still happen; the room is told only
+  `<Name> (id: <id>) has left the room.` / `… has joined the room.`
+- **Free speaking.** `pass` ends a turn without speaking ("(passed)" in the
+  transcript). `ask_floor` asks for one extra turn after everyone has had
+  theirs, at most one per persona per round; the Moderator still speaks
+  last.
+- **Norms.** `propose_norm` writes, amends or repeals a free-text norm by
+  the room's usual vote. Norms in force are listed in every prompt. They
+  bind only by agreement: code never reads them.
+- **Whispers.** `whisper {to, text}` reaches one persona only (one per
+  persona per round). You see every whisper (🔒 in `room read transcript`,
+  the exports and the web view); so does the chronicler.
+- **Rewrite any time.** `rewrite_philosophy` works during a turn too (once
+  a round), recorded like a night rewrite with `via: "turn"`.
+- **Memories.** A reflection writes 1 to 8 memories.
+- **Upgrading.** Opening a v2 `room.db` migrates it in place (schema 13:
+  `norms`, `whispers`). Personas already living get the five new tools
+  once, at the room's first v2.1 start (`persona.tools_granted`). Stop the
+  service and back up first; see [`docs/HANDOVER.md`](docs/HANDOVER.md).

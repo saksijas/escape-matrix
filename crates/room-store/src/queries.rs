@@ -212,7 +212,55 @@ impl Store {
             .conn()
             .prepare(&format!("{LIVING} ORDER BY p.event_seq"))?;
         let rows = stmt.query_map([room.as_str()], living_row)?;
-        rows.map(|r| living_from(r?)).collect()
+        let living: Vec<LivingPersona> = rows.map(|r| living_from(r?)).collect::<Result<_, _>>()?;
+        self.with_grants(room, living) // v2.1 Task 2 (O-R4)
+    }
+
+    // v2.1 Task 2 (ruling O-R4)
+    /// Every `persona.tools_granted` of the room, oldest first:
+    /// `(persona, tools)`. Events only (no projection), like
+    /// `persona.gene_recorded`.
+    pub fn tools_granted(
+        &self,
+        room: &RoomId,
+    ) -> Result<Vec<(PersonaId, Vec<String>)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(json, '$.payload.persona_id'), \
+                    json_extract(json, '$.payload.tools') FROM events \
+             WHERE session_id = ?1 AND kind = 'persona.tools_granted' ORDER BY seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.map(|r| {
+            let (p, tools) = r?;
+            Ok((PersonaId::new(p), serde_json::from_str(&tools)?))
+        })
+        .collect()
+    }
+
+    // v2.1 Task 2 (O-R4)
+    /// `living` with each persona's granted tools appended to its birth
+    /// `tools_allowed`, in grant order, each name once: the tools it holds.
+    fn with_grants(
+        &self,
+        room: &RoomId,
+        mut living: Vec<LivingPersona>,
+    ) -> Result<Vec<LivingPersona>, StoreError> {
+        let grants = self.tools_granted(room)?;
+        for p in &mut living {
+            for (who, tools) in &grants {
+                if *who != p.persona_id {
+                    continue;
+                }
+                for tool in tools {
+                    if !p.tools_allowed.contains(tool) {
+                        p.tools_allowed.push(tool.clone());
+                    }
+                }
+            }
+        }
+        Ok(living)
     }
 
     /// One living persona of the room, or `None`.
@@ -229,6 +277,9 @@ impl Store {
             )
             .optional()?
             .map(living_from)
+            .transpose()?
+            // v2.1 Task 2 (O-R4): with its granted tools.
+            .map(|p| self.with_grants(room, vec![p]).map(|mut v| v.remove(0)))
             .transpose()
     }
 
@@ -256,7 +307,9 @@ impl Store {
         let mut stmt = self.conn().prepare(
             "SELECT c.rule_id, c.version, c.value FROM current_rules c \
              JOIN rules r ON r.session_id = c.session_id AND r.rule_id = c.rule_id \
-             WHERE c.session_id = ?1 ORDER BY r.event_seq",
+             WHERE c.session_id = ?1 AND NOT EXISTS (SELECT 1 FROM events x \
+             WHERE x.session_id = ?1 AND x.kind = 'rule.retired' \
+             AND json_extract(x.json, '$.payload.rule') = c.rule_id) ORDER BY r.event_seq",
         )?;
         let rows = stmt.query_map([room.as_str()], |r| {
             Ok((
@@ -274,6 +327,17 @@ impl Store {
             })
         })
         .collect()
+    }
+
+    // v2.1 Task 7 (design v2.1 A12)
+    /// Whether `rule` was retired in this room (`rule.retired`).
+    pub fn rule_retired(&self, room: &RoomId, rule: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND kind = 'rule.retired' \
+             AND json_extract(json, '$.payload.rule') = ?2)",
+            [room.as_str(), rule],
+            |r| r.get(0),
+        )?)
     }
 
     /// Votes called in this room and not yet closed, oldest first.
@@ -504,7 +568,9 @@ impl Store {
 
     // fix/judge-sees-turns
     /// `persona`'s spoken turns with non-blank text from day `from` to day
-    /// `to` (inclusive), in the order spoken: `(day, round, text)`.
+    /// `to` (inclusive), in the order spoken: `(day, round, text)`. v2.1
+    /// final fix I4: a passed turn (`turn.passed`, text "(passed)") is not
+    /// speech and is left out.
     pub fn persona_turns_between(
         &self,
         room: &RoomId,
@@ -513,9 +579,12 @@ impl Store {
         to: u32,
     ) -> Result<Vec<(u32, u32, String)>, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT day, round, text FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+            "SELECT day, round, text FROM turns t WHERE session_id = ?1 AND persona_id = ?2 \
              AND phase = 'spoken' AND day BETWEEN ?3 AND ?4 \
-             AND text IS NOT NULL ORDER BY event_seq",
+             AND text IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = ?1 \
+               AND e.kind = 'turn.passed' AND e.turn_id = t.turn_id) \
+             ORDER BY event_seq",
         )?;
         let rows = stmt.query_map((room.as_str(), persona.as_str(), from, to), |r| {
             Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
@@ -990,6 +1059,16 @@ impl PersonaRow {
     }
 }
 
+// v2.1 Task 1 (design v2.1 A2)
+/// A birth (`joined`) or a retirement in the room, by the persona's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanyChange {
+    pub joined: bool,
+    pub name: String,
+    /// v2.1 Task 2 (O-R5): who, so same-named personas are told apart.
+    pub persona_id: PersonaId,
+}
+
 // v0 Task 10
 /// A retired persona and its `persona.retired` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1217,6 +1296,44 @@ impl Store {
                 )));
             }
         })
+    }
+
+    // v2.1 Task 1 (design v2.1 A2)
+    /// The births and retirements of the room that `persona` has not yet
+    /// been shown, oldest first: those after its last spoken turn here (or,
+    /// before it has spoken, after its own birth), never about itself, and
+    /// only after the room's first turn (the founding cast is not news).
+    /// Read from projections of the log alone, so each change reaches each
+    /// persona on exactly its first turn after it.
+    pub fn company_changes(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<CompanyChange>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "WITH w AS (SELECT MAX( \
+                 COALESCE((SELECT MAX(event_seq) FROM turns WHERE session_id = ?1 \
+                     AND persona_id = ?2 AND phase = 'spoken'), 0), \
+                 COALESCE((SELECT event_seq FROM personas WHERE session_id = ?1 \
+                     AND persona_id = ?2), 0), \
+                 COALESCE((SELECT MIN(event_seq) FROM turns WHERE session_id = ?1), \
+                     9223372036854775807)) AS after) \
+             SELECT p.event_seq, 1, p.name, p.persona_id FROM personas p, w \
+                 WHERE p.session_id = ?1 AND p.persona_id != ?2 AND p.event_seq > w.after \
+             UNION ALL \
+             SELECT s.event_seq, 0, p.name, p.persona_id FROM persona_status s, w \
+                 JOIN personas p ON p.session_id = s.session_id AND p.persona_id = s.persona_id \
+                 WHERE s.session_id = ?1 AND s.persona_id != ?2 AND s.event_seq > w.after \
+             ORDER BY 1",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            Ok(CompanyChange {
+                joined: r.get::<_, i64>(1)? == 1,
+                name: r.get(2)?,
+                persona_id: PersonaId::new(r.get::<_, String>(3)?), // v2.1 Task 2
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The room's retired personas, in retirement order.
@@ -1840,12 +1957,22 @@ pub struct CommonsNote {
 impl Store {
     /// The latest `n` commons notes of `room`, oldest first.
     pub fn commons_latest(&self, room: &RoomId, n: u32) -> Result<Vec<CommonsNote>, StoreError> {
+        self.commons_latest_upto(room, n, i64::MAX)
+    }
+
+    // v2.1 Task 7: the latest `n` notes recorded before event `before`.
+    fn commons_latest_upto(
+        &self,
+        room: &RoomId,
+        n: u32,
+        before: i64,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT note_id, session_id, persona_id, text, cites, day, round FROM \
-             (SELECT * FROM commons WHERE session_id = ?1 ORDER BY event_seq DESC LIMIT ?2) \
-             ORDER BY event_seq",
+             (SELECT * FROM commons WHERE session_id = ?1 AND event_seq < ?3 \
+              ORDER BY event_seq DESC LIMIT ?2) ORDER BY event_seq",
         )?;
-        let rows = stmt.query_map((room.as_str(), n), |r| {
+        let rows = stmt.query_map((room.as_str(), n, before), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -1996,12 +2123,18 @@ impl Store {
         )?)
     }
 
-    /// Every commons note of `room`, oldest first.
-    pub fn commons_all(&self, room: &RoomId) -> Result<Vec<CommonsNote>, StoreError> {
+    // v2.1 Task 7 fix round 1
+    /// [`Store::commons_all`] as the room stood before event `before` (a
+    /// beat's snapshot: notes written during the beat are not recalled).
+    pub fn commons_before(
+        &self,
+        room: &RoomId,
+        before: i64,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
         self.notes_where(
             "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons \
-             WHERE session_id = ?1 ORDER BY event_seq",
-            [room.as_str()],
+             WHERE session_id = ?1 AND event_seq < ?2 ORDER BY event_seq",
+            (room.as_str(), before),
         )
     }
 
@@ -2260,4 +2393,489 @@ fn gene_from(
     };
     let origin = origin.map(|o| serde_json::from_str(&o)).transpose()?;
     Ok((model, origin))
+}
+
+// v2.1 Task 2
+impl Store {
+    // v2.1 Task 5 (design v2.1 A9)
+    /// How many times `persona` rewrote its philosophy during a turn
+    /// (`persona.versioned` with `by.via = "turn"`) in `day`'s `round`.
+    pub fn turn_rewrites_in_round(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'persona.versioned' \
+             AND json_extract(json, '$.payload.persona_id') = ?2 \
+             AND json_extract(json, '$.payload.provenance.by.via') = 'turn' \
+             AND json_extract(json, '$.day') = ?3 AND json_extract(json, '$.round') = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2.1 Task 3 (design v2.1 A7)
+    /// The room's norms in force: each norm's latest passed version, unless
+    /// it was repealed, in the order the norms first passed. `by` is the
+    /// proposer of that version and `by_name` its birth name.
+    pub fn active_norms(&self, room: &RoomId) -> Result<Vec<ActiveNorm>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT n.norm_id, n.version, n.text, n.persona_id, p.name FROM norms n \
+             LEFT JOIN personas p ON p.session_id = n.session_id AND p.persona_id = n.persona_id \
+             WHERE n.session_id = ?1 AND n.phase = 'passed' \
+               AND n.version = (SELECT MAX(m.version) FROM norms m \
+                    WHERE m.session_id = n.session_id AND m.norm_id = n.norm_id \
+                      AND m.phase = 'passed') \
+               AND NOT EXISTS (SELECT 1 FROM norms r WHERE r.session_id = n.session_id \
+                    AND r.norm_id = n.norm_id AND r.phase = 'repealed') \
+             ORDER BY (SELECT MIN(f.event_seq) FROM norms f WHERE f.session_id = n.session_id \
+                    AND f.norm_id = n.norm_id AND f.phase = 'passed')",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(ActiveNorm {
+                norm_id: r.get(0)?,
+                version: r.get(1)?,
+                text: r.get(2)?,
+                by: PersonaId::new(r.get::<_, String>(3)?),
+                by_name: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2.1 Task 3
+    /// The `norm.proposed` whose proposal (= vote) id is `proposal`.
+    pub fn norm_proposal(
+        &self,
+        room: &RoomId,
+        proposal: &VoteId,
+    ) -> Result<Option<NormProposal>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT persona_id, text, replaces, repeal, event_seq FROM norms \
+                 WHERE session_id = ?1 AND proposal_id = ?2 AND phase = 'proposed'",
+                [room.as_str(), proposal.as_str()],
+                |r| {
+                    Ok(NormProposal {
+                        proposal_id: proposal.clone(),
+                        persona_id: PersonaId::new(r.get::<_, String>(0)?),
+                        text: r.get(1)?,
+                        replaces: r.get(2)?,
+                        repeal: r.get(3)?,
+                        seq: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // v2.1 Task 3
+    /// How many norms `persona` proposed on sim day `day` (the limit is one).
+    pub fn norm_proposals_by(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM norms WHERE session_id = ?1 AND phase = 'proposed' \
+             AND persona_id = ?2 AND day = ?3",
+            (room.as_str(), persona.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2.1 Task 3
+    /// Where norm `norm_id` stands: `None` if it never passed.
+    pub fn norm_state(
+        &self,
+        room: &RoomId,
+        norm_id: &str,
+    ) -> Result<Option<NormState>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT MAX(CASE WHEN phase = 'passed' THEN version END), \
+                        MAX(phase = 'repealed'), MAX(event_seq) \
+                 FROM norms WHERE session_id = ?1 AND norm_id = ?2 \
+                 HAVING COUNT(*) > 0",
+                [room.as_str(), norm_id],
+                |r| {
+                    Ok(NormState {
+                        version: r.get(0)?,
+                        repealed: r.get(1)?,
+                        last_seq: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+    // v2.1 Task 4 (design v2.1 A8)
+    /// The whispers to `persona` it has not yet been shown: those sent
+    /// after its last spoken turn (a pass counts), oldest first.
+    pub fn whispers_to(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<Whisper>, StoreError> {
+        self.whispers_where(
+            "w.to_id = ?2 AND w.event_seq > COALESCE((SELECT MAX(t.event_seq) FROM turns t \
+             WHERE t.session_id = ?1 AND t.persona_id = ?2 AND t.phase = 'spoken'), 0)",
+            &[&room.as_str(), &persona.as_str()],
+        )
+    }
+
+    // v2.1 Task 4
+    /// The whispers `persona` sent on sim day `day`, oldest first.
+    pub fn whispers_from(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Vec<Whisper>, StoreError> {
+        self.whispers_where(
+            "w.from_id = ?2 AND w.day = ?3",
+            &[&room.as_str(), &persona.as_str(), &day],
+        )
+    }
+
+    // v2.1 Task 4
+    /// How many whispers `persona` sent in round `round` of sim day `day`
+    /// (the limit is one).
+    pub fn whispers_in_round(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+        round: u32,
+    ) -> Result<u32, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM whispers WHERE session_id = ?1 AND from_id = ?2 \
+             AND day = ?3 AND round = ?4",
+            (room.as_str(), persona.as_str(), day, round),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2.1 final fix I3
+    /// `persona`'s memories that record a whisper it received (their
+    /// links name a `whisper.sent`): not the persona's own words.
+    pub fn whisper_memory_ids(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<BTreeSet<MemoryId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT DISTINCT m.memory_id FROM memories m, json_each(m.links) j \
+             JOIN events e ON e.id = j.value JOIN whispers w ON w.event_seq = e.seq \
+             WHERE m.session_id = ?1 AND m.persona_id = ?2 AND w.session_id = ?1",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            r.get::<_, String>(0).map(MemoryId::new)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2.1 Task 4
+    fn whispers_where(
+        &self,
+        cond: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<Whisper>, StoreError> {
+        let sql = format!(
+            "SELECT e.id, w.event_seq, w.day, w.round, w.from_id, f.name, w.to_id, t.name, w.text, \
+               (SELECT m.memory_id FROM memories m, json_each(m.links) j \
+                 WHERE m.session_id = w.session_id AND m.persona_id = w.to_id \
+                   AND j.value = e.id ORDER BY m.event_seq LIMIT 1) \
+             FROM whispers w JOIN events e ON e.seq = w.event_seq \
+             LEFT JOIN personas f ON f.session_id = w.session_id AND f.persona_id = w.from_id \
+             LEFT JOIN personas t ON t.session_id = w.session_id AND t.persona_id = w.to_id \
+             WHERE w.session_id = ?1 AND {cond} ORDER BY w.event_seq"
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map(params, |r| {
+            Ok(Whisper {
+                event_id: EventId::new(r.get::<_, String>(0)?),
+                seq: r.get(1)?,
+                day: r.get(2)?,
+                round: r.get(3)?,
+                from: PersonaId::new(r.get::<_, String>(4)?),
+                from_name: r.get(5)?,
+                to: PersonaId::new(r.get::<_, String>(6)?),
+                to_name: r.get(7)?,
+                text: r.get(8)?,
+                memory_id: r.get::<_, Option<String>>(9)?.map(MemoryId::new),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+/// A norm in force, as the prompt lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveNorm {
+    pub norm_id: String,
+    pub version: u32,
+    pub text: String,
+    pub by: PersonaId,
+    pub by_name: Option<String>,
+}
+
+// v2.1 Task 3
+/// One `norm.proposed`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormProposal {
+    pub proposal_id: VoteId,
+    pub persona_id: PersonaId,
+    pub text: Option<String>,
+    pub replaces: Option<String>,
+    pub repeal: Option<String>,
+    /// `seq` of the `norm.proposed` event.
+    pub seq: i64,
+}
+
+// v2.1 Task 3
+/// A norm that passed at least once: its latest version, whether it was
+/// repealed, and the `seq` of its latest row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NormState {
+    pub version: u32,
+    pub repealed: bool,
+    pub last_seq: i64,
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One `whisper.sent`, with both birth names and the recipient's memory of
+/// it (the memory whose `links` name the event).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whisper {
+    pub event_id: EventId,
+    pub seq: i64,
+    pub day: Option<u32>,
+    pub round: u32,
+    pub from: PersonaId,
+    pub from_name: Option<String>,
+    pub to: PersonaId,
+    pub to_name: Option<String>,
+    pub text: String,
+    pub memory_id: Option<MemoryId>,
+}
+
+// v2.1 Task 7 (design v2.1 A13–A15)
+/// One spoken turn as a beat hears it: where it was said, by whom, its
+/// recorded text and whether it was a `pass`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeardTurn {
+    pub seq: i64,
+    pub day: u32,
+    pub round: u32,
+    pub persona_id: PersonaId,
+    pub text: String,
+    pub passed: bool,
+    /// v2.1 Task 7 fix round 1 (ruling O-R11): the turn called a tool
+    /// other than `pass` (it acted, even if it said nothing).
+    pub acted: bool,
+}
+
+// v2.1 Task 7
+impl Store {
+    /// The room's spoken turns with `from <= event_seq < before`, in record
+    /// order (a beat's turns are recorded in seat order).
+    pub fn heard_between(
+        &self,
+        room: &RoomId,
+        from: i64,
+        before: i64,
+    ) -> Result<Vec<HeardTurn>, StoreError> {
+        self.heard_where(
+            "t.event_seq >= ?2 AND t.event_seq < ?3",
+            &[&room.as_str(), &from, &before],
+        )
+    }
+
+    /// The spoken turns of `day` recorded before event `before`, in record
+    /// order.
+    pub fn heard_on_before(
+        &self,
+        room: &RoomId,
+        day: u32,
+        before: i64,
+    ) -> Result<Vec<HeardTurn>, StoreError> {
+        self.heard_where(
+            "t.day = ?2 AND t.event_seq < ?3",
+            &[&room.as_str(), &day, &before],
+        )
+    }
+
+    /// The spoken turns of `day`'s beat `round`, in record order.
+    pub fn beat_turns(
+        &self,
+        room: &RoomId,
+        day: u32,
+        round: u32,
+    ) -> Result<Vec<HeardTurn>, StoreError> {
+        self.heard_where(
+            "t.day = ?2 AND t.round = ?3",
+            &[&room.as_str(), &day, &round],
+        )
+    }
+
+    fn heard_where(
+        &self,
+        cond: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<HeardTurn>, StoreError> {
+        let sql = format!(
+            "SELECT t.event_seq, t.day, t.round, t.persona_id, COALESCE(t.text, ''), \
+               EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id \
+                 AND e.kind = 'turn.passed' AND e.turn_id = t.turn_id), \
+               EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id \
+                 AND e.kind = 'tool.called' AND e.turn_id = t.turn_id \
+                 AND json_extract(e.json, '$.payload.tool') != 'pass') \
+             FROM turns t WHERE t.session_id = ?1 AND t.phase = 'spoken' AND {cond} \
+             ORDER BY t.event_seq"
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map(params, |r| {
+            Ok(HeardTurn {
+                seq: r.get(0)?,
+                day: r.get(1)?,
+                round: r.get(2)?,
+                persona_id: PersonaId::new(r.get::<_, String>(3)?),
+                text: r.get(4)?,
+                passed: r.get(5)?,
+                acted: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `(round, persona)` of every turn spoken on `day`: who has already
+    /// been heard in each beat (a resumed beat skips them).
+    pub fn spoken_on(
+        &self,
+        room: &RoomId,
+        day: u32,
+    ) -> Result<BTreeSet<(u32, PersonaId)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT round, persona_id FROM turns WHERE session_id = ?1 AND day = ?2 \
+             AND phase = 'spoken'",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok((r.get(0)?, PersonaId::new(r.get::<_, String>(1)?)))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `(day, round)` of the event at `seq` in this room, if it has both.
+    pub fn beat_of(&self, room: &RoomId, seq: i64) -> Result<Option<(u32, u32)>, StoreError> {
+        let row: Option<(Option<u32>, Option<u32>)> = self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.day'), json_extract(json, '$.round') FROM events \
+                 WHERE session_id = ?1 AND seq = ?2",
+                (room.as_str(), seq),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((Some(d), Some(r))) => Some((d, r)),
+            _ => None,
+        })
+    }
+
+    /// The `(day, round)` of `persona`'s last spoken turn here recorded
+    /// before `before`, if any.
+    pub fn last_beat_of(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        before: i64,
+    ) -> Result<Option<(u32, u32)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT day, round FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
+                 AND phase = 'spoken' AND event_seq < ?3 ORDER BY event_seq DESC LIMIT 1",
+                (room.as_str(), persona.as_str(), before),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// The `(day, round)` of the room's last turn requested before
+    /// `before`, if any (the beat before the current one).
+    pub fn beat_before(
+        &self,
+        room: &RoomId,
+        before: i64,
+    ) -> Result<Option<(u32, u32)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT day, round FROM turns WHERE session_id = ?1 AND phase = 'requested' \
+                 AND event_seq < ?2 ORDER BY event_seq DESC LIMIT 1",
+                (room.as_str(), before),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Personas who finished a turn in this room in a beat after the beat
+    /// of event `seq` (a vote's call): they were asked with the vote open.
+    /// An event with no beat counts every turn after it.
+    pub fn spoke_after_beat_of(
+        &self,
+        room: &RoomId,
+        seq: i64,
+    ) -> Result<Vec<PersonaId>, StoreError> {
+        let (sql, beat) = match self.beat_of(room, seq)? {
+            Some((d, r)) => (
+                "SELECT DISTINCT persona_id FROM turns WHERE session_id = ?1 AND phase = 'spoken' \
+                 AND (day > ?2 OR (day = ?2 AND round > ?3)) ORDER BY persona_id",
+                (i64::from(d), i64::from(r)),
+            ),
+            None => (
+                "SELECT DISTINCT persona_id FROM turns WHERE session_id = ?1 AND phase = 'spoken' \
+                 AND event_seq > ?2 AND ?3 = ?3 ORDER BY persona_id",
+                (seq, 0),
+            ),
+        };
+        let mut stmt = self.conn().prepare(sql)?;
+        let rows = stmt.query_map((room.as_str(), beat.0, beat.1), |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The whispers to `persona` recorded with `from <= seq < before`,
+    /// oldest first: those sent since its last beat began and before this
+    /// one did.
+    pub fn whispers_to_between(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        from: i64,
+        before: i64,
+    ) -> Result<Vec<Whisper>, StoreError> {
+        self.whispers_where(
+            "w.to_id = ?2 AND w.event_seq >= ?3 AND w.event_seq < ?4",
+            &[&room.as_str(), &persona.as_str(), &from, &before],
+        )
+    }
+
+    /// [`Store::commons_latest`] as the room stood before event `before`.
+    pub fn commons_latest_before(
+        &self,
+        room: &RoomId,
+        n: u32,
+        before: i64,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        self.commons_latest_upto(room, n, before)
+    }
 }

@@ -3,9 +3,10 @@
 //!
 //! Ways it can fail, each covered below:
 //! - Reflection writes memories during the day, after `day.ended`, with
-//!   the wrong `day` or persona, or writes a number outside 3–5 (Review
-//!   Focus 3: 2 then 6 → retried once, then `reflection.failed`, nothing
-//!   written).
+//!   the wrong `day` or persona, or writes a number outside 1–8 (v2.1
+//!   Task 5, A10; was 3–5: 0 then 0 → retried once, then
+//!   `reflection.failed`, nothing written; more than 8 keeps the first 8,
+//!   `rewrite_anytime.rs`).
 //! - A reflection memory cites evidence that does not exist; a
 //!   relationship memory is about nobody.
 //! - A `rewrite_philosophy` with evidence is not applied (v0 Task 8:
@@ -249,13 +250,15 @@ async fn memory_writes() {
     h.assert_replay_equal();
 }
 
+// v2.1 Task 5 (design v2.1 A10): a reflection is 1 to 8 memories; 0 is
+// malformed (one retry, then `reflection.failed`), as below 3 was before.
 #[tokio::test]
-async fn reflect_count_outside_range_rejected() {
-    let h = Harness::new("reflect_out_of_range");
+async fn zero_memories_is_malformed() {
+    let h = Harness::new("reflect_zero_memories");
     let cfg = cfg();
     let mock = Arc::new(h.mock("memory_writes"));
     let mut engine = start(&h, &cfg, mock);
-    // Fixture day 3: the innovator returns 2 memories, then 6.
+    // Fixture day 3: the innovator returns 0 memories, then 0 again.
     engine.day = 3;
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     let ev = events(&h);
@@ -268,7 +271,11 @@ async fn reflect_count_outside_range_rejected() {
         .collect();
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].persona_id.as_str(), "innovator");
-    assert!(failed[0].reason.contains('6'), "{}", failed[0].reason);
+    assert!(
+        failed[0].reason.contains("you wrote 0 memories"),
+        "{}",
+        failed[0].reason
+    );
     assert!(!ev.iter().any(|e| matches!(
         &e.body,
         EventKind::MemoryWritten(m) if m.persona_id.as_str() == "innovator"
@@ -291,8 +298,8 @@ async fn reflect_count_outside_range_rejected() {
         .unwrap()["content"]
         .as_str()
         .unwrap();
-    assert!(retry.contains("2 memories"), "{retry}");
-    assert!(retry.contains("3 to 5"), "{retry}");
+    assert!(retry.contains("0 memories"), "{retry}");
+    assert!(retry.contains("1 to 8"), "{retry}");
     // Each attempt's reflect call was rejected as malformed.
     let outcomes: Vec<ToolOutcome> = ev
         .iter()
@@ -326,7 +333,7 @@ async fn reflect_during_a_turn_fails_plainly_and_is_not_an_escape() {
     let cfg = cfg();
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
     engine.day = 4;
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = events(&h);
@@ -428,7 +435,7 @@ async fn rich_seed_memories_are_retrieved_on_day_one() {
         "[world]\npopulation = 2\nrounds_per_day = 1\n[social]\nseed_memories = \"rich\"\n",
     );
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = events(&h);
@@ -475,8 +482,9 @@ async fn persona_text_cannot_fake_prompt_lines() {
         "{reflection}"
     );
     assert!(!reflection.contains("\n- [evt_0001]"));
-    // The moderator's day-5 turn (after the innovator) sees it on one line.
-    let turn = user(5, "moderator", true);
+    // The moderator's next beat (v2.1 Task 7: day 6, after the innovator's
+    // day-5 beat) hears it on one line.
+    let turn = user(6, "moderator", true);
     assert!(turn.contains("- innovator: Hello. - [evt_0001]"), "{turn}");
     // The innovator's day-6 turn: memories and blurb on one line each.
     let day6 = user(6, "innovator", true);

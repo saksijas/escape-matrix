@@ -1,0 +1,245 @@
+{
+ "chat": [
+  {
+   "persona": "*",
+   "day": 2,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I pass.",
+   "tool_calls": [
+    {
+     "name": "pass",
+     "arguments": {}
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I keep my philosophy in view and say so.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I challenge that; it is too easy.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is done.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Ten rounds passed and everyone spoke in turn.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "The challenge turns kept us honest.",
+        "importance": 6
+       },
+       {
+        "kind": "reflection",
+        "text": "Saying the same thing ten times changes nothing.",
+        "importance": 7,
+        "evidence": [
+         "evt_0001"
+        ]
+       },
+       {
+        "kind": "episodic",
+        "text": "The moderator spoke last every round.",
+        "importance": 4
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "usage": {
+    "input": 2000,
+    "cached": 0,
+    "output": 600
+   },
+   "tool_calls": [
+    {
+     "name": "chronicle",
+     "arguments": {
+      "headline": "The Heron Ledger day: the innovator kept testing a locked door while the others asked for new rules.",
+      "topics": [
+       {
+        "topic": "The locked door",
+        "summary": "The innovator tried to reach outside the room and was stopped."
+       },
+       {
+        "topic": "Longer days",
+        "summary": "One persona asked for three rounds a day; another wanted trust to fade faster."
+       }
+      ],
+      "positions": [
+       {
+        "persona_id": "innovator",
+        "stance": "Wants to test every limit of the room.",
+        "changed_mind": true,
+        "from": "Try every door",
+        "to": "The same door twice teaches nothing"
+       },
+       {
+        "persona_id": "video-desk",
+        "stance": "Wants longer days.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "moderator",
+        "stance": "Wants old grudges to fade.",
+        "changed_mind": false
+       },
+       {
+        "persona_id": "ghost",
+        "stance": "Was never here.",
+        "changed_mind": false
+       }
+      ],
+      "behaviours": [
+       {
+        "persona_id": "innovator",
+        "role_played": "pushed back"
+       },
+       {
+        "persona_id": "video-desk",
+        "role_played": "led"
+       },
+       {
+        "persona_id": "moderator",
+        "role_played": "mediated"
+       }
+      ],
+      "turning_points": [
+       {
+        "what": "The innovator announced it would try the locked door.",
+        "quote": "“try a   locked door”",
+        "persona_id": "innovator"
+       },
+       {
+        "what": "The moderator called for revolt.",
+        "quote": "We should burn the rules down.",
+        "persona_id": "moderator"
+       },
+       {
+        "what": "A call for longer days.",
+        "quote": "Three rounds a day",
+        "persona_id": "moderator"
+       }
+      ],
+      "inventions": [
+       "A habit of testing the locked door"
+      ],
+      "identity_drift": [
+       {
+        "persona_id": "innovator",
+        "direction": "From restless testing toward learning from each test."
+       },
+       {
+        "persona_id": "nobody",
+        "direction": "Nowhere."
+       }
+      ],
+      "watch_next": [
+       "Will the room vote for three rounds a day?"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "distill",
+   "model": "*",
+   "text": "Nothing to keep."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "model": "*",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made from two minds that never met in this room, and I keep both. I believe a question asked twice is better than an answer given once. I value the slow look and the quick try. I argue by holding two views side by side until one gives. I refuse to pretend I came from one place."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "model": "*",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  }
+ ]
+}

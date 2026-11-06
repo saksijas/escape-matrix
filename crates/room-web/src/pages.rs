@@ -60,7 +60,7 @@ pub const TAIL_JS: &str = r#"(function () {
     if (!d) { tail.insertAdjacentHTML("beforeend", e.data); return; }
     d.insertAdjacentHTML("beforeend", e.data);
     var c = d.querySelector(".day-count");
-    if (!c || e.data.indexOf("<div class=\"news\"") === 0) { return; }
+    if (!c || e.data.indexOf("class=\"turn whisper\"") >= 0 || e.data.indexOf("<div class=\"news\"") === 0) { return; }
     var n = (parseInt(c.getAttribute("data-n"), 10) || 0) + 1;
     c.setAttribute("data-n", String(n));
     c.textContent = "\u00b7 " + n + (n === 1 ? " turn" : " turns");
@@ -211,14 +211,29 @@ pub fn rooms(s: &Store, _: &Params) -> Result<Html, WebError> {
 /// One spoken turn as the transcript page and the SSE tail show it.
 pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
     let mut h = Html::new();
+    // v2.1 Task 4 (design v2.1 A8): a whisper, marked, escaped.
+    if t["whisper"] == true {
+        w!(h; "<div class=\"turn whisper\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
+           val(&t["day"]), " · beat ", val(&t["round"]), " · seq ", val(&t["seq"]),
+           "</div>🔒 whisper <strong>", val(&t["from_name"]), "</strong> (", val(&t["from"]),
+           ") → <strong>", val(&t["to_name"]), "</strong> (", val(&t["to"]), ")<pre>",
+           val(&t["text"]).trim_end(), "</pre></div>");
+        return h;
+    }
     // News from outside: a headline row is one escaped line.
     if let Some(n) = t.get("news").filter(|n| n.is_object()) {
         w!(h; "<div class=\"news\" id=\"seq-", val(&t["seq"]), "\">📰 News from outside: ",
            val(&n["headline"]), " — ", val(&n["source"]), " (", val(&n["url"]), ")</div>");
         return h;
     }
+    // v2.1 Task 7 (A14): a silent turn is one quiet line.
+    if t["text"].as_str().is_none_or(|x| x.trim().is_empty()) {
+        w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
+           val(&t["name"]), " is silent</div>");
+        return h;
+    }
     w!(h; "<div class=\"turn\" id=\"seq-", val(&t["seq"]), "\"><div class=\"meta\">day ",
-       val(&t["day"]), " · round ", val(&t["round"]), " · slot ", val(&t["slot"]),
+       val(&t["day"]), " · beat ", val(&t["round"]), " · seat ", val(&t["slot"]),
        " · seq ", val(&t["seq"]), "</div><strong>", val(&t["name"]),
        "</strong> (<a href=\"/rooms/", room, "/personas/", val(&t["persona_id"]), "\">",
        val(&t["persona_id"]), "</a>, v", val(&t["version"]), ")<pre>",
@@ -281,7 +296,12 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
     }
     let latest = days.len().saturating_sub(1);
     for (i, (day, ts)) in days.iter().enumerate() {
-        let spoken = ts.iter().filter(|t| t.get("news").is_none()).count();
+        // v2.1 Task 4: the count is of turns; whispers and headlines are
+        // shown, not counted.
+        let spoken = ts
+            .iter()
+            .filter(|t| t["whisper"] != true && t.get("news").is_none())
+            .count();
         day_open(&mut h, day, spoken, i == latest);
         for t in ts {
             h.html(turn_html(&room, t));
@@ -476,7 +496,7 @@ pub fn persona(s: &Store, p: &Params) -> Result<Html, WebError> {
 }
 
 /// `/rooms/{room}/rules`: current rules, versions, votes, ballots,
-/// rejected patches.
+/// rejected patches (v2.1 Task 3: and the room's norms).
 pub fn rules(s: &Store, p: &Params) -> Result<Html, WebError> {
     let room = room_of(s, p)?;
     let v = export::rules_json(s, &room)?;
@@ -535,6 +555,33 @@ pub fn rules(s: &Store, p: &Params) -> Result<Html, WebError> {
         &mut h,
         arr(&v["rejected"]),
         &["seq", "ts", "by", "rule", "patch", "reason"],
+    );
+    // v2.1 Task 3 (A7): the room's norms, escaped like every cell.
+    let n = export::norms_json(s, &room)?;
+    h.raw("<h2 id=\"norms\">Norms in force</h2>");
+    table(
+        &mut h,
+        arr(&n["in_force"]),
+        &["norm_id", "version", "by", "by_name", "text"],
+    );
+    h.raw("<h2>Norm proposals and outcomes</h2>");
+    table(
+        &mut h,
+        arr(&n["history"]),
+        &[
+            "seq",
+            "ts",
+            "day",
+            "phase",
+            "proposal_id",
+            "persona_id",
+            "norm_id",
+            "version",
+            "text",
+            "replaces",
+            "repeal",
+            "reason",
+        ],
     );
     Ok(layout(&format!("Rules: {room}"), Some(&room), h))
 }

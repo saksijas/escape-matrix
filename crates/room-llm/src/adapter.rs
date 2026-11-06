@@ -176,7 +176,13 @@ impl Adapter for OpenAiCompatible {
                                 .and_then(Value::as_str)
                                 .ok_or_else(|| malformed("tool call without name"))?
                                 .into(),
-                            arguments: serde_json::from_str(&raw).ok(),
+                            // v2.1 final fix I1: blank arguments (some
+                            // providers' "no parameters") are `{}`.
+                            arguments: if raw.trim().is_empty() {
+                                Some(Value::Object(serde_json::Map::new()))
+                            } else {
+                                serde_json::from_str(&raw).ok()
+                            },
                             raw_arguments: raw,
                         })
                     })

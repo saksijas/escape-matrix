@@ -161,10 +161,37 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         let _ = write!(out, "\n{}\n", news.join("\n"));
     }
 
-    // Spoke.
+    // Spoke. v2.1 Task 2 (A4): a passed turn is not speech. v2.1 Task 7
+    // (A14): nor is a turn with no words; both are silence.
+    let passed: Vec<&room_core::id::TurnId> = window
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::TurnPassed(_)))
+        .filter_map(|e| e.turn_id.as_ref())
+        .collect();
+    // v2.1 Task 7 fix round 1 (O-R11): turns that called a tool other
+    // than `pass` acted, so their beat was not silent.
+    let acted: Vec<&room_core::id::TurnId> = window
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::ToolCalled(c) if c.tool != "pass"))
+        .filter_map(|e| e.turn_id.as_ref())
+        .collect();
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
+    let mut silent = 0usize;
+    // v2.1 Task 7 (A15): per beat, whether anyone spoke.
+    let mut beats: BTreeMap<u32, bool> = BTreeMap::new();
     for e in &window {
         if let EventKind::TurnSpoken(t) = &e.body {
+            let quiet = e.turn_id.as_ref().is_some_and(|id| passed.contains(&id))
+                || crate::beat::is_silent_text(&t.text);
+            let heard = beats.entry(e.round.unwrap_or(0)).or_default();
+            if e.turn_id.as_ref().is_some_and(|id| acted.contains(&id)) {
+                *heard = true;
+            }
+            if quiet {
+                silent += 1;
+                continue;
+            }
+            *heard = true;
             *spoke.entry(t.persona_id.to_string()).or_default() += 1;
         }
     }
@@ -176,6 +203,20 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             .map(|(p, n)| format!("{p}: {n} turn{}", if *n == 1 { "" } else { "s" }))
             .collect::<Vec<_>>(),
     );
+
+    // v2.1 Task 7 (A14, A15): one line, only when someone was silent, so
+    // reports of rooms where everyone spoke stay as they were; then the
+    // quiet end, derived from the log (the day's last two beats silent).
+    if silent > 0 {
+        let _ = writeln!(out, "\nSilent turns: {silent}");
+    }
+    let tail: Vec<(u32, bool)> = beats.iter().rev().take(2).map(|(b, h)| (*b, *h)).collect();
+    if let [(last, false), (before, false)] = tail.as_slice() {
+        let _ = writeln!(
+            out,
+            "The day ended quietly after beat {last}: beats {before} and {last} were silent."
+        );
+    }
 
     // Rewrote, with how far (the day's vitality row).
     let mut delta: BTreeMap<String, f64> = BTreeMap::new();
@@ -378,7 +419,19 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     };
     let mut vote_rule: BTreeMap<String, String> = BTreeMap::new();
     for e in events {
+        // v2.1 Task 3 (A7): a norm proposal's vote is on the norm.
+        if let EventKind::NormProposed(n) = &e.body {
+            let what = match (&n.replaces, &n.repeal) {
+                (_, Some(id)) => format!("repealing norm {}", flat(id)),
+                (Some(id), None) => format!("a new wording of norm {}", flat(id)),
+                (None, None) => "a new norm".to_owned(),
+            };
+            vote_rule.insert(n.proposal_id.to_string(), what);
+        }
         if let EventKind::VoteCalled(v) = &e.body {
+            if vote_rule.contains_key(v.vote_id.as_str()) {
+                continue;
+            }
             let what = match (&v.rule, &v.question) {
                 (Some(rule), _) => rule.clone(),
                 (None, Some(q)) => format!("question \"{}\"", flat(q)),
@@ -415,6 +468,34 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             _ => None,
         }),
     );
+
+    // v2.1 Task 3 (A7): one line, only when a norm vote had an outcome,
+    // so reports of rooms without norms stay byte-identical.
+    let count = |f: fn(&EventKind) -> bool| window.iter().filter(|e| f(&e.body)).count();
+    let norms: Vec<String> = [
+        ("passed", count(|k| matches!(k, EventKind::NormPassed(_)))),
+        (
+            "repealed",
+            count(|k| matches!(k, EventKind::NormRepealed(_))),
+        ),
+        (
+            "rejected",
+            count(|k| matches!(k, EventKind::NormRejected(_))),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(what, n)| format!("{what}: {n}"))
+    .collect();
+    if !norms.is_empty() {
+        let _ = writeln!(out, "\nNorms {}", norms.join("; "));
+    }
+    // v2.1 Task 4 (A8): how many whispers, a count only (the operator
+    // reads them in the transcript); none, no line.
+    let whispers = count(|k| matches!(k, EventKind::WhisperSent(_)));
+    if whispers > 0 {
+        let _ = writeln!(out, "\nWhispers: {whispers}");
+    }
 
     // Reflection failures by reason, always all four. Distillation, blend
     // and mutation record their name as the reason; a failed reflection

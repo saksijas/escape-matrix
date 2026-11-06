@@ -164,23 +164,12 @@
    "round": "*",
    "slot": "*",
    "kind": "reflect",
-   "text": "Two only.",
+   "text": "None at all.",
    "tool_calls": [
     {
      "name": "reflect",
      "arguments": {
-      "memories": [
-       {
-        "kind": "episodic",
-        "text": "One.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Two.",
-        "importance": 5
-       }
-      ]
+      "memories": []
      }
     }
    ],
@@ -196,43 +185,12 @@
    "round": "*",
    "slot": "*",
    "kind": "reflect",
-   "text": "Six now.",
+   "text": "Still none.",
    "tool_calls": [
     {
      "name": "reflect",
      "arguments": {
-      "memories": [
-       {
-        "kind": "episodic",
-        "text": "Memory 1.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Memory 2.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Memory 3.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Memory 4.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Memory 5.",
-        "importance": 5
-       },
-       {
-        "kind": "episodic",
-        "text": "Memory 6.",
-        "importance": 5
-       }
-      ]
+      "memories": []
      }
     }
    ],

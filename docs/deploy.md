@@ -285,6 +285,38 @@ the README (*How to run v2*). What matters on the server:
    pool configured, each living persona's current route is recorded once
    as its gene: `moderator` for the Moderator, `persona` for the rest.
 
+### Open room (v2.1)
+
+v2.1 needs no new `room.toml` key, no new key and no new price row.
+
+1. **Upgrade.** Stop the service and take a backup first (§7). The v2.1
+   binary migrates a v2 `room.db` in place when it first opens it (schema
+   13: tables `norms` and `whispers`); as in v2, it refuses to migrate a
+   DB another `room` process holds. There is no way back on the same
+   file: the backup is the rollback.
+2. **Once, at each room's first v2.1 start** (a paused room: when it is
+   next resumed, before its next turn):
+   - every living persona that lacks them gets `pass`, `propose_norm`,
+     `whisper` and `rewrite_philosophy`, recorded as one
+     `persona.tools_granted` system event each;
+   - the `chair` rule is retired: one `rule.retired { rule: "chair" }`
+     (actor `system/rules`). It leaves the rules table and cannot be voted
+     on. A later restart records neither again.
+3. **Beats.** There is no turn order and no chair. A day is up to
+   `rounds_per_day` beats (the rule keeps its name); in each beat every
+   living persona is asked once and hears what was said in the beat
+   before. Silence (`pass`, or an empty reply) leaves nothing in the room;
+   the transcript shows `· <Name> is silent`. A day ends early after two
+   beats in which nobody spoke or acted.
+4. **Cost.** Every persona is called once per beat, silent or not, so a
+   day costs about `rounds_per_day` × living calls (no extra turns any
+   more). The quiet end, the caps and the per-room soft cap bound it.
+5. **Do not resume a `room.db` written by an earlier `v2.1-build` binary
+   that holds `floor.asked` / `floor.granted` events** (the removed
+   `ask_floor`, which never ran live): those kinds no longer exist and the
+   log will not load. Mustafa's live `room_1` / `room_2` logs have no
+   `floor.*` events (checked); they are safe to resume.
+
 ## 5. Start and stop
 
 ```sh

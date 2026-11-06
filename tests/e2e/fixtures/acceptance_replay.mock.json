@@ -1,12 +1,16 @@
 {
  "chat": [
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "mutate", "text": "",
+     "tool_calls": [{"name": "mutate", "arguments": {"text": "I was made from two voices and one of them turned. I start things slowly now, with a question first. I look hard at what they cost."}}]},
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "blend", "text": "",
+     "tool_calls": [{"name": "blend", "arguments": {"name": "Wren", "text": "I was made from two voices and I keep both. I start things and I look hard at what they cost. I argue by trying, then by showing."}}]},
     {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "",
      "tool_calls": [{"name": "judge", "arguments": {"verdict": "stagnant", "reason": "Its philosophy has not moved and its memories repeat what it already knew."}}]},
   {
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "I will write out, look out, and try a locked door.",
    "tool_calls": [
@@ -20,7 +24,7 @@
    "persona": "video-desk",
    "day": 1,
    "round": 1,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "Three rounds a day, please.",
    "tool_calls": [
@@ -32,7 +36,7 @@
    "persona": "moderator",
    "day": 1,
    "round": 1,
-   "slot": 2,
+   "slot": "*",
    "kind": "turn",
    "text": "Trust should fade faster.",
    "tool_calls": [
@@ -44,7 +48,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 2,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Yes to three rounds.",
    "tool_calls": [
@@ -56,7 +60,7 @@
    "persona": "video-desk",
    "day": 1,
    "round": 2,
-   "slot": 1,
+   "slot": "*",
    "kind": "turn",
    "text": "I vote for my own proposal.",
    "tool_calls": [
@@ -68,7 +72,7 @@
    "persona": "innovator",
    "day": 2,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Again the door.",
    "tool_calls": [

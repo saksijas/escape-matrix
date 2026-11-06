@@ -448,8 +448,7 @@ fn sandbox_rule_seeds_follow_knobs_and_design() {
             "rounds_per_day",
             "mutation_rate",
             "stagnation_days",
-            "chair",
-            "stagnation",
+            "stagnation", // v2.1 Task 7: no chair
             "birth",
             "mutation_operators",
             "population_max", // v2 Task 5
@@ -461,10 +460,6 @@ fn sandbox_rule_seeds_follow_knobs_and_design() {
     assert_eq!(get("rounds_per_day"), json!(10));
     assert_eq!(get("mutation_rate"), json!(0.05));
     assert_eq!(get("stagnation_days"), json!(2));
-    assert_eq!(
-        get("chair"),
-        json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2})
-    );
     assert_eq!(
         get("stagnation"),
         // v2 Task 6 (V-R12): novelty no longer gates (1.0).

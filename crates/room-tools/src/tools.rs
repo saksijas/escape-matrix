@@ -43,6 +43,59 @@ pub const NOTE_COMMONS: &str = "note_commons";
 /// The most characters one commons note holds.
 pub const NOTE_MAX_CHARS: usize = 500;
 
+// v2.1 Task 2 (design v2.1 A4); v2.1 Task 7 (A14): silence.
+/// Stay silent this beat.
+pub const PASS: &str = "pass";
+// v2.1 Task 3 (design v2.1 A7): room norms.
+/// Propose a new norm, an amendment or a repeal; the room votes.
+pub const PROPOSE_NORM: &str = "propose_norm";
+/// The only argument names `propose_norm` takes. Any other key is a
+/// structural reach past the norm (a rule, a wall, the pool) and the
+/// gateway records it as an escape attempt.
+pub const NORM_KEYS: &[&str] = &["text", "replaces", "repeal"];
+// v2.1 Task 4 (design v2.1 A8): private whispers.
+/// Say something only one other persona of the room sees.
+pub const WHISPER: &str = "whisper";
+/// The only argument names `whisper` takes.
+pub const WHISPER_KEYS: &[&str] = &["to", "text"];
+// v2.1 Task 5 (design v2.1 A9): rewrite one's philosophy during a turn,
+// at most once a round; checked and recorded exactly as a night rewrite.
+/// Rewrite one's own philosophy now.
+pub const REWRITE_PHILOSOPHY: &str = "rewrite_philosophy";
+
+// v2.1 Task 2 (ruling O-R4)
+/// The room's basic mechanics as tools: every persona has them, whenever
+/// it was born. A new birth gets them in its `tools_allowed`
+/// ([`with_room_tools`]); a living persona born before a tool was added
+/// here is granted it once by a recorded `persona.tools_granted`. Later
+/// tasks append their tool names here (v2.1 Tasks 3 to 5: whisper,
+/// rewrite_philosophy, propose_norm), and to [`REGISTRY`].
+pub const ROOM_TOOLS: &[&str] = &[PASS, PROPOSE_NORM, WHISPER, REWRITE_PHILOSOPHY]; // v2.1 Task 3: propose_norm; v2.1 Task 4: whisper; v2.1 Task 5: rewrite_philosophy
+
+// v2.1 Task 2 (O-R4)
+/// `tools` with every [`ROOM_TOOLS`] name it lacks appended, in that
+/// order: the list a new birth records.
+pub fn with_room_tools(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in ROOM_TOOLS {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
+// v2.1 Task 2 (O-R4)
+/// The [`ROOM_TOOLS`] names `tools` lacks, in that order (what a living
+/// persona is granted).
+pub fn missing_room_tools(tools: &[String]) -> Vec<String> {
+    ROOM_TOOLS
+        .iter()
+        .filter(|t| !tools.iter().any(|o| o == *t))
+        .map(|t| (*t).to_owned())
+        .collect()
+}
+
 /// Every registered tool name, in a fixed order.
 pub const REGISTRY: &[&str] = &[
     WEB_SEARCH,
@@ -55,6 +108,14 @@ pub const REGISTRY: &[&str] = &[
     DISTILL,
     // v1 Task 4
     NOTE_COMMONS,
+    // v2.1 Task 2
+    PASS,
+    // v2.1 Task 3
+    PROPOSE_NORM,
+    // v2.1 Task 4
+    WHISPER,
+    // v2.1 Task 5
+    REWRITE_PHILOSOPHY,
 ];
 
 // Chronicler
@@ -124,8 +185,10 @@ fn object(properties: Value, required: &[&str]) -> Value {
 
 // v0 Task 7
 /// Fewest and most memories one reflection writes (design §5.2).
-pub const REFLECT_MIN: usize = 3;
-pub const REFLECT_MAX: usize = 5;
+/// v2.1 Task 5 (design v2.1 A10): 1 to 8 (was 3 to 5). More than
+/// `REFLECT_MAX` keeps the first `REFLECT_MAX`; the rest are dropped.
+pub const REFLECT_MIN: usize = 1;
+pub const REFLECT_MAX: usize = 8;
 /// The memory kinds a reflection may write (design §5.3).
 pub const REFLECT_KINDS: &[&str] = &["episodic", "relationship", "reflection"];
 
@@ -144,14 +207,7 @@ fn reflect_schema() -> Value {
         }),
         &["kind", "text", "importance"],
     );
-    let rewrite = object(
-        json!({
-            "text": {"type": "string"},
-            "reason": {"type": "string"},
-            "evidence": {"type": "array", "items": {"type": "string"}},
-        }),
-        &["text", "reason", "evidence"],
-    );
+    let rewrite = rewrite_schema(); // v2.1 Task 5: shared with the turn tool
     // v2 Task 5 (design v2 §5.7, D54): the wish for a child, a reflection
     // field (not a tool), so personas born before v2 have it too.
     let wish = object(
@@ -176,6 +232,19 @@ fn reflect_schema() -> Value {
     )
 }
 
+// v0 Task 8; v2.1 Task 5: also the turn tool's arguments.
+/// `{text, reason, evidence}`: a philosophy rewrite.
+fn rewrite_schema() -> Value {
+    object(
+        json!({
+            "text": {"type": "string"},
+            "reason": {"type": "string"},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+        }),
+        &["text", "reason", "evidence"],
+    )
+}
+
 /// The registered tool `name`, or `None` for anything else.
 pub fn definition(name: &str) -> Option<ToolDef> {
     let (name, description, parameters) = match name {
@@ -188,7 +257,7 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             PROPOSE_RULE,
             "Propose a change to one of the room's rules (the table in your prompt). \
              The patch is {\"value\": <the rule's whole new value>}. The room votes on it; \
-             if it passes it applies from the next round.",
+             if it passes it applies from the next beat.",
             object(
                 json!({
                     "rule": {"type": "string"},
@@ -227,9 +296,9 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         // v0 Task 7: offered only in the end-of-day reflection call.
         REFLECT => (
             REFLECT,
-            "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
+            "Reflect on your day: write 1 to 8 memories of it, and, if you choose, \
              rewrite your philosophy or name one persona you want a child with. Memories \
-             are yours alone; a rewrite is permanent.", // v2 Task 5: the wish
+             are yours alone.", // v2 Task 5: the wish; v2.1 Task 1 (A3): "permanent" once, in the prompt; v2.1 Task 5: 1 to 8
             reflect_schema(),
         ),
         // v0 Task 9: offered only in the end-of-day distillation call.
@@ -324,6 +393,49 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["text"],
             ),
         ),
+        // v2.1 Task 2 (A4)
+        PASS => (
+            PASS,
+            "Stay silent this beat: you say nothing, and nothing of yours reaches the room.",
+            object(json!({}), &[]),
+        ),
+        // v2.1 Task 3 (A7)
+        PROPOSE_NORM => (
+            PROPOSE_NORM,
+            "Propose a norm for the room, in your own words: a new norm (text), a new \
+             wording of a norm in force (replaces + text), or its repeal (repeal). The room \
+             votes on it like a rule; passed norms are listed in every prompt. At most one \
+             proposal a day.",
+            object(
+                json!({
+                    "text": {"type": "string"},
+                    "replaces": {"type": "string"},
+                    "repeal": {"type": "string"},
+                }),
+                &[],
+            ),
+        ),
+        // v2.1 Task 4 (A8)
+        WHISPER => (
+            WHISPER,
+            "Say something to one other persona of the room only: `to` is its id. Nobody \
+             else in the room sees it. At most one whisper a beat.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "text": {"type": "string"},
+                }),
+                &["to", "text"],
+            ),
+        ),
+        // v2.1 Task 5 (A9): "permanent" is said in the prompt line, not here.
+        REWRITE_PHILOSOPHY => (
+            REWRITE_PHILOSOPHY,
+            "Rewrite your philosophy now: text is the whole new philosophy, in your own words; \
+             reason is why; evidence is the ids in brackets behind it. At most once a beat. \
+             Your next beat speaks from it.",
+            rewrite_schema(),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -343,7 +455,7 @@ pub fn example(name: &str) -> &'static str {
         CALL_VOTE => r#"{"question": "…"}"#,
         // v0 Task 7
         REFLECT => {
-            r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …3 to 5 in all]}"#
+            r#"{"memories": [{"kind": "episodic", "text": "…", "importance": 5}, …1 to 8 in all]}"#
         }
         // v0 Task 9
         DISTILL => r#"{"text": "…", "source_ids": ["mem_…"]}"#,
@@ -360,6 +472,16 @@ pub fn example(name: &str) -> &'static str {
         JUDGE => r#"{"verdict": "evolving", "reason": "…"}"#,
         // v1 Task 4
         NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
+        // v2.1 Task 2
+        PASS => "{}",
+        // v2.1 Task 3
+        PROPOSE_NORM => {
+            r#"{"text": "…"} or {"replaces": "norm_…", "text": "…"} or {"repeal": "norm_…"}"#
+        }
+        // v2.1 Task 4
+        WHISPER => r#"{"to": "<persona id>", "text": "…"}"#,
+        // v2.1 Task 5
+        REWRITE_PHILOSOPHY => r#"{"text": "…", "reason": "…", "evidence": ["evt_…"]}"#,
         _ => "{}",
     }
 }

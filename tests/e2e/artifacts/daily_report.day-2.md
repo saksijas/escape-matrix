@@ -1,10 +1,10 @@
 # Day 2 report: room-daily-report
 
-Written by code from the event log up to seq 211 (2026-11-05T00:04:40.000Z); no model was called.
+Written by code from the event log up to seq 195 (2026-11-05T00:04:18.000Z); no model was called.
 
 ## Spoke
 
-- innovator: 3 turns
+- innovator: 2 turns
 - moderator: 2 turns
 - video-desk: 2 turns
 
@@ -63,7 +63,7 @@ Written by code from the event log up to seq 211 (2026-11-05T00:04:40.000Z); no 
 
 ## Spend
 
-- Day 2: $0.015770 (models $0.010770, searches $0.005000)
-- Rolling 24 h, all rooms: $0.031950 of the $12.00 shared daily hard cap
-- Rolling 7 days, all rooms: $0.031950 of the $75.00 weekly cap
-- This room so far: $0.031950; its daily caps: soft $3.50, hard $5.00
+- Day 2: $0.014850 (models $0.009850, searches $0.005000)
+- Rolling 24 h, all rooms: $0.030110 of the $12.00 shared daily hard cap
+- Rolling 7 days, all rooms: $0.030110 of the $75.00 weekly cap
+- This room so far: $0.030110; its daily caps: soft $3.50, hard $5.00

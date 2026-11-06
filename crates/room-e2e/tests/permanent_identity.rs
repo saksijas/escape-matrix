@@ -258,7 +258,11 @@ async fn permanent_identity() {
         .living_persona(&RoomId::new(ROOM), &innovator())
         .unwrap()
         .unwrap();
-    assert_eq!(living.tools_allowed, seed.tools_allowed);
+    // v2.1 Task 2 (O-R4): birth tools plus the room's tools.
+    assert_eq!(
+        living.tools_allowed,
+        room_tools::tools::with_room_tools(&seed.tools_allowed)
+    );
     assert_eq!(living.version, 2);
     let resumed = count(&events(&h), |e| {
         matches!(e.body, EventKind::RoomResumed(_)) && e.day == Some(2)
@@ -491,7 +495,10 @@ async fn resume_needs_the_room_and_keeps_its_knobs() {
         let s = seeds.iter().find(|s| s.id == c.id).unwrap();
         assert_eq!(c.name, s.name);
         assert_eq!(c.philosophy, s.philosophy);
-        assert_eq!(c.tools_allowed, s.tools_allowed);
+        assert_eq!(
+            c.tools_allowed,
+            room_tools::tools::with_room_tools(&s.tools_allowed)
+        ); // v2.1 Task 2
         assert_eq!(c.fixed, s.fixed || c.id.as_str() == "moderator");
     }
     // v0 Task 10 fix round 1: the library (immigrants only) is read from

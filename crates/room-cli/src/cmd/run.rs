@@ -166,7 +166,7 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
                 )
                 .map_err(|e| format!("room {room}: {e}"))?;
                 println!(
-                    "room {room} continued at day {}, round {}",
+                    "room {room} continued at day {}, beat {}",
                     engine.day, engine.round
                 );
                 engines.push(engine);

@@ -248,3 +248,64 @@ fn relational_shift_counts_changed_views() {
     // Alone in the room: nobody to shift.
     assert_eq!(compute(&s, "a", 2, &["a"]).relational_shift, 0.0);
 }
+
+// v2.1 final fix I3: a whisper's memory (written for the recipient by
+// `system/whispers`, linked to the `whisper.sent`) is not the recipient's
+// own new memory: being whispered to does not shield it from stagnation.
+#[test]
+fn whisper_memories_are_not_novelty() {
+    use room_core::kinds::WhisperSent;
+    let mut s = store();
+    for p in ["a", "b"] {
+        born(&mut s, p);
+        version(&mut s, p, 1, None, "text");
+    }
+    memory(&mut s, "a", MemoryKind::Episodic, 0, "I listened.", None);
+    let none = compute(&s, "a", 2, &["a", "b"]).memory_novelty;
+    assert_eq!(none, 0.0, "nothing written on day 2");
+
+    // Day 2: b whispers to a; the only new memory of a is that whisper.
+    let sent = s
+        .new_event(
+            Actor::persona("b", 1),
+            EventKind::WhisperSent(WhisperSent {
+                from: PersonaId::new("b"),
+                to: PersonaId::new("a"),
+                round: 1,
+                text: "Zebras gallop at dawn, quietly.".into(),
+            }),
+        )
+        .session(SessionId::new(ROOM))
+        .day(2)
+        .round(1);
+    let sent = s.append(sent).unwrap();
+    let mid = s.ids().next_id("mem");
+    let body = EventKind::MemoryWritten(MemoryWritten {
+        memory_id: MemoryId::new(mid),
+        persona_id: PersonaId::new("a"),
+        kind: MemoryKind::Episodic,
+        text: "b whispered to me: Zebras gallop at dawn, quietly.".into(),
+        importance: 6,
+        day: 2,
+        links: vec![sent.id.to_string()],
+        source_ids: vec![],
+        evidence: vec![],
+        about_persona_id: None,
+        respect: None,
+        warmth: None,
+    });
+    let e = s
+        .new_event(Actor::system("whispers"), body)
+        .session(SessionId::new(ROOM))
+        .day(2)
+        .round(1);
+    s.append(e).unwrap();
+    assert_eq!(
+        compute(&s, "a", 2, &["a", "b"]).memory_novelty,
+        none,
+        "a whisper received is not novelty"
+    );
+    // A memory of a's own still counts beside it.
+    memory(&mut s, "a", MemoryKind::Reflection, 2, "Owls nap", None);
+    assert_eq!(compute(&s, "a", 2, &["a", "b"]).memory_novelty, 1.0);
+}

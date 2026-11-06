@@ -5,7 +5,9 @@
 //! turns (and their event ids, to cite as evidence). The call's tool calls
 //! are recorded like a turn's (`tool.called` → gateway record → `tool.result`;
 //! the gateway allows only `reflect` here, so any other tool is an unknown
-//! tool). The first `reflect` call is checked: 3–5 memories, each
+//! tool). The first `reflect` call is checked: 1–8 memories (v2.1 Task 5,
+//! A10: was 3–5; 0 is invalid; past 8 the first 8 are kept and the rest
+//! listed as `dropped_memories` in the `tool.result`), each
 //! `episodic | relationship | reflection` with text and importance 1–10;
 //! a `relationship` memory names another persona of the room (v1 Task 6:
 //! and may carry `respect` and `warmth`, each a finite number in −1..1;
@@ -44,12 +46,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use crate::philosophy; // v0 Task 8; v2.1 Task 5: `self_rewrite`
 use room_core::event::Actor;
-// v0 Task 8
-use room_core::event::{By, ByKind, Provenance};
-use room_core::kinds::Mutation;
-
-use crate::philosophy::{self, NewVersion};
 use room_core::id::{EventId, PersonaId, prefix};
 use room_core::kinds::ChildWished; // v2 Task 5
 use room_core::kinds::{
@@ -58,6 +56,7 @@ use room_core::kinds::{
 use room_llm::{CallContext, CallKind, ChatRequest, ChatResponse, Message, Role};
 use room_store::LivingPersona;
 use room_tools::gateway::{Gateway, ToolOutcome as GatewayOutcome, ToolRequest};
+use room_tools::tools::{PASS, REWRITE_PHILOSOPHY, ROOM_TOOLS}; // v2.1 final fix I2
 use room_tools::tools::{REFLECT, REFLECT_KINDS, REFLECT_MAX, REFLECT_MIN};
 use serde_json::{Map, Value, json};
 
@@ -72,7 +71,8 @@ use crate::turn::{GATEWAY_ACTOR, call_model, echo};
 use room_core::json::Finite;
 
 /// Output budget for one reflection call (the router clamps it). Final
-/// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024.
+/// review I3: 3–5 memories plus a 150–300-word rewrite need more than 1024
+/// (v2.1 Task 5: up to 8 memories now; 2048 still covers them).
 pub const REFLECT_MAX_TOKENS: u32 = 2048;
 /// The actor of `reflection.failed`.
 pub const REFLECT_ACTOR: &str = "reflect";
@@ -132,6 +132,8 @@ pub const REPAIR_DOWNGRADED: &str = "downgraded";
 struct Accepted {
     memories: Vec<Checked>,
     dropped_evidence: Vec<String>,
+    // v2.1 Task 5 (A10): memories past the 8th, as given; not written.
+    dropped_memories: Vec<Value>,
     // v0 Task 8
     rewrite: Option<Rewrite>,
     /// Final review minor: why a `rewrite_philosophy` was refused. The
@@ -159,11 +161,12 @@ const WISH_KEYS: &[&str] = &["persona_id", "reason"];
 // v0 Task 8
 /// A checked `rewrite_philosophy`: non-blank text that differs from the
 /// current one, a reason, and evidence that names memories or events of
-/// the room (at least one).
-struct Rewrite {
-    text: String,
-    reason: String,
-    evidence: Vec<String>,
+/// the room (at least one). v2.1 Task 5: also a turn's rewrite
+/// ([`crate::philosophy::rewrite_in_turn`]).
+pub(crate) struct Rewrite {
+    pub(crate) text: String,
+    pub(crate) reason: String,
+    pub(crate) evidence: Vec<String>,
 }
 
 // v0 Task 8
@@ -242,7 +245,14 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     if !others.is_empty() {
         let _ = writeln!(s, "\nThe others in the room: {}.", others.join(", "));
     }
-    let turns = engine.store.lock().turns_on(&engine.room_id, engine.day)?;
+    // v2.1 Task 7 (A14): silence leaves no line.
+    let turns: Vec<_> = engine
+        .store
+        .lock()
+        .turns_on(&engine.room_id, engine.day)?
+        .into_iter()
+        .filter(|t| !crate::beat::is_silent_text(&t.text))
+        .collect();
     if turns.is_empty() {
         let _ = writeln!(s, "\nNobody spoke today.");
     } else {
@@ -250,11 +260,35 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
         for t in turns {
             let _ = writeln!(
                 s,
-                "- [{}] round {}, {}: {}",
+                "- [{}] beat {}, {}: {}",
                 clean(&t.event_id),
                 t.round,
                 clean(t.persona_id.as_str()),
                 clean(&one_line(&cap(&t.text)))
+            );
+        }
+    }
+    // v2.1 Task 4 (design v2.1 A8): its own whispers today, so it
+    // remembers what it said. Only the sender's reflection shows them; the
+    // recipient keeps its own memory of each.
+    let mine = engine
+        .store
+        .lock()
+        .whispers_from(&engine.room_id, &p.persona_id, engine.day)?;
+    if !mine.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nWhat you whispered today (only the one you whispered to saw each):"
+        );
+        for w in mine {
+            let _ = writeln!(
+                s,
+                "- [{}] beat {}, you whispered to {} ({}): {}",
+                clean(w.event_id.as_str()),
+                w.round,
+                clean(&one_line(&cap(w.to_name.as_deref().unwrap_or("?")))),
+                clean(w.to.as_str()),
+                clean(&one_line(&w.text))
             );
         }
     }
@@ -504,6 +538,29 @@ fn handle(
                 )
                 .caused_by(response_event.clone()),
         )?;
+        // v2.1 final fix I2: a room (turn) tool called at night is a plain
+        // failure that says how to do it at night, never an `unknown_tool`
+        // escape (mirrors a turn calling `reflect`, turn.rs).
+        if ROOM_TOOLS.contains(&call.name.as_str()) {
+            // Not the reflection's failure reason: that stays reflect's own.
+            let message = night_message(&call.name);
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(GATEWAY_ACTOR),
+                        EventKind::ToolResult(ToolResult {
+                            call_id,
+                            tool: call.name.clone(),
+                            outcome: ToolOutcome::Failed,
+                            result: json!({ "message": message }),
+                            untrusted: false,
+                            error: None,
+                        }),
+                    )
+                    .caused_by(called.id),
+            )?;
+            continue;
+        }
         let dispatch = gateway.dispatch(
             &**engine.ids(),
             &ToolRequest {
@@ -577,6 +634,17 @@ fn handle(
     })))
 }
 
+// v2.1 final fix I2
+/// Why a room tool does nothing at night, and what to do instead.
+fn night_message(tool: &str) -> String {
+    let instead = match tool {
+        REWRITE_PHILOSOPHY => "at night, rewrite through reflect's rewrite_philosophy field",
+        PASS => "the beats are over for today, so there is nothing to stay silent in",
+        _ => "call it in a turn tomorrow",
+    };
+    format!("{tool} is a turn tool and does nothing at night; {instead}.")
+}
+
 /// Writes every memory of an accepted reflection; returns its `tool.result`.
 fn write_all(
     engine: &mut Engine,
@@ -586,6 +654,7 @@ fn write_all(
     reflection: Accepted,
 ) -> Result<(ToolOutcome, Value), EngineError> {
     let n = reflection.memories.len();
+    let dropped_memories = reflection.dropped_memories; // v2.1 Task 5
     let mut ids = vec![];
     let mut repaired = vec![]; // Reflect repair
     for (i, m) in reflection.memories.into_iter().enumerate() {
@@ -621,28 +690,23 @@ fn write_all(
         ids.push(memory.memory_id.to_string());
     }
     // v0 Task 8: the rewrite is a new version, permanent.
-    let mut message = format!("{n} memories written.");
+    // v2.1 Task 5 (A10): "1 memory"; and how many past the 8th were dropped.
+    let mut message = if n == 1 {
+        "1 memory written.".to_owned()
+    } else {
+        format!("{n} memories written.")
+    };
+    if !dropped_memories.is_empty() {
+        let _ = write!(
+            message,
+            " Only the first {REFLECT_MAX} were kept; {} were dropped.",
+            dropped_memories.len()
+        );
+    }
     let mut version = None;
     if let Some(r) = reflection.rewrite {
-        let v = philosophy::new_version(
-            engine,
-            actor.clone(),
-            Some(called.clone()),
-            NewVersion {
-                persona_id: persona.clone(),
-                text: r.text,
-                provenance: Provenance {
-                    by: By {
-                        kind: ByKind::Persona,
-                        id: persona.to_string(),
-                        via: REWRITE_VIA.into(),
-                    },
-                    reason: r.reason,
-                    evidence: r.evidence,
-                },
-                mutation: Mutation::SelfRewrite,
-            },
-        )?;
+        // v2.1 Task 5: the one self-rewrite path, shared with turns.
+        let v = philosophy::self_rewrite(engine, persona, actor, called, None, r, REWRITE_VIA)?;
         let _ = write!(
             message,
             " Your philosophy is now version {}; it stays that way.",
@@ -699,6 +763,10 @@ fn write_all(
     });
     if let Some(v) = version {
         result["version"] = json!(v);
+    }
+    // v2.1 Task 5: only when some were dropped (older results stay identical).
+    if !dropped_memories.is_empty() {
+        result["dropped_memories"] = Value::Array(dropped_memories);
     }
     if let Some(why) = reflection.rewrite_refused {
         result["rewrite_refused"] = json!(why);
@@ -807,7 +875,8 @@ fn unknown_key(obj: &Map<String, Value>, allowed: &[&str], what: &str) -> Option
 /// `text` that is not the current philosophy; non-blank `reason`; `evidence`
 /// a list of strings, where ids that name nothing in the room are dropped
 /// (and listed, as for memories) and at least one must remain.
-fn check_rewrite(
+/// v2.1 Task 5 (A9): also checks a turn's `rewrite_philosophy`.
+pub(crate) fn check_rewrite(
     engine: &Engine,
     persona: &PersonaId,
     r: &Map<String, Value>,
@@ -906,8 +975,12 @@ fn check(
             "`memories` must be a list of {REFLECT_MIN} to {REFLECT_MAX} memories"
         )));
     };
+    // v2.1 Task 5 (A10): past REFLECT_MAX, the first REFLECT_MAX are read
+    // and the rest dropped (listed in the result, never written).
     let n = items.len();
-    if !(REFLECT_MIN..=REFLECT_MAX).contains(&n) {
+    let (items, dropped_memories) = items.split_at(n.min(REFLECT_MAX));
+    let dropped_memories = dropped_memories.to_vec();
+    if n < REFLECT_MIN {
         return Ok(Err(format!(
             "you wrote {n} memories; a reflection is {REFLECT_MIN} to {REFLECT_MAX} memories"
         )));
@@ -1076,6 +1149,7 @@ fn check(
     Ok(Ok(Accepted {
         memories,
         dropped_evidence,
+        dropped_memories, // v2.1 Task 5
         rewrite,
         rewrite_refused,
         wish, // v2 Task 5

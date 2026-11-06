@@ -483,6 +483,41 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("verdict", text("failed"))
                 .set("reason", text(&p.reason)),
         ],
+        // v2.1 Task 3 (design v2.1 A7): the norms table.
+        K::NormProposed(p) => vec![
+            norm_row(e, "proposed", p.proposal_id.as_str())?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("norm_id", Value::Null)
+                .set("version", Value::Null)
+                .set("text", opt_string(&p.text))
+                .set("replaces", opt_string(&p.replaces))
+                .set("repeal", opt_string(&p.repeal)),
+        ],
+        K::NormPassed(p) => vec![
+            norm_row(e, "passed", p.proposal_id.as_str())?
+                .set("persona_id", text(p.by.as_str()))
+                .set("norm_id", text(&p.norm_id))
+                .set("version", int(p.version))
+                .set("text", text(&p.text)),
+        ],
+        K::NormRepealed(p) => vec![
+            norm_row(e, "repealed", p.proposal_id.as_str())?
+                .set("persona_id", text(p.by.as_str()))
+                .set("norm_id", text(&p.norm_id)),
+        ],
+        K::NormRejected(p) => vec![
+            norm_row(e, "rejected", p.proposal_id.as_str())?.set("reason", text(&p.reason)),
+        ],
+        // v2.1 Task 4 (design v2.1 A8): the whispers table.
+        K::WhisperSent(p) => vec![
+            Row::new("whispers", e)?
+                .room(e)?
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("round", int(p.round))
+                .set("from_id", text(p.from.as_str()))
+                .set("to_id", text(p.to.as_str()))
+                .set("text", text(&p.text)),
+        ],
         K::RoomPaused(_)
         | K::StagnationNominated(_) // v2 Task 4: events only
         | K::StagnationDeferred(_) // v2 final fix wave (C1): events only
@@ -516,9 +551,26 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         // `Store::model_switch` read them from the log.
         | K::PersonaGeneRecorded(_)
         | K::PersonaModelFallback(_)
-        | K::PersonaModelRestored(_) => vec![],
+        | K::PersonaModelRestored(_)
+        // v2.1 Task 2: events only; `Store::tools_granted` reads them
+        // from the log. A pass's turn is the `turns` row of its
+        // `turn.spoken`.
+        | K::TurnPassed(_)
+        | K::PersonaToolsGranted(_)
+        // v2.1 Task 7: events only; `Store::rule_retired` reads it, and
+        // `Store::current_rules` leaves a retired rule out.
+        | K::RuleRetired(_) => vec![],
     };
     Ok(rows)
+}
+
+// v2.1 Task 3
+fn norm_row(e: &Event, phase: &str, proposal: &str) -> Result<Row, StoreError> {
+    Ok(Row::new("norms", e)?
+        .room(e)?
+        .set("day", e.day.map_or(Value::Null, int))
+        .set("phase", text(phase))
+        .set("proposal_id", text(proposal)))
 }
 
 fn day_row(e: &Event, day: u32, phase: &str) -> Result<Row, StoreError> {

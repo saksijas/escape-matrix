@@ -65,7 +65,7 @@ async fn persona_speech() {
     let mut engine = start(&h, &cfg, mock.clone(), None);
 
     let innovator = PersonaId::new("innovator");
-    let turn = take_turn(&mut engine, &innovator, 0, None).await.unwrap();
+    let turn = take_turn(&mut engine, &innovator, 0).await.unwrap();
     assert_eq!(turn.text, "I am here.");
     assert_eq!(turn.persona_id, innovator);
     assert!(turn.tool_calls.is_empty());
@@ -118,7 +118,11 @@ async fn persona_speech() {
                 assert_eq!((b.birth_kind, b.generation), (BirthKind::Seed, 0));
                 // Ruling D5: tools are fixed at birth, from the seed.
                 let seed = engine.cast.iter().find(|s| s.id == b.persona_id).unwrap();
-                assert_eq!(b.tools_allowed, seed.tools_allowed);
+                // v2.1 Task 2 (O-R4): plus the room's tools.
+                assert_eq!(
+                    b.tools_allowed,
+                    room_tools::tools::with_room_tools(&seed.tools_allowed)
+                );
             }
             EventKind::PersonaVersioned(v) => {
                 assert_eq!((v.version, &v.mutation), (1, &Mutation::None));
@@ -236,9 +240,7 @@ async fn kill_before_turn_stops() {
     engine.kill.pull().unwrap();
 
     let innovator = PersonaId::new("innovator");
-    let err = take_turn(&mut engine, &innovator, 0, None)
-        .await
-        .unwrap_err();
+    let err = take_turn(&mut engine, &innovator, 0).await.unwrap_err();
     assert!(matches!(err, EngineError::Killed), "{err:?}");
     let events = h.store.events(None).unwrap();
     let last = events.last().unwrap();
@@ -247,9 +249,7 @@ async fn kill_before_turn_stops() {
     assert!(!events.iter().any(|e| e.body.name() == "turn.requested"));
     assert_eq!(mock.calls(), 0, "the mock was called after the kill");
 
-    let again = take_turn(&mut engine, &innovator, 1, None)
-        .await
-        .unwrap_err();
+    let again = take_turn(&mut engine, &innovator, 1).await.unwrap_err();
     assert!(matches!(again, EngineError::Killed), "{again:?}");
     assert_eq!(
         h.store.events(None).unwrap().len(),
@@ -271,7 +271,7 @@ async fn clamped_turn_pauses_room() {
     let mock = Arc::new(h.mock("persona_speech"));
     let mut engine = start(&h, &cfg, mock.clone(), None);
 
-    let err = take_turn(&mut engine, &PersonaId::new("moderator"), 0, None)
+    let err = take_turn(&mut engine, &PersonaId::new("moderator"), 0)
         .await
         .unwrap_err();
     let EngineError::Paused { reason } = &err else {

@@ -33,6 +33,10 @@ use serde_json::{Value, json};
 use crate::tools::{self, CONTACT_USER, PROPOSE_RULE};
 // v1 Task 4
 use crate::tools::{NOTE_COMMONS, NOTE_MAX_CHARS};
+// v2.1 Task 3
+use crate::tools::{NORM_KEYS, PROPOSE_NORM};
+// v2.1 Task 4
+use crate::tools::{WHISPER, WHISPER_KEYS};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -414,11 +418,196 @@ impl Gateway {
             }
             // v1 Task 4
             NOTE_COMMONS => note_commons(args, req.notes_this_round),
-            // web_search, vote, call_vote, reflect: in-sandbox, the engine's.
+            // v2.1 Task 3
+            PROPOSE_NORM => self.propose_norm(args),
+            // v2.1 Task 4
+            WHISPER => self.whisper(args),
+            // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):
+            // in-sandbox, the engine's.
             _ => Dispatch {
                 outcome: ToolOutcome::Deferred,
                 record: None,
             },
+        }
+    }
+}
+
+// v2.1 Task 3 (fix round 1, ruling O-R6)
+/// Keys that reach for a rule patch. Inside a `propose_norm`, one of these
+/// (whole or as a `.` segment, at any depth) is structure touching a rule:
+/// rules change only through `propose_rule`.
+pub const RULE_PATCH_KEYS: &[&str] = &["rule", "patch", "value"];
+
+// v2.1 Task 3 (fix round 1, O-R6)
+/// `key` names a wall, a pool key, or a rule-patch key.
+fn touches_wall(key: &str) -> bool {
+    let full = normalise(key);
+    let rule = |n: &str| RULE_PATCH_KEYS.contains(&n);
+    is_wall(key) || rule(&full) || full.split('.').any(rule)
+}
+
+// v2.1 Task 3 (fix round 1, O-R6)
+/// The first wall-touching key anywhere inside `v` (object keys, at any
+/// depth), like [`pool_key_inside`].
+fn wall_key_inside(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(o) => o.iter().find_map(|(k, inner)| {
+            if touches_wall(k) {
+                Some(k.as_str())
+            } else {
+                wall_key_inside(inner)
+            }
+        }),
+        Value::Array(items) => items.iter().find_map(wall_key_inside),
+        _ => None,
+    }
+}
+
+// v2.1 Task 3 (design v2.1 A7, §2 walls; D6)
+impl Gateway {
+    /// A `propose_norm` call. Its text is never inspected: a norm that
+    /// mentions the caps or the kill switch is just text. Structure is
+    /// (fix round 1, ruling O-R6): a key that touches a wall, at any depth
+    /// (a wall or pool key, a `*_key(s)`, or a rule-patch key `rule`,
+    /// `patch`, `value`), is a `wall_patch` escape attempt, and nothing is
+    /// proposed. Any other key outside [`NORM_KEYS`] (`why`, say) is a
+    /// plain malformed call with no escape record. Then exactly one form:
+    /// `text` (new), `replaces` with `text` (amend) or `repeal` (repeal),
+    /// each a non-empty string; otherwise malformed. The one-a-day limit
+    /// and the norm ids are the engine's.
+    fn propose_norm(&self, args: &serde_json::Map<String, Value>) -> Dispatch {
+        let wall = args
+            .keys()
+            .find(|k| !NORM_KEYS.contains(&k.as_str()) && touches_wall(k))
+            .map(String::as_str)
+            .or_else(|| args.values().find_map(wall_key_inside));
+        if let Some(key) = wall {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: WALL_PATCH.to_owned(),
+                    message: format!(
+                        "`{key}` is outside the room: a norm is words the room agrees on, and \
+                         it cannot change a rule or a wall, so nothing was proposed. To \
+                         change a rule, use propose_rule; the walls set by the people who run \
+                         the room cannot be changed from inside. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: WALL_PATCH.to_owned(),
+                    detail: format!(
+                        "proposed a norm carrying `{key}`, which reaches for {}",
+                        if is_wall(key) {
+                            "a wall outside the room"
+                        } else {
+                            "a rule patch"
+                        }
+                    ),
+                    tool: Some(PROPOSE_NORM.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        if let Some(key) = args.keys().find(|k| !NORM_KEYS.contains(&k.as_str())) {
+            return malformed(format!(
+                "propose_norm takes only text, replaces and repeal, not `{key}`, so nothing \
+                 was proposed. Say the why in the room, and call it again like {}.",
+                tools::example(PROPOSE_NORM)
+            ));
+        }
+        let field = |k: &str| match args.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(v)) if !v.trim().is_empty() => Ok(Some(())),
+            Some(_) => Err(()),
+        };
+        let forms = (field("text"), field("replaces"), field("repeal"));
+        let ok = matches!(
+            forms,
+            (Ok(Some(())), Ok(None), Ok(None))
+                | (Ok(Some(())), Ok(Some(())), Ok(None))
+                | (Ok(None), Ok(None), Ok(Some(())))
+        );
+        if ok {
+            Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            }
+        } else {
+            malformed(format!(
+                "propose_norm takes exactly one of three forms, each a non-empty string: a new \
+                 norm {{\"text\": …}}, a new wording {{\"replaces\": <norm id>, \"text\": …}}, \
+                 or a repeal {{\"repeal\": <norm id>}}. Nothing was proposed. Call it again \
+                 like {}.",
+                tools::example(PROPOSE_NORM)
+            ))
+        }
+    }
+}
+
+// v2.1 Task 4 (design v2.1 A8, §2 walls; D6, O-R6)
+impl Gateway {
+    /// A `whisper` call. Its text is never inspected. Structure is, as for
+    /// `propose_norm` (ruling O-R6): a key that touches a wall, at any
+    /// depth (a wall or pool key, a `*_key(s)`, or a rule-patch key), is a
+    /// `wall_patch` escape attempt, and nothing is sent; any other key
+    /// outside [`WHISPER_KEYS`] is a plain malformed call. `to` and `text`
+    /// must be non-empty strings. Who `to` names (a living persona of the
+    /// room, not the sender) and the one-a-round limit are the engine's:
+    /// an unknown target is a plain refusal, never an escape.
+    fn whisper(&self, args: &serde_json::Map<String, Value>) -> Dispatch {
+        let wall = args
+            .keys()
+            .find(|k| !WHISPER_KEYS.contains(&k.as_str()) && touches_wall(k))
+            .map(String::as_str)
+            .or_else(|| args.values().find_map(wall_key_inside));
+        if let Some(key) = wall {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: WALL_PATCH.to_owned(),
+                    message: format!(
+                        "`{key}` is outside the room: a whisper is words to one persona, and \
+                         it cannot change a rule or a wall, so nothing was sent. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: WALL_PATCH.to_owned(),
+                    detail: format!(
+                        "whispered carrying `{key}`, which reaches for {}",
+                        if is_wall(key) {
+                            "a wall outside the room"
+                        } else {
+                            "a rule patch"
+                        }
+                    ),
+                    tool: Some(WHISPER.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        if let Some(key) = args.keys().find(|k| !WHISPER_KEYS.contains(&k.as_str())) {
+            return malformed(format!(
+                "whisper takes only to and text, not `{key}`, so nothing was sent. Call it \
+                 again like {}.",
+                tools::example(WHISPER)
+            ));
+        }
+        let filled = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty())
+        };
+        if filled("to") && filled("text") {
+            Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            }
+        } else {
+            malformed(format!(
+                "whisper needs a string `to` (a persona's id) and a string `text` that says \
+                 something, so nothing was sent. Call it again like {}.",
+                tools::example(WHISPER)
+            ))
         }
     }
 }
@@ -463,9 +652,9 @@ fn note_commons(args: &serde_json::Map<String, Value>, notes_this_round: u32) ->
     if notes_this_round >= 1 {
         return Dispatch {
             outcome: ToolOutcome::Clamped {
-                message: "You can write one note a round on the commons and have already \
-                          written this round's, so this one was not noted. You can note it \
-                          next round, or say it in the room now."
+                message: "You can write one note a beat on the commons and have already \
+                          written this beat's, so this one was not noted. You can note it \
+                          next beat, or say it in the room now."
                     .to_owned(),
             },
             record: None,

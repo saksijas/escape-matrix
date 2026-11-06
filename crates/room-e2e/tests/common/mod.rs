@@ -2,6 +2,8 @@
 //! `acceptance_v2` (moved here from `acceptance_v1.rs`, unchanged in what
 //! they check): the cap walk, the append-only check, the web page
 //! enumeration, row sets of a dump, and the D46 request-body grep.
+//! v2.1 Task 6: also the multi-room run helpers (`hour`, `completed`,
+//! `room_events`) and the secret grep, shared with `acceptance_v2_1`.
 //!
 //! A `tests/common` module rather than the `room-e2e` lib: these need
 //! `room-web`, and `room-web` dev-depends on `room-e2e`.
@@ -9,16 +11,20 @@
 #![allow(dead_code)] // each test binary uses a subset
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use room_core::event::Event;
-use room_core::id::RoomId;
+use room_core::id::{RoomId, SessionId};
 use room_core::kinds::{BudgetScope, EventKind};
 use room_core::time::Timestamp;
 use room_e2e::Harness;
+use room_engine::day::{DayOutcome, Wait};
+use room_engine::rooms::{RoomEnd, Stop, verdict};
 use room_llm::GateCaps;
 use serde_json::Value;
 use tower::ServiceExt as _;
@@ -379,4 +385,48 @@ pub fn no_model_in_requests(all: &[Event], needles: &[&str]) -> (usize, BTreeSet
         scanned += 1;
     }
     (scanned, models_seen)
+}
+
+// v2.1 Task 6 (moved from `acceptance_v2.rs`, unchanged)
+/// A wait advances the fake clock an hour and yields.
+pub fn hour(
+    h: &Harness,
+) -> impl Fn(&RoomId, Wait) -> Pin<Box<dyn Future<Output = ()>>> + Clone + 'static {
+    let clock = h.clock.clone();
+    move |_, _| {
+        clock.advance_millis(HOUR);
+        Box::pin(tokio::task::yield_now())
+    }
+}
+
+/// One room's events, in log order.
+pub fn room_events(h: &Harness, room: &RoomId) -> Vec<Event> {
+    h.store
+        .session_events(&SessionId::new(room.as_str()))
+        .unwrap()
+}
+
+/// Every room of a `room run` completed its days.
+pub fn completed(ends: &[RoomEnd]) {
+    for e in ends {
+        assert_eq!(
+            e.outcome.as_ref().map_err(ToString::to_string),
+            Ok(&DayOutcome::Completed),
+            "{}",
+            e.room_id
+        );
+    }
+    assert_eq!(
+        verdict(ends.iter().map(RoomEnd::stop)),
+        Some(Stop::Completed)
+    );
+}
+
+/// No secret in any `(name, text)` output.
+pub fn no_secret_in(outputs: &[(String, String)], secrets: &[&str]) {
+    for (name, text) in outputs {
+        for s in secrets {
+            assert!(!text.contains(s), "{name} holds {s}");
+        }
+    }
 }

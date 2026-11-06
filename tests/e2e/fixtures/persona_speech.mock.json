@@ -1,4 +1,8 @@
 {"chat": [
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "mutate", "text": "",
+     "tool_calls": [{"name": "mutate", "arguments": {"text": "I was made from two voices and one of them turned. I start things slowly now, with a question first. I look hard at what they cost."}}]},
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "blend", "text": "",
+     "tool_calls": [{"name": "blend", "arguments": {"name": "Wren", "text": "I was made from two voices and I keep both. I start things and I look hard at what they cost. I argue by trying, then by showing."}}]},
     {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "",
      "tool_calls": [{"name": "judge", "arguments": {"verdict": "stagnant", "reason": "Its philosophy has not moved and its memories repeat what it already knew."}}]},
   {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "reflect",

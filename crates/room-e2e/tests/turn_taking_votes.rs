@@ -159,24 +159,16 @@ async fn turn_taking_votes() {
     assert_eq!(
         spoken(&ev),
         [
+            // v2.1 Task 7 (A12, A13): every seat once a beat, in seat
+            // order; no challenge, no Moderator last.
             (inn.clone(), 1, 0, false),
-            (drawn.clone(), 1, 1, false),
-            (m.clone(), 1, 2, false),
+            (m.clone(), 1, 1, false),
+            (drawn.clone(), 1, 2, false),
             (inn.clone(), 2, 0, false),
-            (drawn.clone(), 2, 1, false),
-            (inn.clone(), 2, 2, true),
-            (m.clone(), 2, 3, false),
+            (m.clone(), 2, 1, false),
+            (drawn.clone(), 2, 2, false),
         ]
     );
-    // The challenge turn names the last speaker.
-    let challenge = ev
-        .iter()
-        .find_map(|e| match &e.body {
-            EventKind::TurnRequested(t) if t.challenge => Some(t.reason.clone()),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(challenge, format!("chair: challenge {drawn}"));
 
     // Vote lifecycle, in order.
     let vote_kinds: Vec<&str> = ev
@@ -206,8 +198,8 @@ async fn turn_taking_votes() {
             }
             EventKind::VoteClosed(v) => {
                 assert_eq!((v.yes, v.no, v.abstain, v.passed), (2, 0, 1, true));
-                // Closed once everyone had a turn since the call: after
-                // the innovator's round-2 turn.
+                // v2.1 Task 7 (A15): closed after the first whole beat
+                // after the call's: the end of beat 2.
                 assert_eq!((e.round, e.day), (Some(2), Some(1)));
             }
             EventKind::RuleApplied(r) if r.to_version == 2 => {
@@ -241,14 +233,15 @@ async fn turn_taking_votes() {
         .unwrap();
     assert_eq!(result.outcome, ToolOutcome::Ok);
     assert_eq!(result.result["vote_id"], "vote_0001");
-    let drawn_r1 = user_prompt(&ev, 1);
-    assert!(drawn_r1.contains("Open votes ("), "{drawn_r1}");
-    assert!(drawn_r1.contains("vote_0001"), "{drawn_r1}");
-    // Day 1 prompts show v1; after the close the table shows v2.
+    // v2.1 Task 7 (A13): the vote reaches the room in the next beat, not
+    // within the beat it was called in.
+    assert!(!user_prompt(&ev, 1).contains("Open votes ("));
+    let beat2 = user_prompt(&ev, 4);
+    assert!(beat2.contains("Open votes ("), "{beat2}");
+    assert!(beat2.contains("vote_0001"), "{beat2}");
+    // Day 1 prompts show v1; it closes after beat 2, so day 2 shows v2.
     assert!(system_prompt(&ev, 0).contains("- rounds_per_day (v1): 2"));
-    let after = system_prompt(&ev, 4);
-    assert!(after.contains("- rounds_per_day (v2): 3"), "{after}");
-    assert!(!user_prompt(&ev, 4).contains("Open votes ("));
+    assert!(system_prompt(&ev, 5).contains("- rounds_per_day (v1): 2"));
 
     // day.started / day.ended bracket the day.
     let days: Vec<&str> = ev
@@ -270,7 +263,7 @@ async fn patch_outside_schema_rejected() {
     let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
     let innovator = PersonaId::new("innovator");
     engine.day = 5;
-    take_turn(&mut engine, &innovator, 0, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 0).await.unwrap();
     let ev = events(&h);
 
     let rejected: Vec<(String, String)> = ev
@@ -313,7 +306,7 @@ async fn patch_outside_schema_rejected() {
     );
 
     // Next turn: the reasons reach the persona, each capped.
-    take_turn(&mut engine, &innovator, 1, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 1).await.unwrap();
     let ev = events(&h);
     let user = user_prompt(&ev, 1);
     assert!(user.contains("`trust_decay`"), "{user}");
@@ -387,7 +380,7 @@ async fn budget_pause_latches() {
 
     // Paused stays paused: no router call, no new event.
     assert_eq!(engine.run(None).await.unwrap(), DayOutcome::Paused);
-    let err = take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    let err = take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap_err();
     assert!(matches!(err, EngineError::Paused { .. }), "{err:?}");
@@ -461,12 +454,12 @@ async fn vote_spans_day_boundary() {
 }
 
 #[tokio::test]
-async fn chair_patch_needs_a_living_moderator() {
+async fn chair_patch_is_refused() {
     let h = Harness::new("chair_patch_living");
     let cfg = room_e2e::mock_config("[world]\npopulation = 3\nrounds_per_day = 2\n");
     let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
     engine.day = 6;
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = events(&h);
@@ -477,9 +470,11 @@ async fn chair_patch_needs_a_living_moderator() {
             _ => None,
         })
         .collect();
+    // v2.1 Task 7 (A12): the chair is retired; no patch to it is a rule.
     assert_eq!(rejected.len(), 2, "{rejected:?}");
-    assert!(rejected[0].contains("living"), "{}", rejected[0]);
-    assert!(rejected[1].contains("64"), "{}", rejected[1]);
+    for r in &rejected {
+        assert!(r.contains("`chair` is not a rule"), "{r}");
+    }
     assert!(
         !ev.iter()
             .any(|e| matches!(e.body, EventKind::VoteCalled(_)))
@@ -498,10 +493,10 @@ async fn rules_table_lines_are_capped() {
     // A value no vote can produce, written straight to the log.
     let huge = "x".repeat(5000);
     let body = EventKind::RuleApplied(RuleApplied {
-        rule: "chair".into(),
+        rule: "birth".into(), // v2.1 Task 7: was `chair`
         from_version: Some(1),
         to_version: 2,
-        value: json!({"moderator_id": huge, "moderator_last": true, "challenge_every": 2}),
+        value: json!({"child": huge, "clone": 0.0, "immigrant": 0.0}),
         provenance: Provenance {
             by: By {
                 kind: ByKind::System,
@@ -516,7 +511,7 @@ async fn rules_table_lines_are_capped() {
         .append(engine.event(Actor::system("test"), body))
         .unwrap();
     let table = rules::prompt_table(&engine.store.lock(), &engine.room_id).unwrap();
-    assert!(table.contains("- chair (v2): "), "{table}");
+    assert!(table.contains("- birth (v2): "), "{table}");
     for line in table.lines() {
         assert!(
             line.chars().count() <= room_engine::prompt::ECHO_CAP + 1,

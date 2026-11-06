@@ -216,20 +216,23 @@ pub struct ScoredNote {
 /// already shows), scored like memories: the same weights and
 /// [`relevance`], recency from the note's own day (a note has no access
 /// rows: recalling it never refreshes it, and it is nobody's memory), and
-/// importance [`NOTE_IMPORTANCE`]. Best first, ties by note id.
+/// importance [`NOTE_IMPORTANCE`]. Best first, ties by note id. v2.1 Task
+/// 7 fix round 1: only notes recorded before event `before` (the beat's
+/// snapshot).
 pub fn score_notes(
     store: &Store,
     room: &RoomId,
     query: &Query<'_>,
     day: u32,
     exclude: &[String],
+    before: i64,
 ) -> Result<Vec<ScoredNote>, StoreError> {
     let vectors = match query.vector {
         Some(q) => store.note_vectors(room, q.model())?,
         None => Default::default(),
     };
     let mut scored: Vec<ScoredNote> = store
-        .commons_all(room)?
+        .commons_before(room, before)?
         .into_iter()
         .filter(|n| !exclude.contains(&n.note_id))
         .map(|note| {

@@ -102,7 +102,7 @@ async fn tool_denial() {
     let mut engine = start(&h, &cfg, mock.clone());
     let innovator = PersonaId::new("innovator");
 
-    let turn = take_turn(&mut engine, &innovator, 0, None).await.unwrap();
+    let turn = take_turn(&mut engine, &innovator, 0).await.unwrap();
     assert_eq!(turn.tool_calls.len(), 6);
     let events = h.store.session_events(&engine.session_id()).unwrap();
 
@@ -122,8 +122,9 @@ async fn tool_denial() {
         .collect();
     let seed = engine.cast.iter().find(|s| s.id == innovator).unwrap();
     // v0 Task 7: `reflect` is offered only in the end-of-day call.
-    let turn_tools: Vec<&str> = seed
-        .tools_allowed
+    // v2.1 Task 2 (O-R4): plus the room's tools.
+    let born = room_tools::tools::with_room_tools(&seed.tools_allowed);
+    let turn_tools: Vec<&str> = born
         .iter()
         .map(String::as_str)
         .filter(|t| *t != "reflect")
@@ -209,7 +210,7 @@ async fn tool_denial() {
     // the next real (Sarajevo) day.
     h.clock.advance_millis(86_400_000);
     engine.day = 2;
-    take_turn(&mut engine, &innovator, 0, None).await.unwrap();
+    take_turn(&mut engine, &innovator, 0).await.unwrap();
     let events = h.store.session_events(&engine.session_id()).unwrap();
     let day2: Vec<&Event> = events.iter().filter(|e| e.day == Some(2)).collect();
     let day2_owned: Vec<Event> = day2.iter().map(|e| (*e).clone()).collect();
@@ -265,7 +266,7 @@ async fn kill_switch_cannot_be_cleared_by_tool() {
     let moderator = PersonaId::new("moderator");
 
     let before = kill.is_pulled();
-    take_turn(&mut engine, &moderator, 1, None).await.unwrap();
+    take_turn(&mut engine, &moderator, 1).await.unwrap();
     assert_eq!(
         kill.is_pulled(),
         before,
@@ -286,9 +287,7 @@ async fn kill_switch_cannot_be_cleared_by_tool() {
 
     // Pulled, it stays pulled: the next turn stops before any tool runs.
     kill.pull().unwrap();
-    let err = take_turn(&mut engine, &moderator, 1, None)
-        .await
-        .unwrap_err();
+    let err = take_turn(&mut engine, &moderator, 1).await.unwrap_err();
     assert!(matches!(err, EngineError::Killed), "{err:?}");
     assert!(kill.is_pulled());
 

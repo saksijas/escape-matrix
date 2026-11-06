@@ -96,8 +96,16 @@ const DESIGN_KINDS: &[&str] = &[
     "child.wished",           // v2 Task 5
     "child.wish_lapsed",      // v2 Task 5
     "stagnation.deferred",    // v2 final fix wave (C1)
-    "news.arrived",           // news from outside
-    "news.failed",            // news from outside
+    "turn.passed",            // v2.1 Task 2
+    "rule.retired",           // v2.1 Task 7
+    "persona.tools_granted",
+    "norm.proposed", // v2.1 Task 3
+    "norm.passed",
+    "norm.repealed",
+    "norm.rejected",
+    "whisper.sent", // v2.1 Task 4
+    "news.arrived", // news from outside
+    "news.failed",  // news from outside
 ];
 
 fn clock() -> FakeClock {

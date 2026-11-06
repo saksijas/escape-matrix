@@ -1,0 +1,305 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I will say it differently from now on.",
+   "tool_calls": [
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things, and today I learned to start them with someone.",
+      "reason": "The room answered me.",
+      "evidence": []
+     }
+    },
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things, and today I learned to start them with someone.",
+      "reason": "The room answered me.",
+      "evidence": [
+       "mem_nope"
+      ]
+     }
+    },
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "   ",
+      "reason": "The room answered me.",
+      "evidence": [
+       "evt_0001"
+      ]
+     }
+    },
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things, and today I learned to start them with someone.",
+      "reason": "Speaking first worked.",
+      "evidence": [
+       "evt_0001",
+       "mem_nope"
+      ]
+     }
+    },
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things with someone, and I finish what we start.",
+      "reason": "The room answered me.",
+      "evidence": [
+       "evt_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I said it differently again.",
+   "tool_calls": [
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things, and today I learned to start them with someone.",
+      "reason": "The room answered me.",
+      "evidence": [
+       "evt_0001"
+      ]
+     }
+    },
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I start things with someone, and I finish what we start.",
+      "reason": "Starting with someone is not enough; I finish too.",
+      "evidence": [
+       "evt_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I keep the record, and I say so.",
+   "tool_calls": [
+    {
+     "name": "rewrite_philosophy",
+     "arguments": {
+      "text": "I record what happens, and now I record what I am unsure of too.",
+      "reason": "I left out what I did not know.",
+      "evidence": [
+       "evt_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 1 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 2 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 3 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 4 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 5 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 6 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 7 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Innovator memory 8 of today.",
+        "importance": 5
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "At night I see it plainly: I start things with others and stay to finish them.",
+       "reason": "The night shows it plainly.",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 1 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 2 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 3 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 4 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 5 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 6 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 7 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 8 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 9 of today.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Video desk memory 10 of today.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Single memory 1 of today.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "key": "*",
+   "text": "I am listening.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

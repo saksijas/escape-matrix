@@ -480,7 +480,7 @@ async fn a_huge_day_is_compacted_and_says_how() {
             .join(" ")
     };
     for entry in fixture["chat"].as_array_mut().unwrap() {
-        if entry["kind"] == "turn" && entry["day"] == 1 && entry["slot"] != 0 {
+        if entry["kind"] == "turn" && entry["day"] == 1 && entry["persona"] != "innovator" {
             entry["text"] = Value::String(long(entry["persona"].as_str().unwrap()));
         }
     }
@@ -514,7 +514,10 @@ async fn a_huge_day_is_compacted_and_says_how() {
         .filter(|l| l.ends_with("… [cut]"))
         .collect();
     assert_eq!(cut.len(), 2, "the two long turns are cut");
-    assert!(input.contains("The transcript was shortened: 2 of 7 turns cut"));
+    // v2.1 Task 7: no challenge turn, so one turn fewer than before.
+    assert!(input.contains(&format!(
+        "The transcript was shortened: 2 of {spoken} turns cut"
+    )));
     // Short turns are shown whole.
     assert!(
         input.contains("[round 1] innovator: I will write out, look out, and try a locked door.")
@@ -522,7 +525,10 @@ async fn a_huge_day_is_compacted_and_says_how() {
     let w = written(&ev);
     assert_eq!(w.len(), 1);
     let how = w[0].compacted.as_deref().unwrap();
-    assert!(how.starts_with("2 of 7 turns cut to their first "), "{how}");
+    assert!(
+        how.starts_with(&format!("2 of {spoken} turns cut to their first ")),
+        "{how}"
+    );
     h.assert_replay_equal();
 }
 

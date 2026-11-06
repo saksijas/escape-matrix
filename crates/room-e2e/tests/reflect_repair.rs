@@ -14,7 +14,7 @@
 //! - An unknown id is kept, or is not repaired the same way.
 //! - The repair is not recorded (`tool.result.repaired`), or the daily
 //!   report does not count it.
-//! - Any other invalid memory (here: importance 0, then 2 memories) is
+//! - Any other invalid memory (here: importance 0, then 0 memories) is
 //!   repaired instead of retried once and then `reflection.failed`.
 //! - Live projections differ from their replay.
 
@@ -155,7 +155,8 @@ async fn relationship_without_a_known_id_is_repaired() {
         ])
     );
 
-    // Video-desk: importance 0, then two memories — not repairable, so one
+    // Video-desk: importance 0, then no memories (v2.1 Task 5: 0 is the
+    // only count below the range) — not repairable, so one
     // retry and `reflection.failed`, nothing written.
     let vd = of("video-desk");
     assert_eq!(
@@ -174,7 +175,7 @@ async fn relationship_without_a_known_id_is_repaired() {
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].persona_id.as_str(), "video-desk");
     assert!(
-        failed[0].reason.contains("2 memories"),
+        failed[0].reason.contains("0 memories"),
         "{}",
         failed[0].reason
     );

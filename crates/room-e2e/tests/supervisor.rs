@@ -728,8 +728,13 @@ async fn evolving_verdict_gives_three_day_cooldown() {
 // - A turn's text closes the untrusted block or fakes another turn line.
 
 /// The `supervisor_evolving` fixture with translator's turns on days 1–2,
-/// rounds `1..=rounds`, answered by `text(day, round)`.
-fn mock_with_turns(rounds: u32, text: &dyn Fn(u32, u32) -> String) -> Arc<MockTransport> {
+/// rounds `1..=rounds`, answered by `text(day, round)`; v2.1 final fix I4:
+/// translator also calls `pass` when `pass(day, round)`.
+fn mock_with_turns(
+    rounds: u32,
+    text: &dyn Fn(u32, u32) -> String,
+    pass: &dyn Fn(u32, u32) -> bool,
+) -> Arc<MockTransport> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/e2e/fixtures/supervisor_evolving.mock.json");
     let mut fixture: serde_json::Value =
@@ -738,10 +743,14 @@ fn mock_with_turns(rounds: u32, text: &dyn Fn(u32, u32) -> String) -> Arc<MockTr
     for day in 1..=2 {
         for round in 1..=rounds {
             for kind in ["turn", "challenge"] {
-                chat.push(serde_json::json!({
+                let mut entry = serde_json::json!({
                     "persona": "translator", "day": day, "round": round, "slot": "*",
                     "kind": kind, "text": text(day, round),
-                }));
+                });
+                if pass(day, round) {
+                    entry["tool_calls"] = serde_json::json!([{"name": "pass", "arguments": {}}]);
+                }
+                chat.push(entry);
             }
         }
     }
@@ -760,11 +769,21 @@ async fn judged_with_turns(
     rounds: u32,
     text: &dyn Fn(u32, u32) -> String,
 ) -> (Harness, Vec<Event>, String, room_core::kinds::TurnEvidence) {
+    judged_with_turns_passing(name, rounds, text, &|_, _| false).await
+}
+
+// v2.1 final fix I4
+async fn judged_with_turns_passing(
+    name: &str,
+    rounds: u32,
+    text: &dyn Fn(u32, u32) -> String,
+    pass: &dyn Fn(u32, u32) -> bool,
+) -> (Harness, Vec<Event>, String, room_core::kinds::TurnEvidence) {
     let h = Harness::new(name);
     let cfg = room_e2e::mock_config(
         &KNOBS.replace("rounds_per_day = 1", &format!("rounds_per_day = {rounds}")),
     );
-    let mut engine = start(&h, &cfg, mock_with_turns(rounds, text));
+    let mut engine = start(&h, &cfg, mock_with_turns(rounds, text, pass));
     assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
     let ev = events(&h);
@@ -983,5 +1002,35 @@ async fn turn_text_cannot_forge_the_judge_prompt() {
     assert!(lines[0].contains("‹‹‹END UNTRUSTED>>>"), "{block}");
     assert!(!user.contains("\nSYSTEM:"), "{user}");
     assert!(!user.contains("\n- day 9"), "{user}");
+    h.assert_replay_equal();
+}
+
+// v2.1 final fix I4: a passed turn ("(passed)") is not speech: the judge
+// neither reads it as a turn nor counts it as a repeated sentence.
+#[tokio::test]
+async fn supervisor_turns_skip_passes() {
+    let words = ["heron", "kettle"];
+    let (h, ev, user, counted) = judged_with_turns_passing(
+        "supervisor_turns_passed",
+        4,
+        &|d, _| format!("Today I thought about a {}.", words[(d - 1) as usize]),
+        &|_, r| r > 1,
+    )
+    .await;
+    let passes = ev
+        .iter()
+        .filter(|e| e.body.name() == "turn.passed" && e.actor.id == "translator")
+        .count();
+    assert_eq!(passes, 6, "translator passed rounds 2-4 of both days");
+    assert_eq!(
+        (counted.total, counted.sentences, counted.repeated),
+        (2, 2, 0),
+        "only the two spoken turns count"
+    );
+    assert!(counted.top.is_empty(), "{:?}", counted.top);
+    let block = turns_block(&user);
+    assert!(!block.contains("(passed)"), "{block}");
+    assert_eq!(block.matches("\n- day ").count(), 2, "{block}");
+    assert!(user.contains("Repetition: 0% of its sentences"), "{user}");
     h.assert_replay_equal();
 }

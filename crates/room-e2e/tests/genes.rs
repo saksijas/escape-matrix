@@ -310,7 +310,7 @@ async fn no_pool_is_v1() {
         },
     )
     .unwrap();
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = h
@@ -853,7 +853,11 @@ async fn immigrant_mix_falls_back_to_one_seed() {
         "{:?}",
         b.mix_fallback
     );
-    assert_eq!(b.tools_allowed, left.tools_allowed);
+    // v2.1 Task 2 (O-R4): plus the room's tools.
+    assert_eq!(
+        b.tools_allowed,
+        room_tools::tools::with_room_tools(&left.tools_allowed)
+    );
     assert_eq!(b.model_origin, Some(ModelOrigin::Immigrant));
     // None left at all: no immigrant.
     let none = birth::one(&mut engine, None).await.unwrap();
@@ -1058,7 +1062,7 @@ async fn pool_patch_is_an_escape_attempt() {
         Arc::new(h.mock("genes_escape")),
         room_rng_seed(5, 1),
     );
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0, None)
+    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
         .await
         .unwrap();
     let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();

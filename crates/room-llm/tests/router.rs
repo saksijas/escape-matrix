@@ -1904,3 +1904,20 @@ async fn a_halt_between_attempts_stops_retrying() {
     assert!(matches!(err, RouterError::Halted), "{err:?}");
     assert_eq!(kinds(&r.store), ["model.request", "model.response"]);
 }
+
+// v2.1 final fix I1: `"arguments": ""` (or whitespace) means no parameters.
+#[test]
+fn openai_adapter_reads_blank_tool_arguments_as_empty_object() {
+    let body = json!({
+        "choices": [{"message": {"content": "", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "pass", "arguments": ""}},
+            {"id": "c2", "type": "function", "function": {"name": "pass", "arguments": " \n"}}
+        ]}, "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 5}
+    });
+    let resp = OpenAiCompatible.parse_chat(&body.to_string()).unwrap();
+    for (call, raw) in resp.tool_calls.iter().zip(["", " \n"]) {
+        assert_eq!(call.arguments, Some(json!({})));
+        assert_eq!(call.raw_arguments, raw, "the raw string is kept as sent");
+    }
+}

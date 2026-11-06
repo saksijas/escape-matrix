@@ -86,7 +86,13 @@ fn memory_novelty(
     persona: &PersonaId,
     day: u32,
 ) -> Result<f64, EngineError> {
-    let memories = store.memories_for(room, persona)?;
+    // v2.1 final fix I3: a whisper received is not the persona's own memory.
+    let whispered = store.whisper_memory_ids(room, persona)?;
+    let memories: Vec<_> = store
+        .memories_for(room, persona)?
+        .into_iter()
+        .filter(|m| !whispered.contains(&m.memory_id))
+        .collect();
     let earlier: Vec<_> = memories
         .iter()
         .filter(|m| m.day < day)

@@ -123,6 +123,18 @@ event_kinds! {
     ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
     // v2 final fix wave (C1, ruling V-R14): one stagnation retirement a day.
     StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
+    // v2.1 Task 2 (design v2.1 A4, A5; ruling O-R4)
+    TurnPassed(TurnPassed) = "turn.passed",
+    // v2.1 Task 7 (design v2.1 A12): a rule taken out of the room.
+    RuleRetired(RuleRetired) = "rule.retired",
+    PersonaToolsGranted(PersonaToolsGranted) = "persona.tools_granted",
+    // v2.1 Task 3 (design v2.1 A7): room norms.
+    NormProposed(NormProposed) = "norm.proposed",
+    NormPassed(NormPassed) = "norm.passed",
+    NormRepealed(NormRepealed) = "norm.repealed",
+    NormRejected(NormRejected) = "norm.rejected",
+    // v2.1 Task 4 (design v2.1 A8): private whispers.
+    WhisperSent(WhisperSent) = "whisper.sent",
     // News from outside (Mustafa 2026-11-06)
     NewsArrived(NewsArrived) = "news.arrived",
     NewsFailed(NewsFailed) = "news.failed",
@@ -591,6 +603,95 @@ payloads! {
     pub struct StagnationDeferred {
         pub persona_id: PersonaId,
         pub reason: String,
+    }
+
+    // v2.1 Task 2 (design v2.1 A4)
+    /// The persona passed its turn with the `pass` tool (actor: the
+    /// persona; `caused_by` = its `pass` tool call). Recorded just before
+    /// the turn's `turn.spoken`. v2.1 Task 7 (A14): that text is empty
+    /// (silence leaves nothing in the room); before Task 7 it was
+    /// "(passed)". Not an error and not a failure.
+    pub struct TurnPassed {
+        pub persona_id: PersonaId,
+        pub round: u32,
+    }
+
+    // v2.1 Task 7 (design v2.1 A12)
+    /// A rule taken out of the room for good (actor `system/rules`): it
+    /// leaves the rules table and can no longer be voted on. Recorded once,
+    /// at a room's first v2.1 start, for the `chair` rule (no turn order).
+    pub struct RuleRetired {
+        pub rule: String,
+        pub reason: String,
+    }
+
+    // v2.1 Task 2 (ruling O-R4)
+    /// Room-mechanics tools a living persona lacked, granted once by the
+    /// system (actor `system/tools`) when a room is taken up. Its
+    /// `persona.born.tools_allowed` is untouched; its tools are the birth
+    /// list plus every grant, in that order.
+    pub struct PersonaToolsGranted {
+        pub persona_id: PersonaId,
+        pub tools: Vec<String>,
+    }
+
+    // v2.1 Task 3 (design v2.1 A7)
+    /// A `propose_norm` call (actor: the persona; `caused_by` = its tool
+    /// call), followed by the `vote.called` that `proposal_id` names: the
+    /// proposal's id is its vote's id. Exactly one form: a new norm
+    /// (`text`), an amendment (`replaces` + `text`) or a repeal (`repeal`).
+    /// At most one per persona per sim day. The text is never read by code
+    /// for a decision: norms bind only socially.
+    pub struct NormProposed {
+        pub proposal_id: VoteId,
+        pub persona_id: PersonaId,
+        pub text: Option<String>,
+        pub replaces: Option<String>,
+        pub repeal: Option<String>,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A norm vote passed (actor `system/norms`; `caused_by` = the
+    /// `vote.closed`): a new norm is version 1 under a fresh `norm_id`; an
+    /// amendment is the norm's next version. `by` is the proposer.
+    pub struct NormPassed {
+        pub norm_id: String,
+        pub version: u32,
+        pub text: String,
+        pub by: PersonaId,
+        pub proposal_id: VoteId,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A repeal vote passed (actor `system/norms`; `caused_by` = the
+    /// `vote.closed`). The norm's rows stay; it leaves the prompt.
+    pub struct NormRepealed {
+        pub norm_id: String,
+        pub by: PersonaId,
+        pub proposal_id: VoteId,
+    }
+
+    // v2.1 Task 3 (A7)
+    /// A norm proposal that did not pass: its vote failed, or the norm it
+    /// amends or repeals changed since it was proposed (actor
+    /// `system/norms`; `caused_by` = the `vote.closed`).
+    pub struct NormRejected {
+        pub proposal_id: VoteId,
+        pub reason: String,
+    }
+
+    // v2.1 Task 4 (design v2.1 A8; ruling O-R3)
+    /// A `whisper` call (actor: the sender; `caused_by` = its tool call):
+    /// `text` for `to` only, another living persona of the room. At most
+    /// one per persona per round. No other persona ever sees it: the
+    /// recipient on its next turn (and as an episodic memory linked to
+    /// this event), the sender in its own reflection, the operator and the
+    /// chronicler everywhere.
+    pub struct WhisperSent {
+        pub from: PersonaId,
+        pub to: PersonaId,
+        pub round: u32,
+        pub text: String,
     }
 
     // News from outside (Mustafa 2026-11-06)

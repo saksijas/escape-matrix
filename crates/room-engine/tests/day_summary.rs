@@ -28,11 +28,11 @@ fn one_capped_line_per_turn_oldest_first() {
     ]);
     let lines: Vec<&str> = s.lines().collect();
     assert_eq!(lines.len(), 3, "{s}");
-    assert_eq!(lines[0], "- round 1, innovator: Hello. Second line.");
-    assert!(lines[1].starts_with("- round 1, moderator: xxx"));
+    assert_eq!(lines[0], "- beat 1, innovator: Hello. Second line.");
+    assert!(lines[1].starts_with("- beat 1, moderator: xxx"));
     assert!(lines[1].ends_with('…'), "each entry is capped");
     assert!(lines[1].chars().count() < 600);
-    assert_eq!(lines[2], "- round 2, skeptic: No.");
+    assert_eq!(lines[2], "- beat 2, skeptic: No.");
     assert_eq!(
         s,
         summarize_day(&[
@@ -64,10 +64,10 @@ fn over_the_cap_keeps_the_most_recent_whole_entries() {
         lines
             .last()
             .unwrap()
-            .starts_with("- round 40, innovator: turn 40 ")
+            .starts_with("- beat 40, innovator: turn 40 ")
     );
     for l in &lines[1..] {
-        assert!(l.starts_with("- round "), "{l}");
+        assert!(l.starts_with("- beat "), "{l}");
         assert!(l.ends_with('y'), "an entry was cut: {l}");
     }
     let kept = lines.len() - 1;

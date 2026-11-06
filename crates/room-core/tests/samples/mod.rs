@@ -459,6 +459,51 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             reason: "one retirement a day".into(),
         }),
+        // v2.1 Task 2
+        K::TurnPassed(TurnPassed {
+            persona_id: p("skeptic"),
+            round: 2,
+        }),
+        // v2.1 Task 7
+        K::RuleRetired(RuleRetired {
+            rule: "chair".into(),
+            reason: "no turn order: free talk in beats".into(),
+        }),
+        K::PersonaToolsGranted(PersonaToolsGranted {
+            persona_id: p("skeptic"),
+            tools: vec!["pass".into(), "whisper".into()],
+        }),
+        // v2.1 Task 3
+        K::NormProposed(NormProposed {
+            proposal_id: VoteId::new("vote_0007"),
+            persona_id: p("skeptic"),
+            text: Some("We name the one we answer.".into()),
+            replaces: Some("norm_0001".into()),
+            repeal: None,
+        }),
+        K::NormPassed(NormPassed {
+            norm_id: "norm_0001".into(),
+            version: 2,
+            text: "We name the one we answer.".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0007"),
+        }),
+        K::NormRepealed(NormRepealed {
+            norm_id: "norm_0002".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0008"),
+        }),
+        K::NormRejected(NormRejected {
+            proposal_id: VoteId::new("vote_0009"),
+            reason: "the vote failed: yes 1, no 2, abstain 0 of 3 living".into(),
+        }),
+        // v2.1 Task 4
+        K::WhisperSent(WhisperSent {
+            from: p("skeptic"),
+            to: p("moderator"),
+            round: 2,
+            text: "Between us: I will vote no.".into(),
+        }),
         // News from outside
         K::NewsArrived(NewsArrived {
             day: 3,

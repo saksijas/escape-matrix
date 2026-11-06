@@ -33,6 +33,7 @@ pub const TABLES: &[&str] = &[
     "memory_embeddings", // v1 Task 5
     "memory_quarantine", // v1 Task 7
     "model_calls",
+    "norms", // v2.1 Task 3
     "persona_changes",
     "persona_status",
     "persona_versions",
@@ -45,6 +46,7 @@ pub const TABLES: &[&str] = &[
     "turns",
     "vitality",
     "votes",
+    "whispers", // v2.1 Task 4
 ];
 
 pub const ROOM: &str = "room-2026-11-05-a";
@@ -288,6 +290,40 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         store,
         persona_actor(),
         rule_applied("rounds_per_day", Some(1), 2, json!(12)),
+    ));
+    // v2.1 Task 3: a norm proposed and passed.
+    out.push(put(
+        store,
+        persona_actor(),
+        EventKind::NormProposed(NormProposed {
+            proposal_id: VoteId::new("vote_0002"),
+            persona_id: p("skeptic"),
+            text: Some("We name the one we answer.".into()),
+            replaces: None,
+            repeal: None,
+        }),
+    ));
+    out.push(put(
+        store,
+        Actor::system("norms"),
+        EventKind::NormPassed(NormPassed {
+            norm_id: "norm_0001".into(),
+            version: 1,
+            text: "We name the one we answer.".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0002"),
+        }),
+    ));
+    // v2.1 Task 4: a whisper.
+    out.push(put(
+        store,
+        persona_actor(),
+        EventKind::WhisperSent(WhisperSent {
+            from: p("skeptic"),
+            to: p("moderator"),
+            round: 1,
+            text: "Between us.".into(),
+        }),
     ));
     out.push(put(
         store,

@@ -30,7 +30,8 @@ pub use project::{Row, project};
 // v0 Task 6
 pub use queries::{BallotRow, CurrentRule, LivingPersona, OpenVote, SpokenTurn, ToolResultRow};
 // v0 Task 7
-pub use queries::{DayTurn, Memory};
+pub use queries::HeardTurn;
+pub use queries::{DayTurn, Memory}; // v2.1 Task 7
 // v0 Task 8
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 // v0 Task 10
@@ -53,6 +54,13 @@ pub use queries::QuarantineNotice;
 pub use queries::FailureStreak;
 // v2 Task 5
 pub use queries::ChildWish;
+// v2.1 Task 1
+pub use queries::CompanyChange;
+// v2.1 Task 2
+// v2.1 Task 3
+pub use queries::{ActiveNorm, NormProposal, NormState};
+// v2.1 Task 4
+pub use queries::Whisper;
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
@@ -87,7 +95,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 11; // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
+pub const SCHEMA_VERSION: u32 = 13; // v2.1 Task 4: 13. // v2.1 Task 3: 12. // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -117,6 +125,8 @@ const MIGRATIONS: &[&str] = &[
     schema::V9,  // chronicler
     schema::V10, // v2 Task 1
     schema::V11, // v2 Task 4
+    schema::V12, // v2.1 Task 3
+    schema::V13, // v2.1 Task 4
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);

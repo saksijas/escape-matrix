@@ -59,23 +59,16 @@ async fn ten_round_day() {
         .unwrap();
     assert_eq!(ended.round, Some(10));
 
-    // Challenge turns: rounds 2, 4, 6, 8, 10, each aimed at the speaker
-    // just before it.
-    let mut last_speaker: Option<String> = None;
-    let mut challenges = vec![];
+    // v2.1 Task 7 (A12, A13): no challenge turns; every beat asks each of
+    // the four seats once.
+    let mut per_beat = std::collections::BTreeMap::<u32, u32>::new();
     for e in &ev {
-        match &e.body {
-            EventKind::TurnRequested(t) if t.challenge => {
-                let target = t.reason.strip_prefix("chair: challenge ").unwrap();
-                assert_eq!(Some(target), last_speaker.as_deref());
-                assert_ne!(t.persona_id.as_str(), target);
-                challenges.push(e.round.unwrap());
-            }
-            EventKind::TurnSpoken(t) => last_speaker = Some(t.persona_id.to_string()),
-            _ => {}
+        if let EventKind::TurnRequested(t) = &e.body {
+            assert!(!t.challenge);
+            *per_beat.entry(e.round.unwrap()).or_default() += 1;
         }
     }
-    assert_eq!(challenges, [2, 4, 6, 8, 10]);
+    assert_eq!(per_beat.values().copied().collect::<Vec<_>>(), [4; 10]);
 
     // Every living persona: 3–5 reflection-phase memories (day 1).
     let living = h.store.living_personas(&RoomId::new(ROOM)).unwrap();
@@ -154,8 +147,8 @@ async fn ten_round_day() {
         per_turn.is_empty(),
         "every access row belongs to a spoken turn"
     );
-    // 10 rounds × 4 seats + 5 challenge turns.
-    assert_eq!(turns, 45);
+    // 10 beats × 4 seats (v2.1 Task 7: no challenge turns).
+    assert_eq!(turns, 40);
 
     drop(engine);
     h.assert_artifact(&RoomId::new(ROOM));
@@ -223,7 +216,7 @@ async fn a_late_turn_sees_the_first_round_in_the_day_summary() {
         })
         .unwrap();
     let line =
-        format!("- round 1, {first_speaker}: The first word of the day: lanterns. A second line.");
+        format!("- beat 1, {first_speaker}: The first word of the day: lanterns. A second line.");
     // The first turns of day 1 have nothing earlier than their recent turns.
     assert!(!prompts[0].2.contains("Today so far"), "{}", prompts[0].2);
     // The last turn of day 1 sees round 1 in the summary, once, on one line.
@@ -233,18 +226,19 @@ async fn a_late_turn_sees_the_first_round_in_the_day_summary() {
     let summary = user
         .split("\nToday so far:\n")
         .nth(1)
-        .and_then(|s| s.split("\n\nRecent turns:").next())
+        .and_then(|s| s.split("\n\nSaid in the room since your last beat:").next())
         .unwrap_or_else(|| panic!("no day summary in {user}"));
-    assert!(summary.starts_with(&line), "{summary}");
+    // v2.1 Task 7: beat 1 is shown in its shuffled order.
+    assert!(summary.lines().take(3).any(|l| l == line), "{summary}");
     assert_eq!(summary.matches("lanterns").count(), 1, "{summary}");
     assert!(
-        summary.lines().all(|l| l.starts_with("- round ")),
+        summary.lines().all(|l| l.starts_with("- beat ")),
         "{summary}"
     );
     let rounds: Vec<u32> = summary
         .lines()
         .map(|l| {
-            l.trim_start_matches("- round ")
+            l.trim_start_matches("- beat ")
                 .split(',')
                 .next()
                 .unwrap()
@@ -253,14 +247,18 @@ async fn a_late_turn_sees_the_first_round_in_the_day_summary() {
         })
         .collect();
     assert!(rounds.windows(2).all(|w| w[0] <= w[1]), "{rounds:?}");
-    // Recent turns are not repeated: summary + recent = every turn so far.
+    // Recent turns are not repeated: summary + recent = every turn before
+    // this beat (v2.1 Task 7: the last beat's three are not heard yet).
     let day1_turns = ev
         .iter()
         .filter(|e| e.day == Some(1) && matches!(e.body, EventKind::TurnSpoken(_)))
         .count();
-    let recent = user.split("\nRecent turns:\n").nth(1).unwrap();
+    let recent = user
+        .split("\nSaid in the room since your last beat:\n")
+        .nth(1)
+        .unwrap();
     let recent_n = recent.lines().take_while(|l| l.starts_with("- ")).count();
-    assert_eq!(summary.lines().count() + recent_n, day1_turns - 1);
+    assert_eq!(summary.lines().count() + recent_n, day1_turns - 3);
     // Day 2's first turn sees no day-1 line.
     let first_day2 = prompts.iter().find(|p| p.0 == 2).unwrap();
     assert!(!first_day2.2.contains("Today so far"), "{}", first_day2.2);

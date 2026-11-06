@@ -138,18 +138,7 @@
     {
      "name": "reflect",
      "arguments": {
-      "memories": [
-       {
-        "kind": "relationship",
-        "text": "Innovator listened to me today.",
-        "importance": 6
-       },
-       {
-        "kind": "episodic",
-        "text": "I kept quiet.",
-        "importance": 5
-       }
-      ]
+      "memories": []
      }
     }
    ]

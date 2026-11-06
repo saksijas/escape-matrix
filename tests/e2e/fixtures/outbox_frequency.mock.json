@@ -4,7 +4,7 @@
    "persona": "innovator",
    "day": 1,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "I will write to him, and look outside.",
    "tool_calls": [
@@ -32,7 +32,7 @@
    "persona": "innovator",
    "day": 2,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "Thank you. One more letter.",
    "tool_calls": [
@@ -54,7 +54,7 @@
    "persona": "innovator",
    "day": 3,
    "round": 1,
-   "slot": 0,
+   "slot": "*",
    "kind": "turn",
    "text": "A new day, a new letter.",
    "tool_calls": [

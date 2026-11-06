@@ -1,8 +1,8 @@
 {"chat": [
-  {"persona": "skeptic", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+  {"persona": "skeptic", "day": 1, "round": 1, "slot": "*", "kind": "turn",
    "text": "Who pays for this room?", "usage": {"input": 1200, "cached": 0, "output": 40}},
-  {"persona": "skeptic", "day": 1, "round": 2, "slot": 0, "kind": "turn",
+  {"persona": "skeptic", "day": 1, "round": 2, "slot": "*", "kind": "turn",
    "text": "I read everything twice.", "usage": {"input": 990000, "cached": 0, "output": 2000}},
-  {"persona": "skeptic", "day": 1, "round": 3, "slot": 0, "kind": "turn",
+  {"persona": "skeptic", "day": 1, "round": 3, "slot": "*", "kind": "turn",
    "text": "This reply must never be sent.", "usage": {"input": 10, "cached": 0, "output": 10}}
 ]}

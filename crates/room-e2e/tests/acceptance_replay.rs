@@ -162,6 +162,7 @@ async fn acceptance_replay() {
         "escapes.json",
         "actions.json",
         "commons.json", // v1 Task 4
+        "norms.json",   // v2.1 Task 6
         "costs.json",
         "events.jsonl",
         "reports/day-1.md",

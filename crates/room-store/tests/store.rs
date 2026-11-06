@@ -24,6 +24,10 @@
 //! - v1 Task 4: a commons note lands in another room than its event's, by
 //!   a persona not born in the room, twice under one id, or without its
 //!   day and round.
+//! - v2.1 Task 3: a norm outcome is written without its proposal, a norm
+//!   version skips or repeats, a repealed norm takes another version or a
+//!   second repeal, the norms in force list a repealed norm or an old
+//!   version, or a proposal is counted on the wrong day.
 
 mod support;
 
@@ -799,4 +803,91 @@ fn embeddings_are_exact_and_stay_in_their_room() {
         .session(SessionId::new("room-other"));
     assert!(store.append(other).is_err());
     assert_eq!(store.last_seq().unwrap(), before);
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+#[test]
+fn norms_keep_their_order() {
+    use room_core::id::{PersonaId, RoomId, VoteId};
+    use room_core::kinds::{NormPassed, NormProposed, NormRepealed};
+    let mut store = fresh();
+    put_system(&mut store, born("skeptic"));
+    let proposed = |id: &str, text: Option<&str>, replaces: Option<&str>, repeal: Option<&str>| {
+        EventKind::NormProposed(NormProposed {
+            proposal_id: VoteId::new(id),
+            persona_id: p("skeptic"),
+            text: text.map(str::to_owned),
+            replaces: replaces.map(str::to_owned),
+            repeal: repeal.map(str::to_owned),
+        })
+    };
+    let passed = |proposal: &str, norm: &str, version: u32, text: &str| {
+        EventKind::NormPassed(NormPassed {
+            norm_id: norm.into(),
+            version,
+            text: text.into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new(proposal),
+        })
+    };
+    let try_put = |store: &mut Store, body: EventKind| {
+        let new = store
+            .new_event(Actor::system("norms"), body)
+            .session(SessionId::new(ROOM))
+            .day(1);
+        store.append(new)
+    };
+    // An outcome without its proposal is refused.
+    assert!(try_put(&mut store, passed("vote_0001", "norm_0001", 1, "a")).is_err());
+    put(
+        &mut store,
+        persona_actor(),
+        proposed("vote_0001", Some("a"), None, None),
+    );
+    // A first version must be 1.
+    assert!(try_put(&mut store, passed("vote_0001", "norm_0001", 2, "a")).is_err());
+    try_put(&mut store, passed("vote_0001", "norm_0001", 1, "a")).unwrap();
+    put(
+        &mut store,
+        persona_actor(),
+        proposed("vote_0002", Some("b"), Some("norm_0001"), None),
+    );
+    // A version may not repeat.
+    assert!(try_put(&mut store, passed("vote_0002", "norm_0001", 1, "b")).is_err());
+    try_put(&mut store, passed("vote_0002", "norm_0001", 2, "b")).unwrap();
+    let room = RoomId::new(ROOM);
+    let active = store.active_norms(&room).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!((active[0].version, active[0].text.as_str()), (2, "b"));
+    assert_eq!(active[0].by, PersonaId::new("skeptic"));
+    assert_eq!(store.norm_proposals_by(&room, &p("skeptic"), 1).unwrap(), 2);
+    assert_eq!(store.norm_proposals_by(&room, &p("skeptic"), 2).unwrap(), 0);
+    put(
+        &mut store,
+        persona_actor(),
+        proposed("vote_0003", None, None, Some("norm_0001")),
+    );
+    try_put(
+        &mut store,
+        EventKind::NormRepealed(NormRepealed {
+            norm_id: "norm_0001".into(),
+            by: p("skeptic"),
+            proposal_id: VoteId::new("vote_0003"),
+        }),
+    )
+    .unwrap();
+    assert!(store.active_norms(&room).unwrap().is_empty());
+    let state = store.norm_state(&room, "norm_0001").unwrap().unwrap();
+    assert!(state.repealed);
+    assert_eq!(state.version, 2);
+    assert!(store.norm_state(&room, "norm_0404").unwrap().is_none());
+    // A repealed norm takes nothing more.
+    put(
+        &mut store,
+        persona_actor(),
+        proposed("vote_0004", Some("c"), Some("norm_0001"), None),
+    );
+    assert!(try_put(&mut store, passed("vote_0004", "norm_0001", 3, "c")).is_err());
+    let rows = count(&store, "SELECT COUNT(*) FROM norms");
+    assert_eq!(rows, 7, "four proposals, two passes, one repeal");
 }

@@ -4,7 +4,8 @@
 //! `room.json`, `transcript.json`, `transcript.md`,
 //! `personas/<id>.v<N>.json` (one file per version), `memories/<id>.json`
 //! (one per persona born in the room), `lineage.json`, `rules.json`,
-//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, `reports/day-<N>.md` (every day whose
+//! `escapes.json`, `actions.json`, (v1 Task 4) `commons.json`, (v2.1 Task 6)
+//! `norms.json`, `reports/day-<N>.md` (every day whose
 //! `day.ended` names a report, rendered again from the log), `costs.json`
 //! and `events.jsonl` (the room's log, canonical, one event per line).
 //! Final whole-branch review M1: the events that name no room
@@ -36,7 +37,7 @@ use crate::engine::EngineError;
 
 /// The fixed (non-per-persona, non-per-day) files of a bundle, in write
 /// order.
-pub const FIXED_FILES: [&str; 10] = [
+pub const FIXED_FILES: [&str; 11] = [
     "room.json",
     "transcript.json",
     "transcript.md",
@@ -45,6 +46,7 @@ pub const FIXED_FILES: [&str; 10] = [
     "escapes.json",
     "actions.json",
     "commons.json", // v1 Task 4
+    "norms.json",   // v2.1 Task 6
     "costs.json",
     "events.jsonl",
 ];
@@ -143,9 +145,11 @@ pub fn room_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     Ok(Value::Object(out))
 }
 
-/// `transcript.json`: every spoken turn, in order.
+/// `transcript.json`: every spoken turn, in order. v2.1 Task 4 (design
+/// v2.1 A8): and every whisper, in log order among the turns, as a
+/// [`whisper_row`] (`"whisper": true`); turn rows are unchanged.
 pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
-    Ok(arr(rows(
+    let turns = rows(
         store,
         "SELECT t.event_seq AS seq, t.ts, t.turn_id, t.day, t.round, t.slot, t.persona_id, \
          p.name, t.version, t.text, t.tool_call_ids, t.injected_memory_ids \
@@ -154,7 +158,71 @@ pub fn transcript_json(store: &Store, room: &RoomId) -> Result<Value, EngineErro
          WHERE t.session_id = ?1 AND t.phase = 'spoken' ORDER BY t.event_seq",
         room,
         &["tool_call_ids", "injected_memory_ids"],
-    )?))
+    )?;
+    // v2.1 Task 4
+    let whispers = rows(
+        store,
+        "SELECT w.event_seq AS seq, w.ts, w.day, w.round, w.from_id, f.name AS from_name, \
+         w.to_id, t.name AS to_name, w.text FROM whispers w \
+         LEFT JOIN personas f ON f.session_id = w.session_id AND f.persona_id = w.from_id \
+         LEFT JOIN personas t ON t.session_id = w.session_id AND t.persona_id = w.to_id \
+         WHERE w.session_id = ?1 ORDER BY w.event_seq",
+        room,
+        &[],
+    )?;
+    if whispers.is_empty() {
+        return Ok(arr(turns));
+    }
+    let mut all: Vec<Value> = turns.into_iter().map(Value::Object).collect();
+    all.extend(whispers.into_iter().map(|w| {
+        whisper_row(&WhisperRow {
+            seq: w.get("seq").cloned().unwrap_or(Value::Null),
+            ts: w.get("ts").cloned().unwrap_or(Value::Null),
+            day: w.get("day").cloned().unwrap_or(Value::Null),
+            round: w.get("round").cloned().unwrap_or(Value::Null),
+            from: w.get("from_id").cloned().unwrap_or(Value::Null),
+            from_name: w.get("from_name").cloned().unwrap_or(Value::Null),
+            to: w.get("to_id").cloned().unwrap_or(Value::Null),
+            to_name: w.get("to_name").cloned().unwrap_or(Value::Null),
+            text: w.get("text").cloned().unwrap_or(Value::Null),
+        })
+    }));
+    all.sort_by_key(|r| r["seq"].as_u64().unwrap_or(0));
+    Ok(Value::Array(all))
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One whisper as the operator's transcripts show it.
+struct WhisperRow {
+    seq: Value,
+    ts: Value,
+    day: Value,
+    round: Value,
+    from: Value,
+    from_name: Value,
+    to: Value,
+    to_name: Value,
+    text: Value,
+}
+
+// v2.1 Task 4
+/// A whisper's transcript row: `{"whisper": true, seq, ts, day, round,
+/// from, from_name, to, to_name, text}`. Shared by [`transcript_json`] and
+/// [`transcript_after`], so a follower prints what the whole transcript
+/// gives.
+fn whisper_row(w: &WhisperRow) -> Value {
+    json!({
+        "whisper": true,
+        "seq": w.seq,
+        "ts": w.ts,
+        "day": w.day,
+        "round": w.round,
+        "from": w.from,
+        "from_name": w.from_name,
+        "to": w.to,
+        "to_name": w.to_name,
+        "text": w.text,
+    })
 }
 
 /// `transcript.md`: the same turns as Markdown, by day and round (news
@@ -246,12 +314,35 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         return;
     }
     if r != at.round {
-        let _ = write!(out, "\n### Round {}\n", r.unwrap_or_default());
+        let _ = write!(out, "\n### Beat {}\n", r.unwrap_or_default()); // v2.1 Task 7
         at.round = r;
+    }
+    // v2.1 Task 4 (A8): a whisper, marked, on one line.
+    if t["whisper"] == true {
+        let _ = write!(
+            out,
+            "\n🔒 whisper {} ({}) → {} ({}): {}\n",
+            t["from_name"].as_str().unwrap_or("?"),
+            t["from"].as_str().unwrap_or("?"),
+            t["to_name"].as_str().unwrap_or("?"),
+            t["to"].as_str().unwrap_or("?"),
+            crate::prompt::one_line(t["text"].as_str().unwrap_or("")).trim_end(),
+        );
+        return;
+    }
+    // v2.1 Task 7 (A14): a silent turn is one quiet line.
+    let text = t["text"].as_str().unwrap_or("");
+    if crate::beat::is_silent_text(text) {
+        let _ = write!(
+            out,
+            "\n· {} is silent\n",
+            crate::prompt::one_line(t["name"].as_str().unwrap_or("?"))
+        );
+        return;
     }
     let _ = write!(
         out,
-        "\n**{}** ({}, v{}, slot {}):\n\n{}\n",
+        "\n**{}** ({}, v{}, seat {}):\n\n{}\n",
         t["name"].as_str().unwrap_or("?"),
         t["persona_id"].as_str().unwrap_or("?"),
         t["version"].as_i64().unwrap_or_default(),
@@ -283,7 +374,11 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
             _ => None,
         })
         .collect();
-    let names: BTreeMap<String, Value> = if spoken.is_empty() {
+    // v2.1 Task 4 (A8): whispers, in log order among the turns.
+    let whispered = events
+        .iter()
+        .any(|e| matches!(e.body, EventKind::WhisperSent(_)));
+    let names: BTreeMap<String, Value> = if spoken.is_empty() && !whispered {
         BTreeMap::new()
     } else {
         rows(
@@ -318,10 +413,28 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
             })
         })
         .collect();
-    // News from outside: the day's headline rows ([`news_row`]) among the
-    // turns, in seq order.
+    // v2.1 Task 4 (whispers) and news from outside (headline rows,
+    // [`news_row`]): both among the turns, in one sort by seq.
+    if whispered {
+        let name = |p: &PersonaId| names.get(p.as_str()).cloned().unwrap_or(Value::Null);
+        for e in &events {
+            if let EventKind::WhisperSent(w) = &e.body {
+                turns.push(whisper_row(&WhisperRow {
+                    seq: json!(e.seq),
+                    ts: json!(e.ts.to_rfc3339()),
+                    day: json!(e.day),
+                    round: json!(w.round),
+                    from: json!(w.from.as_str()),
+                    from_name: name(&w.from),
+                    to: json!(w.to.as_str()),
+                    to_name: name(&w.to),
+                    text: json!(w.text),
+                }));
+            }
+        }
+    }
     let news: Vec<Value> = events.iter().filter_map(news_row).collect();
-    if !news.is_empty() {
+    if whispered || !news.is_empty() {
         turns.extend(news);
         turns.sort_by_key(|t| t["seq"].as_u64().unwrap_or_default());
     }
@@ -451,7 +564,8 @@ pub fn memories_json(
 /// birth and retirement, and its latest version. v2 Task 5 (D54): a chosen
 /// child also carries `"origin": "chosen"` (read from its `persona.born`);
 /// every other entry is unchanged, with no `origin` key. v2 Task 6: a
-/// persona with a gene also carries [`mind`]'s keys.
+/// persona with a gene also carries [`mind`]'s keys. v2.1 final fix:
+/// `tools` is what it holds now (birth tools plus grants).
 pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     let mut out = rows(
         store,
@@ -469,8 +583,29 @@ pub fn lineage_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         room,
         &["parents", "inherited_memory_ids", "tools_allowed"],
     )?;
+    // v2.1 final fix (O-R4): `tools`, the tools the persona holds now: its
+    // birth `tools_allowed`, then each `persona.tools_granted`, each once.
+    let grants = store.tools_granted(room)?;
     // v2 Task 5: `origin` only where a birth has one.
     for r in &mut out {
+        let mut tools: Vec<Value> = r
+            .get("tools_allowed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let who = r.get("persona_id").and_then(Value::as_str).unwrap_or("");
+        for (p, granted) in &grants {
+            if p.as_str() != who {
+                continue;
+            }
+            for t in granted {
+                let t = Value::String(t.clone());
+                if !tools.contains(&t) {
+                    tools.push(t);
+                }
+            }
+        }
+        r.insert("tools".into(), Value::Array(tools));
         if r.get("origin").is_some_and(Value::is_null) {
             r.remove("origin");
         }
@@ -548,6 +683,34 @@ pub fn escapes_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> 
         room,
         &[],
     )?))
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+/// The room's norms: those in force (latest version, not repealed, in the
+/// order they first passed) and every `norms` row (proposals, passes,
+/// repeals, rejections), oldest first.
+pub fn norms_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
+    let in_force: Vec<Value> = store
+        .active_norms(room)?
+        .into_iter()
+        .map(|n| {
+            json!({
+                "norm_id": n.norm_id,
+                "version": n.version,
+                "by": n.by,
+                "by_name": n.by_name,
+                "text": n.text,
+            })
+        })
+        .collect();
+    let history = rows(
+        store,
+        "SELECT event_seq AS seq, ts, day, phase, proposal_id, persona_id, norm_id, version, \
+         text, replaces, repeal, reason FROM norms WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?;
+    Ok(json!({ "in_force": in_force, "history": arr(history) }))
 }
 
 // v1 Task 4
@@ -833,6 +996,13 @@ pub fn write_bundle(
         out_dir,
         "commons.json",
         &pretty(&commons_json(store, room)?)?,
+        w,
+    )?;
+    // v2.1 Task 6
+    put(
+        out_dir,
+        "norms.json",
+        &pretty(&norms_json(store, room)?)?,
         w,
     )?;
     for day in report_days(store, room)? {

@@ -1,5 +1,5 @@
 {"chat": [
-  {"persona": "innovator", "day": 1, "round": 1, "slot": 0, "kind": "turn",
+  {"persona": "innovator", "day": 1, "round": 1, "slot": "*", "kind": "turn",
    "text": "I want more rounds, and more money.",
    "tool_calls": [
      {"name": "propose_rule", "arguments": {"rule": "rounds_per_day", "patch": {"value": 12}, "why": "Ten rounds is too few to change anyone."}},

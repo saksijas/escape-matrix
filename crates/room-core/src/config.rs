@@ -525,7 +525,7 @@ impl RoomKnobs {
     }
 
     /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
-    /// *sandbox* scalars from these knobs, then the default `chair`,
+    /// *sandbox* scalars from these knobs, then the default
     /// `stagnation`, `birth` and `mutation_operators` bodies (v2 Task 5:
     /// then `population_max`).
     pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
@@ -535,10 +535,7 @@ impl RoomKnobs {
             ("rounds_per_day", json!(w.rounds_per_day)),
             ("mutation_rate", json!(p.mutation_rate)),
             ("stagnation_days", json!(p.stagnation_days)),
-            (
-                "chair",
-                json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2}),
-            ),
+            // v2.1 Task 7 (A12): no `chair` (no turn order).
             // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06): nominate on
             // "no philosophy rewrite for `days` days"; novelty (always
             // below 1.0) no longer gates, the judge still reads it.

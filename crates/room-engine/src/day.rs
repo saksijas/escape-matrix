@@ -1,12 +1,11 @@
 //! The day loop (design §5.2; v0 Task 6).
 //!
-//! A day: `day.started`, then `rounds_per_day` rounds (read when the day
-//! starts; a passed patch to it changes the next day's length), each in the
-//! chair rule's order (re-read every round, so a passed patch applies from
-//! the next round), closing votes after every turn; then the end-of-day
-//! phases (plan Tasks 7–11 add them here) and `day.ended`. Open votes stay
-//! open across the day boundary (ruling D10). A real clock then waits out `min_day_seconds`;
-//! a fake one does not wait.
+//! A day: `day.started`, then up to `rounds_per_day` beats (read when the
+//! day starts; a passed patch to it changes the next day's length; v2.1
+//! Task 7: the rule keeps its name and counts beats), closing ready votes
+//! after every beat; then the end-of-day phases and `day.ended`. Open votes
+//! stay open across the day boundary (ruling D10). A real clock then waits
+//! out `min_day_seconds`; a fake one does not wait.
 //!
 //! The loop stops on the kill switch, a budget pause (which latches: no
 //! router call after it), or a room with fewer than two living personas
@@ -14,9 +13,17 @@
 //!
 //! v0 Task 8: a day already started and not ended (the process stopped
 //! mid-day; see `Engine::resume`) is continued, not restarted: no second
-//! `day.started`, slots with a `turn.spoken` and finished reflections are
-//! skipped, an interrupted slot is asked again, and `rounds_per_day` /
-//! `chair` are read as they stood when the day / round first read them.
+//! `day.started`, personas already heard in a beat and finished
+//! reflections are skipped, an interrupted call is asked again, and
+//! `rounds_per_day` is read as it stood when the day first read it.
+//!
+//! v2.1 Task 7 (design v2.1 §7, A12–A16): free talk in beats
+//! ([`crate::beat`]). No chair, no order, no challenge slot, no extra
+//! turns: in each beat every living persona is asked once, in seat order
+//! (`slot` = seat index, `round` = beat), each against the same pre-beat
+//! snapshot. The day ends early after [`crate::beat::QUIET_BEATS`] fully
+//! silent beats in a row (derived from the log, so a resumed day ends at
+//! the same beat).
 
 use std::time::Duration;
 
@@ -24,11 +31,8 @@ use room_core::event::Actor;
 use room_core::kinds::{DayEnded, DayStarted, EventKind, RoomCollapsed};
 // v0 Task 8
 use room_core::time::Timestamp;
-use std::collections::BTreeSet;
 
-use crate::chair::{ChairRule, Order};
 use crate::engine::{Engine, EngineError};
-use crate::rng::Rng;
 use crate::turn::take_turn;
 use crate::{rules, votes};
 // v0 Task 7
@@ -97,8 +101,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     engine.round = 1;
     // v0 Task 8: a day that was started and never ended (crash, kill,
     // pause) is continued, not started again: no second `day.started`,
-    // spoken slots and finished reflections are skipped, and the rules are
-    // read as the interrupted day read them.
+    // personas heard in a beat and finished reflections are skipped, and
+    // the rules are read as the interrupted day read them.
     let fetched = engine.store.lock().open_day(&engine.room_id, day)?;
     let (started_seq, started_ts, spoken) = match fetched {
         Some(open) => (
@@ -111,7 +115,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     open.started_ts
                 ))
             })?),
-            engine.store.lock().spoken_slots(&engine.room_id, day)?,
+            // v2.1 Task 7: who was already heard in each beat.
+            engine.store.lock().spoken_on(&engine.room_id, day)?,
         ),
         None => {
             let started = engine.append(
@@ -130,7 +135,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             if let Err(e) = crate::news::arrive(engine, Some(started.id.clone())).await {
                 return stop(e);
             }
-            (None, Some(started.ts), BTreeSet::new())
+            (None, Some(started.ts), std::collections::BTreeSet::new())
         }
     };
     // News from outside: a day that stopped between `day.started` and its
@@ -147,28 +152,19 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         started_seq,
     )?;
     // v0 Task 10: a day that stopped inside its evolution tick goes straight
-    // back to the tick: its rounds, reflection and distillation are done, and
+    // back to the tick: its beats, reflection and distillation are done, and
     // the living set may already have changed (retirements, births), so the
-    // round order must not be recomputed.
+    // seats must not be recomputed.
     let in_tick =
         started_seq.is_some() && engine.store.lock().tick_started(&engine.room_id, day)?;
-    let rounds = if in_tick { 0 } else { rounds };
-    for round in 1..=rounds {
-        engine.round = round;
+    let beats = if in_tick { 0 } else { rounds };
+    for beat in 1..=beats {
+        engine.round = beat;
         if collapsed(engine)? {
             return Ok(DayOutcome::Collapsed);
         }
-        // v0 Task 8: a resumed round reads the chair rule as it stood at
-        // its first turn (patches apply from the next round).
-        let round_seq = match started_seq {
-            Some(_) => engine
-                .store
-                .lock()
-                .round_first_seq(&engine.room_id, day, round)?,
-            None => None,
-        };
-        let chair: ChairRule =
-            rules::get_before(&engine.store.lock(), &engine.room_id, "chair", round_seq)?;
+        // v2.1 Task 7 (A13): every living persona once, in seat order; a
+        // resumed beat skips those already heard in it.
         let living: Vec<_> = engine
             .store
             .lock()
@@ -176,21 +172,20 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             .into_iter()
             .map(|p| p.persona_id)
             .collect();
-        let mut rng = Rng::for_draw(
-            engine.rng_seed,
-            &["challenge", &day.to_string(), &round.to_string()],
-        );
-        let order = Order::compute(&chair, &living, round, &mut rng);
-        for (slot, s) in order.iter().enumerate() {
-            let slot = u32::try_from(slot).unwrap_or(u32::MAX);
-            // v0 Task 8: spoken before a restart.
-            if spoken.contains(&(round, slot)) {
+        for (seat, persona) in living.iter().enumerate() {
+            if spoken.contains(&(beat, persona.clone())) {
                 continue;
             }
-            if let Err(e) = take_turn(engine, &s.persona_id, slot, s.challenge.as_ref()).await {
+            let seat = u32::try_from(seat).unwrap_or(u32::MAX);
+            if let Err(e) = take_turn(engine, persona, seat).await {
                 return stop(e);
             }
-            votes::close_ready(engine)?;
+        }
+        // A15: votes close after the beat, never inside it.
+        votes::close_ready(engine)?;
+        // A15: two fully silent beats in a row end the day.
+        if quiet_since(engine, day, beat)? {
+            break;
         }
     }
 
@@ -267,6 +262,29 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         return Ok(DayOutcome::Paused);
     }
     Ok(DayOutcome::Completed)
+}
+
+// v2.1 Task 7 (design v2.1 A15)
+/// Whether beat `beat` of `day` and the [`crate::beat::QUIET_BEATS`] − 1
+/// before it were fully silent: nobody spoke (every turn a pass or no
+/// words) and nobody acted (ruling O-R11: no tool call other than `pass`,
+/// so a turn that only whispers, votes or searches is not silence).
+/// Derived from the log, so a resumed day decides the same.
+fn quiet_since(engine: &Engine, day: u32, beat: u32) -> Result<bool, EngineError> {
+    let n = crate::beat::QUIET_BEATS;
+    if beat < n {
+        return Ok(false);
+    }
+    for b in (beat + 1 - n)..=beat {
+        let turns = engine.store.lock().beat_turns(&engine.room_id, day, b)?;
+        let heard = turns
+            .iter()
+            .any(|t| t.acted || (!t.passed && !crate::beat::is_silent_text(&t.text)));
+        if turns.is_empty() || heard {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `min_day_seconds` is a floor on a real clock; a fake clock never waits.

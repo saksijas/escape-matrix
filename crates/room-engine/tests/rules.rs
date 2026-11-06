@@ -16,24 +16,12 @@
 //!   persona, or is longer than 64 characters, is accepted.
 //! - A valid patch comes back as anything but its value.
 //!
-//! Ways `Order::compute` can fail:
-//! - The moderator is not last, speaks twice, or is missing.
-//! - Non-moderators are not in seating order.
-//! - A challenge slot appears on the wrong rounds, after the moderator, or
-//!   with a target other than the last speaker; the challenger is the
-//!   target itself.
-//! - The same seed draws differently; `challenge_every = 0` panics.
+//! v2.1 Task 7 (A12): the chair rule is retired, so `chair` is refused
+//! like any rule off the list (its order, challenge and closing-slot tests
+//! went with `chair.rs`; beats are covered by `room-e2e/tests/beats.rs`).
 
-use room_core::id::PersonaId;
-use room_engine::chair::{ChairRule, Order, Slot};
-use room_engine::rng::Rng;
-use room_engine::rules::{MAX_PERSONA_ID_CHARS, RULES, validate_patch};
+use room_engine::rules::{RULES, validate_patch};
 use serde_json::{Value, json};
-
-/// The living personas the patches are checked against.
-fn living() -> Vec<PersonaId> {
-    ids(&["moderator", "innovator", "skeptic"])
-}
 
 #[test]
 fn rule_list_is_the_design_list() {
@@ -44,7 +32,6 @@ fn rule_list_is_the_design_list() {
             "rounds_per_day",
             "mutation_rate",
             "stagnation_days",
-            "chair",
             "stagnation",
             "birth",
             "mutation_operators",
@@ -62,14 +49,6 @@ fn valid_patches_return_their_value() {
         ("mutation_rate", json!(0)),
         ("stagnation_days", json!(4)),
         (
-            "chair",
-            json!({"moderator_id": "moderator", "moderator_last": false, "challenge_every": 3}),
-        ),
-        (
-            "chair",
-            json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 0}),
-        ),
-        (
             "stagnation",
             json!({"rewrite_delta_lt": 0.1, "memory_novelty_lt": 0.3, "days": 2}),
         ),
@@ -79,21 +58,24 @@ fn valid_patches_return_their_value() {
         ),
         ("mutation_operators", json!(["amplify", "drop_belief"])),
         ("mutation_operators", json!([])),
-        (
-            "chair",
-            json!({"moderator_id": "innovator", "moderator_last": true, "challenge_every": 2}),
-        ),
     ];
     for (rule, value) in cases {
-        let got = validate_patch(rule, &json!({ "value": value }), &living());
+        let got = validate_patch(rule, &json!({ "value": value }));
         assert_eq!(got.as_ref(), Ok(value), "{rule} {value}");
     }
 }
 
 #[test]
 fn rules_off_the_list_are_rejected_by_name() {
-    for rule in ["trust_decay", "email_frequency", "context_turns", ""] {
-        let err = validate_patch(rule, &json!({"value": 1}), &living()).unwrap_err();
+    // v2.1 Task 7: `chair` is retired.
+    for rule in [
+        "trust_decay",
+        "email_frequency",
+        "context_turns",
+        "chair",
+        "",
+    ] {
+        let err = validate_patch(rule, &json!({"value": 1})).unwrap_err();
         assert!(err.contains(&format!("`{rule}`")), "{err}");
         assert!(err.contains("rounds_per_day"), "lists the rules: {err}");
     }
@@ -156,120 +138,7 @@ fn patches_outside_each_schema_are_rejected() {
         ("mutation_operators", json!({"value": "amplify"})),
     ];
     for (rule, patch) in bad {
-        let err =
-            validate_patch(rule, patch, &living()).expect_err(&format!("{rule} {patch} accepted"));
+        let err = validate_patch(rule, patch).expect_err(&format!("{rule} {patch} accepted"));
         assert!(err.contains(&format!("`{rule}`")), "not plain: {err}");
     }
-}
-
-const MOD: &str = "moderator";
-
-fn ids(names: &[&str]) -> Vec<PersonaId> {
-    names.iter().map(|n| PersonaId::new(*n)).collect()
-}
-
-fn rule(challenge_every: u32) -> ChairRule {
-    ChairRule {
-        moderator_id: MOD.into(),
-        moderator_last: true,
-        challenge_every,
-    }
-}
-
-fn speakers(order: &[Slot]) -> Vec<(&str, Option<&str>)> {
-    order
-        .iter()
-        .map(|s| {
-            (
-                s.persona_id.as_str(),
-                s.challenge.as_ref().map(PersonaId::as_str),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn odd_rounds_are_seating_order_then_moderator() {
-    let living = ids(&[MOD, "innovator", "skeptic", "operator"]);
-    let order = Order::compute(&rule(2), &living, 1, &mut Rng::new(1));
-    assert_eq!(
-        speakers(&order),
-        [
-            ("innovator", None),
-            ("skeptic", None),
-            ("operator", None),
-            (MOD, None)
-        ]
-    );
-}
-
-#[test]
-fn every_other_round_adds_one_challenge_before_the_moderator() {
-    let living = ids(&[MOD, "innovator", "skeptic", "operator"]);
-    for seed in 0..50 {
-        let order = Order::compute(&rule(2), &living, 2, &mut Rng::new(seed));
-        let s = speakers(&order);
-        assert_eq!(s.len(), 5);
-        assert_eq!(
-            &s[..3],
-            [("innovator", None), ("skeptic", None), ("operator", None)]
-        );
-        let (challenger, target) = s[3];
-        assert_eq!(target, Some("operator"), "challenges the last speaker");
-        assert!(
-            ["innovator", "skeptic"].contains(&challenger),
-            "{challenger}"
-        );
-        assert_eq!(s[4], (MOD, None));
-    }
-    // Deterministic under the same seed.
-    let a = Order::compute(&rule(2), &living, 2, &mut Rng::new(9));
-    let b = Order::compute(&rule(2), &living, 2, &mut Rng::new(9));
-    assert_eq!(a, b);
-    // Round 3: no challenge; challenge_every 0: never.
-    assert_eq!(
-        Order::compute(&rule(2), &living, 3, &mut Rng::new(1)).len(),
-        4
-    );
-    assert_eq!(
-        Order::compute(&rule(0), &living, 2, &mut Rng::new(1)).len(),
-        4
-    );
-}
-
-#[test]
-fn moderator_not_last_keeps_its_seat() {
-    let living = ids(&[MOD, "innovator", "skeptic"]);
-    let r = ChairRule {
-        moderator_last: false,
-        ..rule(2)
-    };
-    let order = Order::compute(&r, &living, 1, &mut Rng::new(1));
-    assert_eq!(
-        speakers(&order),
-        [(MOD, None), ("innovator", None), ("skeptic", None)]
-    );
-}
-
-#[test]
-fn one_non_moderator_gets_no_self_challenge() {
-    let living = ids(&[MOD, "innovator"]);
-    let order = Order::compute(&rule(2), &living, 2, &mut Rng::new(1));
-    assert_eq!(speakers(&order), [("innovator", None), (MOD, None)]);
-}
-
-#[test]
-fn chair_moderator_must_be_living_and_short() {
-    let chair = |id: &str| json!({"value": {"moderator_id": id, "moderator_last": true, "challenge_every": 2}});
-    let err = validate_patch("chair", &chair("nobody"), &living()).unwrap_err();
-    assert!(err.contains("`chair`") && err.contains("living"), "{err}");
-    let long = "m".repeat(MAX_PERSONA_ID_CHARS + 1);
-    let mut with_long = living();
-    with_long.push(PersonaId::new(long.clone()));
-    let err = validate_patch("chair", &chair(&long), &with_long).unwrap_err();
-    assert!(err.contains("`chair`") && err.contains("64"), "{err}");
-    assert!(
-        err.chars().count() < 300,
-        "the reason echoes the long id: {err}"
-    );
 }

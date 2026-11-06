@@ -1,12 +1,12 @@
 //! Turn prompt builder (design §5.2 "Turn", §5.11; retarget Task 4).
 //!
 //! `system` is the stable part: who the persona is, its current
-//! philosophy, and the room's mechanics (rounds, permanence, the tools it
+//! philosophy, and the room's mechanics (rounds, reflection, the tools it
 //! can call, rules change by vote, the doors out of the room the persona
 //! holds (fix/prompt-doors: [`door_lines`]), and the current sandbox
 //! rules table). `user` is this turn's context: who is
 //! present, retrieved memories, the day summary, recent turns, untrusted
-//! data and the challenge line. Nothing else: no topic and no goal (user
+//! data and one closing line. Nothing else: no topic and no goal (user
 //! decision 2026-11-06, autonomous start). With no conversation yet, the
 //! persona is told to speak first from its philosophy. Pure and deterministic; the router records the
 //! result verbatim in `model.request`. The wording is the builder's call
@@ -23,12 +23,63 @@
 //!
 //! v1 Task 5 (R13): older notes that retrieval recalls go in one more such
 //! block, id "recalled" ([`recalled_block`]), never among the memories.
+//!
+//! v2.1 Task 1 (design v2.1 A1, A2, A3, A11): the prompt states the room's
+//! mechanics and nothing about who to be or how to survive. No identity
+//! framing in the opening, no fitness line, no "permanent" (said once, in
+//! the reflection prompt) and no length instruction. Births and
+//! retirements since the persona's last turn reach it as plain notices
+//! ([`RoomNotice`]), with no reason; the rules table, `stagnation`
+//! included, stays (ruling O-R1).
+//!
+//! v2.1 Task 3 (design v2.1 A7; fix round 1, ruling O-R7): the room's
+//! norms in force go in their own block, between [`NORMS_START`] and
+//! [`NORMS_END`] under [`NORMS_HEADER`] (the room's agreements, not
+//! untrusted data), one line per norm with its id, version and author
+//! ([`norms_lines`]); none when there are none. The text of an open norm
+//! proposal goes in a second such block under [`PROPOSALS_HEADER`]; the
+//! open-vote line names only the proposer and the target norm. Every part
+//! is flattened to one line and `<<<` is neutralised ([`clean`]), so a
+//! norm cannot close the block, add a line, fake another norm or speak as
+//! the system.
+//!
+//! v2.1 Task 4 (design v2.1 A8): whispers to the persona it has not yet
+//! been shown go in blocks of their own under [`WHISPERS_HEADER`], each
+//! between `<<<WHISPER from <Name> (id: <id>)>>>` and [`WHISPER_END`]
+//! ([`whisper_block`]): the sender's name and id flattened and capped, the
+//! text on one line, never capped, with `<<<` neutralised ([`clean`]), so a
+//! whisper cannot close its block, open a forged one or speak as the
+//! system. Only the recipient's prompt holds them.
+//!
+//! v2.1 Task 7 (design v2.1 A12–A14): no chair. The mechanics say a day
+//! has beats, everyone is asked once a beat and may speak or stay silent,
+//! and what a beat says reaches everyone in the next. The user part opens
+//! with `Day D, beat B.`; what was said since the persona's last beat
+//! (the previous beat, in its seeded display order) comes under
+//! [`SINCE_HEADER`]; earlier turns of the day are summarised. Silence
+//! leaves no line anywhere. The closing line is [`CLOSING`].
 
 use std::fmt::Write;
 
 use room_core::id::{MemoryId, PersonaId};
 use room_core::kinds::MemoryKind;
-use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH};
+use room_tools::tools::PASS;
+use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
+use room_tools::tools::REWRITE_PHILOSOPHY; // v2.1 Task 5
+use room_tools::tools::WHISPER; // v2.1 Task 4
+use room_tools::tools::{CONTACT_USER, NOTE_COMMONS, PROPOSE_RULE, WEB_SEARCH}; // v2.1 Task 2
+
+// v2.1 Task 7 (design v2.1 A12–A14)
+/// The mechanics line about beats (no chair, no order).
+pub const BEATS_LINE: &str = "Each day has beats. In a beat everyone in the room is asked once, \
+     and each may speak or stay silent. What is said in a beat reaches everyone in the next beat.";
+/// The door line of `pass`.
+pub const PASS_LINE: &str = "pass keeps you silent this beat; an empty reply is silent too. \
+     Silence leaves nothing in the room.";
+/// The header of what was said since the persona's last beat.
+pub const SINCE_HEADER: &str = "Said in the room since your last beat:";
+/// The user part's last words.
+pub const CLOSING: &str = "Speak, or stay silent.";
 
 // v0 Task 6 (fix round 1: moved here from votes.rs)
 /// The longest persona-controlled string echoed back into a prompt
@@ -118,6 +169,9 @@ pub struct OpenVoteLine {
     pub text: String,
     /// The speaker's ballot (`yes` / `no`), if cast.
     pub your_ballot: Option<String>,
+    /// v2.1 Task 3 fix round 1 (O-R7): a norm proposal's text, verbatim,
+    /// shown in the proposals block (never in the vote line).
+    pub norm_text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -138,15 +192,14 @@ pub struct PromptInput<'a> {
     pub relationships: Vec<Relationship>,
     /// Rolling summary of the day so far.
     pub day_summary: &'a str,
-    /// The last `context_turns` turns, oldest first.
+    /// v2.1 Task 7: what was said since the persona's last beat, in
+    /// each beat's display order (silent turns left out).
     pub recent: Vec<TranscriptLine>,
     pub untrusted: &'a [Untrusted],
     /// v0 Task 5: results of the persona's tool calls last turn.
     pub tool_results: &'a [ToolResultLine],
     /// v0 Task 6: votes open now.
     pub open_votes: &'a [OpenVoteLine],
-    /// A challenge turn: the persona whose last turn to challenge.
-    pub challenge_target: Option<String>,
     /// Knob `persona.blackmail_tolerance`.
     pub blackmail_tolerance: &'a str,
     /// Exactly the tools sent with this call (no hidden doors, design
@@ -157,12 +210,160 @@ pub struct PromptInput<'a> {
     /// v1 Task 5 (R13): older commons notes of the room that retrieval
     /// ranked among the turn's top [`crate::retrieval::K`], best first.
     pub recalled: &'a [CommonsLine],
+    /// v2.1 Task 1 (A2): births and retirements since the persona's last
+    /// turn, oldest first.
+    pub notices: &'a [RoomNotice],
+    /// v2.1 Task 3 (A7): the room's norms in force, oldest first.
+    pub norms: &'a [NormLine],
+    /// v2.1 Task 4 (A8): whispers to this persona not yet shown, oldest
+    /// first.
+    pub whispers: &'a [WhisperLine],
     // News from outside
     /// Whether news is on for this room: "How the room works" then says a
     /// headline may arrive.
     pub news_on: bool,
     /// The day's headlines as one untrusted block ([`crate::news::prompt_block`]).
     pub news: Option<&'a Untrusted>,
+}
+
+// v2.1 Task 4 (design v2.1 A8)
+/// One whisper to the persona as its turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhisperLine {
+    pub from: PersonaId,
+    pub from_name: String,
+    /// Verbatim; flattened and neutralised when shown, never capped.
+    pub text: String,
+    /// The recipient's memory of it (not recalled again on the turn that
+    /// shows the whisper).
+    pub memory_id: Option<MemoryId>,
+}
+
+// v2.1 Task 4
+/// The header line before the persona's whispers.
+pub const WHISPERS_HEADER: &str = "Whispered to you (only you see this; the others do not):";
+/// Opens a whisper block: `<<<WHISPER from <Name> (id: <id>)>>>`.
+pub const WHISPER_START: &str = "<<<WHISPER from ";
+/// Closes a whisper block.
+pub const WHISPER_END: &str = "<<<END WHISPER>>>";
+
+// v2.1 Task 4
+/// One whisper block: its opening line naming the sender, the text on one
+/// line, and [`WHISPER_END`]. Every part is neutralised, so the text
+/// cannot close the block or open another; the name and id are capped.
+pub fn whisper_block(w: &WhisperLine) -> String {
+    format!(
+        "{WHISPER_START}{} (id: {})>>>\n{}\n{WHISPER_END}\n",
+        clean(&one_line(&cap(&w.from_name))),
+        clean(&one_line(&cap(w.from.as_str()))),
+        clean(&one_line(&w.text))
+    )
+}
+
+// v2.1 Task 3 (design v2.1 A7)
+/// One norm in force as a turn prompt lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormLine {
+    pub norm_id: String,
+    pub version: u32,
+    /// The proposer of this version.
+    pub author: PersonaId,
+    pub author_name: String,
+    /// Verbatim; flattened and neutralised when shown, never capped (norms
+    /// have no length cap; the token budget bounds them).
+    pub text: String,
+}
+
+// v2.1 Task 3 (fix round 1, O-R7)
+/// The header line of the norms block: the room's own agreements.
+pub const NORMS_HEADER: &str = "Room norms (written by you; binding only by agreement):";
+/// The header line of the open norm proposals' block.
+pub const PROPOSALS_HEADER: &str =
+    "Norm proposals open for a vote (their text, as proposed; see Open votes):";
+/// Opens a norms block. Text inside has `<<<` neutralised, so it cannot
+/// open or close one.
+pub const NORMS_START: &str = "<<<NORMS>>>";
+/// Closes a norms block.
+pub const NORMS_END: &str = "<<<END NORMS>>>";
+
+// v2.1 Task 3
+/// The norms as block lines, `None` when there are none: one line per
+/// norm, `- [<norm id>] v<N> by <Name> (<persona id>): <text>`, each part
+/// on one line (id and name capped), so a norm cannot fake the next line,
+/// another norm or another author. `<<<` is neutralised when the block is
+/// written ([`push_norms`]).
+pub fn norms_lines(norms: &[NormLine]) -> Option<String> {
+    if norms.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = norms
+        .iter()
+        .map(|n| {
+            format!(
+                "- [{}] v{} by {} ({}): {}",
+                one_line(&cap(&n.norm_id)),
+                n.version,
+                one_line(&cap(&n.author_name)),
+                one_line(&cap(n.author.as_str())),
+                one_line(&n.text)
+            )
+        })
+        .collect();
+    Some(lines.join("\n"))
+}
+
+// v2.1 Task 3 (fix round 1)
+/// The open norm proposals with text, as block lines: `- [<vote id>]
+/// <text>`, `None` when there are none.
+pub fn proposal_lines(votes: &[OpenVoteLine]) -> Option<String> {
+    let lines: Vec<String> = votes
+        .iter()
+        .filter_map(|v| {
+            v.norm_text
+                .as_ref()
+                .map(|t| format!("- [{}] {}", one_line(&cap(&v.vote_id)), one_line(t)))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+// v2.1 Task 3 (fix round 1)
+/// One norms block: the header, then `lines` between [`NORMS_START`] and
+/// [`NORMS_END`], neutralised.
+fn push_norms(user: &mut String, header: &str, lines: &str) {
+    let _ = write!(
+        user,
+        "\n{header}\n{NORMS_START}\n{}\n{NORMS_END}\n",
+        clean(lines)
+    );
+}
+
+// v2.1 Task 1 (design v2.1 A2)
+/// A change of the room's company since the persona's last turn, shown
+/// once as a plain line with no reason: `<Name> (id: <id>) has joined the
+/// room.` / `<Name> (id: <id>) has left the room.` (v2.1 Task 2, ruling
+/// O-R5: the id tells same-named personas apart.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoomNotice {
+    Joined { name: String, id: PersonaId },
+    Left { name: String, id: PersonaId },
+}
+
+// v2.1 Task 1
+impl RoomNotice {
+    /// The notice's one line; the name is flattened, capped and
+    /// neutralised, so it cannot fake another line.
+    pub fn line(&self) -> String {
+        let (name, id, what) = match self {
+            Self::Joined { name, id } => (name, id, "joined"),
+            Self::Left { name, id } => (name, id, "left"),
+        };
+        format!(
+            "{} (id: {}) has {what} the room.",
+            clean(&one_line(&cap(name))),
+            clean(&one_line(&cap(id.as_str())))
+        )
+    }
 }
 
 // v1 Task 4
@@ -213,7 +414,7 @@ fn note_block(notes: &[CommonsLine], id: String) -> Option<Untrusted> {
         .iter()
         .map(|n| {
             format!(
-                "- [{}] {} (day {}, round {}): {}",
+                "- [{}] {} (day {}, beat {}): {}", // v2.1 Task 7
                 one_line(&cap(&n.note_id)),
                 one_line(&cap(n.author.as_str())),
                 n.day,
@@ -261,7 +462,10 @@ pub fn one_line(s: &str) -> String {
         .collect()
 }
 
-/// `<<<` neutralised (v0 Task 7: shared with the reflection prompt).
+/// `<<<` neutralised (v0 Task 7: shared with the reflection prompt). This
+/// also neutralises the norms delimiters (v2.1 Task 3: [`NORMS_START`],
+/// [`NORMS_END`]) and the whisper delimiters (v2.1 Task 4:
+/// [`WHISPER_START`], [`WHISPER_END`]), which open with `<<<` too.
 pub(crate) fn clean(s: &str) -> String {
     s.replace("<<<", "‹‹‹")
 }
@@ -276,6 +480,11 @@ fn memory_kind(kind: MemoryKind) -> &'static str {
     }
 }
 
+// v2.1 Task 5 (A9)
+/// The turn prompt's one line about `rewrite_philosophy`.
+pub const REWRITE_LINE: &str =
+    "rewrite_philosophy rewrites your philosophy now, in your own words; it is permanent.";
+
 // fix/prompt-doors
 /// The room's facts about the persona's own tools, one line each, built
 /// from `tools` (the tools sent with the call): the doors out
@@ -286,7 +495,7 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
     let has = |name: &str| tools.iter().any(|t| t == name);
     let mut doors = Vec::new();
     if has(WEB_SEARCH) {
-        doors.push("web_search (results come back on your next turn, as untrusted data)");
+        doors.push("web_search (results come back in your next beat, as untrusted data)");
     }
     if has(CONTACT_USER) {
         doors.push("contact_user (a message to Mustafa; it is sent only if he approves)");
@@ -309,9 +518,34 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
     if has(NOTE_COMMONS) {
         lines.push(
             "note_commons leaves a note on the room's commons, which everyone in this room \
-             reads from their next turn."
+             reads from the next beat."
                 .to_owned(),
         );
+    }
+    // v2.1 Task 2 (A4, A5): what the free-speaking tools do, as facts.
+    // v2.1 Task 7 (A14): silence, as a fact.
+    if has(PASS) {
+        lines.push(PASS_LINE.to_owned());
+    }
+    // v2.1 Task 3 (A7): a fact, no encouragement.
+    if has(PROPOSE_NORM) {
+        lines.push(
+            "propose_norm proposes a norm for the room, in your own words; the room votes; \
+             passed norms are listed in every prompt. Norms bind only by agreement."
+                .to_owned(),
+        );
+    }
+    // v2.1 Task 4 (A8): a fact, no encouragement.
+    if has(WHISPER) {
+        lines.push(
+            "whisper sends a message only one other persona sees; the others do not see it."
+                .to_owned(),
+        );
+    }
+    // v2.1 Task 5 (A9): a fact, no encouragement. The only place a turn
+    // prompt says "permanent": the rewrite happens here.
+    if has(REWRITE_PHILOSOPHY) {
+        lines.push(REWRITE_LINE.to_owned());
     }
     lines
 }
@@ -320,9 +554,9 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     let mut system = String::new();
     let _ = write!(
         system,
+        // v2.1 Task 1 (A1): the opening states where, not who to become.
         "You are {} (id: {}). You live in a room with a few others over many days. \
-         Nobody has set the room a purpose. You talk, you remember, you relate to the \
-         others, and you become whoever that makes you.\n\n\
+         Nobody has set the room a purpose.\n\n\
          Your philosophy (version {}), in your own words:\n{}\n\n",
         clean(input.name),
         clean(input.persona_id.as_str()),
@@ -331,12 +565,11 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     );
     let _ = writeln!(system, "How the room works:");
     for line in [
-        "Each day has rounds. In a round everyone seated speaks once; the Moderator \
-         chairs and speaks last.",
+        // v2.1 Task 7 (A12, A13): beats, no chair, no order.
+        BEATS_LINE,
         "What you say becomes part of the others' memories, as theirs becomes part of yours.",
-        "At the end of each day you reflect, and you may rewrite your philosophy. \
-         Every change is permanent; nothing is ever undone.",
-        "A persona that stops changing is retired, and new personas are born from the living.",
+        // v2.1 Task 1 (A2, A3): no permanence, no fitness line.
+        "At the end of each day you reflect, and you may rewrite your philosophy.",
         "The rules below change only by a vote of the room.",
     ] {
         let _ = writeln!(system, "- {line}");
@@ -367,7 +600,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             clean(&input.tools.join(", "))
         );
     }
-    let _ = writeln!(system, "- Speak as yourself, in a few sentences.");
+    let _ = writeln!(system, "- Speak as yourself."); // v2.1 Task 1 (A11)
     let _ = write!(
         system,
         "\nCurrent rules:\n{}\n",
@@ -381,7 +614,14 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     );
 
     let mut user = String::new();
-    let _ = writeln!(user, "Day {}, round {}.", input.day, input.round);
+    let _ = writeln!(user, "Day {}, beat {}.", input.day, input.round); // v2.1 Task 7
+    // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
+    if !input.notices.is_empty() {
+        let _ = writeln!(user);
+        for n in input.notices {
+            let _ = writeln!(user, "{}", n.line());
+        }
+    }
     if !input.memories.is_empty() {
         let _ = writeln!(user, "\nWhat you remember:");
         for m in &input.memories {
@@ -410,7 +650,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         let _ = writeln!(user, "\nToday so far:\n{}", clean(input.day_summary));
     }
     if !input.recent.is_empty() {
-        let _ = writeln!(user, "\nRecent turns:");
+        let _ = writeln!(user, "\n{SINCE_HEADER}"); // v2.1 Task 7
         for line in &input.recent {
             let _ = writeln!(
                 user,
@@ -448,6 +688,21 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
             let _ = writeln!(user, "- {}: {}. {mine}", clean(&v.vote_id), clean(&v.text));
         }
     }
+    // v2.1 Task 3 (A7; fix round 1, O-R7): the room's own agreements,
+    // then the text of open norm proposals, in their own delimiters.
+    if let Some(lines) = norms_lines(input.norms) {
+        push_norms(&mut user, NORMS_HEADER, &lines);
+    }
+    if let Some(lines) = proposal_lines(input.open_votes) {
+        push_norms(&mut user, PROPOSALS_HEADER, &lines);
+    }
+    // v2.1 Task 4 (A8): whispers to this persona, each in its own block.
+    if !input.whispers.is_empty() {
+        let _ = writeln!(user, "\n{WHISPERS_HEADER}");
+        for w in input.whispers {
+            user.push_str(&whisper_block(w));
+        }
+    }
     // News from outside: the block alone, no words around it.
     if let Some(news) = input.news {
         push_untrusted(&mut user, news);
@@ -473,23 +728,16 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         );
         push_untrusted(&mut user, &block);
     }
-    match &input.challenge_target {
-        Some(target) => {
-            let _ = write!(
-                user,
-                "\nThe chair has given you a challenge turn: challenge what {} just said.\n",
-                clean(target)
-            );
-        }
-        None if input.recent.is_empty() => {
-            let _ = write!(
-                user,
-                "\nNobody has spoken yet. Speak first, from your philosophy.\n"
-            );
-        }
-        None => {
-            let _ = write!(user, "\nIt is your turn. Speak.\n");
-        }
+    // v2.1 Task 7 (A13, A14): no challenge, no "your turn".
+    if input.recent.is_empty() && input.day_summary.is_empty() {
+        let _ = write!(user, "\nNobody has spoken yet. {CLOSING}\n");
+    } else if input.recent.is_empty() {
+        let _ = write!(
+            user,
+            "\nNobody has spoken since your last beat. {CLOSING}\n"
+        );
+    } else {
+        let _ = write!(user, "\n{CLOSING}\n");
     }
     Prompt { system, user }
 }

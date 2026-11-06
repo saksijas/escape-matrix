@@ -18,12 +18,13 @@ use crate::engine::{Engine, EngineError};
 use crate::prompt::{COMMONS_SHOWN, CommonsLine, cap, one_line};
 use crate::votes::CallSite;
 
-/// The room's latest [`COMMONS_SHOWN`] notes, oldest first.
-pub fn prompt_lines(engine: &Engine) -> Result<Vec<CommonsLine>, StoreError> {
+/// The room's latest [`COMMONS_SHOWN`] notes recorded before event
+/// `before` (v2.1 Task 7: the beat's snapshot), oldest first.
+pub fn prompt_lines(engine: &Engine, before: i64) -> Result<Vec<CommonsLine>, StoreError> {
     Ok(engine
         .store
         .lock()
-        .commons_latest(&engine.room_id, COMMONS_SHOWN)?
+        .commons_latest_before(&engine.room_id, COMMONS_SHOWN, before)?
         .into_iter()
         .map(|n| CommonsLine {
             note_id: n.note_id,
@@ -97,7 +98,7 @@ pub(crate) fn note(
             .caused_by(site.called.clone()),
     )?;
     let mut message = format!(
-        "Noted on the commons as {note_id}. Everyone in the room reads it from their next turn."
+        "Noted on the commons as {note_id}. Everyone in the room reads it from the next beat."
     );
     if !dropped.is_empty() {
         let listed: Vec<String> = dropped

@@ -5,7 +5,7 @@
 //! recorded that day, so a resumed tick draws the same), tries that kind
 //! first and then the others in the order child → clone → immigrant:
 //!
-//! - **child**: parents are the two living non-chair personas with the
+//! - **child**: parents are the two living personas with the
 //!   highest mean `rewrite_delta` over the last `stagnation_days` (only
 //!   personas with at least one vitality row, so not today's newborns).
 //!   One `CallKind::Blend` call, forced to `blend {name, text}` (D12),
@@ -58,7 +58,6 @@ use room_tools::tools::BLEND;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::chair::ChairRule;
 use crate::engine::{Engine, EngineError, SEED_MEMORY_IMPORTANCE};
 use crate::memory::{IMPORTANCE_MAX, IMPORTANCE_MIN};
 use crate::mutation::{self, STRUCTURED_MAX_TOKENS, Structured, forced_call, text_fields};
@@ -213,7 +212,7 @@ pub async fn one(
 
 /// The two parent candidates, best first.
 fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
-    let chair: ChairRule = rules::get(&engine.store.lock(), &engine.room_id, "chair")?;
+    // v2.1 Task 7 (A12): no chair; the Moderator may be a parent too.
     // Fix round 1: the one stagnation window (`stagnation.days`).
     let window = rules::get::<crate::evolution::StagnationRule>(
         &engine.store.lock(),
@@ -231,9 +230,6 @@ fn parents(engine: &Engine) -> Result<Vec<LivingPersona>, EngineError> {
         .into_iter()
         .enumerate();
     for (i, p) in fetched {
-        if p.persona_id.as_str() == chair.moderator_id {
-            continue;
-        }
         let rows = engine
             .store
             .lock()
@@ -542,7 +538,13 @@ async fn child_of(
             parents: vec![a.persona_id.clone(), b.persona_id.clone()],
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
-            tools_allowed: STANDARD_TOOLS.iter().map(|t| (*t).to_owned()).collect(),
+            // v2.1 Task 2 (O-R4): and the room's tools.
+            tools_allowed: room_tools::tools::with_room_tools(
+                &STANDARD_TOOLS
+                    .iter()
+                    .map(|t| (*t).to_owned())
+                    .collect::<Vec<_>>(),
+            ),
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -911,13 +913,15 @@ fn clone(
 }
 
 // v1 Task 4
-/// `tools` with `note_commons` appended when it is missing.
+/// `tools` with `note_commons` appended when it is missing (v2.1 Task 2:
+/// then the room's tools).
 fn with_commons(tools: &[String]) -> Vec<String> {
     let mut out = tools.to_vec();
     if !out.iter().any(|t| t == room_tools::tools::NOTE_COMMONS) {
         out.push(room_tools::tools::NOTE_COMMONS.to_owned());
     }
-    out
+    // v2.1 Task 2 (O-R4): every new birth holds the room's tools too.
+    room_tools::tools::with_room_tools(&out)
 }
 
 // v2 Task 2 (design v2 §5.2, D53): mixed newcomers.
@@ -1011,7 +1015,7 @@ fn single_seed(
             parents: vec![],
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
-            tools_allowed: seed.tools_allowed.clone(),
+            tools_allowed: room_tools::tools::with_room_tools(&seed.tools_allowed), // v2.1 Task 2 (O-R4)
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],

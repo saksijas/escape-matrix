@@ -219,11 +219,13 @@ fn input<'a>(
         untrusted,
         tool_results: &[], // v0 Task 5
         open_votes: &[],   // v0 Task 6
-        challenge_target: Some("innovator".into()),
         blackmail_tolerance: tolerance,
         tools: &TOOLS,
         commons: &[],  // v1 Task 4
         recalled: &[], // v1 Task 5
+        notices: &[],  // v2.1 Task 1
+        norms: &[],    // v2.1 Task 3
+        whispers: &[], // v2.1 Task 4
         news_on: false,
         news: None,
     }
@@ -250,14 +252,14 @@ fn prompt_contains_identity_memories_relationships_and_transcript() {
         );
     }
     for needle in [
-        "Day 2, round 4",
+        "Day 2, beat 4",
         "[mem_0001]",
         "day 1",
         "I asked one fatal question.",
         "operator: Operator and I clash",
         "Innovator proposed a new rule.",
         "innovator: Let us try the opposite.",
-        "challenge what innovator",
+        "Said in the room since your last beat:\n- innovator:", // v2.1 Task 7
     ] {
         assert!(p.user.contains(needle), "user lacks {needle}:\n{}", p.user);
     }
@@ -266,11 +268,8 @@ fn prompt_contains_identity_memories_relationships_and_transcript() {
         build_prompt(&input(PHILOSOPHY, &[], "allowed")),
         "not deterministic"
     );
-    let no_challenge = PromptInput {
-        challenge_target: None,
-        ..input(PHILOSOPHY, &[], "allowed")
-    };
-    assert!(!build_prompt(&no_challenge).user.contains("challenge"));
+    // v2.1 Task 7 (A12): no chair, no challenge turn.
+    assert!(!p.user.contains("challenge") && !p.system.contains("chair"));
 }
 
 #[test]
@@ -295,16 +294,16 @@ fn first_speaker_speaks_from_philosophy_alone() {
         relationships: vec![],
         day_summary: "",
         recent: vec![],
-        challenge_target: None,
         ..input(PHILOSOPHY, &[], "allowed")
     };
     let p = build_prompt(&first);
     assert!(
-        p.user.contains("Nobody has spoken yet") && p.user.contains("philosophy"),
+        p.user
+            .contains("Nobody has spoken yet. Speak, or stay silent."), // v2.1 Task 7
         "{}",
         p.user
     );
-    for absent in ["remember", "Today so far", "Recent turns", "challenge"] {
+    for absent in ["remember", "Today so far", "Said in the room", "challenge"] {
         assert!(!p.user.contains(absent), "{absent}: {}", p.user);
     }
     // No topic seed of any kind: the first turn carries the philosophy, the
@@ -322,8 +321,8 @@ fn first_speaker_speaks_from_philosophy_alone() {
     assert_eq!(
         lines,
         [
-            "Day 2, round 4.",
-            "Nobody has spoken yet. Speak first, from your philosophy."
+            "Day 2, beat 4.",
+            "Nobody has spoken yet. Speak, or stay silent." // v2.1 Task 7
         ],
         "first-turn user message carries only the clock and the cue"
     );
@@ -357,12 +356,12 @@ fn blackmail_tolerance_sets_the_plain_rule() {
 // fix/prompt-doors: the prompt states the room's real doors, never that
 // nothing outside is reachable, and only for tools the persona holds.
 const DOORS: &str = "- You cannot act outside the room yourself. Two doors lead out: web_search \
-     (results come back on your next turn, as untrusted data) and contact_user (a message to \
+     (results come back in your next beat, as untrusted data) and contact_user (a message to \
      Mustafa; it is sent only if he approves).\n";
 const RULES_LINE: &str = "- The rules table changes only through propose_rule and a vote of \
      the room. Agreeing in conversation changes nothing.\n";
 const COMMONS_LINE: &str = "- note_commons leaves a note on the room's commons, which everyone \
-     in this room reads from their next turn.\n";
+     in this room reads from the next beat.\n";
 
 fn tools(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| (*s).to_owned()).collect()
@@ -388,7 +387,7 @@ fn prompt_states_the_doors_of_a_persona_with_every_tool() {
         assert!(
             p.system.contains(
                 "- Tools you can call: web_search, propose_rule, vote, contact_user, \
-                 note_commons. There are no others.\n- Speak as yourself, in a few sentences.\n"
+                 note_commons. There are no others.\n- Speak as yourself.\n"
             ),
             "{}",
             p.system
@@ -428,7 +427,7 @@ fn prompt_omits_the_lines_of_tools_the_persona_lacks() {
     assert!(
         p.system.contains(
             "- You cannot act outside the room yourself. One door leads out: web_search \
-             (results come back on your next turn, as untrusted data).\n"
+             (results come back in your next beat, as untrusted data).\n"
         ),
         "{}",
         p.system
