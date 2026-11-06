@@ -749,6 +749,11 @@ payloads! {
         pub chronicle: Value,
         pub dropped: Vec<String>,
         pub compacted: Option<String>,
+        /// Chronicle lenient: the reply had no tool call and the chronicle
+        /// was read from a JSON object in its text. Never serialised when
+        /// false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub salvaged: bool,
     }
 
     // Chronicler

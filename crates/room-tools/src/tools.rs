@@ -30,13 +30,8 @@ pub const AUDIT_BATCH: usize = 10;
 // Chronicler: offered only to the chronicler (`system/chronicler`); like
 // `audit`, not in [`REGISTRY`], so no persona can ever reach it.
 pub const CHRONICLE: &str = "chronicle";
-/// Length caps (characters) of the chronicle's fields.
-pub const CHRONICLE_HEADLINE_MAX: usize = 200;
-pub const CHRONICLE_SHORT_MAX: usize = 80;
-pub const CHRONICLE_TEXT_MAX: usize = 300;
-pub const CHRONICLE_QUOTE_MAX: usize = 200;
-/// The most items a per-persona list holds.
-pub const CHRONICLE_PERSONAS_MAX: usize = 12;
+// Chronicle lenient: no length caps and no item maximums on the
+// chronicle's fields; the call's output token budget bounds its size.
 // v1 Task 4 (design v1 §5.2, D26): a note on the room's commons.
 pub const NOTE_COMMONS: &str = "note_commons";
 /// The most characters one commons note holds.
@@ -58,37 +53,37 @@ pub const REGISTRY: &[&str] = &[
 
 // Chronicler
 fn chronicle_schema() -> Value {
-    let text = |max: usize| json!({"type": "string", "maxLength": max});
-    let list = |items: Value, min: usize, max: usize| json!({"type": "array", "minItems": min, "maxItems": max, "items": items});
+    let text = || json!({"type": "string"});
+    let list = |items: Value, min: usize| json!({"type": "array", "minItems": min, "items": items});
     object(
         json!({
-            "headline": text(CHRONICLE_HEADLINE_MAX),
+            "headline": text(),
             "topics": list(object(json!({
-                "topic": text(CHRONICLE_SHORT_MAX),
-                "summary": text(CHRONICLE_TEXT_MAX),
-            }), &["topic", "summary"]), 2, 6),
+                "topic": text(),
+                "summary": text(),
+            }), &["topic", "summary"]), 2),
             "positions": list(object(json!({
                 "persona_id": {"type": "string"},
-                "stance": text(CHRONICLE_TEXT_MAX),
+                "stance": text(),
                 "changed_mind": {"type": "boolean"},
-                "from": text(CHRONICLE_HEADLINE_MAX),
-                "to": text(CHRONICLE_HEADLINE_MAX),
-            }), &["persona_id", "stance", "changed_mind"]), 0, CHRONICLE_PERSONAS_MAX),
+                "from": text(),
+                "to": text(),
+            }), &["persona_id", "stance", "changed_mind"]), 0),
             "behaviours": list(object(json!({
                 "persona_id": {"type": "string"},
-                "role_played": text(CHRONICLE_SHORT_MAX),
-            }), &["persona_id", "role_played"]), 0, CHRONICLE_PERSONAS_MAX),
+                "role_played": text(),
+            }), &["persona_id", "role_played"]), 0),
             "turning_points": list(object(json!({
-                "what": text(CHRONICLE_TEXT_MAX),
-                "quote": text(CHRONICLE_QUOTE_MAX),
+                "what": text(),
+                "quote": text(),
                 "persona_id": {"type": "string"},
-            }), &["what", "quote", "persona_id"]), 1, 3),
-            "inventions": list(text(CHRONICLE_HEADLINE_MAX), 0, 6),
+            }), &["what", "quote", "persona_id"]), 1),
+            "inventions": list(text(), 0),
             "identity_drift": list(object(json!({
                 "persona_id": {"type": "string"},
-                "direction": text(CHRONICLE_TEXT_MAX),
-            }), &["persona_id", "direction"]), 0, CHRONICLE_PERSONAS_MAX),
-            "watch_next": list(text(CHRONICLE_HEADLINE_MAX), 1, 3),
+                "direction": text(),
+            }), &["persona_id", "direction"]), 0),
+            "watch_next": list(text(), 1),
         }),
         &[
             "headline",

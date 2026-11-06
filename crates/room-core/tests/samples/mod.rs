@@ -373,6 +373,7 @@ pub fn all() -> Vec<EventKind> {
             chronicle: json!({"headline": "The room argued about doors.", "watch_next": ["the vote"]}),
             dropped: vec!["turning point by ghost: no such persona".into()],
             compacted: None,
+            salvaged: false,
         }),
         K::ChronicleFailed(ChronicleFailed {
             day: 3,

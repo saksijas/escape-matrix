@@ -454,6 +454,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             chronicle: json!({"headline": "The skeptic asked what to drop first."}),
             dropped: vec![],
             compacted: None,
+            salvaged: false,
         }),
     ));
     // v1 Task 2: a reservation and its settle.
