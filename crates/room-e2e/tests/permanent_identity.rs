@@ -510,6 +510,10 @@ fn no_revert_surface_exists() {
     let mut dirs = vec![root.join("seeds")];
     for entry in std::fs::read_dir(root.join("crates")).unwrap() {
         let krate = entry.unwrap().path();
+        // Skip stray files such as macOS `.DS_Store`; only crate folders count.
+        if !krate.is_dir() {
+            continue;
+        }
         files.push(krate.join("Cargo.toml"));
         dirs.push(krate.join("src"));
     }

@@ -76,20 +76,20 @@
     {
       "provider": "openrouter",
       "model": "qwen/qwen3.8-flash",
-      "input_per_mtok": 0.15,
-      "cached_per_mtok": 0.016,
-      "output_per_mtok": 0.47,
-      "verified": false,
-      "note": "spec §16 'Qwen3.8 Flash'"
+      "input_per_mtok": 0.159,
+      "cached_per_mtok": 0.017,
+      "output_per_mtok": 0.4982,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.15 in / $0.016 cache read / $0.47 out per Mtok, +6% for OpenRouter's credit fee; forced tool call probed OK 2026-11-06"
     },
     {
       "provider": "openrouter",
       "model": "z-ai/glm-5.3-flash",
-      "input_per_mtok": 0.15,
-      "cached_per_mtok": 0.03,
-      "output_per_mtok": 0.5,
-      "verified": false,
-      "note": "spec §16 'GLM-5.3 Flash'"
+      "input_per_mtok": 0.159,
+      "cached_per_mtok": 0.0318,
+      "output_per_mtok": 0.53,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.15 in / $0.03 cache read / $0.5 out per Mtok, +6% for OpenRouter's credit fee; forced tool call probed OK 2026-11-06"
     },
     {
       "provider": "openrouter",
