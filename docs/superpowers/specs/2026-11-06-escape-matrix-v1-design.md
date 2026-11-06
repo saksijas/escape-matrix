@@ -1,7 +1,7 @@
 # escape-matrix — v1 design: rooms and contact
 
 Date: 2026-11-06 (overnight, Europe/Sarajevo)
-Status: **draft for Mustafa's approval — no v1 code until approved** (brainstorming gate; decision D3).
+Status: **approved by Mustafa 2026-11-06** ("yup on all" to §7). v1 build may start.
 Builds on: v0 as built on PR #7 (`docs/plans/v0-as-built.md`), the v0 design
 (`docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`, its §6 "v1" line), PR #8's open
 items, and the overnight decision log (`docs/decisions/2026-11-06-overnight-build.md`, D24–D31 are
@@ -174,12 +174,13 @@ no paid call in tests, `room run` under systemd (D21–D23).
 Acceptance: the v0 acceptance still passes per room; a two-room race test proves no cap is exceeded;
 no email is sent without an approve; the web view has no write route (test enumerates routes).
 
-## 7. Open for Mustafa (not blocking the plan, but worth his eyes)
+## 7. Settled by Mustafa (2026-11-06, "yup on all")
 
-- Default `room_cap = 3` and the per-room daily soft cap of $3.50 (D24/D25) — fine for a first week?
-- Environment traces stay off (D27) — he may want PR #4's "discoverable traces" after all.
-- Which address receives email, and whether the daily report should be mailed (default off).
-- Whether the web view should ever be reachable without an SSH tunnel (v1 says no).
+- Default `room_cap = 3` and the per-room daily soft cap of $3.50 (D24/D25): **kept** for the first week.
+- Environment traces (D27): **stay off**. No hints.
+- Email: one recipient, set by the operator in `room.toml` `[contact] to` at deploy. No address is
+  committed in code or templates. The daily report is **not** mailed (`oversight.email_daily_report = false`).
+- Web view: **SSH tunnel only**, bound to 127.0.0.1; v1 has no other way to reach it.
 
 ## 9. Builder-check answers (D33–D37, my calls)
 
