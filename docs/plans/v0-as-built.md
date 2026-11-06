@@ -2905,3 +2905,63 @@ file. Rulings V-R1…V-R13 are in `.superpowers/sdd/v2-plan/progress.md`.
   - `chosen_birth.rs::resume_after_chosen_commit_gives_no_second_child`:
     cut after the child's commit; the resume finishes its mutation and
     makes no second child or blend.
+
+## v2 final whole-branch review fix wave (C1, I1, I2, I3, I4; V-R14)
+
+- **C1 — one stagnation retirement per room per day** (Mustafa
+  2026-11-06). `evolution::tick` step 2 now nominates first, then judges.
+  - Every persona the rule trips is nominated as before
+    (`stagnation.nominated`), in seating order.
+  - Nominees are judged longest streak first: `streak` counts the
+    consecutive vitality days, ending today, under both bounds (under
+    the v2 default: days without a rewrite). Ties keep seating order
+    (`living_personas`, a stable sort).
+  - The first `Verdict::Stagnant` retires. Every later nominee gets
+    `stagnation.deferred {persona_id, reason: "one retirement a day"}`
+    (actor `system/evolution`, caused by its nomination), and no judge
+    call. A nominee already judged that day keeps its outcome.
+  - "Retired today" is `Store::stagnation_retired_on(room, day)`: a
+    `persona.retired {reason: "stagnation"}` of that day in the log. A
+    resumed tick keeps the cap; `stagnation_deferred_on` keeps deferral
+    idempotent.
+  - A fixed engine wall, `evolution::STAGNATION_RETIREMENTS_PER_DAY = 1`,
+    not a rule. `stagnation.deferred` is events only (no projection) and
+    is counted in `tick_started`.
+  - Report: `## Flagged` lists "<id>: not judged today (one retirement a
+    day)"; the `Supervisor:` line gains `, deferred N` only when N > 0.
+- **I2 — 3-day cooldown after `evolving`** (Mustafa 2026-11-06).
+  `evolution::EVOLVING_COOLDOWN_DAYS = 3`, fixed (not `stagnation.days`,
+  which personas can vote). A persona judged `evolving` on day d is not
+  nominated on days d+1..=d+3 (`Store::evolving_judged_between`, over
+  `supervisor_verdicts`). A deferral is no verdict, so no cooldown.
+- **I1 — chair after a total wipe.** `chair::hand_off` runs again after
+  step 4b's births, so a chair whose holder retired while nobody else was
+  living passes to a newborn. With C1 this cannot happen through
+  stagnation (a tick starts with at least two living and retires at most
+  one, and nothing else retires); it stays as a guard, without a test.
+- **I4 — lock before migrate.** `room_store::pending_migration(path)`
+  reads `user_version` read-only: `Some(found)` when a writing open would
+  migrate. CLI:
+  - `run`, `start` and `resume` take `try_lock` first, then
+    `open_store_locked(cfg, must_exist, &lock)`. Locked out, they name the
+    pending migration (`locked_out`).
+  - `open_store` (every command without the lock, the append-only ones
+    beside a live service included): with a migration pending it takes
+    the lock for the open, or refuses with `refuse_migration` ("Stop it
+    first") and leaves the DB at its version.
+- **I3 — docs.** HANDOVER's switch runbook: probe Kimi too and hedge it
+  as non-reasoning (unverified); add the pool before the first v2 start;
+  both rooms get the stagnation switch; a paused room switches when it is
+  next resumed; the first tick's nominations and the cap. deploy.md and
+  README: "a v1 or main `room.db`".
+- **Tests.** `supervisor.rs`: `one_stagnation_retirement_per_room_per_day`
+  (fixture `supervisor_cap.mock.json`, golden `supervisor_cap`),
+  `one_stagnation_retirement_per_room_per_day_on_resume`,
+  `evolving_verdict_gives_three_day_cooldown` (golden
+  `supervisor_cooldown`; replaces `renominated_later_is_judged_again` and
+  its golden). `cli.rs`:
+  `migration_needing_open_is_refused_while_the_lock_is_held`.
+  `acceptance_v2.rs` asserts at most one retirement per room-day and a
+  deferral; its base seed is now 12 and its judge is stagnant on day 5
+  too, so the capped run still seats a mixed newcomer. A fallen-back
+  persona retired inside the fallback window is not expected to restore.

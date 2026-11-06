@@ -976,7 +976,7 @@ entries = [
 - **Watching.** The daily report gains `## Minds`: living personas, births,
   retirements, spend and supervisor verdicts per model.
   `room read persona <id>`, the exports and the web view show each gene.
-- **Upgrading.** Opening a v1 `room.db` with v2 migrates it in place
+- **Upgrading.** Opening a v1 or main `room.db` with v2 migrates it in place
   (schema 11). Back up the file first. Once a pool is configured, each
   living persona without a gene gets the route it ran on recorded as its
   gene (`persona.gene_recorded`: the Moderator's `moderator` route, everyone

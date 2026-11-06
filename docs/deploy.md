@@ -266,9 +266,13 @@ the README (*How to run v2*). What matters on the server:
    shown to the judge. A persona retires only when the judge also says
    `stagnant`. A room still on the exact v0 default (`0.05 / 0.2 / 3`) is
    switched once at its first v2 start. A room that voted other values
-   keeps them.
-6. **Upgrade.** v2 migrates a v1 `room.db` in place when it first opens
-   it (schema 11). Stop the service and take a backup first (§7). With a
+   keeps them. Two fixed walls keep it gentle: at most one stagnation
+   retirement per room per day (later nominees are recorded as
+   `stagnation.deferred` and not judged), and no nomination for 3 days
+   after an `evolving` verdict.
+6. **Upgrade.** v2 migrates a v1 or main `room.db` in place when it first opens
+   it (schema 11). Stop the service and take a backup first (§7); while
+   an older `room` still holds the DB, v2 refuses to migrate it. With a
    pool configured, each living persona's current route is recorded once
    as its gene: `moderator` for the Moderator, `persona` for the rest.
 
