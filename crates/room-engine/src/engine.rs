@@ -178,6 +178,12 @@ pub struct Engine {
     /// `paths.exports` from `room.toml`, as written; reports go under it,
     /// relative to the store's directory when relative.
     pub exports: String,
+    // Chronicler
+    /// Whether the end of each sim day makes the chronicler's call
+    /// ([`OuterConfig::chronicler_on`] of the live `room.toml`: an
+    /// operational switch, like `exports`, so editing it and restarting
+    /// takes effect on a running room).
+    pub chronicler: bool,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -516,6 +522,7 @@ impl Engine {
             seeds_dir: cfg.seeds_dir(), // v0 Task 10; ruling D41: resolved
             search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
+            chronicler: cfg.chronicler_on(), // chronicler
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -717,6 +724,7 @@ impl Engine {
             // v0 Task 11: operational, like the seeds dir.
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
+            chronicler: cfg.chronicler_on(), // chronicler
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14

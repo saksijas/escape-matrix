@@ -1847,14 +1847,16 @@ impl Store {
     /// `model.response` is ok (or it has none). Counts only responses to a
     /// `model.request {purpose: "chat"}` (linked by `caused_by`), so
     /// embedding calls (their own per-day latch) stay out, and skips the
-    /// actor `exclude_actor` (`system/<id>`: the auditor, whose failures
-    /// are soft). A budget pause writes no response, so it never resets
+    /// actors `exclude_actors` (`system/<id>`: the auditor and, chronicler,
+    /// the chronicler, whose failures are soft). A budget pause writes no response, so it never resets
     /// the streak; a restart reads the same log, so it keeps it.
     pub fn failure_streak(
         &self,
         room: &str,
-        exclude_actor: &str,
+        exclude_actors: &[&str],
     ) -> Result<Option<FailureStreak>, StoreError> {
+        // Chronicler: several soft system actors (a JSON array for SQL).
+        let exclude = serde_json::to_string(exclude_actors)?;
         let mut stmt = self.conn().prepare_cached(
             "WITH chat AS ( \
                  SELECT r.seq AS seq, r.ts AS ts, \
@@ -1865,14 +1867,15 @@ impl Store {
                  WHERE r.session_id = ?1 AND r.kind = 'model.response' \
                  AND q.kind = 'model.request' \
                  AND json_extract(q.json, '$.payload.purpose') = 'chat' \
-                 AND NOT (r.actor_kind = 'system' AND r.actor_id = ?2)), \
+                 AND NOT (r.actor_kind = 'system' \
+                          AND r.actor_id IN (SELECT value FROM json_each(?2)))), \
              run AS (SELECT * FROM chat WHERE outcome <> 'ok' AND seq > \
                  COALESCE((SELECT MAX(seq) FROM chat WHERE outcome = 'ok'), 0)) \
              SELECT (SELECT ts FROM run ORDER BY seq LIMIT 1), status, error \
              FROM run ORDER BY seq DESC LIMIT 1",
         )?;
         Ok(stmt
-            .query_row((room, exclude_actor), |r| {
+            .query_row((room, exclude.as_str()), |r| {
                 Ok(FailureStreak {
                     since_ts: r.get(0)?,
                     last_status: r.get(1)?,

@@ -104,6 +104,9 @@ event_kinds! {
     DigestSendStarted(DigestSendStarted) = "digest.send_started",
     DigestSent(DigestSent) = "digest.sent",
     DigestSendFailed(DigestSendFailed) = "digest.send_failed",
+    // Chronicler: the daily report's plain-language story.
+    ChronicleWritten(ChronicleWritten) = "chronicle.written",
+    ChronicleFailed(ChronicleFailed) = "chronicle.failed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -729,5 +732,29 @@ payloads! {
     pub struct DigestSendFailed {
         pub date: String,
         pub error: String,
+    }
+
+    // Chronicler
+    /// The chronicler's (`system/chronicler`) story of the envelope room's
+    /// sim `day`, for the daily report's top section (`caused_by` = the
+    /// accepted `tool.called`). `chronicle` is the `chronicle` tool's
+    /// arguments as checked, with every invalid item removed; `dropped`
+    /// says what was removed and why, one line each. `compacted` says how
+    /// the transcript was cut to fit the input budget, `None` when nothing
+    /// was cut. At most one per room and day; never shown to a persona.
+    pub struct ChronicleWritten {
+        pub day: u32,
+        pub chronicle: Value,
+        pub dropped: Vec<String>,
+        pub compacted: Option<String>,
+    }
+
+    // Chronicler
+    /// No story for `day`: two malformed replies, a provider failure after
+    /// the router's retries, or a budget clamp. `reason` is one line. The
+    /// day goes on; at most one per room and day.
+    pub struct ChronicleFailed {
+        pub day: u32,
+        pub reason: String,
     }
 }

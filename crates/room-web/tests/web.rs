@@ -318,3 +318,62 @@ async fn sse_tail_streams_new_turns() {
     assert!(got.lines().any(|l| l.starts_with("id: ")), "{got}");
     drop(e);
 }
+
+// Chronicler
+/// The report page opens with the chronicler's story, HTML-escaped like
+/// every other agent-written string.
+#[tokio::test]
+async fn report_page_opens_with_the_escaped_story() {
+    let h = Harness::new("web_chronicle");
+    let cfg = room_e2e::mock_config(&format!("{KNOBS}[oversight]\nchronicler = \"on\"\n"));
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/e2e/fixtures/web_view.mock.json");
+    let mut fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let chronicle = serde_json::json!({
+        "persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "chronicle",
+        "text": "",
+        "tool_calls": [{"name": "chronicle", "arguments": {
+            "headline": format!("Story {P}"),
+            "topics": [
+                {"topic": "Doors", "summary": format!("Summary {P}")},
+                {"topic": "Mail", "summary": "Someone wrote to the operator."}
+            ],
+            "positions": [], "behaviours": [],
+            "turning_points": [{"what": "The first words.", "quote": "Day one:", "persona_id": "innovator"}],
+            "inventions": [], "identity_drift": [],
+            "watch_next": ["Whether anyone answers."]
+        }}]
+    });
+    let chat = fixture["chat"].as_array_mut().unwrap();
+    let at = chat.len() - 1;
+    chat.insert(at, chronicle);
+    let mock = Arc::new(room_llm::MockTransport::from_fixture_json(&fixture.to_string()).unwrap());
+    let router = room_e2e::mock_router(&cfg, mock, h.kill_switch(), None);
+    let mut e = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        h.kill_switch(),
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(e.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(e);
+    let app = web(&db(&h));
+    let (status, body) = get(&app, &format!("/rooms/{ROOM}/reports/1")).await;
+    assert_eq!(status, StatusCode::OK);
+    let escaped = room_web::html::escape(P);
+    assert!(body.contains(&format!("Story {escaped}")), "{body}");
+    assert!(body.contains(&format!("Summary {escaped}")));
+    assert!(!body.contains(P) && !body.contains("<script>alert"));
+    let story = body.find("## The day in plain words").expect("the story");
+    let counts = body.find("## Spoke").expect("the counts");
+    assert!(story < counts, "the story comes first");
+}

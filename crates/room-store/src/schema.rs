@@ -814,6 +814,26 @@ LEFT JOIN mail_sends o ON o.mail = s.mail AND o.mail_id = s.mail_id
 WHERE s.mail = 'action' AND s.phase = 'started';
 "#;
 
+// Chronicler
+/// Migration 9: the chronicler's daily stories. One append-only row per
+/// `chronicle.written` (`chronicle` and `dropped` as canonical JSON), at
+/// most one per room and sim day. `chronicle.failed` is an event only. No
+/// persona path reads this table: the story is for the operator's report.
+/// A pure addition, so it runs in place; the append-only triggers come
+/// from the migrate loop.
+pub const V9: &str = r#"
+CREATE TABLE chronicles (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    chronicle TEXT NOT NULL,
+    dropped TEXT NOT NULL,
+    compacted TEXT,
+    UNIQUE (session_id, day)
+);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

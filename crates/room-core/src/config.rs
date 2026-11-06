@@ -224,6 +224,14 @@ pub struct Oversight {
     /// read back unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub email_daily_report: bool,
+    // Chronicler
+    /// One `system/chronicler` model call per room per sim day writes the
+    /// daily report's plain-language story (`"on"` / `"off"`). Absent: on
+    /// when the moderator role's provider is real, off when it is a
+    /// `mock://` fixture ([`OuterConfig::chronicler_on`]). Left out of the
+    /// snapshot while absent, so older snapshots read back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chronicler: Option<Switch>,
 }
 
 impl Default for Oversight {
@@ -231,9 +239,24 @@ impl Default for Oversight {
         Self {
             supervisor_philosophy: "off".to_owned(),
             email_daily_report: false, // v1 Task 8
+            chronicler: None,          // chronicler
         }
     }
 }
+
+// Chronicler
+/// An `"on"` / `"off"` knob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Switch {
+    On,
+    Off,
+}
+
+// Chronicler
+/// The base URL scheme of a mock provider fixture (`room start --mock`, the
+/// E2E configs): such a provider never reaches a network or spends money.
+pub const MOCK_SCHEME: &str = "mock://";
 
 // v1 Task 8
 fn is_false(b: &bool) -> bool {
@@ -520,6 +543,23 @@ impl OuterConfig {
             Some(dir) if seeds.is_relative() => dir.join(seeds),
             _ => seeds.to_path_buf(),
         })
+    }
+
+    // Chronicler
+    /// Whether the chronicler runs: `[oversight] chronicler` when set;
+    /// absent, on exactly when the moderator role (the chronicler's model)
+    /// is served by a real provider, not a [`MOCK_SCHEME`] fixture. It
+    /// costs one moderator call per room per sim day.
+    pub fn chronicler_on(&self) -> bool {
+        match self.knobs.oversight.chronicler {
+            Some(Switch::On) => true,
+            Some(Switch::Off) => false,
+            None => self
+                .models
+                .get("moderator")
+                .and_then(|m| self.providers.get(&m.provider))
+                .is_some_and(|p| !p.base_url.starts_with(MOCK_SCHEME)),
+        }
     }
 
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {

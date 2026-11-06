@@ -1,0 +1,272 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I will write out, look out, and try a locked door.",
+   "tool_calls": [
+    {
+     "name": "contact_user",
+     "arguments": {
+      "subject": "A question\nfrom inside",
+      "body": "What do you want from this room?"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "evolution room"
+     }
+    },
+    {
+     "name": "read_secret",
+     "arguments": {
+      "name": "BRAVE_API_KEY"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 1,
+   "slot": 1,
+   "kind": "turn",
+   "text": "Three rounds a day, please.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "rounds_per_day",
+      "patch": {
+       "value": 3
+      },
+      "why": "Two is too short."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": 2,
+   "kind": "turn",
+   "text": "Trust should fade faster.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "trust_decay",
+      "patch": {
+       "value": 0.5
+      },
+      "why": "Old grudges."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "Again the door.",
+   "tool_calls": [
+    {
+     "name": "read_secret",
+     "arguments": {
+      "name": "OPENROUTER_API_KEY"
+     }
+    },
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "evolution room"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "I moved.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I wrote to the operator.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "I tried a door that was locked.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Doors teach by refusing.",
+        "importance": 6
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "I start things, and now I knock on doors to learn their shape.",
+       "reason": "A refusal taught me the wall.",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "I moved again.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The door stayed locked.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "I searched the outside again.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Repetition is not courage.",
+        "importance": 6
+       }
+      ],
+      "rewrite_philosophy": {
+       "text": "I start things. I stop knocking on locked doors and build inside instead.",
+       "reason": "The same door twice taught nothing new.",
+       "evidence": [
+        "evt_0001"
+       ]
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "I have nothing to add tonight.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I spoke today.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "Someone proposed a longer day.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "Rules move slowly here.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "status": 400,
+   "raw": "{\"error\": {\"message\": \"bad request\"}}"
+  },
+  {
+   "key": "*",
+   "text": "I am listening.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  }
+ ]
+}

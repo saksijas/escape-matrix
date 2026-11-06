@@ -39,6 +39,13 @@ pub const RETRY_WINDOW_MS: i64 = 600_000;
 /// (`audit.failed`), so they neither start nor end a room's failure
 /// streak ([`Store::failure_streak`]).
 pub const AUDITOR_ACTOR: &str = "auditor";
+// Chronicler
+/// The chronicler's actor id (`system/chronicler`). Like the auditor's,
+/// its calls fail soft (`chronicle.failed`) and stay out of the streak.
+pub const CHRONICLER_ACTOR: &str = "chronicler";
+/// The system actors whose calls never start or end a room's failure
+/// streak.
+const SOFT_ACTORS: &[&str] = &[AUDITOR_ACTOR, CHRONICLER_ACTOR];
 
 // Final whole-branch review M4
 /// A process's halt signal (R12): set once, to the room that failed. The
@@ -482,7 +489,9 @@ impl Router {
         let mut transient_retries: u32 = 0;
         let mut waited_ms: i64 = 0;
         // Final whole-branch review C1: this call shares the room's streak.
-        let streaked = purpose == ModelPurpose::Chat && ctx.kind != CallKind::Audit;
+        // Chronicler: nor does the chronicler's.
+        let streaked = purpose == ModelPurpose::Chat
+            && !matches!(ctx.kind, CallKind::Audit | CallKind::Chronicle);
         let mut last_transient: Option<RouterError> = None;
         loop {
             self.check_kill(gate.store(), ctx)?; // retarget Task 3
@@ -650,7 +659,7 @@ impl Router {
         let streak = gate
             .store()
             .lock()
-            .failure_streak(room.as_str(), AUDITOR_ACTOR)?;
+            .failure_streak(room.as_str(), SOFT_ACTORS)?;
         let Some(s) = streak else {
             return Ok(0);
         };
@@ -687,7 +696,7 @@ impl Router {
         let streak = gate
             .store()
             .lock()
-            .failure_streak(room.as_str(), AUDITOR_ACTOR)?;
+            .failure_streak(room.as_str(), SOFT_ACTORS)?;
         Ok(streak.and_then(|s| match s.last_status {
             None => Some(RouterError::Transport(s.last_error.unwrap_or_default())),
             Some(status) if is_transient(status) => Some(RouterError::Http { status }),

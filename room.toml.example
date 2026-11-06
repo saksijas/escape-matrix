@@ -31,7 +31,7 @@
 weekly_usd_cap = 75.0
 usd_per_day = 12.0
 usd_per_room_day = 5.0
-max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate 2048)
+max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate/chronicle 2048)
 search_calls_per_hour = 20
 
 [providers.anthropic]
@@ -125,6 +125,13 @@ supervisor_philosophy = "off"
 # v1 (D30, D35): mail one digest of each real Europe/Sarajevo day's daily
 # reports to [contact] to once the day is over. Off (Mustafa, 2026-11-06).
 email_daily_report = false
+# The chronicler: at the end of every sim day, one model call per room (on
+# the moderator model, 2048 output tokens, under the caps) writes the
+# "The day in plain words" story at the top of the daily report (and so the
+# web view and the digest). Personas never see it. It costs one call per
+# room per day. Absent: on when the moderator's provider is real, off for
+# a `room start --mock` run. "off" turns it off; the counts stay.
+# chronicler = "on"
 
 # v1 (D30, D36): real email. `room run` (the service) mails each email_user
 # action the operator approved (`room approve`), at most once, never
