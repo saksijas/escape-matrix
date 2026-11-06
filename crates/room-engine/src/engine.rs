@@ -764,6 +764,8 @@ impl Engine {
                 });
                 engine.append(engine.event_now(Actor::system("engine"), body))?;
             }
+            crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
+            crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -776,6 +778,8 @@ impl Engine {
             });
             engine.append(engine.event_now(Actor::operator(), body))?;
         }
+        crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
+        crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
         Ok(engine)
     }
 
@@ -1035,6 +1039,11 @@ impl Engine {
 
     fn seat_seed(&mut self, seed: &Seed) -> Result<(), EngineError> {
         let actor = || Actor::system("seed");
+        // v2 Task 1 (D44): first birth draws the gene, when a pool is set.
+        let gene = self
+            .router
+            .pool()
+            .map(|p| crate::personas::draw_gene(p, self.rng_seed, &seed.id));
         let born = self.append(self.event(
             actor(),
             EventKind::PersonaBorn(PersonaBorn {
@@ -1045,6 +1054,11 @@ impl Engine {
                 generation: 0,
                 inherited_memory_ids: vec![],
                 tools_allowed: seed.tools_allowed.clone(),
+                model_origin: gene.as_ref().map(|_| room_core::kinds::ModelOrigin::Drawn),
+                seeds: vec![], // v2 Task 2
+                mix_fallback: None,
+                origin: None, // v2 Task 5
+                model: gene,  // v2 Task 1
             }),
         ))?;
         let versioned = self.append(

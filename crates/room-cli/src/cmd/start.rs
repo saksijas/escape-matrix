@@ -9,7 +9,10 @@ use room_core::time::{Clock, SystemClock};
 use room_engine::engine::{Engine, RoomSetup};
 use room_engine::personas::load_seeds;
 
-use super::{CmdResult, Ctx, Exit, boot, load_config, open_store, run_room, try_lock, with_mock};
+use super::{
+    CmdResult, Ctx, Exit, boot, load_config, locked_out, open_store_locked, run_room, try_lock,
+    with_mock,
+};
 
 #[derive(Debug, Args)]
 pub struct StartArgs {
@@ -47,14 +50,14 @@ pub fn run(ctx: &Ctx, a: StartArgs) -> CmdResult {
     let boot = boot(cfg, &a.prices, a.mock.is_some())?;
     let cfg = &boot.cfg;
     let seeds = load_cast(cfg)?;
-    let store = open_store(cfg, false)?;
-    let Some(_lock) = try_lock(cfg)? else {
-        return Err(format!(
-            "another room process is running {}; `room resume` ends its intervention \
-             window, `room stop-all` stops it",
-            cfg.paths.db
+    // v2 final fix wave (I4): the lock before the open (which may migrate).
+    let Some(lock) = try_lock(cfg)? else {
+        return Err(locked_out(
+            cfg,
+            "`room resume` ends its intervention window, `room stop-all` stops it",
         ));
     };
+    let store = open_store_locked(cfg, false, &lock)?;
     // Ruling D4, checked before the kill switch is cleared so a refused
     // start (say, a supervisor restarting it) never undoes `stop-all`.
     // v1 Task 1: refuse the room twice, or more than `world.room_cap` rooms.

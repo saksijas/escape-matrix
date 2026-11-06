@@ -87,6 +87,15 @@ const DESIGN_KINDS: &[&str] = &[
     "chronicle.written",      // chronicler
     "chronicle.failed",       // chronicler
     "chronicle.requested",    // chronicle backfill
+    "persona.gene_recorded",  // v2 Task 3
+    "persona.model_fallback", // v2 Task 3
+    "persona.model_restored", // v2 Task 3
+    "stagnation.nominated",   // v2 Task 4
+    "supervisor.judged",      // v2 Task 4
+    "supervisor.failed",      // v2 Task 4
+    "child.wished",           // v2 Task 5
+    "child.wish_lapsed",      // v2 Task 5
+    "stagnation.deferred",    // v2 final fix wave (C1)
 ];
 
 fn clock() -> FakeClock {

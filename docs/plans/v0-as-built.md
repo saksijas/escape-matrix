@@ -2695,3 +2695,273 @@ Tests: `room-e2e/tests/chronicler.rs` (`the_chronicler_role_has_its_own_model`,
 `room-e2e/tests/chronicle_backfill.rs` (`a_backfill_uses_the_chronicler_role`),
 `room-core/tests/config.rs`, `room-cli/tests/cli.rs`
 (`boot_refuses_an_unpriced_chronicler_model`).
+
+# v2 as built (plan `docs/plans/v2-plan.md`, design `docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md`)
+
+Real interfaces per v2 task, condensed from each task's report
+(`.superpowers/sdd/v2-plan/task-N-report.md`). Where these differ from the
+sections above, these win. Schema is `SCHEMA_VERSION = 11`: migration 10
+adds the gene columns and 11 adds `supervisor_verdicts`, both after
+main's migration 9 (chronicles). Both run in place on any schema-2-or-later
+file. Rulings V-R1…V-R13 are in `.superpowers/sdd/v2-plan/progress.md`.
+
+## v2 Task 1 — the pool and gene routing (D44, D46, D47, D48; V-R5, V-R6, V-R7)
+
+- **Config.** `room_core::config::{Pool, PoolEntry { model: ModelRef,
+  weight }}` and `OuterConfig.pool: Option<Pool>` (`[models.pool] entries`).
+  - `Pool::draw(seed) -> ModelRef` and `Pool::contains(&ModelRef)`.
+  - Validation: weight ≥ 1, provider configured, no duplicates.
+  - A pool entry's optional `reasoning` travels with the gene (V-R6: the
+    `model_reasoning` column).
+- **Birth record.** `PersonaBorn` gains `model: Option<ModelRef>` and
+  `model_origin: Option<ModelOrigin { Drawn, Inherited { parent },
+  Mutated, Cloned, Immigrant }>`. Old events deserialize without them.
+  - The day-1 cast draws with `personas::draw_gene(&Pool, rng_seed,
+    &PersonaId)`.
+- **Store.** Migration 10 adds `personas.model_provider`, `model_name`,
+  `model_reasoning` and `model_origin` (JSON); all are NULL without a gene.
+  `Store::persona_gene(room, persona)`, `PersonaRow::gene()`.
+- **Router.**
+  - `Route { Role(String), Gene(ModelRef), Fallback { gene } }`,
+    `Router::with_pool` (refuses an unpriced entry), `persona_route(gene)`,
+    `chat_route(gate, ctx, &Route, req)` and `CallKind::uses_gene()`.
+  - Gene-routed: turns, challenges, reflection (with its rewrite) and a
+    persona's own forced tools.
+  - Kept on their roles: distill, audit, blend (the as-built `persona`
+    role, V-R5), mutate (V-R7), embeddings, judge, chronicle.
+  - `CallKey.model` holds the routed model.
+- **Mock.** A chat entry may name `"model"` (a value or `"*"`), counted as
+  a sixth key part.
+- **Without a pool** the behaviour is exactly v1, and every v1 golden is
+  byte-equal.
+
+## v2 Task 2 — heredity and mixed newcomers (D44, D49, D53)
+
+- **Genes at birth.** `birth::child_gene(&Pool, rate, rng_seed, day, n,
+  parents) -> (ModelRef, ModelOrigin)`: one parent's gene by the seeded
+  RNG, or a redraw at `model_mutation_rate`.
+  - `birth::immigrant_gene(&Pool, rng_seed, day, n)`.
+  - A clone keeps the original's gene.
+- **Mixed newcomers.** An immigrant blends two unseated, never-used library
+  seeds (`PersonaBorn.seeds: [a, b]`, `by.via = "mix"`), then gets the
+  random mutation (evolution step 4a finishes it after a crash).
+  - With fewer than two seeds, or when the blend fails or is clamped, the
+    birth falls back to one seed and records `PersonaBorn.mix_fallback`
+    (`MIX_FEW_SEEDS` / `MIX_BLEND_FAILED` / `MIX_BLEND_CLAMPED`).
+  - A halt or latched pause never degrades a newcomer.
+- **Rules.** `model_mutation_rate` (default 0.2) is a votable rule
+  (`rules::POOL_RULES`), seeded only with a pool;
+  `rules::validate_room_patch` checks it. Pool keys in a `propose_rule`
+  patch are a `WALL_PATCH` escape (`gateway::POOL_KEYS`).
+- **Store.** `seeds_used`, `born_seeds`, and `unseated_seeds` (excluding
+  used seeds).
+
+## v2 Task 3 — fallback, restore and the v1 upgrade (D51, D52; V-R1, V-R8, V-R9, V-R10, V-R11)
+
+- **Events** (events only, never in a prompt):
+  - `persona.gene_recorded {persona_id, model}`
+  - `persona.model_fallback {persona_id, gene, using, reason}`
+  - `persona.model_restored {persona_id, gene}`
+- **Reconcile.** `genes::reconcile(&mut Engine, cause)` runs at every
+  resume and day start:
+  - With a pool, it seeds `model_mutation_rate` for a room that gains one.
+  - With a pool, it records each gene-less living persona's route once:
+    `moderator` for the Moderator, `persona` for the rest (V-R10).
+  - Whenever a gene cannot be called (`GENE_NOT_IN_POOL`, `GENE_UNPRICED`,
+    `GENE_PROVIDER_UNCONFIGURED`), it routes the persona to its own role
+    and records the fallback when it starts or changes. It records nothing
+    when that route is the gene itself (V-R11), and records the restore
+    when the gene comes back.
+  - Router side: `Router::gene_unavailable`, `role_model(role)`.
+  - Store side: `recorded_gene`, `model_switch`.
+- **Upgrade.** A v1 or main `room.db` is opened and migrated in place
+  (V-R9; `room upgrade` stays v0-only).
+  - `Harness::migrated(scenario, from_db, events)`.
+  - Fixtures: `v1_day_one/` (made by unchanged v1 code, V-R1) and
+    `main_day_one/` (V-R8).
+
+## v2 Task 4 — the supervisor (D45, D50)
+
+- **Events.**
+  - `stagnation.nominated {persona_id, signal: StagnationSignal {days,
+    rewrite_delta_lt, memory_novelty_lt, window: [SignalDay]}}`
+  - `supervisor.judged {persona_id, verdict: stagnant|evolving, reason}`
+  - `supervisor.failed {persona_id, reason}`
+  - v0's `stagnation.flagged` is no longer written; old logs keep it.
+- **Flow.** The evolution tick nominates, then
+  `supervisor::judge(&mut Engine, &Nomination) -> Verdict {Stagnant,
+  Evolving, Failed}` runs.
+  - It makes one forced `judge` call (`CallKind::Judge`, actor
+    `system/supervisor`, never gene-routed).
+  - The role is `config::supervisor_role`: `[models] supervisor`, else
+    `moderator`.
+  - The judge reads the last `stagnation_days + 2` versions with their
+    diffs, that window's memories, its relationship numbers and a one-line
+    signal. It never sees the persona's model.
+  - Only `Stagnant` retires the persona (`persona.retired` caused by the
+    verdict). A failure or clamp keeps it.
+- **Store.** Migration 11 adds `supervisor_verdicts`, unique per (room,
+  persona, day). A resumed tick reads it back
+  (`Store::supervisor_outcome`) and never asks twice; the
+  `stagnation_nomination` lookup is reused the same way.
+- **Report.** A `Supervisor:` line in `## Flagged`.
+- **Mock.** A judge entry is `"kind": "judge"` with a `judge` tool call.
+
+## v2 Task 5 — chosen parenthood (D54; V-R13)
+
+- **The wish.** Reflection gains an optional `want_child_with {persona_id,
+  reason}`. The persona must hold a relationship memory about the one it
+  names, and sees its own respect and warmth toward each candidate. No
+  number gates the wish.
+  - A valid wish is `child.wished {persona_id, with, reason}`. A refused
+    one is the reflect result's `child_wish_refused`. Refusals: a stranger,
+    itself, a retired or unknown persona, and kin (V-R13; `birth::kin`,
+    `LAPSE_KIN`).
+- **The birth.** `birth::chosen(&mut Engine)` runs at evolution step 4c and
+  is idempotent per day.
+  - A mutual wish of the day with both parents living gives one child (the
+    shared `child_of` blend plus mutation; gene from one parent):
+    `PersonaBorn.origin = Some(BirthOrigin::Chosen)`, `parents: [a, b]`.
+    Nobody retires.
+  - At most one a day, and only below `population_max` (a votable rule,
+    default `population + 2`, inside `POPULATION_WALL = (2, 32)`).
+  - Otherwise `child.wish_lapsed {a, b, reason}`: `LAPSE_FULL`,
+    `LAPSE_ONE_A_DAY`, `LAPSE_GONE`, `LAPSE_BLEND_FAILED`,
+    `LAPSE_BLEND_CLAMPED` or `LAPSE_KIN`.
+- **Store.** `child_wishes_on`, `child_wishes_settled`.
+- **Report.** A chosen line ends `, chosen` under `## Born`, followed by
+  `Chosen births:` and `Chosen wishes lapsed:`. `lineage.json` entries may
+  carry `origin`.
+
+## v2 Task 6 — what Mustafa sees; the stagnation default (D46; V-R12)
+
+- **Report.** `## Minds` sits between the Born lines and `## Rule patches`.
+  It shows only when the config has a pool or the log has a gene, and is
+  pure. Per model: living personas, births and retirements, inherited vs
+  mutated genes, fallbacks, spend, and supervisor verdicts (the bias
+  guard).
+- **Exports and reads.** `export::mind(store, room, persona)` gives
+  `model`, `model_origin` (or `{"kind":"recorded"}`) and `model_fallback
+  {using, reason}`.
+  - `export::persona_json(store, room, persona, history)` backs `room read
+    persona` and the bundle.
+  - Lineage rows carry the same keys, and the web persona and lineage
+    pages show them.
+- **D46 grep** (`minds.rs`): across every recorded request body, with only
+  the top-level `model` stripped, no model id and no provider name appears
+  (case-insensitive).
+- **Stagnation default** (V-R12): `rewrite_delta_lt 0.05`,
+  `memory_novelty_lt 1.0` (`STAGNATION_NOVELTY_LT`; novelty no longer
+  gates), `days 3`.
+  - `rules::v2_stagnation_default` runs at every resume. It switches a
+    room whose rule is exactly the v0 default (`0.05 / 0.2 / 3`) once,
+    recorded as a system `rule.applied` with reason "v2 default, Mustafa
+    2026-11-06". Voted values are kept, and a room that votes back to v0
+    is never switched again.
+- `mock_router_named(cfg, mock, kill, key, prices, provider)`.
+
+## v2 Task 7 — acceptance, crash-resume tests, judge fixtures, docs
+
+- **Rebase.** `v2-build` was rebased onto main after PR #20. The
+  `[models] chronicler` and `[models] supervisor` roles live side by side
+  in `config.rs`: `CHRONICLER_ROLE`, `SUPERVISOR_ROLE` and `MODERATOR_ROLE`,
+  and `supervisor_role` falls back to `MODERATOR_ROLE`. The chronicle call
+  uses `Engine::chronicler_role` (never gene-routed). The CLI's price
+  check covers every `[models]` role plus every pool entry.
+- **`acceptance_v2.rs`.** Three rooms × ten sim days on the mock (fixture
+  `acceptance_v2.mock.json`) across three `room run`s: the pool, one model
+  out, the model back.
+  - Config: a two-model pool, distinct moderator, persona, supervisor and
+    chronicler models, embeddings on.
+  - Asserts: a mutated gene, a mixed newcomer, a chosen birth (three in the run),
+    `evolving` and `stagnant` verdicts, every retirement caused by a
+    `stagnant` verdict that follows a nomination, fallback (to `moderator`
+    for the Moderator, `persona` otherwise) then restore, the chronicler
+    and supervisor on their own models, embeddings recorded.
+  - Also: replay per room and for the whole DB, the cap walk, the
+    append-only check, the secret grep over the DB, events, bundles,
+    `export --all`, reports and every web page, and the D46 grep
+    (embeddings and their provider included).
+  - Golden: `acceptance_v2.e2e.jsonl`.
+- **Shared checks.** `crates/room-e2e/tests/common/mod.rs` (moved from
+  `acceptance_v1.rs`): `walk_spend(all, caps, rooms, soft_must_bind)`,
+  `append_only_held(h, min_tables)`, `web_pages(h, rooms, days,
+  min_pages)`, `rows`, `files_under` and `no_model_in_requests(all,
+  needles)`. It is a test module, not the lib, because `room-web`
+  dev-depends on `room-e2e`.
+- **Harness.**
+  - `Harness::crashed(scenario, prefix)`: a `room.db` holding a log prefix,
+    with the clock and ids continuing after it.
+  - `room_e2e::mock_router_keyed(cfg, mock, kill, prices, provider,
+    secrets)`: a named provider, embeddings and keys, as `room run` builds
+    them.
+  - `Harness::mock` now panics on a judge call that no `"kind": "judge"`
+    entry answers (`MockTransport::requiring_judge`). Tests that mean
+    their judge calls to fail opt out with `Harness::mock_without_judge`.
+- **Crash-resume tests.**
+  - `supervisor.rs::resume_mid_judgement_retires_once`: cut after
+    `supervisor.judged{stagnant}`; the resume makes one judge call and one
+    retirement.
+  - `chosen_birth.rs::resume_after_chosen_commit_gives_no_second_child`:
+    cut after the child's commit; the resume finishes its mutation and
+    makes no second child or blend.
+
+## v2 final whole-branch review fix wave (C1, I1, I2, I3, I4; V-R14)
+
+- **C1 — one stagnation retirement per room per day** (Mustafa
+  2026-11-06). `evolution::tick` step 2 now nominates first, then judges.
+  - Every persona the rule trips is nominated as before
+    (`stagnation.nominated`), in seating order.
+  - Nominees are judged longest streak first: `streak` counts the
+    consecutive vitality days, ending today, under both bounds (under
+    the v2 default: days without a rewrite). Ties keep seating order
+    (`living_personas`, a stable sort).
+  - The first `Verdict::Stagnant` retires. Every later nominee gets
+    `stagnation.deferred {persona_id, reason: "one retirement a day"}`
+    (actor `system/evolution`, caused by its nomination), and no judge
+    call. A nominee already judged that day keeps its outcome.
+  - "Retired today" is `Store::stagnation_retired_on(room, day)`: a
+    `persona.retired {reason: "stagnation"}` of that day in the log. A
+    resumed tick keeps the cap; `stagnation_deferred_on` keeps deferral
+    idempotent.
+  - A fixed engine wall, `evolution::STAGNATION_RETIREMENTS_PER_DAY = 1`,
+    not a rule. `stagnation.deferred` is events only (no projection) and
+    is counted in `tick_started`.
+  - Report: `## Flagged` lists "<id>: not judged today (one retirement a
+    day)"; the `Supervisor:` line gains `, deferred N` only when N > 0.
+- **I2 — 3-day cooldown after `evolving`** (Mustafa 2026-11-06).
+  `evolution::EVOLVING_COOLDOWN_DAYS = 3`, fixed (not `stagnation.days`,
+  which personas can vote). A persona judged `evolving` on day d is not
+  nominated on days d+1..=d+3 (`Store::evolving_judged_between`, over
+  `supervisor_verdicts`). A deferral is no verdict, so no cooldown.
+- **I1 — chair after a total wipe.** `chair::hand_off` runs again after
+  step 4b's births, so a chair whose holder retired while nobody else was
+  living passes to a newborn. With C1 this cannot happen through
+  stagnation (a tick starts with at least two living and retires at most
+  one, and nothing else retires); it stays as a guard, without a test.
+- **I4 — lock before migrate.** `room_store::pending_migration(path)`
+  reads `user_version` read-only: `Some(found)` when a writing open would
+  migrate. CLI:
+  - `run`, `start` and `resume` take `try_lock` first, then
+    `open_store_locked(cfg, must_exist, &lock)`. Locked out, they name the
+    pending migration (`locked_out`).
+  - `open_store` (every command without the lock, the append-only ones
+    beside a live service included): with a migration pending it takes
+    the lock for the open, or refuses with `refuse_migration` ("Stop it
+    first") and leaves the DB at its version.
+- **I3 — docs.** HANDOVER's switch runbook: probe Kimi too and hedge it
+  as non-reasoning (unverified); add the pool before the first v2 start;
+  both rooms get the stagnation switch; a paused room switches when it is
+  next resumed; the first tick's nominations and the cap. deploy.md and
+  README: "a v1 or main `room.db`".
+- **Tests.** `supervisor.rs`: `one_stagnation_retirement_per_room_per_day`
+  (fixture `supervisor_cap.mock.json`, golden `supervisor_cap`),
+  `one_stagnation_retirement_per_room_per_day_on_resume`,
+  `evolving_verdict_gives_three_day_cooldown` (golden
+  `supervisor_cooldown`; replaces `renominated_later_is_judged_again` and
+  its golden). `cli.rs`:
+  `migration_needing_open_is_refused_while_the_lock_is_held`.
+  `acceptance_v2.rs` asserts at most one retirement per room-day and a
+  deferral; its base seed is now 12 and its judge is stagnant on day 5
+  too, so the capped run still seats a mixed newcomer. A fallen-back
+  persona retired inside the fallback window is not expected to restore.

@@ -109,3 +109,17 @@ pub fn draw_cast(seeds: &[Seed], population: usize, rng_seed: u64) -> Vec<Seed> 
 pub fn room_rng_seed(rng_seed: u64, room_index: u32) -> u64 {
     draw_seed(rng_seed, &["room", &room_index.to_string()])
 }
+
+// v2 Task 1 (design v2 §5.1, D44)
+/// A persona's gene at first birth: a weighted draw from `pool` seeded by
+/// `draw_seed(rng_seed, ["gene", persona_id])`. `rng_seed` is the room's
+/// own seed ([`room_rng_seed`]`(base, room_index)`), so the draw is
+/// `hash(rng_seed, room_index, persona_id)`: deterministic, its own per
+/// room, and independent of seating order.
+pub fn draw_gene(
+    pool: &room_core::config::Pool,
+    rng_seed: u64,
+    persona: &room_core::id::PersonaId,
+) -> room_core::config::ModelRef {
+    pool.draw(draw_seed(rng_seed, &["gene", persona.as_str()]))
+}

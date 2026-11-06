@@ -1,0 +1,126 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "model": "*",
+   "text": "Let our minds drift more between generations.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "model_mutation_rate",
+      "patch": {
+       "value": 0.5
+      },
+      "why": "Children should differ more."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "model_mutation_rate",
+      "patch": {
+       "value": 1.5
+      },
+      "why": "All of it."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "trust_decay",
+      "patch": {
+       "value": 0.5
+      },
+      "why": "Forget faster."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "model": "*",
+   "text": "Yes.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes",
+      "note": "Yes."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "model": "*",
+   "text": "I doubt it.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "model": "*",
+   "text": "The day is over.",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "I spoke in my own voice.",
+        "importance": 4
+       },
+       {
+        "kind": "episodic",
+        "text": "The other voice sounded unlike mine.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Two different minds share this room.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  }
+ ]
+}

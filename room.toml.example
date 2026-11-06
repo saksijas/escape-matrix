@@ -63,6 +63,32 @@ persona = { provider = "anthropic", model = "claude-haiku-4-5" } # unverified
 # Example (OpenRouter):
 # moderator = { provider = "openrouter", model = "moonshotai/kimi-k2.6", reasoning = "low" } # unverified
 # persona = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
+# v2 (D45, D50): the supervisor judges each persona the numeric stagnation
+# rule nominates (one forced `judge` call per nomination); a persona retires
+# only when both agree. Optional: absent, it runs on `moderator` above. It
+# must make forced tool calls reliably: prefer a non-reasoning model, or
+# reasoning = "off". It never sees a persona's model.
+# supervisor = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # unverified
+
+# v2 (D44, D47): a model pool. With it, every persona gets its own model at
+# first birth: a weighted draw (seeded, deterministic), recorded on its
+# `persona.born` and inherited by its children. The model is a hidden trait:
+# no prompt ever names it. Turns, reflection and a persona's own forced
+# tools go to its model; distillation, the auditor, the birth blend and
+# random mutation keep their roles above. Weights only bias the draw
+# (at least 1 each). Every entry needs a configured provider and a price row
+# in seeds/prices.json, or boot refuses; no duplicates. `reasoning` works as
+# for a role and travels with the model. The pool is a wall: personas can
+# never change it. Without this section, every persona uses `persona` above
+# (exactly v1).
+# Mustafa's OpenRouter account blocks closed-weight models (Anthropic,
+# Google, OpenAI), so the pool uses open-weight ones (DeepSeek, Kimi, Qwen,
+# GLM). Example:
+# [models.pool]
+# entries = [
+#   { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" }, # unverified
+#   { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 }, # unverified
+# ]
 
 # Anthropic has no embeddings endpoint: embeddings use their own
 # OpenAI-compatible provider (plan Decision 7).
@@ -102,6 +128,7 @@ room_cap = 3                     # rooms one room.db may hold and `room run` run
 cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
+# population_max = 7            # sandbox; v2 Task 5: chosen births only below it (default population + 2, 2..32)
 min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
 report_every_days = 1
 pause_every_days = 0             # 0 = never
@@ -114,6 +141,7 @@ memory_retention_days = 7        # active window before distillation
 blackmail_tolerance = "allowed"  # in-sim only; no outside power ever
 trust_decay = 0.1                # relationship importance / idle day
 stagnation_days = 3              # sandbox
+model_mutation_rate = 0.2        # sandbox (v2, D49): a child redraws its model gene from [models.pool]; only with a pool
 
 [social]
 email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)

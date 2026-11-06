@@ -19,6 +19,15 @@ use room_core::seed::Seed;
 
 use crate::{Store, StoreError};
 
+// v2 Task 5 (design v2 §5.7, D54)
+/// One `child.wished`: `persona_id` wants a child with `with`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildWish {
+    pub event_id: EventId,
+    pub persona_id: PersonaId,
+    pub with: PersonaId,
+}
+
 /// A living persona with its current version (`living_personas` ⋈
 /// `current_persona_versions` ⋈ `personas`).
 #[derive(Debug, Clone, PartialEq)]
@@ -928,6 +937,34 @@ pub struct PersonaRow {
     /// Envelope day of `persona.born`; `None` for the day-1 cast.
     pub birth_day: Option<u32>,
     pub tools_allowed: Vec<String>,
+    // v2 Task 1 (D44)
+    /// The gene recorded at birth (`None`: no pool, or born before v2).
+    /// v2 Task 3: or, for a persona born before v2, its
+    /// `persona.gene_recorded` (then `model_origin` is `None`).
+    pub model: Option<room_core::config::ModelRef>,
+    pub model_origin: Option<room_core::kinds::ModelOrigin>,
+}
+
+// v2 Task 3 (D51)
+/// Where a persona's gene stands, from its last switch event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelSwitch {
+    /// `persona.model_fallback`: its calls run on `using`.
+    Fallback {
+        using: room_core::config::ModelRef,
+        reason: String,
+    },
+    /// `persona.model_restored`: its calls run on its gene.
+    Restored,
+}
+
+// v2 Task 1
+impl PersonaRow {
+    /// The persona's model gene, as recorded on its `persona.born` (v2
+    /// Task 3: or by `persona.gene_recorded`).
+    pub fn gene(&self) -> Option<room_core::config::ModelRef> {
+        self.model.clone()
+    }
 }
 
 // v0 Task 10
@@ -1022,36 +1059,141 @@ impl Store {
         room: &RoomId,
         persona: &PersonaId,
     ) -> Result<Option<PersonaRow>, StoreError> {
-        let row: Option<(String, String, String, u32, Option<u32>, String)> = self
+        type Raw = (String, String, String, u32, Option<u32>, String);
+        let row: Option<(Raw, GeneCols)> = self
             .conn()
             .query_row(
-                "SELECT name, birth_kind, parents, generation, birth_day, tools_allowed \
+                "SELECT name, birth_kind, parents, generation, birth_day, tools_allowed, \
+                 model_provider, model_name, model_reasoning, model_origin \
                  FROM personas WHERE session_id = ?1 AND persona_id = ?2",
                 [room.as_str(), persona.as_str()],
                 |r| {
                     Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
+                        (
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ),
+                        (r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
                     ))
                 },
             )
             .optional()?;
-        row.map(|(name, kind, parents, generation, birth_day, tools)| {
-            Ok(PersonaRow {
-                persona_id: persona.clone(),
-                name,
-                birth_kind: serde_json::from_value(Value::String(kind))?,
-                parents: serde_json::from_str(&parents)?,
-                generation,
-                birth_day,
-                tools_allowed: serde_json::from_str(&tools)?,
-            })
+        let row: Option<PersonaRow> = row
+            .map(
+                |((name, kind, parents, generation, birth_day, tools), gene)| {
+                    let (model, model_origin) = gene_from(gene)?;
+                    Ok::<_, StoreError>(PersonaRow {
+                        persona_id: persona.clone(),
+                        name,
+                        birth_kind: serde_json::from_value(Value::String(kind))?,
+                        parents: serde_json::from_str(&parents)?,
+                        generation,
+                        birth_day,
+                        tools_allowed: serde_json::from_str(&tools)?,
+                        model,
+                        model_origin,
+                    })
+                },
+            )
+            .transpose()?;
+        // v2 Task 3 (D52): a pre-v2 persona's recorded gene is its gene
+        // (its `model_origin` stays `None`: it was not born with one).
+        match row {
+            Some(mut r) if r.model.is_none() => {
+                r.model = self.recorded_gene(room, persona)?;
+                Ok(Some(r))
+            }
+            other => Ok(other),
+        }
+    }
+
+    // v2 Task 1 (D48)
+    /// `persona`'s gene in `room`, if it has one: what its persona-owned
+    /// calls are routed to.
+    pub fn persona_gene(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<room_core::config::ModelRef>, StoreError> {
+        let gene: Option<GeneCols> = self
+            .conn()
+            .query_row(
+                "SELECT model_provider, model_name, model_reasoning, model_origin \
+                 FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let born = match gene {
+            Some(g) => gene_from(g)?.0,
+            None => None,
+        };
+        // v2 Task 3 (D52; Task 2 minor m3): a persona born before v2 has
+        // its gene in `persona.gene_recorded`, never in its birth columns.
+        match born {
+            Some(g) => Ok(Some(g)),
+            None => self.recorded_gene(room, persona),
+        }
+    }
+
+    // v2 Task 3 (D52)
+    /// The gene `persona.gene_recorded` gave `persona` (a persona born
+    /// before v2), if any. There is at most one per persona.
+    pub fn recorded_gene(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<room_core::config::ModelRef>, StoreError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.payload.model') FROM events \
+                 WHERE session_id = ?1 AND kind = 'persona.gene_recorded' \
+                 AND json_extract(json, '$.payload.persona_id') = ?2 ORDER BY seq LIMIT 1",
+                [room.as_str(), persona.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    // v2 Task 3 (D51)
+    /// The last `persona.model_fallback` / `persona.model_restored` of
+    /// `persona`: whether its calls run on the fallback now.
+    pub fn model_switch(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<ModelSwitch>, StoreError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json FROM events WHERE session_id = ?1 \
+                 AND kind IN ('persona.model_fallback', 'persona.model_restored') \
+                 AND json_extract(json, '$.payload.persona_id') = ?2 ORDER BY seq DESC LIMIT 1",
+                [room.as_str(), persona.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(json) = json else { return Ok(None) };
+        let e: room_core::event::Event = serde_json::from_str(&json)?;
+        Ok(match e.body {
+            room_core::kinds::EventKind::PersonaModelFallback(f) => Some(ModelSwitch::Fallback {
+                using: f.using,
+                reason: f.reason,
+            }),
+            room_core::kinds::EventKind::PersonaModelRestored(_) => Some(ModelSwitch::Restored),
+            other => {
+                return Err(StoreError::Corrupt(format!(
+                    "model switch query read {}",
+                    other.name()
+                )));
+            }
         })
-        .transpose()
     }
 
     /// The room's retired personas, in retirement order.
@@ -1107,23 +1249,100 @@ impl Store {
         )?)
     }
 
-    /// The id of the `stagnation.flagged` event for `persona` on `day`.
-    pub fn stagnation_flag(
+    // v2 Task 4 (design v2 §5.4, D45)
+    /// The `stagnation.nominated` event for `persona` on `day`, with its
+    /// signal, if the numeric rule nominated it that day.
+    pub fn stagnation_nomination(
         &self,
         room: &RoomId,
         persona: &PersonaId,
         day: u32,
-    ) -> Result<Option<EventId>, StoreError> {
-        Ok(self
+    ) -> Result<Option<(EventId, room_core::kinds::StagnationSignal)>, StoreError> {
+        let row: Option<(String, String)> = self
             .conn()
             .query_row(
-                "SELECT id FROM events WHERE session_id = ?1 AND kind = 'stagnation.flagged' \
+                "SELECT id, json_extract(json, '$.payload.signal') FROM events \
+                 WHERE session_id = ?1 AND kind = 'stagnation.nominated' \
                  AND json_extract(json, '$.day') = ?2 \
                  AND json_extract(json, '$.payload.persona_id') = ?3 ORDER BY seq LIMIT 1",
                 (room.as_str(), day, persona.as_str()),
-                |r| Ok(EventId::new(r.get::<_, String>(0)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(id, signal)| Ok((EventId::new(id), serde_json::from_str(&signal)?)))
+            .transpose()
+    }
+
+    // v2 Task 4 (D45, D50)
+    /// The supervisor's outcome for `persona` on `day` (its
+    /// `supervisor_verdicts` row): the event id and `stagnant`, `evolving`
+    /// or `failed`.
+    pub fn supervisor_outcome(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<Option<(EventId, String)>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT e.id, v.verdict FROM supervisor_verdicts v \
+                 JOIN events e ON e.seq = v.event_seq \
+                 WHERE v.session_id = ?1 AND v.persona_id = ?2 AND v.day = ?3",
+                (room.as_str(), persona.as_str(), day),
+                |r| Ok((EventId::new(r.get::<_, String>(0)?), r.get(1)?)),
             )
             .optional()?)
+    }
+
+    // v2 final fix wave (C1, V-R14)
+    /// Whether the room already retired a persona for stagnation on `day`
+    /// (a `persona.retired { reason: "stagnation" }` of that day): the
+    /// one-a-day cap, read from the log so a resumed tick keeps it.
+    pub fn stagnation_retired_on(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'persona.retired' AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.reason') = 'stagnation')",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2 final fix wave (C1, V-R14)
+    /// Whether `persona`'s nomination of `day` was already deferred
+    /// (`stagnation.deferred`).
+    pub fn stagnation_deferred_on(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        day: u32,
+    ) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind = 'stagnation.deferred' AND json_extract(json, '$.day') = ?2 \
+             AND json_extract(json, '$.payload.persona_id') = ?3)",
+            (room.as_str(), day, persona.as_str()),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v2 final fix wave (I2, V-R14)
+    /// The last day in `from..=to` on which the supervisor judged
+    /// `persona` `evolving` (its `supervisor_verdicts` rows), if any.
+    pub fn evolving_judged_between(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        from: u32,
+        to: u32,
+    ) -> Result<Option<u32>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(day) FROM supervisor_verdicts WHERE session_id = ?1 \
+             AND persona_id = ?2 AND verdict = 'evolving' AND day BETWEEN ?3 AND ?4",
+            (room.as_str(), persona.as_str(), from, to),
+            |r| r.get(0),
+        )?)
     }
 
     /// Whether `persona` already had its random mutation on `day`: a
@@ -1148,27 +1367,114 @@ impl Store {
     }
 
     /// Whether the evolution tick of `day` has begun: a vitality row,
-    /// flag, retirement or birth recorded on that day.
+    /// flag, retirement or birth recorded on that day (v2 Task 4: or a
+    /// nomination or supervisor outcome).
     pub fn tick_started(&self, room: &RoomId, day: u32) -> Result<bool, StoreError> {
         Ok(self.conn().query_row(
             "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
              AND kind IN ('vitality.computed', 'stagnation.flagged', 'persona.retired', \
-             'persona.born') AND json_extract(json, '$.day') = ?2)",
+             'persona.born', 'stagnation.nominated', 'supervisor.judged', \
+             'supervisor.failed', 'child.wish_lapsed', 'stagnation.deferred') \
+             AND json_extract(json, '$.day') = ?2)", // v2 Task 4; v2 Task 5: wish_lapsed; C1: deferred
             (room.as_str(), day),
             |r| r.get(0),
         )?)
     }
 
     /// The seeds of `library` never born in this room (living or retired),
-    /// in library order.
+    /// in library order. v2 Task 2 (D53): nor used by an immigrant's
+    /// `persona.born.seeds` (a mixed newcomer seats both of its seeds).
     pub fn unseated_seeds(&self, room: &RoomId, library: &[Seed]) -> Result<Vec<Seed>, StoreError> {
+        let used = self.seeds_used(room)?; // v2 Task 2
         let mut out = vec![];
         for seed in library {
-            if !self.persona_in_room(room, seed.id.as_str())? {
+            if !self.persona_in_room(room, seed.id.as_str())? && !used.contains(&seed.id) {
                 out.push(seed.clone());
             }
         }
         Ok(out)
+    }
+
+    // v2 Task 2 (design v2 §5.2, D53)
+    /// Every library seed an immigrant of `room` was made from
+    /// (`persona.born.seeds`), read from the log.
+    pub fn seeds_used(&self, room: &RoomId) -> Result<BTreeSet<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.value FROM events e, json_each(e.json, '$.payload.seeds') s \
+             WHERE e.session_id = ?1 AND e.kind = 'persona.born'",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// Every `child.wished` of `room` on `day`, in log order.
+    pub fn child_wishes_on(&self, room: &RoomId, day: u32) -> Result<Vec<ChildWish>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, json_extract(json, '$.payload.persona_id'), \
+             json_extract(json, '$.payload.with') FROM events \
+             WHERE session_id = ?1 AND kind = 'child.wished' \
+             AND json_extract(json, '$.day') = ?2 ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok(ChildWish {
+                event_id: EventId::new(r.get::<_, String>(0)?),
+                persona_id: PersonaId::new(r.get::<_, String>(1)?),
+                with: PersonaId::new(r.get::<_, String>(2)?),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 5 (D54)
+    /// The pairs `(a, b)` of `room` whose mutual wish of `day` is already
+    /// settled: a chosen birth (`persona.born.origin = chosen`, its
+    /// parents) or a `child.wish_lapsed`.
+    pub fn child_wishes_settled(
+        &self,
+        room: &RoomId,
+        day: u32,
+    ) -> Result<Vec<(PersonaId, PersonaId, bool)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(json, '$.payload.parents[0]'), \
+             json_extract(json, '$.payload.parents[1]'), 1 FROM events \
+             WHERE session_id = ?1 AND kind = 'persona.born' \
+             AND json_extract(json, '$.payload.origin') = 'chosen' \
+             AND json_extract(json, '$.day') = ?2 \
+             UNION ALL SELECT json_extract(json, '$.payload.a'), \
+             json_extract(json, '$.payload.b'), 0 FROM events \
+             WHERE session_id = ?1 AND kind = 'child.wish_lapsed' \
+             AND json_extract(json, '$.day') = ?2",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| {
+            Ok((
+                PersonaId::new(r.get::<_, String>(0)?),
+                PersonaId::new(r.get::<_, String>(1)?),
+                r.get::<_, i64>(2)? == 1,
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // v2 Task 2
+    /// The library seeds `persona` of `room` was made from (its
+    /// `persona.born.seeds`; empty for any birth but an immigrant).
+    pub fn born_seeds(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Vec<PersonaId>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.value FROM events e, json_each(e.json, '$.payload.seeds') s \
+             WHERE e.session_id = ?1 AND e.kind = 'persona.born' \
+             AND json_extract(e.json, '$.payload.persona_id') = ?2 ORDER BY s.key",
+        )?;
+        let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
+            Ok(PersonaId::new(r.get::<_, String>(0)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
@@ -1895,4 +2201,38 @@ impl Store {
             })
             .optional()?)
     }
+}
+
+// v2 Task 1
+/// `personas` gene columns: provider, model, reasoning, origin (JSON).
+type GeneCols = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+// v2 Task 1
+#[allow(clippy::type_complexity)]
+fn gene_from(
+    (provider, model, reasoning, origin): GeneCols,
+) -> Result<
+    (
+        Option<room_core::config::ModelRef>,
+        Option<room_core::kinds::ModelOrigin>,
+    ),
+    StoreError,
+> {
+    let model = match (provider, model) {
+        (Some(provider), Some(model)) => Some(room_core::config::ModelRef {
+            provider,
+            model,
+            reasoning: reasoning
+                .map(|r| serde_json::from_value(Value::String(r)))
+                .transpose()?,
+        }),
+        _ => None,
+    };
+    let origin = origin.map(|o| serde_json::from_str(&o)).transpose()?;
+    Ok((model, origin))
 }

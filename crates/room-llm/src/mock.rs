@@ -8,7 +8,10 @@
 //! wildcard; ties go to the earlier pattern). Entries sharing a pattern are
 //! served in order (e.g. a malformed reply, then the retry) and the last
 //! one is sticky: it answers every later call, so one `"*"` entry can
-//! carry a whole run. A call no pattern matches is a transport error naming
+//! carry a whole run. v2 Task 1: an entry may also name a `model` (a
+//! value or `"*"`, default `"*"`, allowed beside `"key": "*"`), matched
+//! against the model the call is routed to; it counts as a sixth part.
+//! A call no pattern matches is a transport error naming
 //! all five parts, never an invented reply. Embeddings are computed from
 //! the input text.
 
@@ -66,6 +69,8 @@ pub struct MockChat {
     pub round: KeyPart<u32>,
     pub slot: KeyPart<u32>,
     pub kind: KeyPart<CallKind>,
+    /// v2 Task 1: the routed model (default `*`).
+    pub model: KeyPart<String>,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -98,6 +103,8 @@ struct RawMockChat {
     round: Option<KeyPart<u32>>,
     slot: Option<KeyPart<u32>>,
     kind: Option<KeyPart<CallKind>>,
+    #[serde(default)]
+    model: Option<KeyPart<String>>, // v2 Task 1
     #[serde(default)]
     text: String,
     #[serde(default)]
@@ -149,6 +156,7 @@ impl TryFrom<RawMockChat> for MockChat {
             round,
             slot,
             kind,
+            model: r.model.unwrap_or(KeyPart::Any), // v2 Task 1
             text: r.text,
             tool_calls: r.tool_calls,
             usage: r.usage,
@@ -201,13 +209,14 @@ impl<T: fmt::Display> fmt::Display for KeyPart<T> {
     }
 }
 
-/// A fixture entry's five-part pattern.
+/// A fixture entry's pattern: the five parts, then (v2 Task 1) the model.
 type Pattern = (
     KeyPart<String>,
     KeyPart<u32>,
     KeyPart<u32>,
     KeyPart<u32>,
     KeyPart<CallKind>,
+    KeyPart<String>,
 );
 
 impl MockChat {
@@ -218,6 +227,7 @@ impl MockChat {
             self.round.clone(),
             self.slot.clone(),
             self.kind.clone(),
+            self.model.clone(), // v2 Task 1
         )
     }
 
@@ -227,7 +237,14 @@ impl MockChat {
             (KeyPart::Is(p), Some(k)) => p == k,
             (KeyPart::Is(_), None) => false,
         };
+        // v2 Task 1
+        let model = match (&self.model, &key.model) {
+            (KeyPart::Any, _) => true,
+            (KeyPart::Is(m), Some(k)) => m == k,
+            (KeyPart::Is(_), None) => false,
+        };
         persona
+            && model
             && self.day.matches(&key.day)
             && self.round.matches(&key.round)
             && self.slot.matches(&key.slot)
@@ -241,6 +258,7 @@ impl MockChat {
             self.round.is_any(),
             self.slot.is_any(),
             self.kind.is_any(),
+            self.model.is_any(), // v2 Task 1
         ]
         .into_iter()
         .filter(|w| *w)
@@ -274,6 +292,8 @@ struct State {
     embedding_failures: Vec<MockEmbeddingFailure>, // v1 Task 5 fix round 1
     calls: usize,
     last: Option<HttpRequest>,
+    /// v2 Task 7 (T4 m3): see [`MockTransport::requiring_judge`].
+    judge_required: bool,
 }
 
 pub struct MockTransport {
@@ -302,6 +322,18 @@ impl MockTransport {
 
     pub fn from_fixture_json(json: &str) -> Result<Self, serde_json::Error> {
         Ok(Self::new(serde_json::from_str(json)?))
+    }
+
+    // v2 Task 7 (T4 m3)
+    /// A supervisor `judge` call that no entry with `"kind": "judge"`
+    /// answers (no match, or only a wildcard kind) panics instead of
+    /// replying: a fixture without a judge reply would otherwise turn every
+    /// nomination into a silent `supervisor.failed`, and so no retirement.
+    /// The e2e harness sets this on every fixture it loads, unless the
+    /// test opts out.
+    pub fn requiring_judge(self) -> Self {
+        self.state.lock().expect("mock poisoned").judge_required = true;
+        self
     }
 
     /// Requests received so far.
@@ -346,7 +378,19 @@ impl MockTransport {
                     q.front().cloned()
                 }
             })
-            .ok_or_else(|| TransportError(format!("no fixture for {key}")))?;
+            .ok_or_else(|| TransportError(format!("no fixture for {key}")));
+        // v2 Task 7 (T4 m3)
+        if state.judge_required && key.kind == CallKind::Judge {
+            let judged = chat
+                .as_ref()
+                .is_ok_and(|c| c.kind == KeyPart::Is(CallKind::Judge));
+            assert!(
+                judged,
+                "mock fixture has no `judge` entry for {key}: give it a judge reply, \
+                 or opt out (Harness::mock_without_judge)"
+            );
+        }
+        let chat = chat?;
         let body = chat.raw.clone().unwrap_or_else(|| chat_body(&chat));
         Ok(HttpResponse {
             status: chat.status.unwrap_or(200),

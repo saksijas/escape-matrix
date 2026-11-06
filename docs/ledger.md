@@ -9,7 +9,7 @@ line under it. Actuals come from git timestamps, not memory.
 |---|---|---|---|
 | v0 — one room evolves (evolution room) | 14 | 13 | built + reviewed on PR #7; Task 13 (paid run) waits on Mustafa |
 | v1 — rooms and contact | 10 | 10 | built + reviewed on `v1-build`; final review fixes done |
-| v2 — varied minds (model gene, supervisor) | 6 | 0 | designed + planned on `v2-docs`; waits for v1 merge and go |
+| v2 — varied minds (model gene, supervisor, mixed newcomers, chosen parenthood) | 7 | 7 | built + reviewed on `v2-build`; final review fixes done; PR open |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
 
 Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
@@ -129,3 +129,17 @@ with v0 actuals.
 ## Lessons
 
 —
+
+## v2
+
+**Estimate (2026-11-06, `docs/plans/v2-plan.md`):** 7 tasks, about 4.5–5.5 h, or 5.5–6.5 h with a stall buffer.
+
+**Actual (from git and the SDD ledger, 2026-11-06 18:52 CET).** Tasks 1–7, the final whole-branch review and one fix wave, built in this session with subagent-driven development. The first dispatch was about 14:10 and the last commit `8b1b13a` landed at 18:52, a span of about 4 h 40 min with one session and no stalls.
+- **Fix rounds:** 5 of 7 tasks needed one (Tasks 2, 3, 5, plus Task 3's rebase), and none needed a second.
+- **Final review:** 1 Critical, an uncapped mass retirement on the first v2 day. Mustafa capped it at 1 per room per day with a 3-day cooldown. There were also 4 Important findings, all fixed.
+- **Branch upkeep:** two rebases and one merge to absorb `main` PRs #14–#21, merged mid-build.
+- **Tests:** 368 → 420.
+- **Against the estimate:** the actual time is below the estimate's low end.
+- **Lessons:**
+  - Shared migration numbering across parallel branches clashes (v2 gene migration renumbered 9 → 10).
+  - Merging `main` is cheaper than rebasing when many goldens changed on both sides.

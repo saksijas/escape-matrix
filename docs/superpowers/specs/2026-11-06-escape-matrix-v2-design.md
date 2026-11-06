@@ -56,18 +56,18 @@ with real models, which is the known risk from v0's handover.
 | D45 | Supervisor authority | **Judge and numbers must agree.** Neither retires a persona alone |
 | D46 | Does a persona know its model? | **No.** It is a hidden trait. It is never in its own prompt or in others' blurbs |
 | D53 | Newcomers | **Mixed newcomers** (Mustafa, after the first paid run): an immigrant is a blend of two library seeds never seated in this room, plus a random mutation, not one seed as-is |
-| D54 | Chosen parenthood | **Two personas can choose to have a child** (Mustafa): when both name each other on the same day, a child is born from the two of them, with no retirement needed |
+| D54 | Chosen parenthood | **Two personas can choose to have a child** (Mustafa): when both name each other on the same day, a child is born from the two of them, with no retirement needed. As built (ruling V-R13): a wish between direct kin (parent and child, or two children of a shared parent) is refused and recorded like a wish naming a stranger |
 
 ## 4. Builder calls (mine, each open to Mustafa's veto in §8)
 
 | # | Call |
 |---|---|
 | D47 | Pool in `room.toml` `[models.pool]`: a list of `{provider, model, weight}`. Weights only bias the draw. Every entry must be priced in `seeds/prices.json` and its provider configured, or boot refuses. |
-| D48 | Persona-owned calls use the gene: turns, reflection, philosophy rewrite and the persona's own forced tools. System calls keep their roles: distillation, the auditor, the birth blend (moderator role), embeddings and the supervisor (new `supervisor` role). |
+| D48 | Persona-owned calls use the gene: turns, reflection, philosophy rewrite and the persona's own forced tools. System calls keep their roles: distillation, the auditor, the birth blend, embeddings, the supervisor (new `supervisor` role) and the chronicler (its own optional `chronicler` role, from main's PR #20; absent, the moderator's). As built (ruling V-R5): the birth blend keeps its as-built `persona` role, not the moderator role. |
 | D49 | `model_mutation_rate`, default 0.2, is a **sandbox knob**: a room rule personas may vote on, like `mutation_rate`. The pool itself is a **wall** (config), so personas can never add a model. |
-| D50 | The supervisor runs only when the numeric rule flags a persona, which keeps it cheap. If it is clamped, fails or replies malformed, there is no verdict, so no retirement that day. The fail-safe direction is to keep the mind. |
-| D51 | When a living persona's model leaves the pool or its provider: the gene is kept, and the persona runs on the room's fallback `[models] persona` route. The switch is recorded once as `persona.model_fallback`. It returns to its gene automatically if the model comes back. The gene never changes except by birth. |
-| D52 | Upgrade v1→v2: personas without a gene get the `[models] persona` route that was in force, recorded once at first v2 start as a system `persona.gene_recorded`. Old `persona.born` events are untouched. |
+| D50 | The supervisor runs only when the numeric rule flags a persona, which keeps it cheap. If it is clamped, fails or replies malformed, there is no verdict, so no retirement that day. The fail-safe direction is to keep the mind. Final fix wave (Mustafa 2026-11-06, ruling V-R14), two fixed engine walls, not votable: **at most one stagnation retirement per room per day** (nominees are judged longest no-rewrite streak first; once one retires, the rest are `stagnation.deferred` and not judged), and **a 3-day cooldown after `evolving`** (no nomination on the next 3 days). |
+| D51 | When a living persona's model leaves the pool or its provider: the gene is kept, and the persona runs on a fallback route. As built (ruling V-R10), the fallback is per persona: the Moderator falls back to `[models] moderator`, every other persona to `[models] persona`. The switch is recorded once as `persona.model_fallback`. It returns to its gene automatically if the model comes back. The gene never changes except by birth. |
+| D52 | Upgrade v1→v2: personas without a gene get the route that was in force, recorded once at first v2 start as a system `persona.gene_recorded`. As built (V-R10), that route is `[models] moderator` for the Moderator and `[models] persona` for everyone else, and it is recorded only once a pool is configured. Old `persona.born` events are untouched. |
 
 ## 5. How it works
 
@@ -94,7 +94,7 @@ with real models, which is the known risk from v0's handover.
   - The draw and the reason (`inherited from <parent>` | `mutated`) are recorded in `persona.born`.
 - **Clone:** keeps the original's gene.
 - **Immigrant:** fresh weighted draw.
-- **Mixed newcomer (D53):** an immigrant's philosophy is a blend of two library seeds never seated in this room, chosen by the seeded RNG, plus the usual random mutation. It is one forced-tool `blend` call on the moderator role, as child births already do. Both seed ids are recorded as `seeds: [a, b]` in `persona.born`. If fewer than two unseated seeds remain, it falls back to one seed. If the blend fails, the room falls back to the single seed and records why. It never blocks a birth.
+- **Mixed newcomer (D53):** an immigrant's philosophy is a blend of two library seeds never seated in this room, chosen by the seeded RNG, plus the usual random mutation. It is one forced-tool `blend` call on the role child births already use, which as built is the `persona` role (ruling V-R5). Both seed ids are recorded as `seeds: [a, b]` in `persona.born`. If fewer than two unseated seeds remain, it falls back to one seed. If the blend fails, the room falls back to the single seed and records why. It never blocks a birth.
 - No other event can change a gene, and a retired persona's gene is never reused.
 
 ### 5.3 Routing and money (D48)
@@ -120,11 +120,38 @@ with real models, which is the known risk from v0's handover.
   - `stagnant` leads to retirement and birth exactly as v0 does.
   - `evolving` is recorded as `supervisor.judged {persona, verdict, reason}`, and the persona lives.
     This is not a reprieve, because no retirement was ever decided.
-  - The persona can be nominated again later.
-- **Thresholds.** The numeric defaults wait for first-run data. Because the judge now guards the
-  door, the numbers can be loosened into a pre-filter that nominates more often. The new defaults are
-  set after Mustafa's first paid run (§8).
-- **Bias guard.** The default supervisor role is the moderator role's model. The daily report shows
+  - The persona can be nominated again later, but not on the 3 days after an `evolving` verdict
+    (see below).
+- **One retirement per room per day** (Mustafa 2026-11-06, ruling V-R14; a fixed engine wall, not
+  a sandbox knob). Nomination is unchanged: every persona the rule trips is recorded as
+  `stagnation.nominated`. The nominees are then judged in order of their no-rewrite streak
+  (consecutive days, ending today, under the rule's bounds), longest first, ties in seating order.
+  The first `stagnant` retires. Every nominee after that is not judged; it is recorded as
+  `stagnation.deferred {persona_id, reason: "one retirement a day"}`, caused by its nomination.
+  Nominees judged before it (`evolving`, or failed) keep their outcome. "Already retired today" is
+  read from the log (`persona.retired {reason: stagnation}` of the day), so a resumed tick keeps the
+  cap. A deferred persona was not judged, so it has no cooldown and can be nominated the next day.
+- **Cooldown after `evolving`** (Mustafa 2026-11-06, ruling V-R14; fixed at 3 days, not the votable
+  `stagnation.days`). A persona judged `evolving` on day *d* is not nominated on days *d*+1 to
+  *d*+3. It is read from the log (`supervisor_verdicts`).
+- **Lock before migrate** (final fix wave, I4). `room run`, `start` and `resume` take the room's
+  process lock before they open the DB, since the open migrates it. The append-only commands that run
+  beside a live service (`approve`, `reply`, `nudge`, `chronicle`, `read`) migrate a DB only under
+  the lock: while another process holds it they refuse ("stop the service first") and leave the DB
+  at its version.
+- **Thresholds.** Set from the first paid run (Mustafa 2026-11-06, ruling V-R12): the rule nominates
+  on **"no philosophy rewrite for 3 days"**: `rewrite_delta_lt = 0.05`, `days = 3`, and
+  `memory_novelty_lt = 1.0`, so novelty no longer gates the nomination. In room_1 it was 0.78–0.86 on
+  every day, so the v0 bound of 0.2 never fired. Novelty is still shown to the judge as evidence.
+  The rule stays a votable sandbox rule.
+  - **One-time switch.** At its first v2 start, a room whose `stagnation` rule is still *exactly* the
+    v0 default (`0.05 / 0.2 / 3`, so `days == 3`) gets one recorded system `rule.applied` to the new
+    default (reason "v2 default, Mustafa 2026-11-06"). A room that voted other values, including
+    another `days`, keeps its own. A room that later votes back to the v0 values is never switched
+    again.
+- **Bias guard.** The default supervisor role is the moderator role's model. As built, the chronicler
+  has its own optional `[models] chronicler` role in the same way (main's PR #20), and is never
+  gene-routed either. The daily report shows
   verdicts per persona model, so a judge that favours its own family is visible.
 
 ### 5.5 What Mustafa sees (D46)
@@ -171,6 +198,8 @@ with real models, which is the known risk from v0's handover.
 - `stagnation.nominated {persona_id, signal}`
 - `supervisor.judged {persona_id, verdict, reason}`
 - `supervisor.failed {persona_id, reason}`
+- `stagnation.deferred {persona_id, reason}` (final fix wave: not judged, the day's one retirement
+  was taken)
 - `child.wished {persona_id, with, reason}` (from reflection) and `persona.born` with `origin: chosen, parents: [a, b]`
 - `child.wish_lapsed {a, b, reason}` (population full, already one chosen birth today, blend failed)
 

@@ -32,12 +32,14 @@ pub use gate::{BudgetGate, Clamped, GATE_ACTOR, GateCaps, GateError, Reservation
 // Final review I1
 pub use router::RETRY_TRUNCATED; // token budget
 pub use router::scrub; // v1 Task 8
-pub use router::{AUDITOR_ACTOR, CHRONICLER_ACTOR, HaltSignal}; // final whole-branch review C1, M4; chronicler
+pub use router::{AUDITOR_ACTOR, CHRONICLER_ACTOR, HaltSignal, SUPERVISOR_ACTOR}; // v2 Task 4: SUPERVISOR_ACTOR // final whole-branch review C1, M4; chronicler
 pub use router::{
     Backend, CallContext, ChatOutcome, EmbedOutcome, EmbeddingRoute, Router, RouterConfig,
     RouterError,
 };
+pub use router::{FALLBACK_ROLE, Route}; // v2 Task 1
 pub use router::{FIRST_WAIT_MS, MAX_WAIT_MS, RETRY_WINDOW_MS, backoff_ms, is_transient};
+pub use router::{GENE_NOT_IN_POOL, GENE_PROVIDER_UNCONFIGURED, GENE_UNPRICED, GeneFallback}; // v2 Task 3
 pub use secrets::{ApiKey, Secrets};
 pub use types::{ChatRequest, ChatResponse, Message, Role, ToolCall, ToolSpec, Usage};
 
@@ -160,6 +162,15 @@ impl Router {
                             role.0, p.api_key_env
                         )));
                     }
+                    // v2 Task 1: a pool entry's provider needs its key too.
+                    let mut pool = cfg.pool.iter().flat_map(|p| &p.entries);
+                    if let Some(e) = pool.find(|e| &e.model.provider == name) {
+                        return Err(RouterError::Config(format!(
+                            "models.pool entry {name}/{} uses provider {name}, but env var {} \
+                             is not set",
+                            e.model.model, p.api_key_env
+                        )));
+                    }
                 }
             }
         }
@@ -183,7 +194,7 @@ impl Router {
                 None => None,
             },
         };
-        Ok(Router::new(
+        Router::new(
             RouterConfig {
                 caps: cfg.caps.clone(),
                 roles: cfg.models.clone(),
@@ -192,6 +203,7 @@ impl Router {
             },
             prices,
             backends,
-        ))
+        )
+        .with_pool(cfg.pool.clone()) // v2 Task 1: refuses an unpriced entry
     }
 }

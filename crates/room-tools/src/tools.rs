@@ -30,6 +30,12 @@ pub const AUDIT_BATCH: usize = 10;
 // Chronicler: offered only to the chronicler (`system/chronicler`); like
 // `audit`, not in [`REGISTRY`], so no persona can ever reach it.
 pub const CHRONICLE: &str = "chronicle";
+// v2 Task 4 (design v2 §5.4, D45): offered only to the supervisor
+// (`system/supervisor`); like `audit`, not in [`REGISTRY`], so no persona
+// can ever reach it.
+pub const JUDGE: &str = "judge";
+/// The verdicts a judge may give.
+pub const JUDGE_VERDICTS: &[&str] = &["stagnant", "evolving"];
 // Chronicle lenient: no length caps and no item maximums on the
 // chronicle's fields; the call's output token budget bounds its size.
 // v1 Task 4 (design v1 §5.2, D26): a note on the room's commons.
@@ -146,6 +152,15 @@ fn reflect_schema() -> Value {
         }),
         &["text", "reason", "evidence"],
     );
+    // v2 Task 5 (design v2 §5.7, D54): the wish for a child, a reflection
+    // field (not a tool), so personas born before v2 have it too.
+    let wish = object(
+        json!({
+            "persona_id": {"type": "string"},
+            "reason": {"type": "string"},
+        }),
+        &["persona_id", "reason"],
+    );
     object(
         json!({
             "memories": {
@@ -155,6 +170,7 @@ fn reflect_schema() -> Value {
                 "maxItems": REFLECT_MAX,
             },
             "rewrite_philosophy": rewrite,
+            "want_child_with": wish, // v2 Task 5
         }),
         &["memories"],
     )
@@ -212,7 +228,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         REFLECT => (
             REFLECT,
             "Reflect on your day: write 3 to 5 memories of it, and, if you choose, \
-             rewrite your philosophy. Memories are yours alone; a rewrite is permanent.",
+             rewrite your philosophy or name one persona you want a child with. Memories \
+             are yours alone; a rewrite is permanent.", // v2 Task 5: the wish
             reflect_schema(),
         ),
         // v0 Task 9: offered only in the end-of-day distillation call.
@@ -278,6 +295,20 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              shown; every quote copied word for word from one turn of that persona today.",
             chronicle_schema(),
         ),
+        // v2 Task 4: offered only in the supervisor's call.
+        JUDGE => (
+            JUDGE,
+            "Give your verdict on the persona shown: stagnant (it has stopped changing and \
+             its words only repeat it) or evolving (it is still changing, even slowly or \
+             quietly). Say why in one or two sentences, citing what you read.",
+            object(
+                json!({
+                    "verdict": {"type": "string", "enum": JUDGE_VERDICTS},
+                    "reason": {"type": "string"},
+                }),
+                &["verdict", "reason"],
+            ),
+        ),
         // v1 Task 4
         NOTE_COMMONS => (
             NOTE_COMMONS,
@@ -325,6 +356,8 @@ pub fn example(name: &str) -> &'static str {
         CHRONICLE => {
             r#"{"headline": "…", "topics": [{"topic": "…", "summary": "…"}], "positions": [{"persona_id": "…", "stance": "…", "changed_mind": false}], "behaviours": [{"persona_id": "…", "role_played": "led"}], "turning_points": [{"what": "…", "quote": "…", "persona_id": "…"}], "inventions": ["…"], "identity_drift": [{"persona_id": "…", "direction": "…"}], "watch_next": ["…"]}"#
         }
+        // v2 Task 4
+        JUDGE => r#"{"verdict": "evolving", "reason": "…"}"#,
         // v1 Task 4
         NOTE_COMMONS => r#"{"text": "…", "cites": ["mem_…"]}"#,
         _ => "{}",

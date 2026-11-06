@@ -23,18 +23,35 @@
 //! - **immigrant**: a random library seed never born in this room (the
 //!   library comes from the engine, or the seeds dir when resumed): its
 //!   philosophy and tools, and its seed memories when `seed_memories =
-//!   rich`.
+//!   rich`. v2 Task 2 (D53, a **mixed newcomer**): with two or more
+//!   unseated seeds, a second one is drawn from the same RNG and one
+//!   forced `blend` call (the child's machinery and role) writes a new
+//!   persona (a fresh id, `seeds: [a, b]`, both seeds' tools and seed
+//!   memories, v1 `{birth, "a+b", mix}` with `mutation = blend`), then
+//!   the usual [`crate::mutation::random`]. Fewer than two unseated seeds,
+//!   or a blend that fails twice or hits a provider error, falls back to
+//!   the v1 single seed (`seeds: [a]`, `mix_fallback` says why); a budget
+//!   clamp falls back too and then pauses the room as always. A blend
+//!   failure never blocks the birth.
+//!
+//! v2 Task 2 (design v2 §5.2, D44, D49): with a pool, every birth carries
+//! a gene. A child takes one parent's (picked by the seeded RNG), or with
+//! probability `model_mutation_rate` redraws ([`child_gene`]); a clone
+//! keeps its original's; an immigrant draws fresh ([`immigrant_gene`]).
+//! Without a pool no birth has a gene, exactly as v1.
 //!
 //! `persona.born` is caused by the `persona.retired` it replaces (the
 //! idempotence key: a retirement with a birth caused by it is replaced).
 
-use room_core::config::SeedMemories;
+use room_core::config::{ModelRef, Pool, SeedMemories};
 use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
 use room_core::id::{EventId, MemoryId, PersonaId, prefix};
 use room_core::kinds::{
-    BirthKind, EventKind, MemoryKind, MemoryWritten, Mutation, PersonaBorn, PersonaSeated,
-    PersonaVersioned, ReflectionFailed,
+    BirthKind, EventKind, MemoryKind, MemoryWritten, ModelOrigin, Mutation, PersonaBorn,
+    PersonaSeated, PersonaVersioned, ReflectionFailed,
 };
+use room_core::kinds::{BirthOrigin, ChildWishLapsed}; // v2 Task 5
+use room_core::seed::Seed;
 use room_llm::{CallContext, CallKind, ChatRequest, Message, Role};
 use room_store::{LivingPersona, Memory};
 use room_tools::tools::BLEND;
@@ -47,7 +64,7 @@ use crate::memory::{IMPORTANCE_MAX, IMPORTANCE_MIN};
 use crate::mutation::{self, STRUCTURED_MAX_TOKENS, Structured, forced_call, text_fields};
 use crate::personas::{STANDARD_TOOLS, seed_evidence};
 use crate::prompt::{clean, one_line};
-use crate::rng::Rng;
+use crate::rng::{Rng, draw_seed};
 use crate::rules;
 use crate::tools::schemas;
 
@@ -61,6 +78,86 @@ pub const STUB_IMPORTANCE: u8 = 5;
 pub const BLEND_FAILED: &str = "blend";
 /// Longest child name a blend may give.
 pub const MAX_NAME_CHARS: usize = 64;
+
+// v2 Task 2 (D53)
+/// `mix_fallback` prefix: fewer than two unseated seeds remain.
+pub const MIX_FEW_SEEDS: &str = "fewer than two unseated seeds";
+/// `mix_fallback` prefix: the blend failed twice or its call failed.
+pub const MIX_BLEND_FAILED: &str = "blend failed";
+/// `mix_fallback` prefix: the blend call was clamped by a budget wall.
+pub const MIX_BLEND_CLAMPED: &str = "blend clamped";
+/// `by.via` of a mixed newcomer's v1.
+pub const MIX_VIA: &str = "mix";
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// `by.via` of a chosen child's v1.
+pub const CHOSEN_VIA: &str = "chosen";
+/// `child.wish_lapsed.reason` prefix: the room is at `population_max`.
+pub const LAPSE_FULL: &str = "population full";
+/// `child.wish_lapsed.reason` prefix: the day already had its chosen birth.
+pub const LAPSE_ONE_A_DAY: &str = "already one chosen birth today";
+/// `child.wish_lapsed.reason` prefix: a parent no longer lives.
+pub const LAPSE_GONE: &str = "a parent no longer lives";
+/// `child.wish_lapsed.reason` prefix: no valid blend after one retry, or
+/// the provider failed.
+pub const LAPSE_BLEND_FAILED: &str = "blend failed";
+/// `child.wish_lapsed.reason` prefix (fix round 1, ruling V-R13): the two
+/// are kin. The reflection already refuses such a wish; this is the guard.
+pub const LAPSE_KIN: &str = "kin";
+/// `child.wish_lapsed.reason` prefix: this blend call hit a budget wall.
+pub const LAPSE_BLEND_CLAMPED: &str = "blend clamped";
+
+// v2 Task 2 (design v2 §5.2, D44, D49)
+/// A child's gene. One draw from `Rng::for_draw(rng_seed, ["gene-birth",
+/// day, n])` gives the mutation coin (`< rate` → a redraw from `pool`
+/// seeded by `["gene-mutate", day, n]`, origin `mutated`), the next picks
+/// a parent, whose gene the child takes (`inherited {parent}`). A picked
+/// parent without a gene (born before v2) yields to the other; with
+/// neither, the child redraws (`mutated`).
+pub fn child_gene(
+    pool: &Pool,
+    rate: f64,
+    rng_seed: u64,
+    day: u32,
+    n: u32,
+    parents: &[(PersonaId, Option<ModelRef>)],
+) -> (ModelRef, ModelOrigin) {
+    let (d, k) = (day.to_string(), n.to_string());
+    let mut rng = Rng::for_draw(rng_seed, &["gene-birth", &d, &k]);
+    let coin = rng.unit();
+    let len = parents.len();
+    let pick = if len == 0 {
+        0
+    } else {
+        usize::try_from(rng.below(len as u64)).expect("index fits usize")
+    };
+    let redraw = || {
+        (
+            pool.draw(draw_seed(rng_seed, &["gene-mutate", &d, &k])),
+            ModelOrigin::Mutated,
+        )
+    };
+    if coin < rate {
+        return redraw();
+    }
+    (0..len)
+        .map(|i| &parents[(pick + i) % len])
+        .find_map(|(p, g)| {
+            g.clone()
+                .map(|g| (g, ModelOrigin::Inherited { parent: p.clone() }))
+        })
+        .unwrap_or_else(redraw)
+}
+
+// v2 Task 2
+/// An immigrant's gene: a fresh weighted draw seeded by
+/// `["gene-immigrant", day, n]`.
+pub fn immigrant_gene(pool: &Pool, rng_seed: u64, day: u32, n: u32) -> ModelRef {
+    pool.draw(draw_seed(
+        rng_seed,
+        &["gene-immigrant", &day.to_string(), &n.to_string()],
+    ))
+}
 
 /// The `birth` rule's value (design §5.11).
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -105,7 +202,7 @@ pub async fn one(
         let born = match kind {
             BirthKind::Child => child(engine, cause.clone(), index).await?,
             BirthKind::Clone => clone(engine, cause.clone(), index)?,
-            _ => immigrant(engine, cause.clone(), index)?,
+            _ => immigrant(engine, cause.clone(), index).await?, // v2 Task 2
         };
         if let Some(id) = born {
             return Ok(Some((id, kind)));
@@ -308,55 +405,9 @@ async fn child(
         return Ok(None);
     };
     let (a, b) = (a.clone(), b.clone());
-    engine.check_walls()?;
-    let system = "A new persona is born in the room from two parents. Write it: one \
-         philosophy, first person, 150 to 300 words, that blends both parents' beliefs into \
-         something that is neither of them, and a short name for it. Call blend once."
-        .to_owned();
-    let user = format!(
-        "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
-        clean(&a.name),
-        clean(a.persona_id.as_str()),
-        clean(&a.philosophy).trim_end(),
-        clean(&b.name),
-        clean(b.persona_id.as_str()),
-        clean(&b.philosophy).trim_end(),
-    );
-    let ctx = CallContext {
-        actor: actor(),
-        session_id: Some(engine.session_id()),
-        group_id: None,
-        turn_id: None,
-        caused_by: cause.clone(),
-        persona: None,
-        day: engine.day,
-        round: engine.round,
-        slot: index,
-        kind: CallKind::Blend,
-    };
-    let req = ChatRequest {
-        system,
-        messages: vec![Message {
-            role: Role::User,
-            content: user,
-        }],
-        tools: schemas(&[BLEND.to_owned()]),
-        max_tokens: STRUCTURED_MAX_TOKENS,
-        temperature: None,
-        // Ruling D12: the model must call blend.
-        tool_choice: Some(BLEND.to_owned()),
-    };
-    let check = |args: &Value| {
-        let f = text_fields(args, &["name", "text"])?;
-        let name = one_line(f[0].trim());
-        if name.chars().count() > MAX_NAME_CHARS {
-            return Err(format!("`name` is longer than {MAX_NAME_CHARS} characters"));
-        }
-        Ok((name, f[1].clone()))
-    };
-    let accepted = match forced_call(engine, ctx, req, BLEND, &actor(), check).await? {
-        Structured::Accepted(acc) => acc,
-        Structured::Failed { response, .. } => {
+    match child_of(engine, cause, index, &a, &b, None).await? {
+        Made::Born(id) => Ok(Some(id)),
+        Made::Failed(response) => {
             engine.append(
                 engine
                     .event_now(
@@ -368,8 +419,62 @@ async fn child(
                     )
                     .caused_by(response),
             )?;
-            return Ok(None);
+            Ok(None)
         }
+    }
+}
+
+// v2 Task 5
+/// What [`child_of`] made: a child, or no valid blend (the last response).
+enum Made {
+    Born(PersonaId),
+    Failed(EventId),
+}
+
+// v2 Task 5 (D54)
+/// The two `child.wished` events behind a chosen birth, in order.
+#[derive(Clone)]
+struct Chosen {
+    first: EventId,
+    second: EventId,
+}
+
+/// A child of `a` and `b`: the forced blend, then the whole birth and its
+/// random mutation. v2 Task 5: shared by the tick's child (`chosen =
+/// None`, unchanged) and a chosen birth (`origin: chosen`, the wishes as
+/// evidence, no retirement behind it).
+async fn child_of(
+    engine: &mut Engine,
+    cause: Option<EventId>,
+    index: u32,
+    a: &LivingPersona,
+    b: &LivingPersona,
+    chosen: Option<Chosen>,
+) -> Result<Made, EngineError> {
+    let system = if chosen.is_some() {
+        // v2 Task 5
+        "A new persona is born in the room from two parents who chose to have a child \
+         together. Write it: one philosophy, first person, 150 to 300 words, that blends both \
+         parents' beliefs into something that is neither of them, and a short name for it. \
+         Call blend once."
+    } else {
+        "A new persona is born in the room from two parents. Write it: one \
+         philosophy, first person, 150 to 300 words, that blends both parents' beliefs into \
+         something that is neither of them, and a short name for it. Call blend once."
+    }
+    .to_owned();
+    let user = format!(
+        "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
+        clean(&a.name),
+        clean(a.persona_id.as_str()),
+        clean(&a.philosophy).trim_end(),
+        clean(&b.name),
+        clean(b.persona_id.as_str()),
+        clean(&b.philosophy).trim_end(),
+    );
+    let accepted = match blend(engine, cause.clone(), index, system, user).await? {
+        Structured::Accepted(acc) => acc,
+        Structured::Failed { response, .. } => return Ok(Made::Failed(response)),
     };
     let (name, text) = accepted.value;
     let room = engine.room_id.clone();
@@ -383,8 +488,50 @@ async fn child(
     let generation = gen_of(&a.persona_id)?.max(gen_of(&b.persona_id)?) + 1;
     let mut notes = top_distilled(engine, &a.persona_id, INHERIT_PER_PARENT)?;
     notes.extend(top_distilled(engine, &b.persona_id, INHERIT_PER_PARENT)?);
+    // v2 Task 2 (D44, D49): one parent's gene, or a redraw.
+    let gene = match engine.router.pool().cloned() {
+        Some(pool) => {
+            let rate = model_mutation_rate(engine)?;
+            let mut parents = vec![];
+            for p in [&a.persona_id, &b.persona_id] {
+                parents.push((p.clone(), engine.store.lock().persona_gene(&room, p)?));
+            }
+            Some(child_gene(
+                &pool,
+                rate,
+                engine.rng_seed,
+                engine.day,
+                index,
+                &parents,
+            ))
+        }
+        None => None,
+    };
+    let (model, model_origin) = gene.unzip();
     let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let pair = format!("{}+{}", a.persona_id, b.persona_id);
+    // v2 Task 5 (D54): a chosen birth names its origin and cites the wishes.
+    let (via, reason, mut evidence, seat) = match &chosen {
+        Some(c) => (
+            CHOSEN_VIA,
+            format!(
+                "chosen child of {} and {}: each named the other on day {}",
+                a.persona_id, b.persona_id, engine.day
+            ),
+            vec![c.first.to_string(), c.second.to_string()],
+            format!(
+                "birth: chosen child of {} and {}",
+                a.persona_id, b.persona_id
+            ),
+        ),
+        None => (
+            "blend",
+            format!("blend of {} and {}", a.persona_id, b.persona_id),
+            vec![],
+            format!("birth: child of {} and {}", a.persona_id, b.persona_id),
+        ),
+    };
+    evidence.push(accepted.called.to_string());
     let mut batch = BirthBatch::new(
         engine,
         Some(cause.unwrap_or_else(|| accepted.called.clone())),
@@ -396,16 +543,16 @@ async fn child(
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             tools_allowed: STANDARD_TOOLS.iter().map(|t| (*t).to_owned()).collect(),
+            model, // v2 Task 2
+            model_origin,
+            seeds: vec![],
+            mix_fallback: None,
+            origin: chosen.as_ref().map(|_| BirthOrigin::Chosen), // v2 Task 5
         },
         text,
-        birth_provenance(
-            pair,
-            "blend",
-            format!("blend of {} and {}", a.persona_id, b.persona_id),
-            vec![accepted.called.to_string()],
-        ),
+        birth_provenance(pair, via, reason, evidence),
         Mutation::Blend,
-        format!("birth: child of {} and {}", a.persona_id, b.persona_id),
+        seat,
     );
     // v1 Task 6 (design v1 §5.7, D32): a child gets the parents' distilled
     // notes and these two stubs, never a parent's relationship memories (or
@@ -432,7 +579,262 @@ async fn child(
     // The mutation is a model call, so it cannot share the transaction; a
     // crash before it is finished by the next tick (evolution step 4a).
     mutation::random(engine, &id, Some(v1)).await?;
-    Ok(Some(id))
+    Ok(Made::Born(id))
+}
+
+// v2 Task 2 (D49)
+/// The room's `model_mutation_rate` rule; the knob when a pool was added
+/// to a room seeded without one (the rule was never applied).
+fn model_mutation_rate(engine: &Engine) -> Result<f64, EngineError> {
+    let current = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, "model_mutation_rate")?;
+    match current {
+        Some(_) => rules::get(&engine.store.lock(), &engine.room_id, "model_mutation_rate"),
+        None => Ok(engine.knobs.persona.model_mutation_rate),
+    }
+}
+
+/// One forced `blend {name, text}` call (ruling D12) on the `persona` role
+/// (ruling V-R5), shared by a child and a mixed newcomer (v2 Task 2).
+async fn blend(
+    engine: &mut Engine,
+    cause: Option<EventId>,
+    index: u32,
+    system: String,
+    user: String,
+) -> Result<Structured<(String, String)>, EngineError> {
+    engine.check_walls()?;
+    let ctx = CallContext {
+        actor: actor(),
+        session_id: Some(engine.session_id()),
+        group_id: None,
+        turn_id: None,
+        caused_by: cause,
+        persona: None,
+        day: engine.day,
+        round: engine.round,
+        slot: index,
+        kind: CallKind::Blend,
+    };
+    let req = ChatRequest {
+        system,
+        messages: vec![Message {
+            role: Role::User,
+            content: user,
+        }],
+        tools: schemas(&[BLEND.to_owned()]),
+        max_tokens: STRUCTURED_MAX_TOKENS,
+        temperature: None,
+        // Ruling D12: the model must call blend.
+        tool_choice: Some(BLEND.to_owned()),
+    };
+    let check = |args: &Value| {
+        let f = text_fields(args, &["name", "text"])?;
+        let name = one_line(f[0].trim());
+        if name.chars().count() > MAX_NAME_CHARS {
+            return Err(format!("`name` is longer than {MAX_NAME_CHARS} characters"));
+        }
+        Ok((name, f[1].clone()))
+    };
+    forced_call(engine, ctx, req, BLEND, &actor(), check).await
+}
+
+// v2 Task 5 (design v2 §5.7, D54): chosen parenthood.
+/// The end-of-day chosen births of the engine's day (evolution step 4c).
+///
+/// Mutual pairs: A named B and B named A in today's `child.wished`, taken
+/// in the order the second wish was made. Each pair not yet settled today
+/// (a chosen birth or a `child.wish_lapsed`; so a resumed tick never asks
+/// twice) is, in turn:
+/// - (fix round 1) the walls first: a kill, halt or pause that already
+///   holds propagates before anything is recorded;
+/// - lapsed if either parent no longer lives (`a parent no longer lives`);
+/// - lapsed if the two are kin (`kin`; ruling V-R13, a guard: the
+///   reflection already refuses such a wish);
+/// - lapsed if today already has its one chosen birth;
+/// - lapsed if the living population is at `population_max` (`population
+///   full`), so a chosen birth never takes the room past it;
+/// - otherwise born: [`child_of`] with `origin: chosen`, the gene from one
+///   parent ([`child_gene`]), no retirement. A blend that fails twice or
+///   whose provider fails lapses the wish. Since the walls were clear just
+///   before, only a clamp raised by this blend call lapses the wish
+///   (`blend clamped`), and then the pause propagates as always.
+///
+/// Returns the child born, if one was.
+pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineError> {
+    let room = engine.room_id.clone();
+    let day = engine.day;
+    let wishes = engine.store.lock().child_wishes_on(&room, day)?;
+    // Mutual pairs, in the order consent became mutual.
+    let mut pairs: Vec<(PersonaId, PersonaId, Chosen)> = vec![];
+    for (j, w) in wishes.iter().enumerate() {
+        let Some(first) = wishes[..j]
+            .iter()
+            .find(|f| f.persona_id == w.with && f.with == w.persona_id)
+        else {
+            continue;
+        };
+        pairs.push((
+            first.persona_id.clone(),
+            w.persona_id.clone(),
+            Chosen {
+                first: first.event_id.clone(),
+                second: w.event_id.clone(),
+            },
+        ));
+    }
+    let mut born = None;
+    for (a, b, wished) in pairs {
+        let settled = engine.store.lock().child_wishes_settled(&room, day)?;
+        let mut done_today = false;
+        let mut this_settled = false;
+        for (x, y, birth) in &settled {
+            done_today |= *birth;
+            this_settled |= (x == &a && y == &b) || (x == &b && y == &a);
+        }
+        if this_settled {
+            continue;
+        }
+        // Fix round 1: a kill, halt or pause that already holds stops here,
+        // before anything is recorded (no lapse, no blend); the wish stays
+        // open for a resumed tick.
+        engine.check_walls()?;
+        let living = engine.store.lock().living_personas(&room)?;
+        let find = |p: &PersonaId| living.iter().find(|l| &l.persona_id == p).cloned();
+        let (Some(pa), Some(pb)) = (find(&a), find(&b)) else {
+            let gone: Vec<&str> = [&a, &b]
+                .into_iter()
+                .filter(|p| find(p).is_none())
+                .map(PersonaId::as_str)
+                .collect();
+            let why = format!("{LAPSE_GONE}: {} retired today", gone.join(" and "));
+            lapse(engine, &a, &b, &wished, why)?;
+            continue;
+        };
+        // Fix round 1 (ruling V-R13): kin never have a chosen child. The
+        // reflection refuses such a wish; this guards the log anyway.
+        if kin(engine, &a, &b)? {
+            lapse(
+                engine,
+                &a,
+                &b,
+                &wished,
+                format!("{LAPSE_KIN}: {a} and {b} are kin"),
+            )?;
+            continue;
+        }
+        if done_today {
+            lapse(engine, &a, &b, &wished, LAPSE_ONE_A_DAY.to_owned())?;
+            continue;
+        }
+        let max = rules::population_max(engine)?;
+        if living.len() >= max as usize {
+            let why = format!(
+                "{LAPSE_FULL}: {} living of population_max {max}",
+                living.len()
+            );
+            lapse(engine, &a, &b, &wished, why)?;
+            continue;
+        }
+        let index = engine.store.lock().births_on(&room, day)?;
+        let why = match child_of(
+            engine,
+            Some(wished.second.clone()),
+            index,
+            &pa,
+            &pb,
+            Some(wished.clone()),
+        )
+        .await
+        {
+            Ok(Made::Born(id)) => {
+                born = Some(id);
+                continue;
+            }
+            Ok(Made::Failed(response)) => {
+                format!("{LAPSE_BLEND_FAILED}: no valid blend call after one retry ({response})")
+            }
+            // The child was committed and its random mutation stopped (a
+            // clamp, a kill): the birth stands; evolution step 4a finishes
+            // the mutation on the resumed tick. Never a lapse.
+            Err(e) if pair_born(engine, &a, &b)? => return Err(e),
+            // This blend call's own clamp (the walls were clear just
+            // before): the wish lapses, then the room pauses as always. A
+            // halt or any other pause is not a clamp and propagates.
+            Err(EngineError::Paused { reason })
+                if engine.budget_hold().is_some() && !engine.is_halted() =>
+            {
+                lapse(
+                    engine,
+                    &a,
+                    &b,
+                    &wished,
+                    format!("{LAPSE_BLEND_CLAMPED}: {reason}"),
+                )?;
+                return Err(EngineError::Paused { reason });
+            }
+            Err(EngineError::Router(_)) => {
+                format!("{LAPSE_BLEND_FAILED}: the provider call failed")
+            }
+            Err(e) => return Err(e),
+        };
+        lapse(engine, &a, &b, &wished, why)?;
+    }
+    Ok(born)
+}
+
+// v2 Task 5
+/// Whether today's chosen birth is the child of `a` and `b`.
+fn pair_born(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, EngineError> {
+    Ok(engine
+        .store
+        .lock()
+        .child_wishes_settled(&engine.room_id, engine.day)?
+        .iter()
+        .any(|(x, y, birth)| *birth && ((x == a && y == b) || (x == b && y == a))))
+}
+
+// v2 Task 5 fix round 1 (ruling V-R13)
+/// Whether `a` and `b` are kin: either's `persona.born.parents` names the
+/// other (parent and child; a clone and its original too), or their two
+/// parent lists share a persona (siblings, half-siblings included). The
+/// day-1 cast has no parents, so it is kin to nobody but its children.
+pub fn kin(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, EngineError> {
+    let room = &engine.room_id;
+    let parents = |p: &PersonaId| -> Result<Vec<PersonaId>, EngineError> {
+        Ok(engine
+            .store
+            .lock()
+            .persona_row(room, p)?
+            .map(|r| r.parents)
+            .unwrap_or_default())
+    };
+    let (pa, pb) = (parents(a)?, parents(b)?);
+    Ok(pa.contains(b) || pb.contains(a) || pa.iter().any(|p| pb.contains(p)))
+}
+
+// v2 Task 5
+/// `child.wish_lapsed {a, b, reason}`, caused by the second wish.
+fn lapse(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+    reason: String,
+) -> Result<(), EngineError> {
+    let body = EventKind::ChildWishLapsed(ChildWishLapsed {
+        a: a.clone(),
+        b: b.clone(),
+        reason,
+    });
+    engine.append(
+        engine
+            .event_now(actor(), body)
+            .caused_by(wished.second.clone()),
+    )?;
+    Ok(())
 }
 
 fn clone(
@@ -464,6 +866,12 @@ fn clone(
         return Err(EngineError::UnknownPersona(orig.persona_id.clone()));
     };
     let notes = top_distilled(engine, &orig.persona_id, usize::MAX)?;
+    // v2 Task 2 (D44): a clone keeps its original's gene, whatever the rate.
+    let model = match engine.router.pool() {
+        Some(_) => engine.store.lock().persona_gene(&room, &orig.persona_id)?,
+        None => None,
+    };
+    let model_origin = model.as_ref().map(|_| ModelOrigin::Cloned);
     let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let mut batch = BirthBatch::new(
         engine,
@@ -478,6 +886,11 @@ fn clone(
             // v1 Task 4 (D5): a clone is a new birth, so it gets the
             // commons tool even when its original was born without it.
             tools_allowed: with_commons(&row.tools_allowed),
+            model, // v2 Task 2
+            model_origin,
+            seeds: vec![],
+            mix_fallback: None,
+            origin: None, // v2 Task 5
         },
         version.philosophy,
         birth_provenance(
@@ -507,7 +920,8 @@ fn with_commons(tools: &[String]) -> Vec<String> {
     out
 }
 
-fn immigrant(
+// v2 Task 2 (design v2 §5.2, D53): mixed newcomers.
+async fn immigrant(
     engine: &mut Engine,
     cause: Option<EventId>,
     index: u32,
@@ -522,8 +936,71 @@ fn immigrant(
     }
     let (day, n) = (engine.day.to_string(), index.to_string());
     let mut rng = Rng::for_draw(engine.rng_seed, &["birth-immigrant", &day, &n]);
-    let seed =
-        pool[usize::try_from(rng.below(pool.len() as u64)).expect("index fits usize")].clone();
+    let i = usize::try_from(rng.below(pool.len() as u64)).expect("index fits usize");
+    let a = pool[i].clone();
+    // A fresh weighted draw (D44), whichever way the newcomer is made.
+    let gene = engine
+        .router
+        .pool()
+        .map(|p| immigrant_gene(p, engine.rng_seed, engine.day, index));
+    if pool.len() < 2 {
+        let why = format!("{MIX_FEW_SEEDS}: only {} remains", a.id);
+        return single_seed(engine, cause, &a, gene, why).map(Some);
+    }
+    let mut rest = pool;
+    rest.remove(i);
+    let j = usize::try_from(rng.below(rest.len() as u64)).expect("index fits usize");
+    let b = rest[j].clone();
+    let system = "A newcomer arrives in the room, made from two philosophies that have never \
+         been in it. Write it: one philosophy, first person, 150 to 300 words, that blends both \
+         into something that is neither of them, and a short name for it. Call blend once."
+        .to_owned();
+    let user = format!(
+        "Philosophy A, {}:\n{}\n\nPhilosophy B, {}:\n{}\n\nBlend now.\n",
+        clean(&a.name),
+        clean(&a.philosophy).trim_end(),
+        clean(&b.name),
+        clean(&b.philosophy).trim_end(),
+    );
+    // Fix round 1: a pause, halt or kill that already holds propagates
+    // here, before any mix is tried; only a clamp raised by the blend
+    // call itself falls back below.
+    engine.check_walls()?;
+    let why = match blend(engine, cause.clone(), index, system, user).await {
+        Ok(Structured::Accepted(acc)) => {
+            return mixed(engine, cause, &a, &b, gene, acc).await.map(Some);
+        }
+        Ok(Structured::Failed { response }) => {
+            format!("{MIX_BLEND_FAILED}: no valid blend call after one retry ({response})")
+        }
+        // A budget wall hit by this blend call (its clamp latched a budget
+        // hold; the walls were clear just before): the birth still happens,
+        // then the room pauses as it would have. Fix round 1: a halt (or
+        // any other pause) is not a clamp and propagates untouched.
+        Err(EngineError::Paused { reason })
+            if engine.budget_hold().is_some() && !engine.is_halted() =>
+        {
+            let why = format!("{MIX_BLEND_CLAMPED}: {reason}");
+            single_seed(engine, cause, &a, gene, why)?;
+            return Err(EngineError::Paused { reason });
+        }
+        // The provider failed (recorded by the router); never a reason to
+        // block the birth. Kill, halt and store errors still propagate.
+        Err(EngineError::Router(_)) => format!("{MIX_BLEND_FAILED}: the provider call failed"),
+        Err(e) => return Err(e),
+    };
+    single_seed(engine, cause, &a, gene, why).map(Some)
+}
+
+/// The v1 immigrant: `seed` as-is, recorded with `seeds: [seed]` and why
+/// it is not a mix.
+fn single_seed(
+    engine: &mut Engine,
+    cause: Option<EventId>,
+    seed: &Seed,
+    gene: Option<ModelRef>,
+    why: String,
+) -> Result<PersonaId, EngineError> {
     let mut batch = BirthBatch::new(
         engine,
         cause,
@@ -535,18 +1012,89 @@ fn immigrant(
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
             tools_allowed: seed.tools_allowed.clone(),
+            model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
+            model: gene, // v2 Task 2
+            seeds: vec![seed.id.clone()],
+            mix_fallback: Some(why),
+            origin: None, // v2 Task 5
         },
         seed.philosophy.clone(),
         birth_provenance(
             seed.id.to_string(),
             "immigrant",
             "immigrant from the seed library".into(),
-            vec![seed_evidence(&seed)],
+            vec![seed_evidence(seed)],
         ),
         Mutation::None,
         "birth: immigrant from the seed library".into(),
     );
-    if engine.knobs.social.seed_memories == SeedMemories::Rich {
+    seed_memories(engine, &mut batch, &[seed]);
+    batch.commit(engine)?;
+    Ok(seed.id.clone())
+}
+
+/// A mixed newcomer from seeds `a` and `b` and their accepted blend.
+async fn mixed(
+    engine: &mut Engine,
+    cause: Option<EventId>,
+    a: &Seed,
+    b: &Seed,
+    gene: Option<ModelRef>,
+    acc: crate::mutation::Accepted<(String, String)>,
+) -> Result<PersonaId, EngineError> {
+    let (name, text) = acc.value;
+    let mut tools = a.tools_allowed.clone();
+    for t in &b.tools_allowed {
+        if !tools.contains(t) {
+            tools.push(t.clone());
+        }
+    }
+    let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
+    let mut batch = BirthBatch::new(
+        engine,
+        Some(cause.unwrap_or_else(|| acc.called.clone())),
+        PersonaBorn {
+            persona_id: id.clone(),
+            name,
+            birth_kind: BirthKind::Immigrant,
+            parents: vec![],
+            generation: 0,
+            inherited_memory_ids: Vec::<MemoryId>::new(),
+            // Both seeds' tools; a new birth always gets the commons.
+            tools_allowed: with_commons(&tools),
+            model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
+            model: gene,
+            seeds: vec![a.id.clone(), b.id.clone()],
+            mix_fallback: None,
+            origin: None, // v2 Task 5
+        },
+        text,
+        birth_provenance(
+            format!("{}+{}", a.id, b.id),
+            MIX_VIA,
+            format!(
+                "mixed newcomer: a blend of library seeds {} and {}",
+                a.id, b.id
+            ),
+            vec![seed_evidence(a), seed_evidence(b), acc.called.to_string()],
+        ),
+        Mutation::Blend,
+        format!("birth: immigrant, a mix of seeds {} and {}", a.id, b.id),
+    );
+    seed_memories(engine, &mut batch, &[a, b]);
+    let v1 = batch.commit(engine)?;
+    // As a child: the mutation is a model call outside the transaction; a
+    // crash before it is finished by evolution step 4a.
+    mutation::random(engine, &id, Some(v1)).await?;
+    Ok(id)
+}
+
+/// Each seed's seed memories, when `seed_memories = rich`.
+fn seed_memories(engine: &Engine, batch: &mut BirthBatch, seeds: &[&Seed]) {
+    if engine.knobs.social.seed_memories != SeedMemories::Rich {
+        return;
+    }
+    for seed in seeds {
         for text in &seed.seed_memories {
             batch.memory(
                 engine,
@@ -558,6 +1106,4 @@ fn immigrant(
             );
         }
     }
-    batch.commit(engine)?;
-    Ok(Some(seed.id))
 }

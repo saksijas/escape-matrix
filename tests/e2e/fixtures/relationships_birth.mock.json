@@ -1,5 +1,7 @@
 {
  "chat": [
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "",
+     "tool_calls": [{"name": "judge", "arguments": {"verdict": "stagnant", "reason": "Its philosophy has not moved and its memories repeat what it already knew."}}]},
   {
    "key": "*",
    "text": "I am here."

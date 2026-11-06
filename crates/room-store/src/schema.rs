@@ -834,6 +834,45 @@ CREATE TABLE chronicles (
 );
 "#;
 
+// v2 Task 1
+/// Migration 10 (design v2 §5.1, §5.6; D44, D52): a persona's gene, from
+/// its `persona.born`: provider, model, reasoning level (NULL: none set)
+/// and origin (the JSON of `model_origin`). All NULL for a persona born
+/// without a gene (no pool, or before v2). `ALTER TABLE … ADD COLUMN` runs
+/// in place on a v9 database (an older one runs the migrations before it
+/// first); existing rows read NULL, as their events (which have no gene)
+/// replay. The table keeps its append-only triggers. (Rebase onto main:
+/// was migration 9 until main's chronicler took that number.)
+pub const V10: &str = r#"
+ALTER TABLE personas ADD COLUMN model_provider TEXT;
+ALTER TABLE personas ADD COLUMN model_name TEXT
+    CHECK ((model_name IS NULL) = (model_provider IS NULL));
+ALTER TABLE personas ADD COLUMN model_reasoning TEXT
+    CHECK (model_reasoning IS NULL OR model_reasoning IN ('off', 'low', 'medium', 'high'));
+ALTER TABLE personas ADD COLUMN model_origin TEXT
+    CHECK ((model_origin IS NULL) = (model_provider IS NULL));
+"#;
+
+// v2 Task 4
+/// Migration 11 (design v2 §5.4; D45, D50): the supervisor's outcomes, one
+/// append-only row per `supervisor.judged` (`stagnant` | `evolving`) or
+/// `supervisor.failed` (`failed`), at most one per room, persona and sim
+/// day: a nominee is judged once a day, and a resumed tick reads the row
+/// instead of asking again. A pure addition, so it runs in place; the
+/// append-only triggers come from the migrate loop.
+pub const V11: &str = r#"
+CREATE TABLE supervisor_verdicts (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('stagnant', 'evolving', 'failed')),
+    reason TEXT NOT NULL,
+    UNIQUE (session_id, persona_id, day)
+);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

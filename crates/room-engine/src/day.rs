@@ -122,6 +122,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     )
                     .day(day),
             )?;
+            // v2 Task 3 (D51, D52): genes recorded and switched before the
+            // day's first call.
+            crate::genes::reconcile(engine, Some(started.id.clone()))?;
             (None, Some(started.ts), BTreeSet::new())
         }
     };

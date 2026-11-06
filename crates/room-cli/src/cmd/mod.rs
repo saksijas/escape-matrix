@@ -101,8 +101,15 @@ pub fn kill_switch(cfg: &OuterConfig) -> Arc<KillSwitch> {
     Arc::new(KillSwitch::new(PathBuf::from(&cfg.paths.kill_file)))
 }
 
-/// Opens `paths.db` with production ids and clock. `must_exist`: refuse
-/// instead of creating an empty DB (every command but `start`).
+/// Opens `paths.db` with production ids and clock, for a command that
+/// does not hold the room lock (the append-only commands beside a running
+/// service: `approve`, `reply`, `nudge`, `chronicle`, …). `must_exist`:
+/// refuse instead of creating an empty DB.
+///
+/// v2 final fix wave (I4): a DB this binary would migrate is migrated only
+/// under the room lock. When another process holds it (say, the older
+/// `room` service still running), the open is refused and the DB is left
+/// at its version: stop the service first.
 pub fn open_store(cfg: &OuterConfig, must_exist: bool) -> Result<Store, String> {
     let path = db_path(cfg);
     if must_exist && !path.exists() {
@@ -111,9 +118,62 @@ pub fn open_store(cfg: &OuterConfig, must_exist: bool) -> Result<Store, String> 
             path.display()
         ));
     }
+    let pending = room_store::pending_migration(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    if let Some(found) = pending {
+        let Some(lock) = try_lock(cfg)? else {
+            return Err(refuse_migration(cfg, found));
+        };
+        return open_store_locked(cfg, must_exist, &lock);
+    }
+    open_unlocked(&path)
+}
+
+// v2 final fix wave (I4)
+/// Opens `paths.db` for the process that holds the room lock (`run`,
+/// `start`, `resume`): it may migrate, since no other process runs it.
+pub fn open_store_locked(
+    cfg: &OuterConfig,
+    must_exist: bool,
+    _lock: &RoomLock,
+) -> Result<Store, String> {
+    let path = db_path(cfg);
+    if must_exist && !path.exists() {
+        return Err(format!(
+            "no room database at {} (paths.db); `room start` creates it",
+            path.display()
+        ));
+    }
+    open_unlocked(&path)
+}
+
+fn open_unlocked(path: &Path) -> Result<Store, String> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let ids = Arc::new(UlidGen::new(clock.clone()));
-    Store::open(&path, clock, ids).map_err(|e| format!("open {}: {e}", path.display()))
+    Store::open(path, clock, ids).map_err(|e| format!("open {}: {e}", path.display()))
+}
+
+// v2 final fix wave (I4)
+/// The refusal of `run`/`start` when another process holds the room lock:
+/// naming the migration it would need, if any.
+pub fn locked_out(cfg: &OuterConfig, hint: &str) -> String {
+    match room_store::pending_migration(db_path(cfg)) {
+        Ok(Some(found)) => refuse_migration(cfg, found),
+        _ => format!("another room process is running {}; {hint}", cfg.paths.db),
+    }
+}
+
+// v2 final fix wave (I4)
+/// The refusal of a migration while another process holds the room lock.
+pub fn refuse_migration(cfg: &OuterConfig, found: u32) -> String {
+    format!(
+        "{} is at schema version {found} and this room binary needs {}: opening it would \
+         migrate it, but another room process is running it (an older `room` service?). \
+         Stop it first (`sudo systemctl stop room`, or `room stop-all` and wait for it to \
+         exit), then run this again",
+        cfg.paths.db,
+        room_store::SCHEMA_VERSION
+    )
 }
 
 // v1 Task 9
@@ -206,9 +266,14 @@ fn is_mock(url: &str) -> bool {
     url.starts_with(MOCK_SCHEME)
 }
 
-/// Every provider a model role uses is a `mock://` fixture.
+/// Every provider a model role (v2 Task 1: or a pool entry) uses is a
+/// `mock://` fixture.
 pub fn models_are_mock(cfg: &OuterConfig) -> bool {
-    cfg.models.values().all(|m| {
+    let pool = cfg
+        .pool
+        .iter()
+        .flat_map(|p| p.entries.iter().map(|e| &e.model));
+    cfg.models.values().chain(pool).all(|m| {
         cfg.providers
             .get(&m.provider)
             .is_some_and(|p| is_mock(&p.base_url))
@@ -264,7 +329,13 @@ pub fn boot(cfg: OuterConfig, prices: &Path, mock_flag: bool) -> Result<Boot, St
     if !mock {
         let mut missing = vec![];
         let mut unverified = vec![];
-        for (role, m) in &cfg.models {
+        // v2 Task 1 (D47): every pool entry needs a price row too.
+        let pool = cfg
+            .pool
+            .iter()
+            .flat_map(|p| p.entries.iter().map(|e| ("pool".to_owned(), &e.model)));
+        let roles = cfg.models.iter().map(|(r, m)| (r.clone(), m));
+        for (role, m) in roles.chain(pool) {
             match table.get(&m.provider, &m.model) {
                 None => missing.push(format!("{}/{} (models.{role})", m.provider, m.model)),
                 Some(p) if !p.verified => {

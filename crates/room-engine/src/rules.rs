@@ -33,7 +33,14 @@ pub const RULES: &[&str] = &[
     "stagnation",
     "birth",
     "mutation_operators",
+    "population_max", // v2 Task 5 (D54)
 ];
+
+// v2 Task 2 (design v2 §5.2, D49)
+/// Rules a room has only when `[models.pool]` is set (seeded after
+/// [`RULES`]). A room without one has no such rule, and a patch to it is
+/// refused like a rule off the list ([`validate_room_patch`]).
+pub const POOL_RULES: &[&str] = &["model_mutation_rate"];
 
 /// Bounds on the scalar rules. The design leaves them open; these keep a
 /// vote from making the room unrunnable or unbounded (the money walls
@@ -58,7 +65,15 @@ fn seed_by() -> By {
 /// One `rule.applied` v1 per `knobs.sandbox_rule_seeds()`, from
 /// `system/rules`, caused by `room.started`.
 pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), EngineError> {
-    for (rule, value) in engine.knobs.sandbox_rule_seeds() {
+    let mut seeds = engine.knobs.sandbox_rule_seeds();
+    // v2 Task 2 (D49): the gene knob, only when there are genes.
+    if engine.router.pool().is_some() {
+        seeds.push((
+            "model_mutation_rate".to_owned(),
+            Value::from(engine.knobs.persona.model_mutation_rate),
+        ));
+    }
+    for (rule, value) in seeds {
         let body = EventKind::RuleApplied(RuleApplied {
             rule,
             from_version: None,
@@ -76,6 +91,60 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
                 .caused_by(caused_by.clone()),
         )?;
     }
+    Ok(())
+}
+
+// v2 Task 6 (ruling V-R12, Mustafa 2026-11-06)
+/// The reason recorded on the one-time switch to the v2 `stagnation`
+/// default.
+pub const V2_STAGNATION_REASON: &str = "v2 default, Mustafa 2026-11-06";
+
+// v2 Task 6 (ruling V-R12)
+/// At a room's first v2 start or resume: a room whose `stagnation` rule is
+/// still its day-1 seed AND exactly the v0 default (`rewrite_delta_lt`
+/// 0.05, `memory_novelty_lt` 0.2, `days` 3) gets one system `rule.applied`
+/// to the v2 default (novelty 1.0, so only "no rewrite for 3 days"
+/// nominates), reason [`V2_STAGNATION_REASON`]. Every room, pooled or not:
+/// nomination and the judge do not depend on the pool.
+///
+/// Exactly once, by construction: the switch makes the rule version 2, and
+/// only a version-1 rule is ever switched. A room that voted (any version
+/// above 1, even one back to the v0 values) keeps its own values, and a
+/// room seeded by v2 code already holds the new default.
+pub fn v2_stagnation_default(engine: &mut Engine) -> Result<(), EngineError> {
+    let current = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, "stagnation")?;
+    let Some((1, value)) = current else {
+        return Ok(());
+    };
+    let v0 = serde_json::json!({
+        "rewrite_delta_lt": 0.05,
+        "memory_novelty_lt": room_core::config::V0_STAGNATION_NOVELTY_LT,
+        "days": 3,
+    });
+    if value != v0 {
+        return Ok(());
+    }
+    let mut new = v0;
+    new["memory_novelty_lt"] = Value::from(room_core::config::STAGNATION_NOVELTY_LT);
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: "stagnation".into(),
+        from_version: Some(1),
+        to_version: 2,
+        value: new,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "v2_default".into(),
+            },
+            reason: V2_STAGNATION_REASON.into(),
+            evidence: vec!["ruling V-R12".into()],
+        },
+    });
+    engine.append(engine.event_now(Actor::system("rules"), body))?;
     Ok(())
 }
 
@@ -109,6 +178,32 @@ pub fn get_before<T: DeserializeOwned>(
         .ok_or_else(|| EngineError::Rules(format!("rule `{name}` was never applied")))?;
     serde_json::from_value(value)
         .map_err(|e| EngineError::Rules(format!("rule `{name}` does not fit its schema: {e}")))
+}
+
+// v2 Task 5 (design v2 §5.7, D54)
+/// The room's `population_max` rule: chosen births happen only while the
+/// living population is below it. A room seeded before v2 Task 5 has no
+/// such rule until a vote applies one; it reads the knob's default
+/// (`population + 2` from the current `population` rule, or the knob when
+/// set), always inside D8's 2–32.
+pub fn population_max(engine: &Engine) -> Result<u32, EngineError> {
+    let room = &engine.room_id;
+    if engine
+        .store
+        .lock()
+        .current_rule(room, "population_max")?
+        .is_some()
+    {
+        return get(&engine.store.lock(), room, "population_max");
+    }
+    let (lo, hi) = room_core::config::POPULATION_WALL;
+    let population: u32 = get(&engine.store.lock(), room, "population")?;
+    Ok(engine
+        .knobs
+        .world
+        .population_max
+        .unwrap_or_else(|| population.saturating_add(2))
+        .clamp(lo, hi))
 }
 
 // v0 Task 10 fix round 1
@@ -191,7 +286,7 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 /// it cannot be applied. `living` is the room's living personas now: a
 /// `chair.moderator_id` must name one of them (ruling D11).
 pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
-    if !RULES.contains(&name) {
+    if !RULES.contains(&name) && !POOL_RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
             RULES.join(", ")
@@ -209,9 +304,11 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
     };
     let ok = match name {
         "population" => whole(name, value, POPULATION_RANGE),
+        "population_max" => whole(name, value, POPULATION_RANGE), // v2 Task 5 (D8)
         "rounds_per_day" => whole(name, value, ROUNDS_PER_DAY_RANGE),
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),
+        "model_mutation_rate" => unit(name, "the value", value), // v2 Task 2
         "chair" => chair(value, living),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
@@ -219,6 +316,38 @@ pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result
         _ => unreachable!("checked against RULES"),
     };
     ok.map(|()| value.clone())
+}
+
+// v2 Task 2 (D49)
+/// [`validate_patch`] for `room`: a [`POOL_RULES`] rule the room was never
+/// seeded with (no pool) is refused like a rule off the list, and the
+/// refusal lists the room's own rules (pool rules when seeded).
+pub fn validate_room_patch(
+    store: &Store,
+    room: &RoomId,
+    name: &str,
+    patch: &Value,
+    living: &[PersonaId],
+) -> Result<Value, String> {
+    // Fix round 1: the rules this room has, pool rules included when
+    // seeded, so a pooled room's personas learn `model_mutation_rate`.
+    let mut listed: Vec<&str> = RULES.to_vec();
+    for rule in POOL_RULES {
+        if store
+            .current_rule(room, rule)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            listed.push(rule);
+        }
+    }
+    if !listed.contains(&name) {
+        return Err(format!(
+            "`{name}` is not a rule the room can change. The rules are: {}.",
+            listed.join(", ")
+        ));
+    }
+    validate_patch(name, patch, living)
 }
 
 /// A JSON value shortened for an error message.

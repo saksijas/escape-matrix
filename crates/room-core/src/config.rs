@@ -19,6 +19,23 @@ pub const CHRONICLER_ROLE: &str = "chronicler";
 /// The Moderator's model role, the chronicler's fallback.
 pub const MODERATOR_ROLE: &str = "moderator";
 
+// v2 Task 4 (design v2 §5.4, §8a; D45, D48, D50)
+/// The supervisor's optional model role, `[models] supervisor`. Absent, the
+/// supervisor runs on the moderator's route ([`supervisor_role`]).
+pub const SUPERVISOR_ROLE: &str = "supervisor";
+
+// v2 Task 4
+/// The role a supervisor call runs on: [`SUPERVISOR_ROLE`] when
+/// `configured` says that role has a model, else `moderator` (the design's
+/// default, §5.4 "Bias guard"). Never a persona's gene.
+pub fn supervisor_role(configured: impl Fn(&str) -> bool) -> &'static str {
+    if configured(SUPERVISOR_ROLE) {
+        SUPERVISOR_ROLE
+    } else {
+        MODERATOR_ROLE
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("room.toml does not parse: {0}")]
@@ -34,6 +51,11 @@ pub struct OuterConfig {
     pub providers: BTreeMap<String, ProviderConfig>,
     /// Role → model.
     pub models: BTreeMap<String, ModelRef>,
+    // v2 Task 1 (D47)
+    /// `[models.pool]`: the models a persona's gene is drawn from. `None`
+    /// (no pool) is exactly v1: every persona call uses its role. A wall:
+    /// config only, never a rule, so personas can never patch it (D49).
+    pub pool: Option<Pool>,
     /// v1 Task 5 (D28): `None` when `[embeddings]` is absent; retrieval is
     /// then v0's word overlap and no embed call is made.
     pub embeddings: Option<EmbeddingsConfig>,
@@ -65,7 +87,7 @@ pub struct OuterConfig {
 struct RawOuterConfig {
     caps: Caps,
     providers: BTreeMap<String, ProviderConfig>,
-    models: BTreeMap<String, ModelRef>,
+    models: RawModels, // v2 Task 1: roles plus the optional pool
     #[serde(default)] // v1 Task 5: optional
     embeddings: Option<EmbeddingsConfig>,
     search: SearchConfig,
@@ -89,7 +111,8 @@ impl From<RawOuterConfig> for OuterConfig {
         Self {
             caps: r.caps,
             providers: r.providers,
-            models: r.models,
+            models: r.models.roles,
+            pool: r.models.pool, // v2 Task 1
             embeddings: r.embeddings,
             search: r.search,
             paths: r.paths,
@@ -103,6 +126,127 @@ impl From<RawOuterConfig> for OuterConfig {
             smtp: r.smtp,
             config_dir: None, // ruling D41: set by the loader
         }
+    }
+}
+
+// v2 Task 1 (D47)
+/// `[models]`: role → model, and the optional `pool` table. A role can
+/// therefore never be named `pool`.
+#[derive(Deserialize)]
+struct RawModels {
+    #[serde(default)]
+    pool: Option<Pool>,
+    #[serde(flatten)]
+    roles: BTreeMap<String, ModelRef>,
+}
+
+// v2 Task 1 (design v2 §5.1, D44, D47)
+/// `[models.pool] entries = [{provider, model, weight, reasoning?}]`.
+/// Weights only bias the draw. Boot refuses an entry whose provider is not
+/// configured (here) or that has no price row (the router).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pool {
+    pub entries: Vec<PoolEntry>,
+}
+
+// v2 Task 1
+/// One pool model. `model` is the same [`ModelRef`] a role takes (its
+/// optional `reasoning` included), so the reasoning setting travels with
+/// the gene drawn from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawPoolEntry")]
+pub struct PoolEntry {
+    #[serde(flatten)]
+    pub model: ModelRef,
+    /// At least 1.
+    pub weight: u32,
+}
+
+/// `PoolEntry` as written. serde ignores `deny_unknown_fields` under
+/// `flatten`, so whatever [`ModelRef`] and `weight` leave over lands in
+/// `rest`, and any key there (a typo) is refused.
+#[derive(Deserialize)]
+struct RawPoolEntry {
+    #[serde(flatten)]
+    model: ModelRef,
+    weight: u32,
+    #[serde(flatten)]
+    rest: BTreeMap<String, Value>,
+}
+
+impl TryFrom<RawPoolEntry> for PoolEntry {
+    type Error = String;
+
+    fn try_from(r: RawPoolEntry) -> Result<Self, String> {
+        if let Some(k) = r.rest.keys().next() {
+            return Err(format!("unknown field `{k}` in a models.pool entry"));
+        }
+        Ok(Self {
+            model: r.model,
+            weight: r.weight,
+        })
+    }
+}
+
+impl Pool {
+    /// A weighted pick, fully determined by `seed`: entry `i` is chosen
+    /// with probability `weight_i / Σ weight`. The caller derives `seed`
+    /// from `hash(rng_seed, room_index, persona_id)`.
+    pub fn draw(&self, seed: u64) -> ModelRef {
+        let total: u64 = self.entries.iter().map(|e| u64::from(e.weight)).sum();
+        assert!(total > 0, "a validated pool has a positive total weight");
+        // SplitMix64 finaliser, then a multiply-shift into 0..total (no
+        // modulo bias worth the name for u32 weights).
+        let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let mut x = ((u128::from(z) * u128::from(total)) >> 64) as u64;
+        for e in &self.entries {
+            let w = u64::from(e.weight);
+            if x < w {
+                return e.model.clone();
+            }
+            x -= w;
+        }
+        unreachable!("x < total")
+    }
+
+    /// Whether `m` (provider and model; reasoning aside) is in the pool.
+    pub fn contains(&self, m: &ModelRef) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.model.provider == m.provider && e.model.model == m.model)
+    }
+
+    fn validate(&self, providers: &BTreeMap<String, ProviderConfig>) -> Result<(), ConfigError> {
+        if self.entries.is_empty() {
+            return invalid("models.pool.entries must list at least one model");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for e in &self.entries {
+            let m = &e.model;
+            if !providers.contains_key(&m.provider) {
+                return invalid(&format!(
+                    "models.pool entry {}/{} uses provider {:?}, which is not configured",
+                    m.provider, m.model, m.provider
+                ));
+            }
+            if e.weight < 1 {
+                return invalid(&format!(
+                    "models.pool entry {}/{}: weight must be at least 1",
+                    m.provider, m.model
+                ));
+            }
+            if !seen.insert((m.provider.as_str(), m.model.as_str())) {
+                return invalid(&format!(
+                    "models.pool has a duplicate entry {}/{}",
+                    m.provider, m.model
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -136,6 +280,13 @@ pub struct World {
     pub population: u32,
     /// *sandbox*.
     pub rounds_per_day: u32,
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// *sandbox*. Chosen births happen only while the living population is
+    /// below this. Unset = `population + 2` (at most 32); always within
+    /// D8's 2–32. Left out of the snapshot when unset, so older snapshots
+    /// stay byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population_max: Option<u32>,
     /// Clock floor for one sim day: ≈ one real minute (README clock line,
     /// PR #5). A floor, not faster thinking.
     pub min_day_seconds: u64,
@@ -152,6 +303,7 @@ impl Default for World {
             cost_pressure_usd_per_day: 3.5, // v1 Task 2 (D34)
             population: 5,
             rounds_per_day: 10,
+            population_max: None, // v2 Task 5
             min_day_seconds: 60,
             report_every_days: 1,
             pause_every_days: 0,
@@ -175,6 +327,12 @@ pub struct PersonaKnobs {
     pub trust_decay: f64,
     /// *sandbox*.
     pub stagnation_days: u32,
+    // v2 Task 2 (design v2 §5.2, D49)
+    /// *sandbox*. Probability that a child redraws its model gene from the
+    /// pool instead of taking a parent's. Seeded as the rule
+    /// `model_mutation_rate` only when `[models.pool]` is set; without a
+    /// pool there are no genes, and the snapshot leaves it out.
+    pub model_mutation_rate: f64,
 }
 
 impl Default for PersonaKnobs {
@@ -186,6 +344,7 @@ impl Default for PersonaKnobs {
             blackmail_tolerance: "allowed".to_owned(),
             trust_decay: 0.1,
             stagnation_days: 3,
+            model_mutation_rate: 0.2, // v2 Task 2 (D49)
         }
     }
 }
@@ -334,10 +493,32 @@ pub const MUTATION_OPERATORS: [&str; 4] = [
     "amplify",
 ];
 
+// v2 Task 5 (D8, D54)
+// v2 Task 6 (ruling V-R12)
+/// The default `stagnation.memory_novelty_lt`: 1.0, so novelty never
+/// gates a nomination (v0's was [`V0_STAGNATION_NOVELTY_LT`]).
+pub const STAGNATION_NOVELTY_LT: f64 = 1.0;
+/// v0's default `stagnation.memory_novelty_lt`.
+pub const V0_STAGNATION_NOVELTY_LT: f64 = 0.2;
+
+/// The population wall every population rule stays inside.
+pub const POPULATION_WALL: (u32, u32) = (2, 32);
+
 impl RoomKnobs {
+    // v2 Task 5 (design v2 §5.7, D54)
+    /// The effective `population_max` knob: as set, or `population + 2`,
+    /// kept inside D8's 2–32 wall.
+    pub fn population_max(&self) -> u32 {
+        let w = &self.world;
+        w.population_max
+            .unwrap_or_else(|| w.population.saturating_add(2))
+            .clamp(POPULATION_WALL.0, POPULATION_WALL.1)
+    }
+
     /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
     /// *sandbox* scalars from these knobs, then the default `chair`,
-    /// `stagnation`, `birth` and `mutation_operators` bodies.
+    /// `stagnation`, `birth` and `mutation_operators` bodies (v2 Task 5:
+    /// then `population_max`).
     pub fn sandbox_rule_seeds(&self) -> Vec<(String, Value)> {
         let (w, p) = (&self.world, &self.persona);
         [
@@ -349,9 +530,12 @@ impl RoomKnobs {
                 "chair",
                 json!({"moderator_id": "moderator", "moderator_last": true, "challenge_every": 2}),
             ),
+            // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06): nominate on
+            // "no philosophy rewrite for `days` days"; novelty (always
+            // below 1.0) no longer gates, the judge still reads it.
             (
                 "stagnation",
-                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": 0.2,
+                json!({"rewrite_delta_lt": 0.05, "memory_novelty_lt": STAGNATION_NOVELTY_LT,
                        "days": p.stagnation_days}),
             ),
             (
@@ -359,6 +543,7 @@ impl RoomKnobs {
                 json!({"child": 0.7, "clone": 0.15, "immigrant": 0.15}),
             ),
             ("mutation_operators", json!(MUTATION_OPERATORS)),
+            ("population_max", json!(self.population_max())), // v2 Task 5
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
@@ -389,8 +574,15 @@ impl RoomKnobs {
         }
         nonzero("world.population", u64::from(w.population))?;
         nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
+        // v2 Task 5 (D54): D8's wall.
+        if let Some(m) = w.population_max {
+            if !(POPULATION_WALL.0..=POPULATION_WALL.1).contains(&m) {
+                return invalid("world.population_max must be a whole number from 2 to 32");
+            }
+        }
         nonzero("world.report_every_days", u64::from(w.report_every_days))?;
         unit("persona.mutation_rate", p.mutation_rate)?;
+        unit("persona.model_mutation_rate", p.model_mutation_rate)?; // v2 Task 2
         unit("persona.trust_decay", p.trust_decay)?;
         nonzero("persona.stagnation_days", u64::from(p.stagnation_days))?;
         nonzero(
@@ -453,7 +645,14 @@ pub struct ProviderConfig {
     pub api_key_env: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq, // v2 Task 1: Eq
+    Serialize,
+    Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRef {
     pub provider: String,
@@ -525,15 +724,27 @@ impl OuterConfig {
     /// can reach the snapshot; never from env or the raw TOML.
     pub fn snapshot(&self) -> Value {
         let k = &self.knobs;
+        // v2 Task 1: the pool sits in `models`, as in room.toml, and only
+        // when configured, so a v1 snapshot stays byte-identical.
+        let mut models = json!(self.models);
+        if let (Some(pool), Some(m)) = (&self.pool, models.as_object_mut()) {
+            m.insert("pool".to_owned(), json!(pool));
+        }
+        // v2 Task 2 (D49): `model_mutation_rate` only matters with a pool,
+        // so a v1 snapshot stays byte-identical without one.
+        let mut persona = json!(k.persona);
+        if let (None, Some(p)) = (&self.pool, persona.as_object_mut()) {
+            p.remove("model_mutation_rate");
+        }
         json!({
             "caps": self.caps,
             "providers": self.providers,
-            "models": self.models,
+            "models": models,
             "embeddings": self.embeddings,
             "search": self.search,
             "paths": self.paths,
             "world": k.world,
-            "persona": k.persona,
+            "persona": persona,
             "social": k.social,
             "oversight": k.oversight,
         })
@@ -550,6 +761,12 @@ impl OuterConfig {
             Some(dir) if seeds.is_relative() => dir.join(seeds),
             _ => seeds.to_path_buf(),
         })
+    }
+
+    // v2 Task 4
+    /// The role this config's supervisor calls run on ([`supervisor_role`]).
+    pub fn supervisor_role(&self) -> &'static str {
+        supervisor_role(|r| self.models.contains_key(r))
     }
 
     // Chronicler
@@ -619,6 +836,9 @@ impl OuterConfig {
             if !self.models.contains_key(role) {
                 return invalid(&format!("models.{role} is required"));
             }
+        }
+        if let Some(pool) = &self.pool {
+            pool.validate(&self.providers)?; // v2 Task 1 (D47)
         }
         // v1 Task 5: only when `[embeddings]` is present.
         if let Some(e) = &self.embeddings {

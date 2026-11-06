@@ -1,4 +1,6 @@
 {"chat": [
+    {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "",
+     "tool_calls": [{"name": "judge", "arguments": {"verdict": "stagnant", "reason": "Its philosophy has not moved and its memories repeat what it already knew."}}]},
   {"persona": "innovator", "day": 1, "round": 1, "slot": 0, "kind": "turn",
    "text": "I will leave a note for everyone.",
    "tool_calls": [

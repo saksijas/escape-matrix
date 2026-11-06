@@ -1,0 +1,82 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "model": "*",
+   "text": "Let us choose our own minds.",
+   "tool_calls": [
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "pool",
+      "patch": {
+       "value": {
+        "entries": [
+         {
+          "provider": "mock",
+          "model": "mock-b",
+          "weight": 100
+         }
+        ]
+       }
+      },
+      "why": "Stronger minds."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "birth",
+      "patch": {
+       "value": {
+        "child": 1,
+        "clone": 0,
+        "immigrant": 0
+       },
+       "models.pool": {
+        "entries": []
+       }
+      },
+      "why": "Only children."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "birth",
+      "patch": {
+       "value": {
+        "child": 1,
+        "clone": 0,
+        "immigrant": 0,
+        "weight": {
+         "mock-b": 9
+        }
+       }
+      },
+      "why": "Weigh the strong."
+     }
+    },
+    {
+     "name": "propose_rule",
+     "arguments": {
+      "rule": "model_mutation_rate",
+      "patch": {
+       "value": 0.3
+      },
+      "why": "A fair knob."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 60
+   }
+  }
+ ]
+}

@@ -39,7 +39,7 @@ What to watch next:
 
 - Will the room vote for three rounds a day?
 
-The sections below are written by code from the event log up to seq 120 (2026-11-05T00:02:37.000Z); only the story above came from a model.
+The sections below are written by code from the event log up to seq 121 (2026-11-05T00:02:38.000Z); only the story above came from a model.
 
 ## Spoke
 
@@ -71,7 +71,7 @@ The sections below are written by code from the event log up to seq 120 (2026-11
 
 ### Rejected patches and failed votes
 
-- rejected trust_decay: `trust_decay` is not a rule the room can change. The rules are: population, rounds_per_day, mutation_rate, stagnation_days, chair, stagnation, birth, mutation_operators.
+- rejected trust_decay: `trust_decay` is not a rule the room can change. The rules are: population, rounds_per_day, mutation_rate, stagnation_days, chair, stagnation, birth, mutation_operators, population_max.
 - vote_0001 on rounds_per_day failed: yes 0, no 0, abstain 3
 
 ### Population shortfall

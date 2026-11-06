@@ -34,7 +34,8 @@ pub use queries::{DayTurn, Memory};
 // v0 Task 8
 pub use queries::{BornPersona, OpenDay, PersonaVersion, RoomRow};
 // v0 Task 10
-pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow};
+pub use queries::ModelSwitch;
+pub use queries::{PersonaRow, RetiredPersona, VersionDay, VitalityRow}; // v2 Task 3
 // v0 Task 11
 pub use queries::{ActionRequest, PauseRow};
 // v0 Task 12 fix round 1
@@ -50,6 +51,8 @@ pub use queries::CommonsNote;
 pub use queries::QuarantineNotice;
 // Final whole-branch review C1
 pub use queries::FailureStreak;
+// v2 Task 5
+pub use queries::ChildWish;
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
@@ -84,7 +87,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 9; // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
+pub const SCHEMA_VERSION: u32 = 11; // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -104,14 +107,16 @@ pub struct Store {
 
 const MIGRATIONS: &[&str] = &[
     schema::V1,
-    schema::V2, // v1 Task 1
-    schema::V3, // v1 Task 2
-    schema::V4, // v1 Task 4
-    schema::V5, // v1 Task 5
-    schema::V6, // v1 Task 6
-    schema::V7, // v1 Task 7
-    schema::V8, // v1 Task 8
-    schema::V9, // chronicler
+    schema::V2,  // v1 Task 1
+    schema::V3,  // v1 Task 2
+    schema::V4,  // v1 Task 4
+    schema::V5,  // v1 Task 5
+    schema::V6,  // v1 Task 6
+    schema::V7,  // v1 Task 7
+    schema::V8,  // v1 Task 8
+    schema::V9,  // chronicler
+    schema::V10, // v2 Task 1
+    schema::V11, // v2 Task 4
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
@@ -496,6 +501,25 @@ pub(crate) fn cell(v: ValueRef<'_>) -> serde_json::Value {
 // v1 Task 1
 /// `NeedsUpgrade` for a v0 database (user_version 1; 0 is a new, empty
 /// file). v1 Task 2: from version 2 on, migrations run in place.
+// v2 final fix wave (I4)
+/// The schema version a writing [`Store::open`] of `path` would migrate
+/// from: `Some(found)` when the file exists and is older than
+/// [`SCHEMA_VERSION`] (0 for an empty file), `None` when there is nothing
+/// to migrate (no file, already current, or a v0/newer file that `open`
+/// refuses untouched). Read-only: never creates, migrates or writes.
+pub fn pending_migration(path: impl AsRef<Path>) -> Result<Option<u32>, StoreError> {
+    use rusqlite::OpenFlags;
+    let path = path.as_ref();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    let found = user_version(&conn)?;
+    Ok((found < SCHEMA_VERSION && found != V0_SCHEMA_VERSION).then_some(found))
+}
+
 fn refuse_old_schema(conn: &Connection) -> Result<(), StoreError> {
     let found = user_version(conn)?;
     if found == V0_SCHEMA_VERSION {

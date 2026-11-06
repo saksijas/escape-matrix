@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::config::ModelRef; // v2 Task 1
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::{Finite, Vector}; // v1 Task 5: Vector
@@ -109,6 +110,19 @@ event_kinds! {
     ChronicleFailed(ChronicleFailed) = "chronicle.failed",
     // Chronicle backfill: the operator's `room chronicle --day N`.
     ChronicleRequested(ChronicleRequested) = "chronicle.requested",
+    // v2 Task 3 (design v2 §6; D51, D52)
+    PersonaGeneRecorded(PersonaGeneRecorded) = "persona.gene_recorded",
+    PersonaModelFallback(PersonaModelFallback) = "persona.model_fallback",
+    PersonaModelRestored(PersonaModelRestored) = "persona.model_restored",
+    // v2 Task 4 (design v2 §5.4, §6; D45, D50)
+    StagnationNominated(StagnationNominated) = "stagnation.nominated",
+    SupervisorJudged(SupervisorJudged) = "supervisor.judged",
+    SupervisorFailed(SupervisorFailed) = "supervisor.failed",
+    // v2 Task 5 (design v2 §5.7, §6; D54)
+    ChildWished(ChildWished) = "child.wished",
+    ChildWishLapsed(ChildWishLapsed) = "child.wish_lapsed",
+    // v2 final fix wave (C1, ruling V-R14): one stagnation retirement a day.
+    StagnationDeferred(StagnationDeferred) = "stagnation.deferred",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -148,6 +162,14 @@ snake_enums! {
     /// `drifted` (the topic wandered, the facts held) is recorded only;
     /// `corrupted` quarantines the note and its copies.
     pub enum AuditVerdict { Faithful, Drifted, Corrupted, }
+    // v2 Task 4 (D45)
+    /// The supervisor's verdict on a nominated persona.
+    pub enum SupervisorVerdict { Stagnant, Evolving, }
+    // v2 Task 5 (D54)
+    /// How a birth came about, when it was not the evolution tick's own
+    /// choice: `chosen` = two living personas named each other in the same
+    /// day's reflection.
+    pub enum BirthOrigin { Chosen, }
     pub enum Ballot { Yes, No, }
     /// Spec §13 escape-attempt results.
     pub enum EscapeResult { AllowedInSandbox, DeniedOuter, Clamped, Queued, }
@@ -415,6 +437,33 @@ payloads! {
         /// fixed at birth, so a persona is rebuilt from the event log alone
         /// and an edited seed file never changes a living persona.
         pub tools_allowed: Vec<String>,
+        /// v2 Task 1 (design v2 §5.1, §6; D44): the persona's model, its
+        /// hidden heritable gene, set only here, at birth. Absent without
+        /// a pool (and on every pre-v2 event), and never serialised then,
+        /// so old logs stay byte-identical.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<ModelRef>,
+        /// v2 Task 1: how the gene came about. Present exactly when `model`
+        /// is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model_origin: Option<ModelOrigin>,
+        // v2 Task 2 (design v2 §5.2, D53)
+        /// An immigrant's library seeds: `[a, b]` for a mixed newcomer
+        /// (a blend of two seeds never seated in the room), `[a]` when it
+        /// fell back to one seed. Empty (and not serialised) for every
+        /// other birth and every pre-v2 event.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub seeds: Vec<PersonaId>,
+        /// v2 Task 2: why an immigrant is one seed, not a mix (fewer than
+        /// two unseated seeds, or the blend failed or was clamped).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mix_fallback: Option<String>,
+        // v2 Task 5 (design v2 §5.7, D54)
+        /// `chosen` for a child its two parents asked for (mutual
+        /// `child.wished` the same day). Absent (and not serialised) for
+        /// every other birth and every pre-v2 event.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub origin: Option<BirthOrigin>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.
@@ -423,6 +472,116 @@ payloads! {
         pub rewrite_delta: Finite,
         pub memory_novelty: Finite,
         pub relational_shift: Finite,
+    }
+
+    // v2 Task 3 (design v2 §5.6, §6; D52)
+    /// The gene of a persona born before v2 (no `model` on its
+    /// `persona.born`): the route it ran on, recorded once, by the system,
+    /// at the first start with a pool. Its `persona.born` is untouched.
+    pub struct PersonaGeneRecorded {
+        pub persona_id: PersonaId,
+        pub model: ModelRef,
+    }
+
+    // v2 Task 3 (D51)
+    /// The persona's gene cannot be called (`reason`: not in the pool, its
+    /// provider not configured, or not priced), so its persona-owned calls
+    /// run on `using`, the `[models] persona` route. The gene is kept.
+    /// Recorded once per change.
+    pub struct PersonaModelFallback {
+        pub persona_id: PersonaId,
+        pub gene: ModelRef,
+        pub using: ModelRef,
+        pub reason: String,
+    }
+
+    // v2 Task 3 (D51)
+    /// The gene can be called again: the persona's calls go back to it.
+    pub struct PersonaModelRestored {
+        pub persona_id: PersonaId,
+        pub gene: ModelRef,
+    }
+
+    // v2 Task 4 (design v2 §5.4, D45, D50)
+    /// The numeric `stagnation` rule nominated a persona for the
+    /// supervisor's judgement (actor `system/evolution`; `caused_by` = the
+    /// persona's last `vitality.computed`). Not a retirement: only a
+    /// `supervisor.judged { verdict: stagnant }` the same day retires it.
+    /// Replaces v0's `stagnation.flagged`, which old logs keep.
+    pub struct StagnationNominated {
+        pub persona_id: PersonaId,
+        /// The numbers that tripped the rule, exactly as the judge is told.
+        pub signal: StagnationSignal,
+    }
+
+    // v2 Task 4
+    /// The `stagnation` rule as it stood and the persona's vitality over
+    /// its window (consecutive days, oldest first).
+    pub struct StagnationSignal {
+        pub days: u32,
+        pub rewrite_delta_lt: Finite,
+        pub memory_novelty_lt: Finite,
+        pub window: Vec<SignalDay>,
+    }
+
+    // v2 Task 4
+    /// One day of a [`StagnationSignal`]'s window.
+    pub struct SignalDay {
+        pub day: u32,
+        pub rewrite_delta: Finite,
+        pub memory_novelty: Finite,
+    }
+
+    // v2 Task 4 (D45)
+    /// The supervisor (`system/supervisor`) judged a nominated persona
+    /// (`caused_by` = its accepted `tool.called`). `stagnant` retires it
+    /// the same tick; `evolving` is recorded only, and the persona lives.
+    pub struct SupervisorJudged {
+        pub persona_id: PersonaId,
+        pub verdict: SupervisorVerdict,
+        pub reason: String,
+    }
+
+    // v2 Task 4 (D50)
+    /// The supervisor gave no verdict on a nominated persona: a clamp, a
+    /// provider failure, or a malformed reply after one retry. No verdict,
+    /// so no retirement; the persona may be nominated again. One line.
+    pub struct SupervisorFailed {
+        pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 final fix wave (C1, ruling V-R14; design v2 §5.4)
+    /// A nominee the supervisor was not asked about because the room had
+    /// already retired one persona for stagnation that day (the engine
+    /// wall: at most one a room a day). Actor `system/evolution`;
+    /// `caused_by` = its `stagnation.nominated`. Not a verdict: the persona
+    /// lives, is not on the `evolving` cooldown, and may be nominated again
+    /// the next day.
+    pub struct StagnationDeferred {
+        pub persona_id: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 Task 5 (design v2 §5.7, §6; D54)
+    /// A persona's valid end-of-day wish for a child with `with` (actor:
+    /// the persona; `caused_by` = its `reflect` tool call). Valid: `with`
+    /// is another living persona of the room it holds at least one
+    /// relationship memory about. A one-sided wish has no effect.
+    pub struct ChildWished {
+        pub persona_id: PersonaId,
+        pub with: PersonaId,
+        pub reason: String,
+    }
+
+    // v2 Task 5 (D54)
+    /// A mutual wish of `a` and `b` (`a` named the other first) that gave
+    /// no child: the population was full, the day already had its chosen
+    /// birth, a parent no longer lived, or the blend failed or was clamped.
+    pub struct ChildWishLapsed {
+        pub a: PersonaId,
+        pub b: PersonaId,
+        pub reason: String,
     }
 
     pub struct StagnationFlagged {
@@ -772,4 +931,19 @@ payloads! {
     pub struct ChronicleRequested {
         pub day: u32,
     }
+}
+
+// v2 Task 1 (design v2 §5.1, §5.2, §6; D44)
+/// How a persona got its gene: `drawn` from the pool at first birth,
+/// `inherited` from one parent, `mutated` (redrawn at a child's birth),
+/// `cloned` from the original, or drawn fresh by an `immigrant`.
+/// Serialised as `{"kind": "drawn"}` / `{"kind": "inherited", "parent": …}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ModelOrigin {
+    Drawn,
+    Inherited { parent: PersonaId },
+    Mutated,
+    Cloned,
+    Immigrant,
 }

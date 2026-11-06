@@ -821,6 +821,7 @@ fn key(persona: &str, day: u32, round: u32, slot: u32, kind: CallKind) -> CallKe
         round,
         slot,
         kind,
+        model: None, // v2 Task 1
     }
 }
 
@@ -964,7 +965,8 @@ async fn mock_missing_key_names_all_five() {
             "mutate",
             "vote",
             "audit",     // v1 Task 7
-            "chronicle"  // chronicler
+            "chronicle", // chronicler
+            "judge",     // v2 Task 4
         ]
     );
 }

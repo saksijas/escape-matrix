@@ -4,6 +4,11 @@
 //! marker. The old file is opened read-only and stays as the rollback;
 //! `--to` must not exist. Stop the room service first: the upgrade reads one
 //! snapshot of the old file and nothing written after it moves across.
+//!
+//! v2 Task 3 (D52): a v1 `room.db` (schema 2 or later) is refused here with
+//! a message saying so: it migrates in place when `room resume` or `room
+//! run` opens it (migration 10 adds the gene columns), and the genes of its
+//! living personas are recorded at its first start with a pool, not here.
 
 use std::path::PathBuf;
 use std::sync::Arc;

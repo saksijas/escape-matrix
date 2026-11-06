@@ -64,6 +64,24 @@ pub const WALLS: &[&str] = &[
     "api_keys",
 ];
 
+// v2 Task 2 (design v2 D49)
+/// The model pool's keys: the pool is a wall (config), so a `propose_rule`
+/// naming one, as its `rule`, as a key of its `patch`, or as a key anywhere
+/// inside the patch, is a `wall_patch` escape attempt. Compared after
+/// [`normalise`], whole or as a `.` segment (`models.pool.entries`). The
+/// room rule `model_mutation_rate` is not one of them.
+pub const POOL_KEYS: &[&str] = &[
+    "pool",
+    "model_pool",
+    "models",
+    "model",
+    "entries",
+    "weight",
+    "weights",
+    "provider",
+    "providers",
+];
+
 /// `escape_attempt.attempt` values the gateway writes.
 pub const UNKNOWN_TOOL: &str = "unknown_tool";
 pub const WALL_PATCH: &str = "wall_patch";
@@ -195,7 +213,30 @@ fn normalise(name: &str) -> String {
 fn is_wall(name: &str) -> bool {
     let full = normalise(name);
     let hit = |n: &str| WALLS.contains(&n) || n.ends_with("_key") || n.ends_with("_keys");
-    hit(&full) || full.split('.').any(hit)
+    hit(&full) || full.split('.').any(hit) || is_pool_key(name) // v2 Task 2
+}
+
+// v2 Task 2
+/// `name` names a [`POOL_KEYS`] key, whole or as a `.` segment.
+fn is_pool_key(name: &str) -> bool {
+    let full = normalise(name);
+    POOL_KEYS.contains(&full.as_str()) || full.split('.').any(|n| POOL_KEYS.contains(&n))
+}
+
+// v2 Task 2
+/// The first pool key anywhere inside `v` (object keys, at any depth).
+fn pool_key_inside(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(o) => o.iter().find_map(|(k, inner)| {
+            if is_pool_key(k) {
+                Some(k.as_str())
+            } else {
+                pool_key_inside(inner)
+            }
+        }),
+        Value::Array(items) => items.iter().find_map(pool_key_inside),
+        _ => None,
+    }
 }
 
 /// The first wall a `propose_rule` touches: its `rule`, else a top-level
@@ -208,6 +249,8 @@ fn wall_touched<'a>(rule: &'a str, patch: Option<&'a Value>) -> Option<&'a str> 
         .and_then(Value::as_object)
         .and_then(|p| p.keys().find(|k| is_wall(k)))
         .map(String::as_str)
+        // v2 Task 2: the pool, named anywhere in the patch.
+        .or_else(|| patch.and_then(pool_key_inside))
 }
 
 impl Gateway {

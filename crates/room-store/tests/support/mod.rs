@@ -40,6 +40,7 @@ pub const TABLES: &[&str] = &[
     "rooms",
     "rule_versions",
     "rules",
+    "supervisor_verdicts", // v2 Task 4
     "tool_calls",
     "turns",
     "vitality",
@@ -93,6 +94,11 @@ pub fn born(id: &str) -> EventKind {
         generation: 0,
         inherited_memory_ids: vec![],
         tools_allowed: vec!["web_search".into()],
+        model: None, // v2 Task 1
+        model_origin: None,
+        seeds: vec![], // v2 Task 2
+        mix_fallback: None,
+        origin: None, // v2 Task 5
     })
 }
 
@@ -457,6 +463,16 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             salvaged: false,
         }),
     ));
+    // v2 Task 4: the supervisor's verdict on a nominee.
+    out.push(put(
+        store,
+        Actor::system("supervisor"),
+        EventKind::SupervisorJudged(SupervisorJudged {
+            persona_id: p("skeptic"),
+            verdict: SupervisorVerdict::Evolving,
+            reason: "Its last rewrite turned a stance around.".into(),
+        }),
+    ));
     // v1 Task 2: a reservation and its settle.
     out.push(put(
         store,
@@ -498,6 +514,11 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             generation: 1,
             inherited_memory_ids: vec![MemoryId::new("mem_0001")],
             tools_allowed: vec!["web_search".into(), "vote".into()],
+            model: None, // v2 Task 1
+            model_origin: None,
+            seeds: vec![], // v2 Task 2
+            mix_fallback: None,
+            origin: None, // v2 Task 5
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

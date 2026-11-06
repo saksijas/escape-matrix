@@ -231,6 +231,23 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("birth_day", e.day.map_or(Value::Null, int))
                 .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
                 .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
+                // v2 Task 1: the gene, NULL without one.
+                .set("model_provider", opt(p.model.as_ref().map(|m| m.provider.as_str())))
+                .set("model_name", opt(p.model.as_ref().map(|m| m.model.as_str())))
+                .set(
+                    "model_reasoning",
+                    match p.model.as_ref().and_then(|m| m.reasoning) {
+                        Some(r) => text(enum_str(&r)?),
+                        None => Value::Null,
+                    },
+                )
+                .set(
+                    "model_origin",
+                    match &p.model_origin {
+                        Some(o) => json(o)?,
+                        None => Value::Null,
+                    },
+                )
                 .room(e)?,
         ],
         K::PersonaVersioned(p) => {
@@ -449,7 +466,28 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("dropped", json(&p.dropped)?)
                 .set("compacted", opt_string(&p.compacted)),
         ],
+        // v2 Task 4 (D45, D50): the supervisor's outcome, in its room.
+        K::SupervisorJudged(p) => vec![
+            Row::new("supervisor_verdicts", e)?
+                .room(e)?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("day", int(day_required(e)?))
+                .set("verdict", text(enum_str(&p.verdict)?))
+                .set("reason", text(&p.reason)),
+        ],
+        K::SupervisorFailed(p) => vec![
+            Row::new("supervisor_verdicts", e)?
+                .room(e)?
+                .set("persona_id", text(p.persona_id.as_str()))
+                .set("day", int(day_required(e)?))
+                .set("verdict", text("failed"))
+                .set("reason", text(&p.reason)),
+        ],
         K::RoomPaused(_)
+        | K::StagnationNominated(_) // v2 Task 4: events only
+        | K::StagnationDeferred(_) // v2 final fix wave (C1): events only
+        | K::ChildWished(_) // v2 Task 5: events only
+        | K::ChildWishLapsed(_)
         | K::ChronicleFailed(_) // chronicler: events only
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
@@ -471,7 +509,12 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::HumanReplied(_)
         | K::HumanSilent(_)
         | K::KillPulled(_)
-        | K::StoreUpgraded(_) => vec![], // v1 Task 1
+        | K::StoreUpgraded(_) // v1 Task 1
+        // v2 Task 3: events only; `Store::persona_gene` and
+        // `Store::model_switch` read them from the log.
+        | K::PersonaGeneRecorded(_)
+        | K::PersonaModelFallback(_)
+        | K::PersonaModelRestored(_) => vec![],
     };
     Ok(rows)
 }

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::engine::{Engine, EngineError};
 use crate::prompt::{OpenVoteLine, cap};
-use crate::rules::validate_patch;
+use crate::rules::validate_room_patch; // v2 Task 2
 
 /// The actor of `vote.called` / `vote.closed`: the chair runs the votes.
 pub const CHAIR_ACTOR: &str = "chair";
@@ -74,7 +74,11 @@ fn propose(
             "propose_rule needs a patch, like {}.",
             example(PROPOSE_RULE)
         )),
-        Some(p) => validate_patch(&rule, p, &living_ids(engine)?),
+        // v2 Task 2: a pool-only rule needs the room to have it.
+        Some(p) => {
+            let living = living_ids(engine)?;
+            validate_room_patch(&engine.store.lock(), &engine.room_id, &rule, p, &living)
+        }
     };
     let value = match checked {
         Ok(v) => v,
@@ -321,7 +325,8 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
     }
     // Checked again against the room as it is now: a chair patch's
     // moderator may have been retired since the call (D11).
-    let value = match validate_patch(rule, patch, living) {
+    let checked = validate_room_patch(&engine.store.lock(), &engine.room_id, rule, patch, living);
+    let value = match checked {
         Ok(v) => v,
         Err(reason) => {
             engine.append(

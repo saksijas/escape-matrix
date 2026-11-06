@@ -1,151 +1,181 @@
-# Handover — 2026-11-06 (after v1)
+# Handover — 2026-11-06 (after v2)
 
 ## State
 
-- **v0 and v1 are built.** v0 (PR #7) and v1 Tasks 1–10 (branch
-  `v1-build`) are done; every v1 task was reviewed. fmt and clippy
-  (`-D warnings`) are clean and `cargo test --workspace` is green. Nothing
-  has ever called a paid API.
-- **What v1 adds** (design `docs/superpowers/specs/2026-11-06-escape-matrix-v1-design.md`;
-  real interfaces in the v1 sections at the end of
-  `docs/plans/v0-as-built.md`):
-  - up to `world.room_cap` rooms (default 3) in one `room.db` and one
-    `room run` process, each with its own cast and lineage, never reading
-    each other's rows;
-  - one budget gate for all rooms: every call reserves its estimate, then
-    settles; the week ($75) and the day ($12) are shared, each room has a
-    hard ($5) and a soft ($3.50) day cap; a full window is waited out, a
-    call that can never fit parks only its room;
-  - the room commons (`note_commons`), meaning-based retrieval with
-    embeddings (word overlap as the fallback), relationship `respect` and
-    `warmth`;
-  - a weekly drift auditor that quarantines corrupted distilled notes
-    (never edits them);
-  - real email: the service mails each `email_user` action the operator
-    approved, at most once, to `[contact] to` over `[smtp]`;
-  - `room serve`, a read-only web view on 127.0.0.1 (SSH tunnel only), and
-    `room read transcript --follow`;
-  - `room upgrade --from <v0.db> --to <new.db>` for a v0 database.
-- **Acceptance:** `crates/room-e2e/tests/acceptance_v1.rs`: three rooms ×
-  seven sim days on the mock with every v1 feature live, replay byte-equal
-  per room and for the whole DB, spend never over any cap at any point of
-  the log, no row ever updated, no secret in any export, report or web
-  page.
-- **Final review fix wave** (after the whole-branch review): a provider
-  outage now fails the room even beside a binding soft cap (C1; the retry
-  window is the room's failure streak, from the log), retry waits observe
-  the R12 halt (M4), SMTP errors are scrubbed of base64 credentials and
-  the recipient (I1), and room-less events (`store.upgraded`, digests) are
-  exported to `exports/_shared/events.jsonl` and replayed (M1). Report:
-  `.superpowers/sdd/v1-plan/final-fix-report.md`.
-- **Ledger:** v1 actuals in `docs/ledger.md` are added by the controller
-  after the final review.
-- **Source of truth:** the v0 design
-  `docs/superpowers/specs/2026-11-05-escape-matrix-mvp-design.md`, the v1
-  design above, `docs/plans/v0-as-built.md`, and the decision log
-  `docs/decisions/2026-11-06-overnight-build.md`.
+- **v0, v1 and v2 are built.** v2 Tasks 1–7 and the final-review fix
+  wave (V-R14: the retirement cap, the `evolving` cooldown, lock before
+  migrate) are on branch `v2-build`,
+  rebased onto `main` after PR #20 (the optional `[models] chronicler`
+  role). Every task was reviewed. fmt and clippy (`-D warnings`) are clean
+  and `cargo test --workspace` is green. No test calls a paid API.
+- **The first paid run happened on `main`** (room_1, open-weight models on
+  OpenRouter). Its lessons are in design v2 §8a. That live `room.db` is
+  still on schema 9 (main).
+- **What v2 adds** (design
+  `docs/superpowers/specs/2026-11-06-escape-matrix-v2-design.md`; real
+  interfaces in the v2 sections at the end of `docs/plans/v0-as-built.md`):
+  - **A model per persona.** `[models.pool]` holds weighted entries. Each
+    persona draws one at its first birth and keeps it as a hidden gene. A
+    child inherits one parent's gene or, at `model_mutation_rate` (default
+    0.2, votable), redraws it. A clone keeps its gene, and a newcomer draws
+    a fresh one.
+  - **Mixed newcomers.** An immigrant is a blend of two library seeds never
+    seated in the room, plus the random mutation.
+  - **Fallback and restore.** While a gene's model is out of the pool,
+    unpriced or unconfigured, the Moderator runs on `moderator` and
+    everyone else on `persona`. This is recorded once
+    (`persona.model_fallback`), and restored automatically.
+  - **A model-backed supervisor.** It has an optional `[models] supervisor`
+    role and defaults to `moderator`. The numeric `stagnation` rule
+    nominates; one forced `judge` call rules; only both together retire. A
+    failed or clamped judgement keeps the persona. Two engine walls
+    (V-R14, final fix wave): at most one stagnation retirement per room
+    per day (later nominees are `stagnation.deferred`, not judged), and no
+    nomination for 3 days after an `evolving` verdict.
+  - **New stagnation default** (V-R12): "no philosophy rewrite for 3 days".
+    Novelty is shown to the judge only. A room on the exact v0 default is
+    switched once at its first v2 start.
+  - **Chosen parenthood.** Two personas who name each other in the same
+    day's reflection get a child, below `population_max` (default
+    `population + 2`). Kin cannot choose each other (V-R13).
+  - **What Mustafa sees.** A `## Minds` report section, the gene in `room
+    read persona`, the exports, the lineage and the web view. No prompt
+    ever names a model or a provider.
+  - **The chronicler** runs on its own optional `[models] chronicler`
+    role (main's PR #20) and is never gene-routed.
+- **Acceptance:** `crates/room-e2e/tests/acceptance_v2.rs`. Three rooms run
+  for ten sim days on the mock, with a two-model pool, the supervisor and
+  chronicler on their own roles, and embeddings on. Three `room run`s cover
+  the pool, one model out (fallback) and the model back (restore). It
+  checks replay per room and for the whole DB, the cap walk, the
+  append-only check, that no secret appears in the DB, exports, reports or
+  web pages, and that no model id or provider name appears in any recorded
+  request body.
+- **Schema:** 11. Migration 10 adds the gene columns and 11 adds
+  `supervisor_verdicts`. Opening an older `room.db` (schema 2 or later)
+  migrates it **in place**.
+- **Ledger:** the controller adds the v2 actuals to `docs/ledger.md`.
 
-## What to do first: the first paid run (Mustafa's; Task 13)
+## What to do first: switch Mustafa's live DB to v2 (Mustafa's steps)
 
-Full steps: `docs/deploy.md` §1–§5. No agent calls a paid API.
+No agent calls a paid API or touches the live `room.db`. Model ids below
+are Mustafa's choice from 2026-11-06 and are **unverified** until checked
+against OpenRouter's model list.
 
-1. **Pick and verify the model IDs.** Every model in `room.toml.example`
-   is marked `# unverified`. Choose `models.persona` and `models.moderator`
-   (the auditor runs on the moderator's model) and check each ID against
-   the provider's own model list.
-2. **Copy the real prices into `seeds/prices.json`** from the providers'
-   own pricing pages, and set `verified: true` only after checking. That
-   includes the **embeddings** row (`openai` / `text-embedding-3-small`,
-   or whatever `[embeddings]` names) and the **Brave** search price (D17
-   left a deliberately high placeholder, $0.009 a call).
-3. **First-run caps (ruling R9):** one cheap room.
+1. **Probe Qwen, GLM and Kimi forced-tool calls first.** Use the curl in
+   `docs/deploy.md` *Models per persona* step 4, once per model:
+   `qwen/qwen3.8-flash` and `z-ai/glm-5.3-flash` with reasoning off, and
+   `moonshotai/kimi-k2-0905` (the supervisor, the chronicler and a pool
+   entry) with no reasoning setting. A `null` `tool_calls` fails: use the
+   fallback (`qwen/qwen3.7-flash`, `z-ai/glm-4.7-flash`; for Kimi, a
+   model that passes) and probe that.
+2. **Prices.** Add a row to `seeds/prices.json` for every model below,
+   copied from OpenRouter's own model pages, with `verified: true` only
+   after checking. A paid run refuses any unpriced role or pool model.
+3. **`room.toml`, pool included, before the first v2 start.** Add the
+   roles **and `[models.pool]` now**, in the same edit. The pool is what
+   makes the first v2 start record each living persona's gene
+   (`persona.gene_recorded`) and seed the `model_mutation_rate` rule.
+   Without a pool neither is recorded, and births draw no gene; both
+   follow only at the first start or day start that has a pool. Add it
+   now so the genes date from the first v2 day.
 
    ```toml
-   [caps]
-   weekly_usd_cap = 5.0
-   usd_per_day = 5.0
-   usd_per_room_day = 5.0
-   [world]
-   room_cap = 1
-   cost_pressure_usd_per_day = 2.0
+   [models]
+   moderator  = { ... }   # unchanged
+   persona    = { ... }   # unchanged
+   supervisor = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+   chronicler = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # unverified
+
+   [models.pool]
+   entries = [
+     { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" }, # unverified
+     { provider = "openrouter", model = "qwen/qwen3.8-flash", weight = 2, reasoning = "off" },         # unverified
+     { provider = "openrouter", model = "z-ai/glm-5.3-flash", weight = 2, reasoning = "off" },         # unverified
+     { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 },                       # unverified
+   ]
    ```
 
-   Several rooms on a first run need soft ≤ day ÷ `room_cap`. Set the
-   providers' prepaid credit to match, auto-reload off.
-4. **Keys:** on the VPS in `/etc/room/room.env` only (mode 0600, owner
-   `room`); on a laptop in `room.env` at the repo root (git-ignored).
-   Never in git, a ticket or a chat. `OPENAI_API_KEY` turns embeddings on;
-   without it retrieval stays word overlap.
-5. **Email (optional):** `[contact] to` set on the server only, and the
-   `ROOM_SMTP_*` lines in `/etc/room/room.env` (`docs/deploy.md` *Email*).
-   No real address is committed anywhere; templates use
-   `you@example.invalid`.
-6. **HTTPS:** after the first real call, check every recorded
-   `model.request` URL is `https://` and the provider you chose
-   (`docs/deploy.md` §4 step 6).
+   Set `reasoning = "off"` wherever the model supports it. Kimi K2-0905 is
+   believed not to be a reasoning model; that is **unverified**, and the
+   step-1 probe is the check. If the supervisor ever replies without its
+   tool (`supervisor.failed`), move it to a non-reasoning model.
+4. **Stop the service, then back up the DB** (`docs/deploy.md` §6 and
+   §7). Opening the DB with the v2 binary **migrates it in place** (9 →
+   11), and there is no way back on the same file. Keep the backup as the
+   rollback. v2 refuses to migrate a DB another `room` process holds:
+   `room run`, `resume` and the append-only commands (`approve`, `reply`,
+   `nudge`, `chronicle`, `read`) say "Stop it first" and leave the DB on
+   schema 9 while the old service runs.
+5. **Start v2** (`room run`). Expect these recorded system events at each
+   room's first v2 start, once each:
+   - `rule.applied` seeding `model_mutation_rate` (pool configured, step 3);
+   - a `persona.gene_recorded` per living persona (pool configured): the
+     route it ran on, so `moderator` for the Moderator and `persona` for
+     the rest;
+   - `rule.applied` switching `stagnation` to the new default. **Both
+     rooms** get it: both are still on the exact v0 value.
 
-## What to watch after the first paid days
+   A recorded gene that is not in the pool runs on its role's route. When
+   that route is the gene itself, nothing more is recorded. Births from
+   then on draw from the pool.
 
-- **Stagnation novelty vs the 0.2 threshold** (`vitality.computed`;
-  `rules.stagnation.memory_novelty_lt = 0.2`). It was set without real
-  model output or real embeddings. If every persona sits far above or
-  below it, nobody (or everybody) stagnates: bring Mustafa the observed
-  spread and a proposed value.
-- **`reflection.failed`** per persona per day: a model that cannot follow
-  the reflect or distill schema starves its own memory and identity.
-- **`embed.disabled_for_day`**: the embeddings provider failed once that
-  day and the room fell back to word overlap. One a week is weather; one
-  a day is a key, price or endpoint problem.
-- **`audit.failed`**: the auditor's reply was malformed twice, or its
-  provider failed; those notes wait for next week's pass. Repeated
-  failures mean the moderator model cannot follow the audit schema.
-- **The first real SMTP send** in `room read actions` (field `send`): it
-  should read `sent` with a `message_id`. `failed` shows the scrubbed
-  server error; `unknown` means the process stopped mid-send and it will
-  never be resent.
-- **Spend:** `room read costs`, the reports' Spend section, `/spend` in the
-  web view, and `budget.clamped` / `room.paused` rows (`day_soft` is
-  normal on busy days; `parked:` needs you).
+   **A paused room** (room_1) takes these steps only when it is next
+   resumed (`room resume --room-id room_1`), not at the `room run` that
+   migrates the DB.
+
+   **The first evolution tick.** Under the new default every persona that
+   has not rewritten its philosophy in the last 3 days is nominated
+   (`stagnation.nominated`), which on the live DB may be every living
+   persona. At most **one persona per room per day** is retired (an
+   engine wall, V-R14): nominees are judged longest no-rewrite streak
+   first, the first `stagnant` retires, and the rest are recorded as
+   `stagnation.deferred` without a judge call. Expect about one judge call
+   per room that day, more only when earlier nominees are judged
+   `evolving`. A persona judged `evolving` is not nominated again for 3
+   days; a deferred one may be nominated again the next day.
+
+## What to watch after the switch
+
+- **`## Minds`** in each daily report: living personas, births and
+  retirements per model, spend per model, and supervisor verdicts per
+  model. If one model family is never judged `stagnant` while the others
+  are, the judge may favour its own family (the bias guard).
+- **`supervisor.failed`**: the judge's model did not make its forced
+  call, or its provider failed. Nobody retires that day. Repeated
+  failures mean the supervisor needs another model.
+- **`persona.model_fallback`**: a pool model was removed, unpriced, or its
+  provider dropped. The persona keeps its gene and returns when the model
+  is back.
+- **Nomination rate**: with "no rewrite for 3 days", personas that stop
+  rewriting are nominated daily. Judge calls are capped by the walls: at
+  most one retirement per room per day (later nominees are
+  `stagnation.deferred`, no call), and no nomination for 3 days after an
+  `evolving` verdict.
+- **`child.wished` / `child.wish_lapsed`**: how often personas choose
+  children, and why wishes lapse (`full`, one a day, blend failed, kin).
+- **`reflection.failed`** per model: a pool model that cannot follow the
+  reflect schema starves its personas' memory and identity, and selection
+  will remove them.
+- **Spend**: `room read costs`, the reports' Spend section, `/spend` in the
+  web view. A stronger pool model spends its room's budget faster.
 
 ## Known limitations (accepted; not bugs to fix now)
 
-v1:
-- A provider outage longer than the retry window exits 1 (final review
-  C1: the window is the room's failure streak, from the log, across budget
-  pauses and restarts), systemd restarts it, each restart fails at its
-  first failed attempt, and the start limit (20 an hour) stops the unit.
-  Nothing restarts it after that: `systemctl status room` shows `failed`
-  (`start-limit-hit`); `systemctl reset-failed room` and start it once the
-  provider is back (`docs/deploy.md` §5). A restart while the provider is
-  still down gets no retries at all (its streak is past the window).
-- A parked room parks again on every restart until its cap is raised;
-  unparking one room needs the service stopped (`docs/deploy.md` §6).
-- A halted room stops at its next poll: up to 60 s of real time during a
-  budget wait.
-- The first failed embed of a day still costs one router retry window
-  (about 10 minutes of real time) per room.
-- One malformed approved-email payload row blocks the whole outbox poll
-  (Task 8 m6).
-- Exports do not mark quarantined memories; the web view does.
-- Web view: ids are not percent-encoded in URLs; the live tail omits day
-  headings; `/spend` shows the caps of the last room.
-- A crash between two calls of one structured end-of-day step (audit,
-  distill) can repeat a paid call on the same day's resume.
+v2 (deferred review minors):
+- `--history` / `vN` exports carry no gene, and the lineage text tree
+  shows no model (T6 m2, m3). `lineage.json` and `room read persona` do.
+- The judge's input shows relationship numbers without filtering
+  quarantined memories (T4 m4).
+- A mock run with no fixture for a newcomer's blend stops the day instead
+  of falling back to one seed (T3 m6, test-only).
+- A gene-less clone gets a `persona.gene_recorded` at the next day start
+  (T3 m2, documented).
+- The acceptance golden `tests/e2e/artifacts/acceptance_v2.e2e.jsonl` is
+  about 4 MB.
 
-Carried from v0:
-- Envelope-day duplication in `PersonaRetired` / `MemoryWritten`.
-- No ordering trigger on `days`.
-- A retry after a kill or clamp mid-turn drops the first response's tool
-  calls from the escape log.
-- The `_key` wall rule is conservative.
-- Open votes stay open when a run ends.
-- `pace()` is not kill-aware (stop-all can take up to `min_day_seconds`).
-- A kill in the middle of a search leaves an unpaired `tool.called`.
-- Releasing stop-all is not undone if the resume that follows fails.
-- The exports tarball in backups is not point-in-time with the db copy.
-- SIGTERM in the middle of a model call leaves a billed call unrecorded.
-- Prompt caching (design §5.9) is not implemented.
-- N+1 retrieval queries per turn.
+v1 and v0 limitations are unchanged; see the v1 handover in git history
+(`git show 2a3aa9e:docs/HANDOVER.md`).
 
 ## Plugins and skills
 
@@ -156,11 +186,12 @@ in `.agents/skills/` for non-Claude agents.
 
 ## Next agent: start here
 
-1. Read `CLAUDE.md`, `AGENTS.md`, both designs, `docs/plans/v0-as-built.md`
-   (v1 sections last) and the decision log.
-2. Do not call a paid API. The first paid run is Mustafa's; help him with
-   the checklist above if asked.
-3. After the first paid days, read the reports and the numbers under
-   "What to watch", and bring Mustafa a recommendation (stagnation
-   threshold, caps, `room_cap`) before any v2 work (rooms that see each
-   other).
+1. Read `CLAUDE.md`, `AGENTS.md`, the designs (v0, v1, v2),
+   `docs/plans/v0-as-built.md` (v2 sections last) and the decision log.
+2. Do not call a paid API, and never read or open the live `room.env`,
+   `room.toml` or `room.db`. The switch above is Mustafa's. Help with the
+   checklist if asked.
+3. After a few v2 days, read the Minds sections and bring Mustafa what
+   they show: verdicts per model, spend per model, and whether the
+   nomination rate is sane. Get that before v3 (rooms meet, design v2
+   §10).

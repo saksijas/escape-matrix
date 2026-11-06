@@ -1370,3 +1370,56 @@ fn chronicle_backfills_an_ended_day_once() {
     assert!(out.contains("already has its story"), "{out}");
     assert_eq!(rig.kinds().len(), kinds.len(), "never a duplicate");
 }
+
+// v2 final fix wave (I4)
+fn user_version(path: &Path) -> u32 {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = rusqlite::Connection::open_with_flags(path, flags).unwrap();
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// An older `room` service is running a v1 `room.db` (it holds the room
+/// lock) when the operator starts this binary: no command migrates the DB
+/// under it. `run`, `resume` and the append-only commands are refused,
+/// told to stop the service first, and the DB stays at its version. Once
+/// nothing holds the lock, a command migrates it.
+#[test]
+fn migration_needing_open_is_refused_while_the_lock_is_held() {
+    let rig = Rig::mock("main_day_one.mock.json", "action_queue.search.json", "");
+    let db = rig.path("room.db");
+    std::fs::copy(repo().join("tests/e2e/fixtures/v1_day_one/room.db"), &db).unwrap();
+    let old = user_version(&db);
+    assert!(
+        old < room_store::SCHEMA_VERSION,
+        "a DB that needs migrating"
+    );
+
+    // The running service's lock (`try_lock`: an exclusive transaction on
+    // `<paths.db>.lock`).
+    let held = rusqlite::Connection::open(rig.path("room.db.lock")).unwrap();
+    held.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    for args in [
+        &["run"][..],
+        &["resume", "--room-id", "room-v1"],
+        &["approve", "act_nope"],
+        &["reply", "act_nope", "hello"],
+        &["nudge", "hello"],
+        &["read", "actions"],
+    ] {
+        let out = rig.run(args);
+        assert!(!out.status.success(), "{args:?} ran beside the service");
+        assert_eq!(user_version(&db), old, "{args:?} migrated the live DB");
+        let err = stderr(&out);
+        assert!(err.contains("Stop it first"), "{args:?}: {err}");
+        assert!(
+            err.contains(&format!("schema version {old}")),
+            "{args:?}: {err}"
+        );
+    }
+    drop(held);
+
+    // Nothing runs it now: an append-only command may migrate it.
+    rig.ok(&["read", "actions"]);
+    assert_eq!(user_version(&db), room_store::SCHEMA_VERSION);
+}

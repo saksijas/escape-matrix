@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use room_core::config::{Caps, ModelRef, Reasoning};
+use room_core::config::{Caps, ModelRef, Pool, Reasoning}; // v2 Task 1: Pool
 use room_core::event::{Actor, Cost};
 use room_core::id::{EventId, GroupId, PersonaId, RoomId, SessionId, TurnId, prefix};
 use room_core::json::{Embedding, Finite};
@@ -43,9 +43,14 @@ pub const AUDITOR_ACTOR: &str = "auditor";
 /// The chronicler's actor id (`system/chronicler`). Like the auditor's,
 /// its calls fail soft (`chronicle.failed`) and stay out of the streak.
 pub const CHRONICLER_ACTOR: &str = "chronicler";
+// v2 Task 4 (design v2 §5.4, D50)
+/// The supervisor's actor id (`system/supervisor`). Like the auditor's,
+/// its calls fail soft (`supervisor.failed`, no retirement) and stay out
+/// of the streak.
+pub const SUPERVISOR_ACTOR: &str = "supervisor";
 /// The system actors whose calls never start or end a room's failure
 /// streak.
-const SOFT_ACTORS: &[&str] = &[AUDITOR_ACTOR, CHRONICLER_ACTOR];
+const SOFT_ACTORS: &[&str] = &[AUDITOR_ACTOR, CHRONICLER_ACTOR, SUPERVISOR_ACTOR]; // v2 Task 4
 
 // Final whole-branch review M4
 /// A process's halt signal (R12): set once, to the room that failed. The
@@ -175,9 +180,51 @@ pub struct Router {
     backends: BTreeMap<String, Backend>,
     /// Final whole-branch review M4: the halt of the run using this router.
     halt: Mutex<Option<HaltSignal>>,
+    /// v2 Task 1 (D47): `[models.pool]`, every entry backed and priced
+    /// ([`Router::with_pool`]). `None`: v1, no genes.
+    pool: Option<Pool>,
 }
 
-struct Route<'a> {
+// v2 Task 1 (design v2 §5.3, D48, D51)
+/// Where a chat call goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A configured role (`moderator`, `persona`, …): every system call,
+    /// and a persona call without a gene.
+    Role(String),
+    /// A persona's gene, still in the pool, backed and priced.
+    Gene(ModelRef),
+    /// A persona whose gene left the pool (or its provider or price): it
+    /// runs on `role` and keeps its gene (D51). v2 Task 3 fix round 1
+    /// (V-R10): `role` is the persona's own, `moderator` for the Moderator
+    /// and `persona` for every other persona.
+    Fallback { gene: ModelRef, role: String },
+}
+
+/// The role a [`Route::Fallback`] runs on for every persona but the
+/// Moderator (D51; V-R10).
+pub const FALLBACK_ROLE: &str = "persona";
+
+// v2 Task 3 fix round 1 (V-R10, V-R11)
+/// A persona-owned call that cannot go to its gene: the model it runs on
+/// instead (its role's) and why. The one predicate behind both routing
+/// ([`Router::persona_route`]) and the recorded `persona.model_fallback`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneFallback {
+    pub using: ModelRef,
+    pub reason: &'static str,
+}
+
+// v2 Task 3 (D51): why a gene cannot be called, as recorded on
+// `persona.model_fallback`.
+/// The gene's provider is not configured (no backend).
+pub const GENE_PROVIDER_UNCONFIGURED: &str = "provider not configured";
+/// The price table has no row for the gene.
+pub const GENE_UNPRICED: &str = "not priced";
+/// The gene is not in `[models.pool]` (or there is no pool).
+pub const GENE_NOT_IN_POOL: &str = "not in the pool";
+
+struct Backed<'a> {
     provider: &'a str,
     model: &'a str,
     price: &'a Price,
@@ -191,7 +238,89 @@ impl Router {
             prices,
             backends,
             halt: Mutex::new(None),
+            pool: None, // v2 Task 1
         }
+    }
+
+    // v2 Task 1 (D47)
+    /// This router with `pool` (`None`: no pool, v1). Refuses an entry the
+    /// router cannot call: no backend for its provider, or no price row
+    /// (boot refuses, so no gene is ever drawn that cannot be paid for).
+    pub fn with_pool(mut self, pool: Option<Pool>) -> Result<Self, RouterError> {
+        if let Some(p) = &pool {
+            for e in &p.entries {
+                self.route(&e.model.provider, &e.model.model)?;
+            }
+        }
+        self.pool = pool;
+        Ok(self)
+    }
+
+    /// The pool genes are drawn from, if one is configured.
+    pub fn pool(&self) -> Option<&Pool> {
+        self.pool.as_ref()
+    }
+
+    // v2 Task 1 (D48, D51)
+    /// Where a persona-owned call goes: its gene while that is in the pool
+    /// and callable; [`Route::Fallback`] when the gene left the pool, its
+    /// provider or its price; the `persona` role when it has no gene.
+    /// v2 Task 3 fix round 1 (V-R10): `role` is the persona's own role
+    /// (`moderator` for the Moderator, else `persona`): what a persona
+    /// without a gene runs on, and what an uncallable gene falls back to.
+    pub fn persona_route(&self, gene: Option<&ModelRef>, role: &str) -> Route {
+        let Some(g) = gene else {
+            return Route::Role(role.to_owned());
+        };
+        // v2 Task 3: one predicate for routing and for the recorded
+        // fallback.
+        match self.gene_fallback(g, role) {
+            None => Route::Gene(g.clone()),
+            Some(_) => Route::Fallback {
+                gene: g.clone(),
+                role: role.to_owned(),
+            },
+        }
+    }
+
+    // v2 Task 3 fix round 1 (V-R10, V-R11)
+    /// Whether a persona-owned call with `gene` falls back, and to what:
+    /// `None` when the gene can be called, and also (V-R11) when `role`'s
+    /// model is the gene itself (same provider, model and reasoning), since
+    /// the call is then exactly the gene's. `None` too when `role` is not
+    /// configured: the call then fails on the gene, not silently elsewhere.
+    pub fn gene_fallback(&self, gene: &ModelRef, role: &str) -> Option<GeneFallback> {
+        let reason = self.gene_unavailable(gene)?;
+        let using = self.cfg.roles.get(role)?;
+        (using != gene).then(|| GeneFallback {
+            using: using.clone(),
+            reason,
+        })
+    }
+
+    // v2 Task 3 (D51)
+    /// Why `gene` cannot be called now, or `None` when it can: its provider
+    /// has no backend ([`GENE_PROVIDER_UNCONFIGURED`]), it has no price
+    /// ([`GENE_UNPRICED`]) or it is not in the pool ([`GENE_NOT_IN_POOL`]),
+    /// checked in that order (a pool entry is always backed and priced, so
+    /// the first two name the more specific cause).
+    pub fn gene_unavailable(&self, gene: &ModelRef) -> Option<&'static str> {
+        if !self.backends.contains_key(&gene.provider) {
+            return Some(GENE_PROVIDER_UNCONFIGURED);
+        }
+        if self.prices.get(&gene.provider, &gene.model).is_none() {
+            return Some(GENE_UNPRICED);
+        }
+        if !self.pool.as_ref().is_some_and(|p| p.contains(gene)) {
+            return Some(GENE_NOT_IN_POOL);
+        }
+        None
+    }
+
+    // v2 Task 3 (D51, D52)
+    /// The model a role routes to (`[models] <role>`), if configured.
+    pub fn role_model(&self, role: &str) -> Option<&ModelRef> {
+        self.cfg.roles.get(role)
     }
 
     // Final whole-branch review M4
@@ -243,7 +372,7 @@ impl Router {
         scrub(s, &keys)
     }
 
-    fn route<'a>(&'a self, provider: &'a str, model: &'a str) -> Result<Route<'a>, RouterError> {
+    fn route<'a>(&'a self, provider: &'a str, model: &'a str) -> Result<Backed<'a>, RouterError> {
         let price = self
             .prices
             .get(provider, model)
@@ -255,7 +384,7 @@ impl Router {
             .backends
             .get(provider)
             .ok_or_else(|| RouterError::UnknownProvider(provider.to_owned()))?;
-        Ok(Route {
+        Ok(Backed {
             provider,
             model,
             price,
@@ -270,13 +399,33 @@ impl Router {
         gate: &BudgetGate,
         ctx: &CallContext,
         role: &str,
+        req: ChatRequest,
+    ) -> Result<ChatOutcome, RouterError> {
+        self.chat_route(gate, ctx, &Route::Role(role.to_owned()), req)
+            .await
+    }
+
+    // v2 Task 1 (D48)
+    /// [`Router::chat`] to `route`: a role, a gene (priced at the gene's
+    /// own price, through the same gate) or a fallback.
+    pub async fn chat_route(
+        &self,
+        gate: &BudgetGate,
+        ctx: &CallContext,
+        route: &Route,
         mut req: ChatRequest,
     ) -> Result<ChatOutcome, RouterError> {
-        let m = self
-            .cfg
-            .roles
-            .get(role)
-            .ok_or_else(|| RouterError::UnknownRole(role.to_owned()))?;
+        let role = |r: &str| {
+            self.cfg
+                .roles
+                .get(r)
+                .ok_or_else(|| RouterError::UnknownRole(r.to_owned()))
+        };
+        let m = match route {
+            Route::Role(r) => role(r)?,
+            Route::Gene(g) => g,
+            Route::Fallback { role: r, .. } => role(r)?, // v2 Task 3 fix round 1 (V-R10)
+        };
         let route = self.route(&m.provider, &m.model)?;
         let cap = self.cfg.caps.max_tokens_per_call;
         req.max_tokens = req.max_tokens.min(cap);
@@ -329,7 +478,7 @@ impl Router {
         &self,
         gate: &BudgetGate,
         ctx: &CallContext,
-        route: &Route<'_>,
+        route: &Backed<'_>,
         reasoning: Option<Reasoning>,
         req: &ChatRequest,
         retry_reason: Option<&str>,
@@ -467,7 +616,7 @@ impl Router {
         gate: &BudgetGate,
         ctx: &CallContext,
         purpose: ModelPurpose,
-        route: &Route<'_>,
+        route: &Backed<'_>,
         http: HttpRequest,
         estimate: Usage,
         retry_reason: Option<&str>,
@@ -481,6 +630,7 @@ impl Router {
             round: ctx.round,
             slot: ctx.slot,
             kind: ctx.kind,
+            model: Some(route.model.to_owned()), // v2 Task 1
         };
         let scrub = |s: &str| scrub(s, &secrets);
         let est_tokens = estimate.input_tokens + estimate.output_tokens;
@@ -491,7 +641,10 @@ impl Router {
         // Final whole-branch review C1: this call shares the room's streak.
         // Chronicler: nor does the chronicler's.
         let streaked = purpose == ModelPurpose::Chat
-            && !matches!(ctx.kind, CallKind::Audit | CallKind::Chronicle);
+            && !matches!(
+                ctx.kind,
+                CallKind::Audit | CallKind::Chronicle | CallKind::Judge // v2 Task 4
+            );
         let mut last_transient: Option<RouterError> = None;
         loop {
             self.check_kill(gate.store(), ctx)?; // retarget Task 3

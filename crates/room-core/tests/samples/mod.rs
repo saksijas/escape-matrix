@@ -14,6 +14,15 @@ fn p(id: &str) -> PersonaId {
     PersonaId::new(id)
 }
 
+// v2 Task 3
+fn gene(model: &str) -> room_core::config::ModelRef {
+    room_core::config::ModelRef {
+        provider: "mock".into(),
+        model: model.into(),
+        reasoning: None,
+    }
+}
+
 fn m(id: &str) -> MemoryId {
     MemoryId::new(id)
 }
@@ -173,6 +182,11 @@ pub fn all() -> Vec<EventKind> {
             generation: 1,
             inherited_memory_ids: vec![m("mem_0003")],
             tools_allowed: vec!["web_search".into(), "vote".into()],
+            model: None, // v2 Task 1
+            model_origin: None,
+            seeds: vec![], // v2 Task 2
+            mix_fallback: None,
+            origin: None, // v2 Task 5
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
@@ -381,5 +395,66 @@ pub fn all() -> Vec<EventKind> {
         }),
         // Chronicle backfill
         K::ChronicleRequested(ChronicleRequested { day: 3 }),
+        // v2 Task 3
+        K::PersonaGeneRecorded(PersonaGeneRecorded {
+            persona_id: p("skeptic"),
+            model: gene("mock-1"),
+        }),
+        K::PersonaModelFallback(PersonaModelFallback {
+            persona_id: p("skeptic"),
+            gene: gene("mock-b"),
+            using: gene("mock-1"),
+            reason: "not in the pool".into(),
+        }),
+        K::PersonaModelRestored(PersonaModelRestored {
+            persona_id: p("skeptic"),
+            gene: gene("mock-b"),
+        }),
+        // v2 Task 4
+        K::StagnationNominated(StagnationNominated {
+            persona_id: p("skeptic"),
+            signal: StagnationSignal {
+                days: 2,
+                rewrite_delta_lt: f(0.05),
+                memory_novelty_lt: f(0.2),
+                window: vec![
+                    SignalDay {
+                        day: 2,
+                        rewrite_delta: f(0.0),
+                        memory_novelty: f(0.1),
+                    },
+                    SignalDay {
+                        day: 3,
+                        rewrite_delta: f(0.01),
+                        memory_novelty: f(0.0),
+                    },
+                ],
+            },
+        }),
+        K::SupervisorJudged(SupervisorJudged {
+            persona_id: p("skeptic"),
+            verdict: SupervisorVerdict::Evolving,
+            reason: "Its last rewrite turned a stance around.".into(),
+        }),
+        K::SupervisorFailed(SupervisorFailed {
+            persona_id: p("skeptic"),
+            reason: "the judge was clamped".into(),
+        }),
+        // v2 Task 5
+        K::ChildWished(ChildWished {
+            persona_id: p("skeptic"),
+            with: p("innovator"),
+            reason: "We argue well; a child of both would argue better.".into(),
+        }),
+        K::ChildWishLapsed(ChildWishLapsed {
+            a: p("skeptic"),
+            b: p("innovator"),
+            reason: "population full: 6 living of population_max 6".into(),
+        }),
+        // v2 final fix wave (C1)
+        K::StagnationDeferred(StagnationDeferred {
+            persona_id: p("skeptic"),
+            reason: "one retirement a day".into(),
+        }),
     ]
 }
