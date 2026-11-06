@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use room_core::config::MUTATION_OPERATORS;
 use room_core::event::{Actor, By, ByKind, Provenance};
-use room_core::id::{EventId, PersonaId, RoomId};
+use room_core::id::{EventId, RoomId};
 use room_core::kinds::{EventKind, RuleApplied};
 use room_store::Store;
 use serde::de::DeserializeOwned;
@@ -311,11 +311,9 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 }
 
 /// What `patch` makes `name`'s new value, or a plain-language reason why
-/// it cannot be applied. `living` is the room's living personas now (ruling
-/// D11 checked `chair.moderator_id` against it; v2.1 Task 7 retired the
-/// chair, so no rule reads it today).
-pub fn validate_patch(name: &str, patch: &Value, living: &[PersonaId]) -> Result<Value, String> {
-    let _ = living;
+/// it cannot be applied. (v2.1 Task 7 fix round 1: no rule reads the
+/// living set any more since the chair is retired, so it is not taken.)
+pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
     if !RULES.contains(&name) && !POOL_RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
@@ -356,7 +354,6 @@ pub fn validate_room_patch(
     room: &RoomId,
     name: &str,
     patch: &Value,
-    living: &[PersonaId],
 ) -> Result<Value, String> {
     // Fix round 1: the rules this room has, pool rules included when
     // seeded, so a pooled room's personas learn `model_mutation_rate`.
@@ -376,7 +373,7 @@ pub fn validate_room_patch(
             listed.join(", ")
         ));
     }
-    validate_patch(name, patch, living)
+    validate_patch(name, patch)
 }
 
 /// A JSON value shortened for an error message.

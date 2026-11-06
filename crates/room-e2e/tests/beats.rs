@@ -387,7 +387,6 @@ async fn moderator_is_ordinary() {
     let err = room_engine::rules::validate_patch(
         "chair",
         &serde_json::json!({"value": {"moderator_id": "innovator", "moderator_last": true, "challenge_every": 0}}),
-        &[],
     )
     .unwrap_err();
     assert!(err.contains("not a rule"), "{err}");
@@ -569,5 +568,61 @@ async fn old_room_retires_the_chair_once() {
     {
         assert!(!r.system.contains("- chair (v"), "{}", r.system);
     }
+    h.assert_replay_equal();
+}
+
+// v2.1 Task 7 fix round 1. The scenario (`beats_acts.mock.json`), up to
+// five beats: beat 1, the innovator notes on the commons and everyone
+// speaks; beat 2, the innovator says nothing but whispers, the others
+// pass; beats 3 and 4, everyone passes. Ways it can fail:
+// - A note written in a beat reaches a later seat of the same beat
+//   through recall (or the commons block) (`a_note_waits_for_the_next_beat`).
+// - A beat where someone only acts (a whisper, a vote, a search) counts
+//   as silent, so the day ends after beat 3 instead of beat 4 (ruling
+//   O-R11, `acting_is_not_silence`).
+async fn acts_room(h: &Harness) -> Vec<Event> {
+    let cfg = room_e2e::mock_config(KNOBS);
+    let mut engine = start(h, &cfg, "beats_acts");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    events_of(h, ROOM)
+}
+
+#[tokio::test]
+async fn a_note_waits_for_the_next_beat() {
+    let h = Harness::new("beats_note");
+    let ev = acts_room(&h).await;
+    assert_eq!(of(&ev, "commons.noted").len(), 1);
+    let reqs = turn_requests(&ev);
+    for r in reqs.iter().filter(|r| r.beat == 1) {
+        assert!(
+            !r.user.contains("MARK-NOTE"),
+            "{} recalled it:\n{}",
+            r.persona,
+            r.user
+        );
+    }
+    for r in reqs.iter().filter(|r| r.beat == 2) {
+        assert!(r.user.contains("MARK-NOTE"), "{}:\n{}", r.persona, r.user);
+    }
+    h.assert_replay_equal();
+}
+
+#[tokio::test]
+async fn acting_is_not_silence() {
+    let h = Harness::new("beats_acts");
+    let ev = acts_room(&h).await;
+    assert_eq!(of(&ev, "whisper.sent").len(), 1);
+    let beats: Vec<u32> = of(&ev, "turn.requested")
+        .iter()
+        .map(|e| e.round.unwrap())
+        .collect();
+    assert_eq!(beats, [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4], "beat 2 acted");
+    let text = room_engine::report::render(&h.store, &RoomId::new(ROOM), 1).unwrap();
+    assert!(
+        text.contains("The day ended quietly after beat 4: beats 3 and 4 were silent."),
+        "{text}"
+    );
+    h.assert_artifact(&RoomId::new(ROOM));
     h.assert_replay_equal();
 }

@@ -437,11 +437,11 @@ async fn full_population_lapses_the_wish() {
     // Votable, and always inside D8's 2–32.
     use room_engine::rules::validate_patch;
     assert_eq!(
-        validate_patch("population_max", &json!({"value": 8}), &[]).unwrap(),
+        validate_patch("population_max", &json!({"value": 8})).unwrap(),
         json!(8)
     );
     for bad in [json!(1), json!(33), json!("six")] {
-        assert!(validate_patch("population_max", &json!({ "value": bad }), &[]).is_err());
+        assert!(validate_patch("population_max", &json!({ "value": bad })).is_err());
     }
     for bad in ["1", "40"] {
         let toml = knobs(&format!("population_max = {bad}\n"), "", "");

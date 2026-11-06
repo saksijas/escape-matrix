@@ -43,8 +43,8 @@ pub const NOTE_COMMONS: &str = "note_commons";
 /// The most characters one commons note holds.
 pub const NOTE_MAX_CHARS: usize = 500;
 
-// v2.1 Task 2 (design v2.1 A4, A5): free speaking.
-/// Stay silent this beat (v2.1 Task 7: `ask_floor` is gone, A16).
+// v2.1 Task 2 (design v2.1 A4); v2.1 Task 7 (A14): silence.
+/// Stay silent this beat.
 pub const PASS: &str = "pass";
 // v2.1 Task 3 (design v2.1 A7): room norms.
 /// Propose a new norm, an amendment or a repeal; the room votes.

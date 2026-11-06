@@ -168,6 +168,13 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         .filter(|e| matches!(e.body, EventKind::TurnPassed(_)))
         .filter_map(|e| e.turn_id.as_ref())
         .collect();
+    // v2.1 Task 7 fix round 1 (O-R11): turns that called a tool other
+    // than `pass` acted, so their beat was not silent.
+    let acted: Vec<&room_core::id::TurnId> = window
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::ToolCalled(c) if c.tool != "pass"))
+        .filter_map(|e| e.turn_id.as_ref())
+        .collect();
     let mut spoke: BTreeMap<String, u32> = BTreeMap::new();
     let mut silent = 0usize;
     // v2.1 Task 7 (A15): per beat, whether anyone spoke.
@@ -177,6 +184,9 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             let quiet = e.turn_id.as_ref().is_some_and(|id| passed.contains(&id))
                 || crate::beat::is_silent_text(&t.text);
             let heard = beats.entry(e.round.unwrap_or(0)).or_default();
+            if e.turn_id.as_ref().is_some_and(|id| acted.contains(&id)) {
+                *heard = true;
+            }
             if quiet {
                 silent += 1;
                 continue;

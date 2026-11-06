@@ -222,6 +222,7 @@ fn inject(
     query_vec: Option<&Embedding>,
     shown: &[String],
     exclude: &[MemoryId], // v2.1 Task 4: memories of whispers shown this turn
+    before: i64,          // v2.1 Task 7 fix round 1: the beat's snapshot
 ) -> Result<Injected, StoreError> {
     let query = Query {
         text: query,
@@ -238,7 +239,7 @@ fn inject(
                 engine.day,
                 engine.knobs.persona.trust_decay,
             )?,
-            score_notes(&store, &engine.room_id, &query, engine.day, shown)?,
+            score_notes(&store, &engine.room_id, &query, engine.day, shown, before)?,
         )
     };
     // v2.1 Task 4: a whisper shown in its own block is not recalled too.
@@ -566,6 +567,7 @@ pub async fn take_turn(
         query_vec.as_ref(),
         &shown,
         &whisper_memories,
+        snap.before,
     )?;
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)

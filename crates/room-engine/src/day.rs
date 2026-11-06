@@ -266,8 +266,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
 
 // v2.1 Task 7 (design v2.1 A15)
 /// Whether beat `beat` of `day` and the [`crate::beat::QUIET_BEATS`] − 1
-/// before it were fully silent (every turn a pass or no words). Derived
-/// from the log, so a resumed day decides the same.
+/// before it were fully silent: nobody spoke (every turn a pass or no
+/// words) and nobody acted (ruling O-R11: no tool call other than `pass`,
+/// so a turn that only whispers, votes or searches is not silence).
+/// Derived from the log, so a resumed day decides the same.
 fn quiet_since(engine: &Engine, day: u32, beat: u32) -> Result<bool, EngineError> {
     let n = crate::beat::QUIET_BEATS;
     if beat < n {
@@ -277,7 +279,7 @@ fn quiet_since(engine: &Engine, day: u32, beat: u32) -> Result<bool, EngineError
         let turns = engine.store.lock().beat_turns(&engine.room_id, day, b)?;
         let heard = turns
             .iter()
-            .any(|t| !t.passed && !crate::beat::is_silent_text(&t.text));
+            .any(|t| t.acted || (!t.passed && !crate::beat::is_silent_text(&t.text)));
         if turns.is_empty() || heard {
             return Ok(false);
         }

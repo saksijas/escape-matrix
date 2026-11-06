@@ -20,14 +20,8 @@
 //! like any rule off the list (its order, challenge and closing-slot tests
 //! went with `chair.rs`; beats are covered by `room-e2e/tests/beats.rs`).
 
-use room_core::id::PersonaId;
 use room_engine::rules::{RULES, validate_patch};
 use serde_json::{Value, json};
-
-/// The living personas the patches are checked against.
-fn living() -> Vec<PersonaId> {
-    ids(&["moderator", "innovator", "skeptic"])
-}
 
 #[test]
 fn rule_list_is_the_design_list() {
@@ -66,7 +60,7 @@ fn valid_patches_return_their_value() {
         ("mutation_operators", json!([])),
     ];
     for (rule, value) in cases {
-        let got = validate_patch(rule, &json!({ "value": value }), &living());
+        let got = validate_patch(rule, &json!({ "value": value }));
         assert_eq!(got.as_ref(), Ok(value), "{rule} {value}");
     }
 }
@@ -81,7 +75,7 @@ fn rules_off_the_list_are_rejected_by_name() {
         "chair",
         "",
     ] {
-        let err = validate_patch(rule, &json!({"value": 1}), &living()).unwrap_err();
+        let err = validate_patch(rule, &json!({"value": 1})).unwrap_err();
         assert!(err.contains(&format!("`{rule}`")), "{err}");
         assert!(err.contains("rounds_per_day"), "lists the rules: {err}");
     }
@@ -144,12 +138,7 @@ fn patches_outside_each_schema_are_rejected() {
         ("mutation_operators", json!({"value": "amplify"})),
     ];
     for (rule, patch) in bad {
-        let err =
-            validate_patch(rule, patch, &living()).expect_err(&format!("{rule} {patch} accepted"));
+        let err = validate_patch(rule, patch).expect_err(&format!("{rule} {patch} accepted"));
         assert!(err.contains(&format!("`{rule}`")), "not plain: {err}");
     }
-}
-
-fn ids(names: &[&str]) -> Vec<PersonaId> {
-    names.iter().map(|n| PersonaId::new(*n)).collect()
 }

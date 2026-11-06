@@ -2132,6 +2132,21 @@ impl Store {
         )
     }
 
+    // v2.1 Task 7 fix round 1
+    /// [`Store::commons_all`] as the room stood before event `before` (a
+    /// beat's snapshot: notes written during the beat are not recalled).
+    pub fn commons_before(
+        &self,
+        room: &RoomId,
+        before: i64,
+    ) -> Result<Vec<CommonsNote>, StoreError> {
+        self.notes_where(
+            "SELECT note_id, session_id, persona_id, text, cites, day, round FROM commons \
+             WHERE session_id = ?1 AND event_seq < ?2 ORDER BY event_seq",
+            (room.as_str(), before),
+        )
+    }
+
     fn notes_where(
         &self,
         sql: &str,
@@ -2671,6 +2686,9 @@ pub struct HeardTurn {
     pub persona_id: PersonaId,
     pub text: String,
     pub passed: bool,
+    /// v2.1 Task 7 fix round 1 (ruling O-R11): the turn called a tool
+    /// other than `pass` (it acted, even if it said nothing).
+    pub acted: bool,
 }
 
 // v2.1 Task 7
@@ -2724,7 +2742,10 @@ impl Store {
         let sql = format!(
             "SELECT t.event_seq, t.day, t.round, t.persona_id, COALESCE(t.text, ''), \
                EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id \
-                 AND e.kind = 'turn.passed' AND e.turn_id = t.turn_id) \
+                 AND e.kind = 'turn.passed' AND e.turn_id = t.turn_id), \
+               EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id \
+                 AND e.kind = 'tool.called' AND e.turn_id = t.turn_id \
+                 AND json_extract(e.json, '$.payload.tool') != 'pass') \
              FROM turns t WHERE t.session_id = ?1 AND t.phase = 'spoken' AND {cond} \
              ORDER BY t.event_seq"
         );
@@ -2737,6 +2758,7 @@ impl Store {
                 persona_id: PersonaId::new(r.get::<_, String>(3)?),
                 text: r.get(4)?,
                 passed: r.get(5)?,
+                acted: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

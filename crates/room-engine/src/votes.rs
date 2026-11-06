@@ -75,10 +75,7 @@ fn propose(
             example(PROPOSE_RULE)
         )),
         // v2 Task 2: a pool-only rule needs the room to have it.
-        Some(p) => {
-            let living = living_ids(engine)?;
-            validate_room_patch(&engine.store.lock(), &engine.room_id, &rule, p, &living)
-        }
+        Some(p) => validate_room_patch(&engine.store.lock(), &engine.room_id, &rule, p),
     };
     let value = match checked {
         Ok(v) => v,
@@ -335,9 +332,8 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
     if !passed {
         return Ok(());
     }
-    // Checked again against the room as it is now: a chair patch's
-    // moderator may have been retired since the call (D11).
-    let checked = validate_room_patch(&engine.store.lock(), &engine.room_id, rule, patch, living);
+    // Checked again against the room as it is now (D11).
+    let checked = validate_room_patch(&engine.store.lock(), &engine.room_id, rule, patch);
     let value = match checked {
         Ok(v) => v,
         Err(reason) => {
