@@ -98,7 +98,8 @@ pub struct RoomKnobs {
 #[serde(default, deny_unknown_fields)]
 pub struct World {
     /// v1 Task 1: how many rooms one `room.db` may hold (D4: `room start`
-    /// refuses more). At least 1; the default 1 keeps v0 behaviour.
+    /// refuses more). At least 1; `1` keeps v0 behaviour. v1 Task 3 (R7):
+    /// default 3, and `room run` starts missing rooms up to it.
     pub room_cap: u32,
     /// Daily soft cap of one room (v1 Task 2, D34: per room, rolling 24 h
     /// real time): crossing it pauses that room until its window has room
@@ -121,7 +122,7 @@ pub struct World {
 impl Default for World {
     fn default() -> Self {
         Self {
-            room_cap: 1,
+            room_cap: 3,                    // v1 Task 3 (R7)
             cost_pressure_usd_per_day: 3.5, // v1 Task 2 (D34)
             population: 5,
             rounds_per_day: 10,

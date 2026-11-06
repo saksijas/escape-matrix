@@ -93,13 +93,14 @@ spend alerts too.
    run.
 3. **First-run cap**: start small: `weekly_usd_cap = 5.0`,
    `usd_per_day = 5.0`, `usd_per_room_day = 5.0` and `[world]
-   cost_pressure_usd_per_day = 2.0`. v1 (D34): the week and the day are
+   cost_pressure_usd_per_day = 1.5` (v1 Task 3: `room_cap` defaults to 3,
+   and 3 × $1.50 ≤ $5; or set `room_cap = 1` and keep a $2 soft cap). v1 (D34): the week and the day are
    shared by every room; `usd_per_room_day` (hard) and
    `cost_pressure_usd_per_day` (soft) are each room's own. They must nest:
    soft ≤ per-room day ≤ day ≤ week, and `room_cap` × soft ≤ day. The v0
    lifetime caps `usd_per_session` / `max_tokens_per_session` are gone
    (room.toml refuses them). A call whose estimate alone is over a cap
-   parks its room (exit 3 when it is the only one) until you raise the
+   parks its room (the others go on; exit 3 once no room can run) until you raise the
    cap. Raise the caps only after reading the first day's report and
    `room read costs`.
 4. **Verify `seeds/prices.json`** against the providers' own pricing pages

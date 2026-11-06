@@ -184,7 +184,8 @@ async fn persona_speech() {
 #[tokio::test]
 async fn second_room_start_is_refused_and_writes_nothing() {
     let h = Harness::new("second_room_start");
-    let cfg = room_e2e::mock_config("[world]\npopulation = 2\n");
+    // v1 Task 3 (R7): the default cap is 3; this is D4 at a cap of 1.
+    let cfg = room_e2e::mock_config("[world]\nroom_cap = 1\npopulation = 2\n");
     let mock = Arc::new(h.mock("persona_speech"));
     let first = start(&h, &cfg, mock.clone(), None);
     let before = h.store.events(None).unwrap().len();
@@ -207,7 +208,7 @@ async fn second_room_start_is_refused_and_writes_nothing() {
     )
     .err()
     .expect("second start must be refused");
-    // v1 Task 1: D4 refuses more than `world.room_cap` (default 1) rooms.
+    // v1 Task 1: D4 refuses more than `world.room_cap` rooms.
     assert!(
         matches!(err, EngineError::RoomCap { cap: 1, held: 1 }),
         "{err:?}"

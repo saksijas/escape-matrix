@@ -320,7 +320,16 @@ pub fn mock_config(knobs_toml: &str) -> OuterConfig {
 
 /// [`mock_config`] with every USD hard cap (week, day, v1 Task 2: room
 /// day) set to `usd`. The knobs must set a soft cap at most `usd`.
+/// v1 Task 3 (R7): unless the knobs set `room_cap`, it is 1 (the default
+/// 3 rooms at the soft cap would not fit a day cap this small).
 pub fn mock_config_capped(knobs_toml: &str, usd: f64) -> OuterConfig {
+    let knobs_toml = &if knobs_toml.contains("room_cap") {
+        knobs_toml.to_owned()
+    } else if knobs_toml.contains("[world]\n") {
+        knobs_toml.replacen("[world]\n", "[world]\nroom_cap = 1\n", 1)
+    } else {
+        format!("[world]\nroom_cap = 1\n{knobs_toml}")
+    };
     let toml = MOCK_TOML
         .replace(
             "weekly_usd_cap = 75.0",

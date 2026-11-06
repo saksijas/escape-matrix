@@ -23,7 +23,8 @@
 # against all of them before it is sent (`budget.reserved`), and settles
 # at its real cost (`budget.settled`). Also set provider-side prepaid
 # credit limits to match (docs/deploy.md). First paid run: $5 week, $5
-# day, $5 per room and day, and a $2 per-room soft cap.
+# day, $5 per room and day, and a $1.50 per-room soft cap (3 rooms x
+# $1.50 <= $5).
 # Failed calls (HTTP error, transport error, malformed reply) count at
 # their pre-call estimate. A call whose estimate alone is over a cap parks
 # its room (`room.paused` "parked: <scope>") until the cap is raised.
@@ -77,7 +78,7 @@ seeds = "seeds/personas"
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas
 # may change by vote; the caps above are never knobs.
 [world]
-room_cap = 1                     # rooms one room.db may hold (D4); >= 1
+room_cap = 3                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1
 cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox

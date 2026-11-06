@@ -147,10 +147,13 @@ impl Rig {
              [paths]\ndb = \"{db}\"\nexports = \"exports\"\nkill_file = \"{kill}\"\nseeds = \"{seeds}\"\n\n\
              [world]\n{population}rounds_per_day = 2\nmin_day_seconds = 0\n{world}\n\
              [persona]\nmutation_rate = 0.0\n",
-            population = if knobs.contains("population") {
-                ""
-            } else {
-                "population = 3\n"
+            population = match (knobs.contains("population"), knobs.contains("room_cap")) {
+                (true, true) => "",
+                (true, false) => "room_cap = 1\n",
+                (false, true) => "population = 3\n",
+                // v1 Task 3 (R7): `room_cap` defaults to 3; these v0
+                // scenarios run one room, as v0 did.
+                (false, false) => "population = 3\nroom_cap = 1\n",
             },
             db = self.path("room.db").display(),
             kill = self.path("KILL").display(),

@@ -144,10 +144,11 @@ fn config_rejects_soft_caps_above_daily_hard() {
             "{field}: {err:?}"
         );
     };
-    // Three rooms at $3.50 = $10.50 <= $12.
-    ok(&with("room_cap = 1", "room_cap = 3"));
+    // Three rooms at $3.50 = $10.50 <= $12 (v1 Task 3, R7: the example's
+    // default).
+    ok(EXAMPLE);
     // Four rooms at $3.50 = $14 > $12.
-    bad(&with("room_cap = 1", "room_cap = 4"), "world.room_cap");
+    bad(&with("room_cap = 3", "room_cap = 4"), "world.room_cap");
     // The soft cap above the per-room hard cap.
     bad(
         &with(
@@ -156,11 +157,12 @@ fn config_rejects_soft_caps_above_daily_hard() {
         ),
         "cost_pressure_usd_per_day",
     );
-    // Equal is allowed.
+    // Equal is allowed (one room, so the shared day fits it; v1 Task 3).
     ok(&with(
         "cost_pressure_usd_per_day = 3.5",
         "cost_pressure_usd_per_day = 5.0",
-    ));
+    )
+    .replacen("room_cap = 3", "room_cap = 1", 1));
     // The per-room hard cap above the shared daily cap.
     bad(
         &with("usd_per_room_day = 5.0", "usd_per_room_day = 12.5"),
@@ -258,7 +260,7 @@ fn without_knobs() -> String {
 fn knob_defaults_match_design() {
     let k = RoomKnobs::default();
     let w = &k.world;
-    assert_eq!(w.room_cap, 1);
+    assert_eq!(w.room_cap, 3); // v1 Task 3 (R7)
     assert_eq!(w.cost_pressure_usd_per_day, 3.5); // v1 Task 2 (D34)
     assert_eq!(w.population, 5);
     assert_eq!(w.rounds_per_day, 10);
@@ -346,8 +348,14 @@ fn cost_pressure_above_daily_cap_rejected() {
             "{bad}: {err:?}"
         );
     }
-    // Equal to the per-room hard daily cap is allowed (v1 Task 2).
-    OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 5.0")).unwrap();
+    // Equal to the per-room hard daily cap is allowed (v1 Task 2; v1 Task 3:
+    // with one room, so the shared day fits it).
+    OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 5.0").replacen(
+        "room_cap = 3",
+        "room_cap = 1",
+        1,
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -374,7 +382,7 @@ fn knob_ranges_are_checked() {
             "stagnation_days = 0",
             "persona.stagnation_days",
         ),
-        ("room_cap = 1", "room_cap = 0", "world.room_cap"),
+        ("room_cap = 3", "room_cap = 0", "world.room_cap"),
     ] {
         let err = OuterConfig::from_toml_str(&with(from, to)).unwrap_err();
         assert!(
