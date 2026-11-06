@@ -28,6 +28,10 @@
 //!   no vitality, so never subject to stagnation or later births).
 //! - The daily report or the lineage export hides the chosen birth.
 //! - Live projections differ from their replay.
+//!
+//! The bond rule (2026-11-06) is made permissive here ([`PERMISSIVE`]);
+//! `bond_rule.rs` tests it. A room resumed from before the rule runs under
+//! its defaults.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,12 +63,22 @@ const PRICES: &str = r#"{"models": [
     {"provider": "mock", "model": "mock-b", "input_per_mtok": 2.0, "cached_per_mtok": 0.2, "output_per_mtok": 10.0, "verified": false}],
     "search": [{"provider": "brave", "usd_per_call": 0.005, "verified": false}]}"#;
 
+/// The bond rule (2026-11-06), made permissive: these scenarios are about
+/// chosen births themselves, not about a grown bond (`bond_rule.rs`).
+/// `bond_days = 1` unless `persona` sets it.
+const PERMISSIVE: &str = "bond_min = -1.0\nparent_cooldown_days = 0\n";
+
 /// The room's knobs: `world` and `persona` lines go into those tables,
 /// `extra` after them.
 fn knobs(world: &str, persona: &str, extra: &str) -> String {
+    let days = if persona.contains("bond_days") {
+        ""
+    } else {
+        "bond_days = 1\n"
+    };
     format!(
         "[world]\npopulation = 4\nrounds_per_day = 1\n{world}\
-         [persona]\nmutation_rate = 0.0\n{persona}{extra}"
+         [persona]\nmutation_rate = 0.0\n{PERMISSIVE}{days}{persona}{extra}"
     )
 }
 
@@ -225,6 +239,32 @@ fn wish(engine: &mut Engine, from: &str, with: &str) {
         persona_id: PersonaId::new(from),
         with: PersonaId::new(with),
         reason: "test".into(),
+    });
+    engine
+        .append(engine.event_now(Actor::persona(from, 1), body))
+        .unwrap();
+}
+
+// Bond rule (2026-11-06)
+/// Appends a warm, respectful relationship memory of `from` about `about`
+/// straight to the log, so a pair wished by [`wish`] has a bond to read.
+fn view(engine: &mut Engine, from: &str, about: &str) {
+    use room_core::id::MemoryId;
+    use room_core::json::Finite;
+    use room_core::kinds::{MemoryKind, MemoryWritten};
+    let body = EventKind::MemoryWritten(MemoryWritten {
+        memory_id: MemoryId::new(format!("mem_view_{from}")),
+        persona_id: PersonaId::new(from),
+        kind: MemoryKind::Relationship,
+        text: format!("I know {about}."),
+        importance: 5,
+        day: engine.day,
+        links: vec![],
+        source_ids: vec![],
+        evidence: vec![],
+        about_persona_id: Some(PersonaId::new(about)),
+        respect: Some(Finite::new(0.5).unwrap()),
+        warmth: Some(Finite::new(0.5).unwrap()),
     });
     engine
         .append(engine.event_now(Actor::persona(from, 1), body))
@@ -501,6 +541,8 @@ async fn blend_failure_lapses_the_wish() {
     let capped =
         room_e2e::mock_config_capped(&knobs("cost_pressure_usd_per_day = 0.005\n", "", ""), 0.005);
     let mut engine = start(&h, &capped, Arc::new(h.mock("chosen_birth")));
+    view(&mut engine, "innovator", "video-desk");
+    view(&mut engine, "video-desk", "innovator");
     wish(&mut engine, "innovator", "video-desk");
     wish(&mut engine, "video-desk", "innovator");
     let err = birth::chosen(&mut engine).await.unwrap_err();
@@ -673,13 +715,23 @@ async fn pre_v2_personas_can_wish() {
             .contains("not a living persona"),
         "{m}"
     );
-    // The refill replaced video-desk (4 living), then the chosen child came
-    // on top, under the default population_max of 4 + 2.
-    let born = chosen_births(&ev);
-    assert_eq!(born.len(), 1);
-    let parents: Vec<&str> = born[0].1.parents.iter().map(PersonaId::as_str).collect();
-    assert_eq!(parents, ["innovator", "translator"]);
-    assert_eq!(living(&h, V1_ROOM).len(), 5);
+    // Bond rule (2026-11-06): a room started before the rule resumes under
+    // its defaults (its snapshot holds no bond knobs). The two wrote their
+    // first, lukewarm views of each other today, so the wish lapses and the
+    // refill (video-desk's replacement) leaves 4 living.
+    assert!(chosen_births(&ev).is_empty());
+    let l = lapsed(&ev);
+    assert_eq!(l.len(), 1);
+    assert_eq!(
+        (l[0].a.as_str(), l[0].b.as_str()),
+        ("innovator", "translator")
+    );
+    assert!(
+        l[0].reason.starts_with(birth::LAPSE_BOND),
+        "{}",
+        l[0].reason
+    );
+    assert_eq!(living(&h, V1_ROOM).len(), 4);
     h.assert_replay_equal();
 }
 
@@ -729,7 +781,11 @@ async fn kin_wish_is_refused() {
     // names its parent innovator, and its parent video-desk names it. Day
     // 3: the half-siblings name each other.
     let h = Harness::new("chosen_kin");
-    run(&h, &cfg(""), "chosen_kin", 3).await;
+    // Bond rule: day 2's views carry warmth but no respect, so no day can
+    // count; `bond_days = 0` drops the day count (the latest view still
+    // has to be warm enough).
+    let kin_cfg = room_e2e::mock_config(&knobs("", "bond_days = 0\n", ""));
+    run(&h, &kin_cfg, "chosen_kin", 3).await;
     let ev = events(&h);
     let born: Vec<(Option<u32>, Vec<String>)> = chosen_births(&ev)
         .into_iter()

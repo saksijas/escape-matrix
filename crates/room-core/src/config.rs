@@ -342,6 +342,45 @@ pub struct PersonaKnobs {
     /// `model_mutation_rate` only when `[models.pool]` is set; without a
     /// pool there are no genes, and the snapshot leaves it out.
     pub model_mutation_rate: f64,
+    // Bond rule (Mustafa, 2026-11-06): operator knobs, not votable rules.
+    // Left out of the snapshot at their defaults, so older snapshots stay
+    // byte-identical and a resumed room reads the same values.
+    /// Different sim days each parent must have written a relationship
+    /// memory about the other with warmth and respect ≥ `bond_min` before
+    /// a mutual wish gives a child. 0 drops the day count (the latest view
+    /// must still be warm).
+    #[serde(skip_serializing_if = "is_bond_days_default")]
+    pub bond_days: u32,
+    /// The warmth and respect a relationship memory needs to count toward
+    /// the bond, −1..1; also the warmth the latest view must keep.
+    #[serde(skip_serializing_if = "is_bond_min_default")]
+    pub bond_min: f64,
+    /// Days a parent waits after a birth it is a parent of before another:
+    /// a child on day d, the next from day d + this at the earliest.
+    #[serde(skip_serializing_if = "is_parent_cooldown_default")]
+    pub parent_cooldown_days: u32,
+}
+
+// Bond rule (2026-11-06)
+/// Default `persona.bond_days`.
+pub const BOND_DAYS: u32 = 3;
+/// Default `persona.bond_min`.
+pub const BOND_MIN: f64 = 0.5;
+/// Default `persona.parent_cooldown_days`.
+pub const PARENT_COOLDOWN_DAYS: u32 = 7;
+/// Upper bound of `persona.bond_days` and `persona.parent_cooldown_days`.
+pub const BOND_DAYS_MAX: u32 = 365;
+
+fn is_bond_days_default(v: &u32) -> bool {
+    *v == BOND_DAYS
+}
+
+fn is_bond_min_default(v: &f64) -> bool {
+    v.to_bits() == BOND_MIN.to_bits()
+}
+
+fn is_parent_cooldown_default(v: &u32) -> bool {
+    *v == PARENT_COOLDOWN_DAYS
 }
 
 impl Default for PersonaKnobs {
@@ -354,6 +393,9 @@ impl Default for PersonaKnobs {
             trust_decay: 0.1,
             stagnation_days: 3,
             model_mutation_rate: 0.2, // v2 Task 2 (D49)
+            bond_days: BOND_DAYS,     // bond rule
+            bond_min: BOND_MIN,
+            parent_cooldown_days: PARENT_COOLDOWN_DAYS,
         }
     }
 }
@@ -595,6 +637,16 @@ impl RoomKnobs {
             "persona.memory_retention_days",
             u64::from(p.memory_retention_days),
         )?;
+        // Bond rule (2026-11-06).
+        if p.bond_days > BOND_DAYS_MAX {
+            return invalid("persona.bond_days must be a whole number from 0 to 365");
+        }
+        if !(p.bond_min.is_finite() && (-1.0..=1.0).contains(&p.bond_min)) {
+            return invalid("persona.bond_min must be between -1 and 1");
+        }
+        if p.parent_cooldown_days > BOND_DAYS_MAX {
+            return invalid("persona.parent_cooldown_days must be a whole number from 0 to 365");
+        }
         Ok(())
     }
 }

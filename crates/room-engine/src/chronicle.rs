@@ -378,6 +378,14 @@ fn read_day(events: &[Event], day: u32) -> Day {
                     ));
                 }
             }
+            // Bond rule (2026-11-06): a mutual wish that gave no child says
+            // why, beside the births.
+            EventKind::ChildWishLapsed(l) if today(e) => lives.push(format!(
+                "no chosen child: {} + {} ({})",
+                l.a,
+                l.b,
+                line(&l.reason)
+            )),
             EventKind::PersonaRetired(r) => {
                 if let Some(p) = personas.get_mut(r.persona_id.as_str()) {
                     p.retired_day = Some(r.day);

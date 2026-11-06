@@ -53,6 +53,20 @@
 - **Schema:** 13. Migration 12 adds `norms`, 13 adds `whispers`. Opening
   a v2 `room.db` migrates it **in place**.
 - **Ledger:** the controller adds the v2.1 actuals to `docs/ledger.md`.
+- **Chosen parenthood: the bond rule** (branch `feat/bond-rule`, Mustafa
+  2026-11-06, `docs/decisions/2026-11-06-bond-rule.md`). Two fresh rooms
+  each had a child on day 1 from personas who had just met. Now a mutual
+  wish gives a child only if, each way, the wisher wrote relationship
+  memories about the other with warmth and respect ≥ `bond_min` (0.5) on at
+  least `bond_days` (3) different days and its latest view still has
+  warmth ≥ `bond_min`, and neither parent was a parent in a birth in the
+  last `parent_cooldown_days` (7). `[persona]` knobs, not votable, fixed in
+  `room.started.config` (left out at their defaults, so a room started
+  before the rule runs under the defaults on resume). The reflection prompt
+  states the rule with the knobs' numbers. A refused pair is one
+  `child.wish_lapsed` (`bond: …` / `cooldown: …`), in the report's
+  "Chosen wishes lapsed" line and the chronicle's lives. Tests:
+  `crates/room-e2e/tests/bond_rule.rs`.
 
 ## What to do first: switch the live DB to v2.1 (Mustafa's steps)
 

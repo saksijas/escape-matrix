@@ -38,7 +38,9 @@
 //! in the `tool.result`; malformed or invalid → refused, listed as
 //! `child_wish_refused`, and the rest of the reflection is kept (as a
 //! refused rewrite is). Mutual wishes are acted on at the end of the day
-//! ([`crate::birth::chosen`]).
+//! ([`crate::birth::chosen`]). The bond rule (Mustafa, 2026-11-06) is
+//! stated beside the option with the knobs' numbers; it is checked there,
+//! not here, so the wish itself is still recorded.
 //!
 //! The calls carry the day's last round and `slot` = the persona's seat
 //! index, so mock fixtures key them `(persona, day, round, slot, reflect)`.
@@ -225,9 +227,47 @@ fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
         "You may also name one other persona you want a child with: want_child_with \
          {{persona_id, reason}}. You can name only someone you hold a relationship view of \
          (a relationship memory, one you write in this reflection included). \
-         If they name you too in their reflection today, a child of you both is born \
-         tonight; nobody is retired for it. If only you name them, nothing happens."
+         If they name you too in their reflection today and your bond allows it, a child of \
+         you both is born tonight; nobody is retired for it. If only you name them, nothing \
+         happens. {}",
+        bond_rule(&engine.knobs.persona)
     );
+    s
+}
+
+// Bond rule (Mustafa, 2026-11-06)
+/// The bond rule in plain words, its numbers from the knobs.
+fn bond_rule(k: &room_core::config::PersonaKnobs) -> String {
+    let min = k.bond_min;
+    let mut s = match k.bond_days {
+        0 => format!(
+            "A child needs a bond: your latest relationship view of each other must be warm \
+             (warmth of at least {min})."
+        ),
+        days => {
+            let on = if days == 1 {
+                "1 day".to_owned()
+            } else {
+                format!("{days} different days")
+            };
+            format!(
+                "A child needs a bond that has grown: each of you must have written a \
+                 relationship view of the other with warmth and respect of at least {min} on at \
+                 least {on}, and your latest view of them must still be warm (warmth of at \
+                 least {min})."
+            )
+        }
+    };
+    match k.parent_cooldown_days {
+        0 => {}
+        1 => s.push_str(" A persona who has had a child waits 1 day before another."),
+        n => {
+            let _ = write!(
+                s,
+                " A persona who has had a child waits {n} days before another."
+            );
+        }
+    }
     s
 }
 
@@ -750,7 +790,7 @@ fn write_all(
         let _ = write!(
             message,
             " Your wish for a child with {with} is recorded; it comes true only if they \
-             name you today too."
+             name you today too and your bond allows it."
         );
     }
     if let Some(why) = &wish_refused {

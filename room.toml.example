@@ -151,6 +151,15 @@ blackmail_tolerance = "allowed"  # in-sim only; no outside power ever
 trust_decay = 0.1                # relationship importance / idle day
 stagnation_days = 3              # sandbox
 model_mutation_rate = 0.2        # sandbox (v2, D49): a child redraws its model gene from [models.pool]; only with a pool
+# The bond rule (Mustafa, 2026-11-06): a mutual want_child_with gives a child
+# only when, each way, the wisher wrote relationship memories about the other
+# with warmth AND respect >= bond_min on at least bond_days different sim
+# days, its latest view still has warmth >= bond_min, and neither parent was
+# a parent in a birth during the last parent_cooldown_days days. Operator
+# knobs, not votable rules; fixed for a room when it starts.
+bond_days = 3                    # 0..365; 0 drops the day count (the latest view must still be warm)
+bond_min = 0.5                   # -1..1
+parent_cooldown_days = 7         # 0..365; a child on day d, the next from day d + 7
 
 [social]
 email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)

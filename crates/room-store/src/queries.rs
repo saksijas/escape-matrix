@@ -1598,6 +1598,23 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    // Bond rule (2026-11-06)
+    /// The latest sim day on which `persona` of `room` was listed in the
+    /// `parents` of a `persona.born` (any birth kind), or `None`.
+    pub fn last_parent_day(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<u32>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(json_extract(e.json, '$.day')) FROM events e, \
+             json_each(e.json, '$.payload.parents') p \
+             WHERE e.session_id = ?1 AND e.kind = 'persona.born' AND p.value = ?2",
+            [room.as_str(), persona.as_str()],
+            |r| r.get(0),
+        )?)
+    }
+
     // v2 Task 2
     /// The library seeds `persona` of `room` was made from (its
     /// `persona.born.seeds`; empty for any birth but an immigrant).

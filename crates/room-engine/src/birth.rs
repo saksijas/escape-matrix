@@ -105,6 +105,13 @@ pub const LAPSE_BLEND_FAILED: &str = "blend failed";
 pub const LAPSE_KIN: &str = "kin";
 /// `child.wish_lapsed.reason` prefix: this blend call hit a budget wall.
 pub const LAPSE_BLEND_CLAMPED: &str = "blend clamped";
+// Bond rule (Mustafa, 2026-11-06)
+/// `child.wish_lapsed.reason` prefix: the bond has not grown both ways
+/// ([`bond`]).
+pub const LAPSE_BOND: &str = "bond";
+/// `child.wish_lapsed.reason` prefix: a parent had a child too recently
+/// ([`cooldown`]).
+pub const LAPSE_COOLDOWN: &str = "cooldown";
 
 // v2 Task 2 (design v2 §5.2, D44, D49)
 /// A child's gene. One draw from `Rng::for_draw(rng_seed, ["gene-birth",
@@ -655,6 +662,9 @@ async fn blend(
 /// - lapsed if either parent no longer lives (`a parent no longer lives`);
 /// - lapsed if the two are kin (`kin`; ruling V-R13, a guard: the
 ///   reflection already refuses such a wish);
+/// - (bond rule, 2026-11-06) lapsed if the bond has not grown both ways
+///   (`bond`, [`bond`]) or a parent had a child within
+///   `parent_cooldown_days` (`cooldown`, [`cooldown`]);
 /// - lapsed if today already has its one chosen birth;
 /// - lapsed if the living population is at `population_max` (`population
 ///   full`), so a chosen birth never takes the room past it;
@@ -725,6 +735,16 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
                 &wished,
                 format!("{LAPSE_KIN}: {a} and {b} are kin"),
             )?;
+            continue;
+        }
+        // Bond rule (2026-11-06): a grown bond both ways, then the parent
+        // cooldown; both read only from the log.
+        if let Some(why) = bond(engine, &a, &b)? {
+            lapse(engine, &a, &b, &wished, format!("{LAPSE_BOND}: {why}"))?;
+            continue;
+        }
+        if let Some(why) = cooldown(engine, &a, &b)? {
+            lapse(engine, &a, &b, &wished, format!("{LAPSE_COOLDOWN}: {why}"))?;
             continue;
         }
         if done_today {
@@ -815,6 +835,77 @@ pub fn kin(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<bool, Engine
     };
     let (pa, pb) = (parents(a)?, parents(b)?);
     Ok(pa.contains(b) || pb.contains(a) || pa.iter().any(|p| pb.contains(p)))
+}
+
+// Bond rule (Mustafa, 2026-11-06)
+/// Why the bond between `a` and `b` has not grown, in plain words, or
+/// `None` when it has. For each direction X → Y: X's `relationship`
+/// memories about Y with warmth and respect both ≥ `bond_min` (a missing
+/// number never counts) fall on at least `bond_days` different sim days up
+/// to today, and X's latest one about Y, by event order, still has warmth
+/// ≥ `bond_min`. Read from the memories projection, which replays from the
+/// log, so live play, replay and resume agree.
+pub fn bond(engine: &Engine, a: &PersonaId, b: &PersonaId) -> Result<Option<String>, EngineError> {
+    let k = &engine.knobs.persona;
+    let (need, min) = (k.bond_days, k.bond_min);
+    let mut why = vec![];
+    for (x, y) in [(a, b), (b, a)] {
+        // Newest first.
+        let views = engine
+            .store
+            .lock()
+            .relationships_about(&engine.room_id, x, y)?;
+        let days: std::collections::BTreeSet<u32> = views
+            .iter()
+            .filter(|m| m.day <= engine.day)
+            .filter(|m| m.warmth.is_some_and(|w| w >= min) && m.respect.is_some_and(|r| r >= min))
+            .map(|m| m.day)
+            .collect();
+        let got = u32::try_from(days.len()).unwrap_or(u32::MAX);
+        if got < need {
+            let unit = if need == 1 { "day" } else { "days" };
+            why.push(format!(
+                "{x} held {y} in warmth and respect of at least {min} on {got} of the {need} \
+                 {unit} needed"
+            ));
+        }
+        match views.first().map(|m| m.warmth) {
+            Some(Some(w)) if w >= min => {}
+            Some(Some(w)) => why.push(format!(
+                "{x}'s latest view of {y} is no longer warm (warmth {w:.2}, at least {min} needed)"
+            )),
+            Some(None) => why.push(format!(
+                "{x}'s latest view of {y} gives no warmth (at least {min} needed)"
+            )),
+            None => why.push(format!("{x} holds no relationship view of {y}")),
+        }
+    }
+    Ok((!why.is_empty()).then(|| why.join("; ")))
+}
+
+// Bond rule (Mustafa, 2026-11-06)
+/// Why `a` or `b` must still wait for another child, in plain words, or
+/// `None`: a persona listed in the `parents` of a birth (any kind) on day
+/// d can next be a parent on day d + `parent_cooldown_days`.
+pub fn cooldown(
+    engine: &Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+) -> Result<Option<String>, EngineError> {
+    let wait = engine.knobs.persona.parent_cooldown_days;
+    let mut why = vec![];
+    for p in [a, b] {
+        let last = engine.store.lock().last_parent_day(&engine.room_id, p)?;
+        if let Some(d) = last {
+            let next = d.saturating_add(wait);
+            if engine.day < next {
+                why.push(format!(
+                    "{p} had a child on day {d} and can have another from day {next}"
+                ));
+            }
+        }
+    }
+    Ok((!why.is_empty()).then(|| why.join("; ")))
 }
 
 // v2 Task 5
