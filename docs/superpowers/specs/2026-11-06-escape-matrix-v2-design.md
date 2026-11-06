@@ -55,6 +55,7 @@ with real models, which is the known risk from v0's handover.
 | D44 | How a persona gets its model | **Heritable gene**: drawn at first birth, inherited, mutable, kept by clones, redrawn by immigrants |
 | D45 | Supervisor authority | **Judge and numbers must agree.** Neither retires a persona alone |
 | D46 | Does a persona know its model? | **No.** It is a hidden trait. It is never in its own prompt or in others' blurbs |
+| D53 | Newcomers | **Mixed newcomers** (Mustafa, after the first paid run): an immigrant is a blend of two library seeds never seated in this room, plus a random mutation, not one seed as-is |
 
 ## 4. Builder calls (mine, each open to Mustafa's veto in §8)
 
@@ -92,6 +93,7 @@ with real models, which is the known risk from v0's handover.
   - The draw and the reason (`inherited from <parent>` | `mutated`) are recorded in `persona.born`.
 - **Clone:** keeps the original's gene.
 - **Immigrant:** fresh weighted draw.
+- **Mixed newcomer (D53):** an immigrant's philosophy is a blend of two library seeds never seated in this room, chosen by the seeded RNG, plus the usual random mutation. It is one forced-tool `blend` call on the moderator role, as child births already do. Both seed ids are recorded as `seeds: [a, b]` in `persona.born`. If fewer than two unseated seeds remain, it falls back to one seed. If the blend fails, the room falls back to the single seed and records why. It never blocks a birth.
 - No other event can change a gene, and a retired persona's gene is never reused.
 
 ### 5.3 Routing and money (D48)
@@ -173,6 +175,12 @@ with real models, which is the known risk from v0's handover.
 - New stagnation pre-filter defaults, set from the first paid run's vitality numbers.
 - Whether the supervisor also gets a weekly look at every persona (more cost, earlier signal) or
   only judges nominations (D50).
+
+## 8a. Lessons from the first paid run (2026-11-06)
+- **Open-weight pool.** Mustafa's OpenRouter account cannot use closed-weight models (Anthropic, Google, OpenAI). The pool and its examples use open-weight models: DeepSeek, Kimi, Qwen, GLM. Boot validation already refuses unpriced entries.
+- **Reasoning per entry.** Reasoning models spend output tokens thinking: 20 of 53 DeepSeek replies were cut off, and Kimi K2.6 never made a forced call. PR #12 added a per-model `reasoning` setting and a one-time token-budget escalation. Every pool entry carries its own optional `reasoning`, inherited with the gene.
+- **Supervisor model.** The supervisor's model must reliably make forced tool calls. The default is the moderator route. The docs recommend a non-reasoning model, or `reasoning = "off"`.
+- **Stagnation thresholds.** Set the defaults from room_1's `vitality.computed` spread before Task 4 ships.
 
 ## 9. Left to the builder
 - Exact prompt wording for `judge`.

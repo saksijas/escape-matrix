@@ -7,7 +7,7 @@
 > - Do not start until v1 (`v1-build`) has merged to main and Mustafa says go.
 > - Task 4's stagnation pre-filter defaults wait for the first paid run's vitality numbers. Until then they keep v0's values (§5.4, §8).
 
-**Goal:** each persona runs on its own model from an operator pool. The model is a hidden, heritable gene (drawn, inherited, mutated, cloned or redrawn). A persona is retired only when a model judge agrees with the numeric stagnation signal.
+**Goal:** newcomers are mixes of two unseated seeds (D53), and each persona runs on its own model from an operator pool. The model is a hidden, heritable gene (drawn, inherited, mutated, cloned or redrawn). A persona is retired only when a model judge agrees with the numeric stagnation signal.
 
 **Architecture:**
 - **room-core:** the gene type, the pool config and the new kinds.
@@ -59,7 +59,7 @@
 
 **Files:**
 - Modify:
-  - `crates/room-core/src/config.rs`: `[models.pool] entries = [{provider, model, weight: u32 ≥ 1}]`. Validation: every entry has a configured provider and a price in `seeds/prices.json`, there are no duplicates, and weight ≥ 1. A missing pool means v1 behaviour.
+  - `crates/room-core/src/config.rs`: `[models.pool] entries = [{provider, model, weight: u32 ≥ 1}]`. Validation: every entry has a configured provider and a price in `seeds/prices.json`, there are no duplicates, and weight ≥ 1. Each entry takes an optional `reasoning` (PR #12's setting), which travels with the gene. A missing pool means v1 behaviour.
   - `crates/room-core/src/kinds.rs`: `persona.born` gains `model: Option<ModelRef>` and `model_origin: Option<ModelOrigin>` (`drawn | inherited{parent} | mutated | cloned | immigrant`), with serde default and skip-if-none.
   - `crates/room-store` migration 9: `personas.model_provider`, `personas.model_name`, `personas.model_origin`.
   - `crates/room-engine/src/personas.rs`: a weighted draw seeded by `hash(rng_seed, room_index, persona_id)`.
@@ -85,7 +85,7 @@
 
 **Files:**
 - Modify:
-  - `crates/room-engine/src/birth.rs`: the child takes one parent's gene by seeded RNG, or redraws with probability `model_mutation_rate`; a clone keeps the original's; an immigrant redraws.
+  - `crates/room-engine/src/birth.rs`: the child takes one parent's gene by seeded RNG, or redraws with probability `model_mutation_rate`; a clone keeps the original's; an immigrant redraws. **Mixed newcomers (D53):** an immigrant's philosophy blends two library seeds never seated in this room (seeded RNG), through the existing forced `blend` call on the moderator role, plus mutation. It records `seeds: [a, b]` in `persona.born` and falls back to one seed when fewer than two unseated seeds remain or the blend fails.
   - `crates/room-core/src/config.rs` + the rules seed: the sandbox knob `model_mutation_rate`, default 0.2, range 0..1, votable like `mutation_rate`.
   - `crates/room-tools/src/gateway.rs`: a rule patch may change `model_mutation_rate`, and any patch that names a pool key is a structural escape attempt (D6 style).
 - Test: `crates/room-e2e/tests/genes.rs` (extend).
@@ -94,11 +94,13 @@
   - `child_inherits_or_mutates_gene` (Review Focus 4).
   - `clone_keeps_gene`.
   - `immigrant_draws_fresh`.
+  - `immigrant_is_a_mix_of_two_unseated_seeds`.
+  - `immigrant_mix_falls_back_to_one_seed`: covers both too few unseated seeds and a failed blend.
   - `mutation_rate_is_votable`.
   - `pool_patch_is_an_escape_attempt`.
   - `gene_origin_recorded_in_birth`.
 - [ ] **Step 2–4:** FAIL → implement → PASS.
-- [ ] **Step 5: Commit** `feat(engine): heritable model genes`.
+- [ ] **Step 5: Commit** `feat(engine): heritable model genes; mixed newcomers`.
 
 ### Task 3: Fallback, restore, and upgrade from v1
 
