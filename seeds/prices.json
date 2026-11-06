@@ -2,6 +2,42 @@
   "_comment": "USD per 1M tokens (models); USD per call (search). Model IDs and prices are config, not verified against provider model lists (plan Decision 8); set verified=true only after checking. OpenRouter's ~5.5% credit fee is not included. Unknown models are refused by the router, so every model in room.toml needs a row.",
   "models": [
     {
+      "provider": "openrouter",
+      "model": "moonshotai/kimi-k2-0905",
+      "input_per_mtok": 0.636,
+      "cached_per_mtok": 0.636,
+      "output_per_mtok": 2.65,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.60 in / $2.50 out per Mtok, no cache price listed (cached = input), +6% for OpenRouter's ~5.5% credit fee"
+    },
+    {
+      "provider": "openrouter",
+      "model": "moonshotai/kimi-k2.6",
+      "input_per_mtok": 0.689,
+      "cached_per_mtok": 0.159,
+      "output_per_mtok": 3.615,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.65 in / $0.15 cache read / $3.41 out per Mtok, +6% for OpenRouter's ~5.5% credit fee"
+    },
+    {
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4-flash",
+      "input_per_mtok": 0.0965,
+      "cached_per_mtok": 0.0193,
+      "output_per_mtok": 0.193,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.091 in / $0.0182 cache read / $0.182 out per Mtok, +6% for OpenRouter's ~5.5% credit fee"
+    },
+    {
+      "provider": "openrouter",
+      "model": "anthropic/claude-haiku-5.5",
+      "input_per_mtok": 0.106,
+      "cached_per_mtok": 0.0106,
+      "output_per_mtok": 0.53,
+      "verified": true,
+      "note": "openrouter.ai/api/v1/models 2026-11-06: $0.10 in / $0.01 cache read / $0.50 out per Mtok (prompts under 100k tokens), +6% for OpenRouter's ~5.5% credit fee"
+    },
+    {
       "provider": "anthropic",
       "model": "claude-haiku-5-5",
       "input_per_mtok": 0.1,
