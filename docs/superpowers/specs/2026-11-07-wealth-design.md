@@ -1,6 +1,6 @@
 # Wealth — design (draft, 2026-11-07)
 
-Status: draft for Mustafa's approval. Working name **v2.3 "wealth"**.
+Status: approved as part of v3 (Mustafa, 2026-11-07). See `2026-11-07-escape-matrix-v3-design.md`.
 
 ## Why
 
