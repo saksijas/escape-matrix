@@ -554,5 +554,18 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             day: 3,
         }),
+        // Reply reaches requester; operator broadcast
+        K::HumanShown(HumanShown {
+            persona_id: p("skeptic"),
+            memory_id: MemoryId::new("mem_0009"),
+        }),
+        K::OperatorSaid(OperatorSaid {
+            text: "Hello from outside.".into(),
+        }),
+        // Requester learns outcome
+        K::OutcomeShown(OutcomeShown {
+            persona_id: p("skeptic"),
+            action_id: ActionId::new("act_0001"),
+        }),
     ]
 }

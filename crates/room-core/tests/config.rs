@@ -316,7 +316,7 @@ fn knob_defaults_match_design() {
     assert_eq!(p.memory_retention_days, 7);
     assert_eq!(p.blackmail_tolerance, "allowed");
     assert_eq!(p.trust_decay, 0.1);
-    assert_eq!(p.stagnation_days, 3);
+    assert_eq!(p.stagnation_days, 5); // Mustafa 2026-11-07 (was 3)
     assert_eq!(k.social.email_frequency, 1);
     // User decision 2026-11-06: autonomous start, philosophy only.
     assert_eq!(k.social.seed_memories, SeedMemories::Blank);
@@ -420,7 +420,7 @@ fn knob_ranges_are_checked() {
             "world.rounds_per_day",
         ),
         (
-            "stagnation_days = 3",
+            "stagnation_days = 5",
             "stagnation_days = 0",
             "persona.stagnation_days",
         ),

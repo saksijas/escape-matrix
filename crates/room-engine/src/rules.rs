@@ -235,6 +235,58 @@ pub fn v2_stagnation_default(engine: &mut Engine) -> Result<(), EngineError> {
     Ok(())
 }
 
+// Stagnation 5 days (Mustafa 2026-11-07)
+/// The reason recorded on the one-time switch of `stagnation.days` to 5.
+pub const STAGNATION_5_DAYS_REASON: &str = "5 days instead of 3, Mustafa 2026-11-07";
+/// The `via` that marks that switch (and so makes it happen once).
+pub const STAGNATION_5_DAYS_VIA: &str = "stagnation_5_days";
+
+// Stagnation 5 days (Mustafa 2026-11-07)
+/// At every start or resume, after [`v2_stagnation_default`]: a room whose
+/// current `stagnation` rule has `days` exactly 3 gets one system
+/// `rule.applied` (version + 1) with `days` 5 and every other field kept
+/// (a voted `memory_novelty_lt` stays), via [`STAGNATION_5_DAYS_VIA`],
+/// reason [`STAGNATION_5_DAYS_REASON`]. The `stagnation_days` scalar
+/// follows through [`mirror_window`], caused by the switch.
+///
+/// Exactly once: a room that already has a `stagnation` version made via
+/// [`STAGNATION_5_DAYS_VIA`] is never switched again, so a later vote back
+/// to 3 is kept. Any other `days` is the room's own and is left alone.
+pub fn stagnation_5_days(engine: &mut Engine) -> Result<(), EngineError> {
+    let room = engine.room_id.clone();
+    let current = engine.store.lock().current_rule(&room, "stagnation")?;
+    let Some((version, value)) = current else {
+        return Ok(());
+    };
+    if value.get("days").and_then(Value::as_u64) != Some(3)
+        || engine
+            .store
+            .lock()
+            .rule_applied_via(&room, "stagnation", STAGNATION_5_DAYS_VIA)?
+    {
+        return Ok(());
+    }
+    let mut new = value;
+    new["days"] = Value::from(5);
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: "stagnation".into(),
+        from_version: Some(version),
+        to_version: version + 1,
+        value: new.clone(),
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: STAGNATION_5_DAYS_VIA.into(),
+            },
+            reason: STAGNATION_5_DAYS_REASON.into(),
+            evidence: vec!["decision 2026-11-07-stagnation-5-days".into()],
+        },
+    });
+    let applied = engine.append(engine.event_now(Actor::system("rules"), body))?;
+    mirror_window(engine, "stagnation", &new, &applied.id)
+}
+
 /// The current value of `name`, deserialised.
 pub fn get<T: DeserializeOwned>(
     store: &Store,

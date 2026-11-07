@@ -109,6 +109,9 @@ const DESIGN_KINDS: &[&str] = &[
     "persona.genotype_recorded", // v2.2 Task 2 (G14)
     "floor.given",               // v2.2 Task 5b (G18)
     "floor.spent",               // v2.2 Task 5b (G18)
+    "human.shown",               // reply reaches requester
+    "operator.said",             // operator broadcast
+    "outcome.shown",             // requester learns outcome
 ];
 
 fn clock() -> FakeClock {

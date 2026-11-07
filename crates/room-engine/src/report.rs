@@ -685,6 +685,29 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         &pending.into_iter().map(|(_, l)| l).collect::<Vec<_>>(),
     );
 
+    // Reply reaches requester; operator broadcast (2026-11-07): what
+    // Mustafa wrote in the window, beside the actions; the section appears
+    // only when he wrote something, so other reports are unchanged.
+    let words: Vec<String> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::HumanReplied(r) => Some(format!(
+                "Mustafa replied to {} ({}): \"{}\"",
+                r.persona_id,
+                r.action_id,
+                flat(&r.text)
+            )),
+            EventKind::OperatorSaid(s) => {
+                Some(format!("Mustafa said to the room: \"{}\"", flat(&s.text)))
+            }
+            _ => None,
+        })
+        .collect();
+    if !words.is_empty() {
+        out.push_str("\n## From Mustafa\n\n");
+        list(&mut out, &words);
+    }
+
     // v1 Task 8 (D36): approved emails and their sends as of the cut; the
     // section appears once an email has been approved.
     let marker = store.upgrade_marker_seq()?.unwrap_or(0);

@@ -400,7 +400,7 @@ impl Default for PersonaKnobs {
             memory_retention_days: 7,
             blackmail_tolerance: "allowed".to_owned(),
             trust_decay: 0.1,
-            stagnation_days: 3,
+            stagnation_days: 5,       // Mustafa 2026-11-07 (was 3)
             model_mutation_rate: 0.2, // v2 Task 2 (D49)
             bond_days: BOND_DAYS,     // bond rule
             bond_min: BOND_MIN,

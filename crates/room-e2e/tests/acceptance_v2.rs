@@ -22,6 +22,11 @@
 //! 1, choose a child together. (v2 final fix wave: the base seed is 12
 //! and the judge is stagnant on day 5 too, so the capped run still seats
 //! a mixed newcomer.)
+//! Stagnation 5 days (2026-11-07): the room is pinned at the old
+//! `stagnation_days = 3`, so the day-4 retirements stay; the day-5
+//! restart gives each room the one-time switch to 5 days, after which
+//! fewer personas are nominated and nobody retires (the mixed newcomer
+//! is room_3's day-4 immigrant).
 //!
 //! Ways it can fail, each covered below:
 //! - A room's log does not replay to exactly its own rows, or the whole
@@ -173,6 +178,8 @@ population = 4
 rounds_per_day = 1
 min_day_seconds = 0
 [persona]
+# Pinned at the pre-2026-11-07 default: this run retires on day 3.
+stagnation_days = 3
 mutation_rate = 0.0
 model_mutation_rate = 0.5
 memory_retention_days = 30

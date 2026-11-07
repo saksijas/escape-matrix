@@ -58,3 +58,5 @@ pub mod news;
 pub mod beat;
 // v2.2 Task 5b
 pub mod allowance;
+// Reply reaches requester; operator broadcast
+pub mod delivery;

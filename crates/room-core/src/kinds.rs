@@ -144,6 +144,12 @@ event_kinds! {
     // v2.2 Task 5b (design v2.2 G18): the speaking allowance.
     FloorGiven(FloorGiven) = "floor.given",
     FloorSpent(FloorSpent) = "floor.spent",
+    // Reply reaches requester (2026-11-07): Mustafa's words shown in a turn.
+    HumanShown(HumanShown) = "human.shown",
+    // Operator broadcast (2026-11-07): `room say`.
+    OperatorSaid(OperatorSaid) = "operator.said",
+    // Requester learns outcome (2026-11-07): an approve/deny shown in a turn.
+    OutcomeShown(OutcomeShown) = "outcome.shown",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -804,6 +810,39 @@ payloads! {
         // Brave budget: why the day was to have news; absent on older lines.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub why: Option<NewsWhy>,
+    }
+
+    // Reply reaches requester (2026-11-07)
+    /// Mustafa's words reached `persona_id`: its turn prompt showed them,
+    /// once, outside the memory block (actor `system/human`; `caused_by` =
+    /// the `human.replied` or `operator.said`; `turn_id` = the turn that
+    /// showed them). `memory_id` is the persona's `from_human` memory of
+    /// those words, written with them, so one delivery is one memory: a
+    /// memory with no `human.shown` is still to be shown. An event, no table.
+    pub struct HumanShown {
+        pub persona_id: PersonaId,
+        pub memory_id: MemoryId,
+    }
+
+    // Operator broadcast (2026-11-07)
+    /// `room say "<text>"`: Mustafa speaks to the whole room (actor: the
+    /// operator). Written with one `from_human` memory per persona living
+    /// then, each caused by this event; each is shown once in that
+    /// persona's next turn (`human.shown`). An event, no table.
+    pub struct OperatorSaid {
+        pub text: String,
+    }
+
+    // Requester learns outcome (2026-11-07)
+    /// Mustafa's decision on `action_id` reached its requester `persona_id`:
+    /// its turn prompt showed the outcome once, beside his words (actor
+    /// `system/human`; `caused_by` = the `action.approved` or
+    /// `action.denied`; `turn_id` = the turn that showed it). An action is
+    /// decided at most once, so a decision with no `outcome.shown` is still
+    /// to be shown. An event, no table.
+    pub struct OutcomeShown {
+        pub persona_id: PersonaId,
+        pub action_id: ActionId,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

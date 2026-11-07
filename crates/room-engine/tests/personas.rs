@@ -228,6 +228,7 @@ fn input<'a>(
         notices: &[],  // v2.1 Task 1
         norms: &[],    // v2.1 Task 3
         whispers: &[], // v2.1 Task 4
+        human_words: &[],
         news_on: false,
         news: None,
     }

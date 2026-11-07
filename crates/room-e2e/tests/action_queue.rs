@@ -5,7 +5,7 @@
 //! - `contact_user` is not queued as `awaiting_approval`, or approve/deny
 //!   does not move `current_actions`; a decided action can be decided again.
 //! - `reply` does not land as the requester's `from_human` memory, or that
-//!   memory never reaches the requester's next turn (`memory.accessed`).
+//!   reply never reaches the requester's next turn (`human.shown`).
 //! - The reply text is recorded in two reply events (`action.replied` and
 //!   `human.replied`), or a reply reaches a retired persona silently.
 //! - Anything but the operator can write `human.replied` or a `from_human`
@@ -194,11 +194,17 @@ async fn action_queue() {
     // Day 2: the reply and the search reach the innovator's turn.
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     let evs = events(&h);
-    let accessed = evs.iter().any(|e| {
+    // Reply reaches requester (2026-11-07): shown in its own block
+    // (`human.shown`), so not also recalled as a memory in that turn.
+    let shown = evs.iter().any(|e| {
         e.day == Some(2)
-            && matches!(&e.body, EventKind::MemoryAccessed(a) if a.memory_id == reply && a.persona_id.as_str() == "innovator")
+            && matches!(&e.body, EventKind::HumanShown(s) if s.memory_id == reply && s.persona_id.as_str() == "innovator")
     });
-    assert!(accessed, "reply memory injected on day 2");
+    assert!(shown, "reply shown on day 2");
+    let accessed = evs.iter().any(|e| {
+        e.day == Some(2) && matches!(&e.body, EventKind::MemoryAccessed(a) if a.memory_id == reply)
+    });
+    assert!(!accessed, "reply shown once, not also recalled");
     let prompt = turn_prompt(&evs, "innovator", 2);
     assert!(prompt.contains("keep going"), "{prompt}");
     let block_start = prompt
