@@ -444,6 +444,19 @@ pub fn arrive(
     departure: &Event,
     cause: &EventId,
 ) -> Result<PersonaId, EngineError> {
+    let (id, events) = arrival_events(engine, departure, cause)?;
+    engine.store.lock().append_all(events)?;
+    Ok(id)
+}
+
+// v3 Task 9 fix round 1: split from `arrive`, so a founded room's start is
+// one transaction.
+/// The arrival batch [`arrive`] appends, unappended, and the id it seats.
+pub(crate) fn arrival_events(
+    engine: &Engine,
+    departure: &Event,
+    cause: &EventId,
+) -> Result<(PersonaId, Vec<room_core::event::NewEvent>), EngineError> {
     let EventKind::PersonaDeparted(d) = &departure.body else {
         return Err(EngineError::Cast(format!(
             "{} is not a departure",
@@ -609,8 +622,7 @@ pub fn arrive(
             );
         }
     }
-    engine.store.lock().append_all(events)?;
-    Ok(id)
+    Ok((id, events))
 }
 
 /// R13: one birth per departure of today with no birth caused by it yet,

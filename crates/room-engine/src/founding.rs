@@ -158,6 +158,22 @@ fn free_room_id(store: &Store) -> Result<RoomId, StoreError> {
     Ok(RoomId::new(format!("room_{n}")))
 }
 
+// v3 Task 9 fix round 1
+/// What this room already recorded for `founding_id`: `Some(Some(room))`
+/// after its `room.founded`, `Some(None)` after its `founding.lapsed`,
+/// `None` when neither.
+fn settled(engine: &Engine, founding_id: &str) -> Result<Option<Option<RoomId>>, EngineError> {
+    let events = engine
+        .store
+        .lock()
+        .society_events(&["room.founded", "founding.lapsed"], Some(&engine.room_id))?;
+    Ok(events.into_iter().find_map(|e| match e.body {
+        EventKind::RoomFounded(f) if f.founding_id == founding_id => Some(Some(f.room)),
+        EventKind::FoundingLapsed(l) if l.founding_id == founding_id => Some(None),
+        _ => None,
+    }))
+}
+
 /// Records `founding.lapsed {founding_id, reason}`, caused by `cause`.
 fn lapse(
     engine: &mut Engine,
@@ -177,7 +193,9 @@ fn lapse(
     Ok(())
 }
 
-/// The home side of a founding (see the module docs). Returns the new
+/// The home side of a founding (see the module docs). Idempotent by
+/// `founding_id` (fix round 1): a founding this room already founded or
+/// lapsed returns that outcome and writes nothing. Returns the new
 /// room's id, or `None` when the founding lapsed (`founding.lapsed` was
 /// recorded and nothing else: no coin moves, nobody leaves):
 ///
@@ -192,6 +210,11 @@ pub fn open_room(
     order: &FoundOrder,
     cause: &EventId,
 ) -> Result<Option<RoomId>, EngineError> {
+    // Fix round 1: once per founding. A resumed day start may call again;
+    // what was recorded stands (the room it founded, or `None` once lapsed).
+    if let Some(done) = settled(engine, &order.founding_id)? {
+        return Ok(done);
+    }
     let (living_rooms, room) = {
         let store = engine.store.lock();
         let mut living: BTreeSet<RoomId> = store.living_room_ids()?.into_iter().collect();

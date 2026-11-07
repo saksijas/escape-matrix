@@ -130,7 +130,8 @@ pub fn plan_rooms_for(
             }
         }
         // v3 Task 6: a room that ended empty frees its slot.
-        let used = store.slot_rooms()?;
+        // v3 Task 9 fix round 1: a founded room not started holds one.
+        let used = store.slot_rooms()? + founded.len();
         let new = slot - held.len();
         if used + new > cap_n.max(used) {
             return Err(EngineError::TooManyRooms {
@@ -396,7 +397,9 @@ where
             // v3 Task 9: start the founded room, unless nobody builds
             // it or the process is halting (a restart starts it).
             let Some(factory) = &factory else { continue };
-            if halt.get().is_some() {
+            // Fix round 1: nor under stop-all (the next permitted run plans
+            // it as `Found`).
+            if halt.get().is_some() || factory.kill.is_pulled() {
                 continue;
             }
             match factory.found(&founded) {

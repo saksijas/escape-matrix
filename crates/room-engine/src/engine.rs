@@ -904,7 +904,9 @@ impl Engine {
     /// ([`EngineError::RoomExists`]: started already, so a restart starts
     /// it exactly once), no `room.founded` naming it
     /// ([`EngineError::NoRoom`]), no `paths.seeds`
-    /// ([`EngineError::NoSeedsDir`], as [`Engine::resume`]).
+    /// ([`EngineError::NoSeedsDir`], as [`Engine::resume`]), a pulled kill
+    /// switch ([`EngineError::Killed`]; fix round 1). Everything it writes
+    /// is one transaction (fix round 1): a failure writes nothing.
     pub fn found_with_gate(
         gate: BudgetGate,
         cfg: &OuterConfig,
@@ -929,6 +931,11 @@ impl Engine {
         let Some(seeds_dir) = cfg.seeds_dir() else {
             return Err(EngineError::NoSeedsDir);
         };
+        // v3 Task 9 fix round 1: stop-all holds a founded room down too;
+        // the next permitted run plans it as `Found`.
+        if kill.is_pulled() {
+            return Err(EngineError::Killed);
+        }
         let library = crate::personas::load_seeds(&seeds_dir)?;
         let traits = load_traits(cfg)?;
         attach_traits(&mut store.lock(), &traits);
@@ -1005,13 +1012,18 @@ impl Engine {
                 pitch: founded.body.pitch.clone(),
             }),
         };
-        let started =
-            engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
-        crate::rules::seed_rules(&mut engine, &started.id)?;
-        crate::rules::v3_economy(&mut engine)?;
+        // v3 Task 9 fix round 1 (Review Focus 2): the whole start is one
+        // transaction, so a crash or a store error leaves either nothing
+        // (the next `room run` plans `Found` again) or a complete room.
+        let started = engine.event(Actor::system("room"), EventKind::RoomStarted(started));
+        let cause = started.id.clone();
+        let mut batch = vec![started];
+        batch.extend(crate::rules::seed_rule_events(&engine, &cause));
+        batch.extend(crate::rules::v3_economy_event(&engine)?);
         for d in &departures {
-            crate::moves::arrive(&mut engine, d, &started.id)?;
+            batch.extend(crate::moves::arrival_events(&engine, d, &cause)?.1);
         }
+        engine.store.lock().append_all(batch)?;
         let mut cast = vec![];
         {
             let s = engine.store.lock();

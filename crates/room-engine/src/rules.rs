@@ -81,6 +81,19 @@ fn seed_by() -> By {
 /// One `rule.applied` v1 per `knobs.sandbox_rule_seeds()`, from
 /// `system/rules`, caused by `room.started`.
 pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), EngineError> {
+    for new in seed_rule_events(engine, caused_by) {
+        engine.append(new)?;
+    }
+    Ok(())
+}
+
+// v3 Task 9 fix round 1: split from `seed_rules`, so a founded room's start
+// is one transaction.
+/// The `rule.applied` v1 events [`seed_rules`] appends, unappended.
+pub(crate) fn seed_rule_events(
+    engine: &Engine,
+    caused_by: &EventId,
+) -> Vec<room_core::event::NewEvent> {
     let mut seeds = engine.knobs.sandbox_rule_seeds();
     // v2 Task 2 (D49): the gene knob, only when there are genes.
     if engine.router.pool().is_some() {
@@ -96,25 +109,25 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
             Value::from(engine.knobs.speak_beats()),
         ));
     }
-    for (rule, value) in seeds {
-        let body = EventKind::RuleApplied(RuleApplied {
-            rule,
-            from_version: None,
-            to_version: 1,
-            value,
-            provenance: Provenance {
-                by: seed_by(),
-                reason: "day-1 seed from the room.toml knobs".into(),
-                evidence: vec!["room.toml".into()],
-            },
-        });
-        engine.append(
+    seeds
+        .into_iter()
+        .map(|(rule, value)| {
+            let body = EventKind::RuleApplied(RuleApplied {
+                rule,
+                from_version: None,
+                to_version: 1,
+                value,
+                provenance: Provenance {
+                    by: seed_by(),
+                    reason: "day-1 seed from the room.toml knobs".into(),
+                    evidence: vec!["room.toml".into()],
+                },
+            });
             engine
                 .event(Actor::system("rules"), body)
-                .caused_by(caused_by.clone()),
-        )?;
-    }
-    Ok(())
+                .caused_by(caused_by.clone())
+        })
+        .collect()
 }
 
 // v2.1 Task 7 (design v2.1 A12)
@@ -202,6 +215,18 @@ pub const V3_ECONOMY_REASON: &str = "v3 default: wealth (design 2026-11-07)";
 /// once applied, the rule exists. Takes effect from the next day that
 /// starts (the seeds and income come with `day.started`).
 pub fn v3_economy(engine: &mut Engine) -> Result<(), EngineError> {
+    if let Some(new) = v3_economy_event(engine)? {
+        engine.append(new)?;
+    }
+    Ok(())
+}
+
+// v3 Task 9 fix round 1: split from `v3_economy` (one-transaction start).
+/// The `rule.applied` [`v3_economy`] appends, unappended (`None`: wealth
+/// off, or the room has the rule).
+pub(crate) fn v3_economy_event(
+    engine: &Engine,
+) -> Result<Option<room_core::event::NewEvent>, EngineError> {
     if !engine.society.wealth
         || engine
             .store
@@ -209,7 +234,7 @@ pub fn v3_economy(engine: &mut Engine) -> Result<(), EngineError> {
             .current_rule(&engine.room_id, ECONOMY_RULE)?
             .is_some()
     {
-        return Ok(());
+        return Ok(None);
     }
     let body = EventKind::RuleApplied(RuleApplied {
         rule: ECONOMY_RULE.into(),
@@ -226,8 +251,7 @@ pub fn v3_economy(engine: &mut Engine) -> Result<(), EngineError> {
             evidence: vec!["design 2026-11-07-wealth".into()],
         },
     });
-    engine.append(engine.event_now(Actor::system("rules"), body))?;
-    Ok(())
+    Ok(Some(engine.event_now(Actor::system("rules"), body)))
 }
 
 // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06)

@@ -28,7 +28,7 @@ use room_core::id::{EventId, PersonaId, RoomId, SessionId};
 use room_core::kinds::{EventKind, SpendOn};
 use room_e2e::Harness;
 use room_engine::day::DayOutcome;
-use room_engine::engine::{Engine, EngineError, RoomSetup};
+use room_engine::engine::{Engine, EngineError, Resumer, RoomSetup};
 use room_engine::founding::{FoundOrder, FoundingHook, open_room};
 use room_engine::personas::{load_seeds, room_rng_seed};
 use room_engine::rooms::{Plan, RoomEnd, RoomFactory, Stop, plan_rooms_for, run_rooms};
@@ -103,30 +103,50 @@ fn order() -> FoundOrder {
     }
 }
 
-/// Opens [`order`] once, at room_1's day 2 start.
-fn hook() -> FoundingHook {
-    Arc::new(|engine: &mut Engine, cause: &EventId| {
+/// Opens [`order`] at room_1's day 2 start. Fix round 1: it calls
+/// `open_room` twice (as a resumed day start would) and both calls must
+/// agree, with the second writing nothing. With `stop_all`, it then pulls
+/// the kill switch (stop-all right after the founding).
+fn hook_with(stop_all: Option<Arc<room_tools::KillSwitch>>) -> FoundingHook {
+    Arc::new(move |engine: &mut Engine, cause: &EventId| {
         if engine.room_id.as_str() != "room_1" || engine.day != 2 {
             return Ok(());
         }
-        let done = engine
-            .store
-            .lock()
-            .society_events(&["room.founded", "founding.lapsed"], Some(&engine.room_id))?
-            .into_iter()
-            .any(|e| match &e.body {
-                EventKind::RoomFounded(f) => f.founding_id == FOUNDING_ID,
-                EventKind::FoundingLapsed(l) => l.founding_id == FOUNDING_ID,
-                _ => false,
-            });
-        if done {
-            return Ok(());
+        let first = open_room(engine, &order(), cause)?;
+        let n = log_len(engine);
+        let again = open_room(engine, &order(), cause)?;
+        assert_eq!(again, first, "open_room is idempotent by founding id");
+        assert_eq!(log_len(engine), n, "the second call writes nothing");
+        if let Some(kill) = &stop_all {
+            kill.pull().unwrap();
         }
-        open_room(engine, &order(), cause).map(|_| ())
+        Ok(())
     })
 }
 
+fn hook() -> FoundingHook {
+    hook_with(None)
+}
+
+fn log_len(engine: &Engine) -> usize {
+    engine
+        .store
+        .lock()
+        .session_events(&engine.session_id())
+        .unwrap()
+        .len()
+}
+
 fn start(h: &Harness, gate: &BudgetGate, cfg: &OuterConfig) -> Vec<Engine> {
+    start_hooked(h, gate, cfg, hook())
+}
+
+fn start_hooked(
+    h: &Harness,
+    gate: &BudgetGate,
+    cfg: &OuterConfig,
+    hook: FoundingHook,
+) -> Vec<Engine> {
     let kill = h.kill_switch();
     // room_1 keeps two after its founders leave, so its refills have
     // parents (R13).
@@ -154,7 +174,7 @@ fn start(h: &Harness, gate: &BudgetGate, cfg: &OuterConfig) -> Vec<Engine> {
             )
             .unwrap();
             if *id == "room_1" {
-                e.set_founding_hook(hook());
+                e.set_founding_hook(hook.clone());
             }
             e
         })
@@ -422,6 +442,25 @@ async fn founded_room_started_on_restart() {
             },
         ]
     );
+    // Fix round 1: a named run counts the founded room's slot too.
+    let named = plan_rooms_for(&h.store, 3, &[RoomId::new("room_4")], true);
+    assert!(
+        matches!(
+            named,
+            Err(EngineError::TooManyRooms {
+                cap: 3,
+                held: 3,
+                new: 1
+            })
+        ),
+        "{named:?}"
+    );
+    assert_eq!(
+        plan_rooms_for(&h.store, 3, &[RoomId::new("room_3")], true).unwrap(),
+        [Plan::Found {
+            room: RoomId::new("room_3")
+        }]
+    );
     let f = factory(&h, &g, &c);
     let engine = f.found(&RoomId::new("room_3")).unwrap();
     assert_eq!(engine.day, 1);
@@ -528,5 +567,144 @@ async fn factory_failure_halts() {
             room: RoomId::new("room_3")
         }
     );
+    h.assert_replay_equal();
+}
+
+fn resume(h: &Harness, gate: &BudgetGate, cfg: &OuterConfig, rooms: &[&str]) -> Vec<Engine> {
+    rooms
+        .iter()
+        .map(|id| {
+            Engine::resume_with_gate(
+                gate.clone(),
+                cfg,
+                router(h, cfg, id),
+                Arc::new(room_e2e::NoSearch),
+                h.kill_switch(),
+                RoomId::new(*id),
+                Resumer::Restart,
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+// Fix round 1 (Review Focus 2): the new room's start is one transaction.
+// A store failure at its first arrival (after `room.started`, the rules and
+// the economy are in the batch) writes nothing of it; the restart plans
+// `Found` and starts it whole, exactly once, beside the other rooms.
+#[tokio::test]
+async fn failed_start_writes_nothing_and_restart_finishes_it() {
+    let h = Harness::new("founded_runtime_atomic");
+    let c = cfg(3, true);
+    let g = gate(&h, &c);
+    let ends = run_rooms(start(&h, &g, &c), Some(2), common::hour(&h), None).await;
+    completed(&ends);
+    drop(ends);
+    let room3 = RoomId::new("room_3");
+    // Inject a store failure on the factory's connection only.
+    g.store()
+        .lock()
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_arrival BEFORE INSERT ON events \
+             WHEN NEW.kind = 'persona.arrived' \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    let f = factory(&h, &g, &c);
+    let err = f.found(&room3).err().expect("the injected failure");
+    assert!(err.to_string().contains("injected failure"), "{err}");
+    assert!(
+        log(&h, "room_3").is_empty(),
+        "nothing of the start was written"
+    );
+    assert!(h.store.room_row(&room3).unwrap().is_none());
+    g.store()
+        .lock()
+        .conn()
+        .execute_batch("DROP TRIGGER temp.fail_arrival;")
+        .unwrap();
+
+    // The restart: the plan still says Found; the room starts whole.
+    let plan = plan_rooms_for(&h.store, 3, &[], true).unwrap();
+    assert_eq!(
+        plan[2],
+        Plan::Found {
+            room: room3.clone()
+        }
+    );
+    let mut engines = resume(&h, &g, &c, &["room_1", "room_2"]);
+    engines.push(f.found(&room3).unwrap());
+    let ends = run_rooms(engines, Some(1), common::hour(&h), Some(f)).await;
+    assert_eq!(ends.len(), 3);
+    completed(&ends);
+    drop((ends, g));
+    let r3 = log(&h, "room_3");
+    assert_eq!(of_kind(&r3, "room.started").len(), 1);
+    let arrived: Vec<String> = of_kind(&r3, "persona.arrived")
+        .into_iter()
+        .map(|e| payload(e)["persona_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(arrived, ["cfo", "skeptic"], "each founder arrived once");
+    let population: u32 = room_engine::rules::get(&h.store, &room3, "population").unwrap();
+    assert_eq!(population, 3);
+    assert!(
+        room_engine::rules::get::<Value>(&h.store, &room3, "economy").is_ok(),
+        "the economy was seeded"
+    );
+    for room in ["room_1", "room_2", "room_3"] {
+        assert!(
+            of_kind(&log(&h, room), "day.ended")
+                .iter()
+                .any(|e| e.day == Some(if room == "room_3" { 1 } else { 3 })),
+            "{room} ran"
+        );
+    }
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
+}
+
+// Fix round 1: stop-all pulled right after a founding holds the founded room
+// down: the factory is not called, `found_with_gate` refuses, and the next
+// permitted run plans `Found`.
+#[tokio::test]
+async fn stop_all_holds_founded_room() {
+    let h = Harness::new("founded_runtime_killed");
+    let c = cfg(3, true);
+    let g = gate(&h, &c);
+    let kill = h.kill_switch();
+    let engines = start_hooked(&h, &g, &c, hook_with(Some(kill.clone())));
+    let ends = run_rooms(
+        engines,
+        Some(3),
+        common::hour(&h),
+        Some(factory(&h, &g, &c)),
+    )
+    .await;
+    let rooms: Vec<&str> = ends.iter().map(|e| e.room_id.as_str()).collect();
+    assert_eq!(rooms, ["room_1", "room_2"], "no founded room was built");
+    assert!(ends.iter().all(|e| e.stop() == Stop::Killed));
+    drop(ends);
+    assert_eq!(of_kind(&log(&h, "room_1"), "room.founded").len(), 1);
+    assert!(log(&h, "room_3").is_empty());
+    let room3 = RoomId::new("room_3");
+    let refused = factory(&h, &g, &c).found(&room3);
+    assert!(
+        matches!(refused, Err(EngineError::Killed)),
+        "{:?}",
+        refused.err()
+    );
+    assert!(log(&h, "room_3").is_empty());
+    // Released: the next run plans it as Found and starts it.
+    std::fs::remove_file(kill.path()).unwrap();
+    assert_eq!(
+        plan_rooms_for(&h.store, 3, &[], true).unwrap()[2],
+        Plan::Found {
+            room: room3.clone()
+        }
+    );
+    let e = factory(&h, &g, &c).found(&room3).unwrap();
+    assert_eq!(e.day, 1);
+    drop((e, g));
+    assert_eq!(of_kind(&log(&h, "room_3"), "persona.arrived").len(), 2);
     h.assert_replay_equal();
 }
