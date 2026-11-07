@@ -340,6 +340,23 @@ impl Store {
         )?)
     }
 
+    // Stagnation 5 days (Mustafa 2026-11-07)
+    /// Whether any `rule.applied` of `rule` in this room was made
+    /// `{.., via}` (a one-time system switch looks for its own mark).
+    pub fn rule_applied_via(
+        &self,
+        room: &RoomId,
+        rule: &str,
+        via: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM rule_versions WHERE session_id = ?1 \
+             AND rule_id = ?2 AND by_via = ?3)",
+            [room.as_str(), rule, via],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Votes called in this room and not yet closed, oldest first.
     pub fn open_votes(&self, room: &RoomId) -> Result<Vec<OpenVote>, StoreError> {
         let mut stmt = self.conn().prepare(

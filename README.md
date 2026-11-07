@@ -967,10 +967,13 @@ entries = [
   call. Use `"off"` or `"low"` for persona-facing models. It is sent only to
   OpenRouter.
 - **Stagnation.** The default rule nominates a persona whose philosophy has
-  not been rewritten for 3 days. Memory novelty is shown to the judge and no
-  longer gates the nomination. At its first v2 start, a room still on the
-  exact v0 default is switched once, recorded as a system `rule.applied`. A
-  room that voted its own values keeps them.
+  not been rewritten for 5 days (3 before 2026-11-07). Memory novelty is
+  shown to the judge and no longer gates the nomination. At its first v2
+  start, a room still on the exact v0 default is switched once, recorded as
+  a system `rule.applied`. A room that voted its own values keeps them.
+  Since 2026-11-07, a room whose rule says `days` 3 is switched once to 5
+  at its next start or resume, keeping its other values
+  ([`docs/decisions/2026-11-07-stagnation-5-days.md`](docs/decisions/2026-11-07-stagnation-5-days.md)).
 - **Chosen children.** Two related personas who name each other in the same
   day's reflection get a child that night, below `[world] population_max`
   (default `population + 2`). Kin cannot choose each other. **The bond

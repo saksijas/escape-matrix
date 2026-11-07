@@ -86,6 +86,16 @@
   the live `room.toml` needs no change (the defaults apply on restart), but
   can set the four knobs. Tests: the Brave-budget part of
   `crates/room-e2e/tests/news.rs`.
+- **Stagnation after 5 days, not 3** (branch `feat/stagnation-5-days`,
+  Mustafa 2026-11-07, `docs/decisions/2026-11-07-stagnation-5-days.md`).
+  A bonded child was retired at 3 days old. New rooms are seeded with
+  `stagnation.days` 5 (`[persona] stagnation_days` default 5). At its next
+  start or resume a live room whose `stagnation` rule has `days` 3 gets one
+  system `rule.applied` (via `stagnation_5_days`) that sets `days` to 5
+  and keeps every other field (a voted `memory_novelty_lt` stays); the
+  `stagnation_days` scalar follows (via `mirror`). Once only: a room that
+  later votes back to 3 keeps it. The live `room.toml` needs no change.
+  Tests: `crates/room-e2e/tests/stagnation_five.rs`.
 
 ## What to do first: switch the live DB to v2.1 (Mustafa's steps)
 
