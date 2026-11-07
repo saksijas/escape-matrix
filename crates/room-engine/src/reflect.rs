@@ -155,10 +155,12 @@ struct Accepted {
 struct Wish {
     with: String,
     reason: String,
+    // v3 Task 3 (R7): the offer toward the birth price.
+    coins: Option<u32>,
 }
 
 // v2 Task 5
-const WISH_KEYS: &[&str] = &["persona_id", "reason"];
+const WISH_KEYS: &[&str] = &["persona_id", "reason", "coins"]; // v3 Task 3: coins
 
 // v0 Task 8
 /// A checked `rewrite_philosophy`: non-blank text that differs from the
@@ -194,6 +196,25 @@ pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
         reflect_one(engine, persona, slot).await?;
     }
     Ok(())
+}
+
+// v3 Task 3 (R7)
+/// The reflection's tool, with the wish's `coins` offer when the room has
+/// wealth (so a room without it sends exactly what it always did).
+fn reflect_tools(engine: &Engine) -> Vec<room_llm::ToolSpec> {
+    let mut tools = schemas(&[REFLECT.to_owned()]);
+    if engine.society.wealth {
+        for t in &mut tools {
+            if let Some(p) = t
+                .parameters
+                .pointer_mut("/properties/want_child_with/properties")
+                .and_then(Value::as_object_mut)
+            {
+                p.insert("coins".into(), json!({"type": "integer", "minimum": 0}));
+            }
+        }
+    }
+    tools
 }
 
 fn system_prompt(engine: &Engine, p: &LivingPersona, want: Option<&str>) -> String {
@@ -232,6 +253,22 @@ fn system_prompt(engine: &Engine, p: &LivingPersona, want: Option<&str>) -> Stri
          happens. {}",
         bond_rule(&engine.knobs.persona)
     );
+    // v3 Task 3 (R7): the price of a child, as a fact.
+    if engine.society.wealth
+        && let Ok(Some(eco)) = crate::wealth::economy(engine)
+    {
+        let _ = writeln!(
+            s,
+            "A child costs {} coins, paid by the two of you: your offer is `coins` in \
+             want_child_with (without it, {}). Whoever named the other first pays their \
+             offer, at most {}; the other pays what is left and must offer at least that. \
+             The child starts with {} coins from the treasury.",
+            eco.birth,
+            eco.birth / 2,
+            eco.birth,
+            eco.child_start
+        );
+    }
     s
 }
 
@@ -474,7 +511,7 @@ async fn reflect_one(
             role: Role::User,
             content: user_prompt(engine, persona)?,
         }],
-        tools: schemas(&[REFLECT.to_owned()]),
+        tools: reflect_tools(engine), // v3 Task 3
         max_tokens: REFLECT_MAX_TOKENS,
         temperature: None,
         // Fix round 1 (ruling D12): the model must call reflect.
@@ -618,6 +655,7 @@ fn handle(
                 arguments: call.arguments.as_ref(),
                 emails_today: 0,
                 notes_this_round: 0, // v1 Task 4: not offered here
+                note_limit: 1,
             },
         );
         if let Some(record) = dispatch.record {
@@ -782,6 +820,8 @@ fn write_all(
                                 persona_id: persona.clone(),
                                 with: with.clone(),
                                 reason: w.reason,
+                                // v3 Task 3: only a wealth room prices a child
+                                coins: w.coins.filter(|_| engine.society.wealth),
                             }),
                         )
                         .caused_by(called.clone()),
@@ -899,7 +939,19 @@ fn check_wish(w: &Value) -> Result<Wish, String> {
         Some(t) if !t.trim().is_empty() => t.to_owned(),
         _ => return Err("want_child_with needs a reason".into()),
     };
-    Ok(Wish { with, reason })
+    // v3 Task 3 (R7): an optional whole offer of coins.
+    let coins = match o.get("coins") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(n) => Some(n),
+            None => return Err("want_child_with coins must be a whole number, 0 or more".into()),
+        },
+    };
+    Ok(Wish {
+        with,
+        reason,
+        coins,
+    })
 }
 
 // v1 Task 6

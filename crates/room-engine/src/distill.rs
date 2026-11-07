@@ -286,6 +286,7 @@ fn handle(
                 arguments: call.arguments.as_ref(),
                 emails_today: 0,
                 notes_this_round: 0, // v1 Task 4: not offered here
+                note_limit: 1,
             },
         );
         if let Some(record) = dispatch.record {

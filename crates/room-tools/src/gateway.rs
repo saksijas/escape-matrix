@@ -200,6 +200,9 @@ pub struct ToolRequest<'a> {
     pub emails_today: u32,
     /// v1 Task 4: commons notes this persona already wrote this round.
     pub notes_this_round: u32,
+    /// v3 Task 3 (R8): notes a persona may write in a beat; 1 (the free
+    /// one) unless it can pay for more.
+    pub note_limit: u32,
 }
 
 /// One persona's gateway: its birth allowlist and the daily email limit
@@ -422,7 +425,7 @@ impl Gateway {
                 }
             }
             // v1 Task 4
-            NOTE_COMMONS => note_commons(args, req.notes_this_round),
+            NOTE_COMMONS => note_commons(args, req.notes_this_round, req.note_limit),
             // v2.1 Task 3
             PROPOSE_NORM => self.propose_norm(args),
             // v2.1 Task 4
@@ -721,7 +724,11 @@ impl Gateway {
 // v1 Task 4
 /// A `note_commons` call: refused when malformed, clamped over the length
 /// or the one-a-round limit, else the engine's (`Deferred`).
-fn note_commons(args: &serde_json::Map<String, Value>, notes_this_round: u32) -> Dispatch {
+fn note_commons(
+    args: &serde_json::Map<String, Value>,
+    notes_this_round: u32,
+    note_limit: u32,
+) -> Dispatch {
     let again = format!("Call it again like {}.", tools::example(NOTE_COMMONS));
     let Some(text) = args.get("text").and_then(Value::as_str) else {
         return malformed(format!(
@@ -755,14 +762,22 @@ fn note_commons(args: &serde_json::Map<String, Value>, notes_this_round: u32) ->
             record: None,
         };
     }
-    if notes_this_round >= 1 {
+    // v3 Task 3 (R8): with coins a beat may hold more than the free note.
+    if notes_this_round >= note_limit.max(1) {
+        let message = if note_limit <= 1 {
+            "You can write one note a beat on the commons and have already \
+             written this beat's, so this one was not noted. You can note it \
+             next beat, or say it in the room now."
+                .to_owned()
+        } else {
+            format!(
+                "You can write {note_limit} notes this beat on the commons and have \
+                 already written {notes_this_round}, so this one was not noted. You can \
+                 note it next beat, or say it in the room now."
+            )
+        };
         return Dispatch {
-            outcome: ToolOutcome::Clamped {
-                message: "You can write one note a beat on the commons and have already \
-                          written this beat's, so this one was not noted. You can note it \
-                          next beat, or say it in the room now."
-                    .to_owned(),
-            },
+            outcome: ToolOutcome::Clamped { message },
             record: None,
         };
     }

@@ -16,6 +16,7 @@
 
 use room_core::event::Actor;
 use room_core::id::{PersonaId, TurnId, prefix};
+use room_core::kinds::SpendOn; // v3 Task 3
 use room_core::kinds::{EventKind, RoomPaused, ToolCalled, ToolResult, TurnRequested, TurnSpoken};
 use room_llm::{
     CallContext, CallKind, ChatOutcome, ChatRequest, Message, Role, RouterError, ToolCall,
@@ -794,11 +795,48 @@ pub async fn take_turn(
         } else {
             0
         };
+        // v3 Task 3 (R2): a letter costs coins; a persona that cannot pay
+        // is refused before the gateway, so nothing is queued.
+        if call.name == CONTACT_USER
+            && let Some(price) = crate::wealth::price(engine, SpendOn::Email)?
+        {
+            let have = crate::wealth::try_balance(engine, persona_id)?;
+            if have < i64::from(price) {
+                engine.append(
+                    engine
+                        .event_now(
+                            Actor::system(GATEWAY_ACTOR),
+                            EventKind::ToolResult(ToolResult {
+                                call_id: call_id.clone(),
+                                tool: call.name.clone(),
+                                outcome: room_core::kinds::ToolOutcome::Failed,
+                                result: json!({
+                                    "message": format!(
+                                        "contact_user costs {price} coins; you have {have}"
+                                    )
+                                }),
+                                untrusted: false,
+                                error: None,
+                            }),
+                        )
+                        .turn(turn_id.clone())
+                        .caused_by(called.id),
+                )?;
+                tool_call_ids.push(call_id);
+                continue;
+            }
+        }
         // v1 Task 4
         let notes = if call.name == NOTE_COMMONS {
             commons::notes_this_round(engine, persona_id)?
         } else {
             0
+        };
+        // v3 Task 3 (R8): free note plus as many as the persona can pay for.
+        let note_limit = if call.name == NOTE_COMMONS {
+            crate::wealth::note_limit(engine, persona_id, notes)?
+        } else {
+            1
         };
         let dispatch = gateway.dispatch(
             &**engine.ids(),
@@ -808,6 +846,7 @@ pub async fn take_turn(
                 arguments: call.arguments.as_ref(),
                 emails_today: emails,
                 notes_this_round: notes, // v1 Task 4
+                note_limit,              // v3 Task 3
             },
         );
         if let Some(record) = dispatch.record {
@@ -816,12 +855,20 @@ pub async fn take_turn(
             } else {
                 Actor::system(GATEWAY_ACTOR)
             };
-            engine.append(
+            let is_request = matches!(
+                record,
+                room_tools::gateway::GatewayRecord::ActionRequested(_)
+            );
+            let recorded = engine.append(
                 engine
                     .event_now(by, record.into_event_kind())
                     .turn(turn_id.clone())
                     .caused_by(called.id.clone()),
             )?;
+            // v3 Task 3: a queued letter is paid for.
+            if call.name == CONTACT_USER && is_request {
+                crate::wealth::charge(engine, persona_id, SpendOn::Email, None, &recorded.id)?;
+            }
         }
         // v0 Task 11: web search runs here (untrusted, priced, capped).
         let mut untrusted = false;
@@ -940,7 +987,7 @@ pub async fn take_turn(
                 }),
             )
             .turn(turn_id.clone())
-            .caused_by(called.id);
+            .caused_by(called.id.clone());
         result_event.cost = cost; // v0 Task 11: a search's price
         match reservation {
             // v1 Task 2: the result carries the search's cost; its settle
@@ -951,6 +998,11 @@ pub async fn take_turn(
             None => {
                 engine.append(result_event)?;
             }
+        }
+        // v3 Task 3: an answered search is paid for (the pre-check in
+        // `search::run` guarantees the balance).
+        if call.name == WEB_SEARCH && outcome_kind == room_core::kinds::ToolOutcome::Ok {
+            crate::wealth::charge(engine, persona_id, SpendOn::WebSearch, None, &called.id)?;
         }
         tool_call_ids.push(call_id);
     }
@@ -976,7 +1028,7 @@ pub async fn take_turn(
         }
         None => response.text.clone(),
     };
-    engine.append(
+    let spoken = engine.append(
         engine
             .event_now(
                 actor,
@@ -992,6 +1044,14 @@ pub async fn take_turn(
             .turn(turn_id.clone())
             .caused_by(outcome.response_event),
     )?;
+    // v3 Task 3 (R8): words beyond the free beats are bought; silence, a
+    // pass and pure tool use cost nothing.
+    if engine.society.wealth && !text.is_empty() && !crate::beat::is_silent_text(&text) {
+        let bought = crate::allowance::ledger(engine)?.is_some_and(|l| l.of(persona_id).left < 0);
+        if bought {
+            crate::wealth::charge(engine, persona_id, SpendOn::Beat, None, &spoken.id)?;
+        }
+    }
     Ok(TurnRecord {
         turn_id,
         persona_id: persona_id.clone(),

@@ -953,6 +953,9 @@ payloads! {
         pub persona_id: PersonaId,
         pub with: PersonaId,
         pub reason: String,
+        // v3 Task 3 (R7): the wisher's offer toward the birth price.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub coins: Option<u32>,
     }
 
     // v2 Task 5 (D54)

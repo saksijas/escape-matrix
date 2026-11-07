@@ -453,6 +453,7 @@ pub fn all() -> Vec<EventKind> {
             persona_id: p("skeptic"),
             with: p("innovator"),
             reason: "We argue well; a child of both would argue better.".into(),
+            coins: None,
         }),
         K::ChildWishLapsed(ChildWishLapsed {
             a: p("skeptic"),

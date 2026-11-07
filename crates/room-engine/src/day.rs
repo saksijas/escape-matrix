@@ -196,7 +196,18 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         crate::allowance::announce(engine)?;
         if let Some(ledger) = crate::allowance::ledger(engine)? {
             let begun = spoken.iter().any(|(b, _)| *b == beat);
-            if !begun && !living.iter().any(|p| ledger.voiced(p)) {
+            // v3 Task 3 (R8): a persona that can buy a beat is voiced.
+            let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
+            let mut anyone = false;
+            for p in &living {
+                let bal = if price.is_some() {
+                    crate::wealth::try_balance(engine, p)?
+                } else {
+                    0
+                };
+                anyone |= ledger.voiced_or_buys(p, bal, price);
+            }
+            if !begun && !anyone {
                 engine.round = beat.saturating_sub(1).max(1);
                 break;
             }
@@ -207,8 +218,17 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             }
             // v2.2 Task 5b (G18): no voice left, not called (read at its
             // seat, so a beat given earlier in this beat counts).
-            if crate::allowance::ledger(engine)?.is_some_and(|l| !l.voiced(persona)) {
-                continue;
+            if let Some(l) = crate::allowance::ledger(engine)? {
+                // v3 Task 3 (R8): coins buy a beat beyond the free ones.
+                let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
+                let bal = if price.is_some() {
+                    crate::wealth::try_balance(engine, persona)?
+                } else {
+                    0
+                };
+                if !l.voiced_or_buys(persona, bal, price) {
+                    continue;
+                }
             }
             let seat = u32::try_from(seat).unwrap_or(u32::MAX);
             if let Err(e) = take_turn(engine, persona, seat).await {

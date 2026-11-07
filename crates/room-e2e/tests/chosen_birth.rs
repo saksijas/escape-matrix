@@ -239,6 +239,7 @@ fn wish(engine: &mut Engine, from: &str, with: &str) {
         persona_id: PersonaId::new(from),
         with: PersonaId::new(with),
         reason: "test".into(),
+        coins: None,
     });
     engine
         .append(engine.event_now(Actor::persona(from, 1), body))

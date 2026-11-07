@@ -26,6 +26,8 @@ pub struct ChildWish {
     pub event_id: EventId,
     pub persona_id: PersonaId,
     pub with: PersonaId,
+    // v3 Task 3 (R7): the wisher's offer toward the birth price, if any.
+    pub coins: Option<u32>,
 }
 
 /// A living persona with its current version (`living_personas` ⋈
@@ -1582,7 +1584,8 @@ impl Store {
     pub fn child_wishes_on(&self, room: &RoomId, day: u32) -> Result<Vec<ChildWish>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT id, json_extract(json, '$.payload.persona_id'), \
-             json_extract(json, '$.payload.with') FROM events \
+             json_extract(json, '$.payload.with'), \
+             json_extract(json, '$.payload.coins') FROM events \
              WHERE session_id = ?1 AND kind = 'child.wished' \
              AND json_extract(json, '$.day') = ?2 ORDER BY seq",
         )?;
@@ -1591,6 +1594,7 @@ impl Store {
                 event_id: EventId::new(r.get::<_, String>(0)?),
                 persona_id: PersonaId::new(r.get::<_, String>(1)?),
                 with: PersonaId::new(r.get::<_, String>(2)?),
+                coins: r.get::<_, Option<u32>>(3)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

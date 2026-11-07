@@ -21,7 +21,8 @@ use room_core::event::{Actor, Event};
 use room_core::id::{EventId, PersonaId, prefix};
 use room_core::kinds::{
     Account, Act, CommonsNoted, EventKind, LoanDue, LoanMade, LoanRepaid, MintWhy, PactAccepted,
-    PactProposed, PaySide, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid, WealthTaxed,
+    PactProposed, PaySide, SpendOn, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid,
+    WealthSpent, WealthTaxed,
 };
 use room_tools::tools::{ACCEPT_PACT, LEND, PACT, PAY, example};
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,8 @@ pub const PACT_TERMS_MAX: usize = 500;
 pub const LOAN_DAYS_MAX: u32 = 30;
 /// Pacts one persona may propose in a day.
 pub const PACTS_PER_DAY: u32 = 3;
+/// One free note a beat plus up to two bought (plan Global Constraints).
+pub const MAX_NOTES_PER_BEAT: u32 = 3;
 /// A name in a coins line is cut to this many characters.
 const NAME_CAP: usize = 40;
 
@@ -125,6 +128,152 @@ pub fn try_balance(engine: &Engine, p: &PersonaId) -> Result<i64, EngineError> {
 /// than answer 0; code that can propagate an error uses [`try_balance`].
 pub fn balance(engine: &Engine, p: &PersonaId) -> i64 {
     try_balance(engine, p).expect("the ledger could not be read")
+}
+
+// v3 Task 3 (R8)
+impl Economy {
+    /// The price of `on` under this rule (`Birth` is the whole price of a
+    /// child; `Founding` is a code constant, not a rule field, and 0 here).
+    pub fn price(&self, on: SpendOn) -> u32 {
+        match on {
+            SpendOn::Beat => self.beat,
+            SpendOn::Note => self.note,
+            SpendOn::WebSearch => self.web_search,
+            SpendOn::Email => self.email,
+            SpendOn::Birth => self.birth,
+            SpendOn::Founding => 0,
+        }
+    }
+}
+
+// v3 Task 3
+/// The price of `on` in this room right now: `None` without wealth (or
+/// without the rule), so nothing is priced; `Some(0)` is free.
+pub fn price(engine: &Engine, on: SpendOn) -> Result<Option<u32>, EngineError> {
+    if !engine.society.wealth {
+        return Ok(None);
+    }
+    Ok(economy(engine)?.map(|e| e.price(on)))
+}
+
+// v3 Task 3
+/// Charges `by` the price of `on` (to the treasury), recording
+/// `wealth.spent` caused by `caused_by`. `Ok(true)`: paid, or nothing to
+/// pay (no wealth, or price 0: nothing is recorded). `Ok(false)`: `by`
+/// cannot pay; nothing is recorded.
+pub fn charge(
+    engine: &mut Engine,
+    by: &PersonaId,
+    on: SpendOn,
+    ref_id: Option<String>,
+    caused_by: &EventId,
+) -> Result<bool, EngineError> {
+    match price(engine, on)? {
+        None | Some(0) => Ok(true),
+        Some(amount) => charge_amount(engine, by, on, amount, ref_id, caused_by),
+    }
+}
+
+// v3 Task 3
+/// [`charge`] with an explicit `amount` (a birth share).
+pub fn charge_amount(
+    engine: &mut Engine,
+    by: &PersonaId,
+    on: SpendOn,
+    amount: u32,
+    ref_id: Option<String>,
+    caused_by: &EventId,
+) -> Result<bool, EngineError> {
+    if amount == 0 {
+        return Ok(true);
+    }
+    if try_balance(engine, by)? < i64::from(amount) {
+        return Ok(false);
+    }
+    let body = EventKind::WealthSpent(WealthSpent {
+        by: by.clone(),
+        amount,
+        on,
+        ref_id,
+    });
+    engine.append(system(engine, body).caused_by(caused_by.clone()))?;
+    Ok(true)
+}
+
+// v3 Task 3 (R7)
+/// Coins from the treasury to `to` (`wealth.paid`, system); a no-op for 0.
+fn from_treasury(
+    engine: &mut Engine,
+    to: &PersonaId,
+    amount: u32,
+    memo: &str,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    if amount == 0 {
+        return Ok(());
+    }
+    let body = EventKind::WealthPaid(WealthPaid {
+        transfer_id: engine.ids().next_id(prefix::TRANSFER),
+        from: Account::Treasury,
+        to: account(to),
+        amount,
+        memo: memo.to_owned(),
+        side: PaySide::Both,
+    });
+    engine.append(system(engine, body).caused_by(cause.clone()))?;
+    Ok(())
+}
+
+// v3 Task 3 (R7)
+/// A chosen child's start: `child_start` coins from the treasury. A
+/// no-op without wealth. The treasury holds at least the birth price just
+/// paid, and `child_start <= birth`.
+pub fn pay_child(
+    engine: &mut Engine,
+    child: &PersonaId,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    if !engine.society.wealth {
+        return Ok(());
+    }
+    let Some(eco) = economy(engine)? else {
+        return Ok(());
+    };
+    from_treasury(
+        engine,
+        child,
+        eco.child_start,
+        "start of a chosen child",
+        cause,
+    )
+}
+
+// v3 Task 3 (R7)
+/// Gives back a birth share when the birth did not happen.
+pub fn refund(
+    engine: &mut Engine,
+    to: &PersonaId,
+    amount: u32,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    from_treasury(engine, to, amount, "refund: no child was born", cause)
+}
+
+// v3 Task 3 (R8)
+/// Notes `persona` may write this beat: its `notes` so far (at least the
+/// free one) plus as many as it can pay `note` for, at most
+/// [`MAX_NOTES_PER_BEAT`]. 1 without wealth.
+pub fn note_limit(engine: &Engine, persona: &PersonaId, notes: u32) -> Result<u32, EngineError> {
+    let Some(price) = price(engine, SpendOn::Note)? else {
+        return Ok(1);
+    };
+    let can = if price == 0 {
+        MAX_NOTES_PER_BEAT
+    } else {
+        let have = try_balance(engine, persona)?.max(0);
+        u32::try_from(have / i64::from(price)).unwrap_or(MAX_NOTES_PER_BEAT)
+    };
+    Ok(notes.max(1).saturating_add(can).min(MAX_NOTES_PER_BEAT))
 }
 
 fn message(text: String) -> Value {

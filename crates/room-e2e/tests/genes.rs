@@ -1117,6 +1117,7 @@ async fn pool_patch_is_an_escape_attempt() {
                     arguments: Some(&args),
                     emails_today: 0,
                     notes_this_round: 0,
+                    note_limit: 1,
                 },
             );
             assert!(

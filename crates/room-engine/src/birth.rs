@@ -46,6 +46,7 @@
 use room_core::config::{ModelRef, Pool, SeedMemories};
 use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
 use room_core::id::{EventId, MemoryId, PersonaId, prefix};
+use room_core::kinds::SpendOn; // v3 Task 3
 use room_core::kinds::{
     BirthKind, EventKind, MemoryKind, MemoryWritten, ModelOrigin, Mutation, PersonaBorn,
     PersonaSeated, PersonaVersioned, ReflectionFailed,
@@ -456,6 +457,9 @@ enum Made {
 struct Chosen {
     first: EventId,
     second: EventId,
+    // v3 Task 3 (R7): each wisher's offer toward the price, if it made one.
+    first_coins: Option<u32>,
+    second_coins: Option<u32>,
 }
 
 /// A child of `a` and `b`: the forced blend, then the whole birth and its
@@ -848,6 +852,8 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Chosen {
                 first: first.event_id.clone(),
                 second: w.event_id.clone(),
+                first_coins: first.coins, // v3 Task 3
+                second_coins: w.coins,    // v3 Task 3
             },
         ));
     }
@@ -914,6 +920,15 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             lapse(engine, &a, &b, &wished, why)?;
             continue;
         }
+        // v3 Task 3 (R7): the parents pay before the blend; a shortfall
+        // lapses the wish with nothing spent.
+        let paid = match pay_for_child(engine, &a, &b, &wished)? {
+            Ok(paid) => paid,
+            Err(why) => {
+                lapse(engine, &a, &b, &wished, format!("{LAPSE_PRICE}: {why}"))?;
+                continue;
+            }
+        };
         let index = engine.store.lock().births_on(&room, day)?;
         let why = match child_of(
             engine,
@@ -926,6 +941,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
         .await
         {
             Ok(Made::Born(id)) => {
+                crate::wealth::pay_child(engine, &id, &wished.second)?; // v3 Task 3
                 born = Some(id);
                 continue;
             }
@@ -943,6 +959,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Err(EngineError::Paused { reason })
                 if engine.budget_hold().is_some() && !engine.is_halted() =>
             {
+                refund_for_child(engine, &a, &b, paid, &wished)?; // v3 Task 3
                 lapse(
                     engine,
                     &a,
@@ -957,9 +974,68 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             }
             Err(e) => return Err(e),
         };
+        refund_for_child(engine, &a, &b, paid, &wished)?; // v3 Task 3
         lapse(engine, &a, &b, &wished, why)?;
     }
     Ok(born)
+}
+
+// v3 Task 3 (R7)
+/// The reason prefix of a wish that lapsed on the price.
+pub const LAPSE_PRICE: &str = "price";
+
+// v3 Task 3 (R7)
+/// What a chosen birth costs each parent. The first wisher pays
+/// `min(offer, birth)` and the second what is left, which it must have
+/// offered; both must be able to pay. Nothing is recorded unless both
+/// can pay (checked beforehand, then the first is charged, then the second).
+/// `Ok(Err(why))`: the wish lapses. `Ok(Ok((a, b)))`: what each paid (0, 0
+/// without wealth).
+fn pay_for_child(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+) -> Result<Result<(u32, u32), String>, EngineError> {
+    if !engine.society.wealth {
+        return Ok(Ok((0, 0)));
+    }
+    let Some(eco) = crate::wealth::economy(engine)? else {
+        return Ok(Ok((0, 0)));
+    };
+    let default = eco.birth / 2;
+    let first_pays = wished.first_coins.unwrap_or(default).min(eco.birth);
+    let owed = eco.birth - first_pays;
+    let offered = wished.second_coins.unwrap_or(default);
+    if offered < owed {
+        return Ok(Err(format!(
+            "{b} offered {offered} of the {owed} still owed after {a} paid {first_pays}"
+        )));
+    }
+    for (who, share) in [(a, first_pays), (b, owed)] {
+        let have = crate::wealth::try_balance(engine, who)?;
+        if have < i64::from(share) {
+            return Ok(Err(format!("{who} could not pay {share}: has {have}")));
+        }
+    }
+    let cause = &wished.second;
+    crate::wealth::charge_amount(engine, a, SpendOn::Birth, first_pays, None, cause)?;
+    crate::wealth::charge_amount(engine, b, SpendOn::Birth, owed, None, cause)?;
+    Ok(Ok((first_pays, owed)))
+}
+
+// v3 Task 3 (R7)
+/// A wish that lapsed after its parents paid (a failed or clamped blend)
+/// gives the coins back from the treasury, so a lapse spends nothing.
+fn refund_for_child(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    paid: (u32, u32),
+    wished: &Chosen,
+) -> Result<(), EngineError> {
+    crate::wealth::refund(engine, a, paid.0, &wished.second)?;
+    crate::wealth::refund(engine, b, paid.1, &wished.second)
 }
 
 // v2 Task 5

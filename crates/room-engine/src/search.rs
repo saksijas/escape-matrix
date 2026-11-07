@@ -487,6 +487,18 @@ pub(crate) async fn run(
         ));
     };
 
+    // v3 Task 3: a search costs coins; short of them it is a plain failure
+    // before anything is reserved or sent.
+    if let Some(price) = crate::wealth::price(engine, room_core::kinds::SpendOn::WebSearch)? {
+        let have = crate::wealth::try_balance(engine, persona)?;
+        if have < i64::from(price) {
+            return Ok(SearchOutcome::plain(
+                ToolOutcome::Failed,
+                format!("web_search costs {price} coins; you have {have}"),
+            ));
+        }
+    }
+
     // v0 Task 12: a USD clamp earlier in this turn latched the pause; a
     // later search of the same turn is clamped at once, without a second
     // `budget.clamped` / `room.paused`.

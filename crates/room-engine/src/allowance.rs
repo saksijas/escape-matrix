@@ -17,7 +17,9 @@
 //! - a persona with none left is not called for the rest of the day
 //!   ([`Ledger::voiced`]); when it runs out, `floor.spent` is recorded
 //!   once ([`announce`]), which the transcript shows as
-//!   `· <Name> has no voice left today`;
+//!   `· <Name> has no voice left today`. v3 Task 3 (R8): with wealth on it
+//!   is still called while it can pay the `beat` price
+//!   ([`Ledger::voiced_or_buys`]) and `floor.spent` waits until it cannot;
 //! - unused beats expire at the end of the day: every day starts again at
 //!   `speak_beats`.
 //!
@@ -74,6 +76,14 @@ impl Ledger {
     /// Whether `persona` may still be called today.
     pub fn voiced(&self, persona: &PersonaId) -> bool {
         self.of(persona).left > 0
+    }
+
+    // v3 Task 3 (R8)
+    /// Whether `persona` may still be called: it has a free beat, or it can
+    /// pay `price` (the `economy` rule's `beat`; `None`: nothing is for
+    /// sale) from `balance`. A price of 0 is free, so always.
+    pub fn voiced_or_buys(&self, persona: &PersonaId, balance: i64, price: Option<u32>) -> bool {
+        self.voiced(persona) || price.is_some_and(|p| balance >= i64::from(p))
     }
 
     fn entry(&mut self, persona: &PersonaId) -> &mut Entry {
@@ -174,8 +184,19 @@ pub fn announce(engine: &mut Engine) -> Result<(), EngineError> {
         return Ok(());
     };
     let living = engine.store.lock().living_personas(&engine.room_id)?;
+    // v3 Task 3 (R8): a persona that can buy a beat has not run out.
+    let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
     for p in living {
         if !ledger.of(&p.persona_id).pending {
+            continue;
+        }
+        if price.is_some()
+            && ledger.voiced_or_buys(
+                &p.persona_id,
+                crate::wealth::try_balance(engine, &p.persona_id)?,
+                price,
+            )
+        {
             continue;
         }
         let body = EventKind::FloorSpent(FloorSpent {
