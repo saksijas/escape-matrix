@@ -505,6 +505,130 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .set("to_id", text(p.to.as_str()))
                 .set("text", text(&p.text)),
         ],
+        // v3 Task 1: the coin ledger. One row per account touched.
+        K::WealthMinted(p) => ledger(e, vec![(p.to.clone(), i64::from(p.amount))])?,
+        K::WealthSpent(p) => {
+            let mut lines = vec![(Account::Persona(p.by.clone()), -i64::from(p.amount))];
+            if p.on != SpendOn::Founding {
+                lines.push((Account::Treasury, i64::from(p.amount)));
+            }
+            ledger(e, lines)?
+        }
+        K::WealthPaid(p) => {
+            let n = i64::from(p.amount);
+            let mut lines = vec![];
+            if p.side != PaySide::Credit {
+                lines.push((p.from.clone(), -n));
+            }
+            if p.side != PaySide::Debit {
+                lines.push((p.to.clone(), n));
+            }
+            ledger(e, lines)?
+        }
+        K::WealthTaxed(p) => {
+            let mut lines: Vec<_> = p
+                .taken
+                .iter()
+                .map(|(id, n)| (Account::Persona(id.clone()), -i64::from(*n)))
+                .collect();
+            lines.extend(
+                p.shares
+                    .iter()
+                    .map(|(id, n)| (Account::Persona(id.clone()), i64::from(*n))),
+            );
+            lines.push((Account::Treasury, i64::from(p.treasury)));
+            ledger(e, lines)?
+        }
+        K::WealthFined(p) => ledger(
+            e,
+            vec![
+                (Account::Persona(p.persona.clone()), -i64::from(p.taken)),
+                (Account::Treasury, i64::from(p.taken)),
+            ],
+        )?,
+        K::WealthInherited(p) => {
+            let mut lines = vec![(Account::Persona(p.from.clone()), -i64::from(p.amount))];
+            lines.extend(
+                p.children
+                    .iter()
+                    .map(|(id, n)| (Account::Persona(id.clone()), i64::from(*n))),
+            );
+            lines.push((Account::Treasury, i64::from(p.treasury)));
+            ledger(e, lines)?
+        }
+        K::LoanMade(p) => ledger(
+            e,
+            vec![
+                (Account::Persona(p.lender.clone()), -i64::from(p.amount)),
+                (Account::Persona(p.borrower.clone()), i64::from(p.amount)),
+            ],
+        )?,
+        K::BudgetShare(p) => vec![
+            Row::new("budget_shares", e)?
+                .room(e)?
+                .set("day", int(p.day))
+                .set("living_rooms", int(p.living_rooms))
+                .set("configured_usd", real(p.configured_usd))
+                .set("usd_per_day", real(p.usd_per_day))
+                .set("share_usd", real(p.share_usd)),
+        ],
+        K::PersonaDeparted(p) => {
+            let mut rows = vec![
+                Row::new("persona_departures", e)?
+                    .room(e)?
+                    .set("persona_id", text(p.persona_id.as_str()))
+                    .set("to_room", text(p.to.as_str()))
+                    .set("reason", text(enum_str(&p.reason)?))
+                    .set("move_id", text(&p.move_id))
+                    .set("coins", int(p.coins))
+                    .set("day", int(p.day)),
+            ];
+            rows.extend(ledger(
+                e,
+                vec![(Account::Persona(p.persona_id.clone()), -i64::from(p.coins))],
+            )?);
+            rows
+        }
+        K::PersonaArrived(p) => {
+            let born = PersonaBorn {
+                persona_id: p.persona_id.clone(),
+                name: p.name.clone(),
+                birth_kind: p.birth_kind,
+                parents: p.parents.clone(),
+                generation: p.generation,
+                inherited_memory_ids: vec![],
+                tools_allowed: p.tools_allowed.clone(),
+                model: p.model.clone(),
+                model_origin: p.model_origin.clone(),
+                seeds: vec![],
+                mix_fallback: None,
+                origin: None,
+                genotype: p.genotype.clone(),
+                expressed: p.expressed.clone(),
+                inherited: None,
+                mutation: None,
+            };
+            let mut rows = vec![
+                born_row(e, &born)?,
+                Row::new("persona_arrivals", e)?
+                    .room(e)?
+                    .set("persona_id", text(p.persona_id.as_str()))
+                    .set("from_room", text(p.from_room.as_str()))
+                    .set("from_persona_id", text(p.from_persona_id.as_str()))
+                    .set("move_id", text(&p.move_id))
+                    .set("coins", int(p.coins))
+                    .set("day", e.day.map_or(Value::Null, int)),
+            ];
+            if let (Some(g), Some(x)) = (&p.genotype, &p.expressed) {
+                let basis = format!("arrived:{}/{}", p.from_room, p.from_persona_id);
+                rows.push(genes_row(e, &p.persona_id, g, x, Some(&basis))?);
+            }
+            rows.extend(ledger(
+                e,
+                vec![(Account::Persona(p.persona_id.clone()), i64::from(p.coins))],
+            )?);
+            rows
+        }
         K::RoomPaused(_)
         | K::StagnationNominated(_) // v2 Task 4: events only
         | K::StagnationDeferred(_) // v2 final fix wave (C1): events only
@@ -518,6 +642,26 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::HumanShown(_) // reply reaches requester: events only
         | K::OperatorSaid(_) // operator broadcast: events only
         | K::OutcomeShown(_) // requester learns outcome: events only
+        | K::LoanDue(_)
+        | K::LoanRepaid(_)
+        | K::PactProposed(_)
+        | K::PactAccepted(_)
+        | K::ActProposed(_)
+        | K::ActPassed(_)
+        | K::ActRejected(_)
+        | K::NeighboursShown(_)
+        | K::EnvoyAgreed(_)
+        | K::EnvoySent(_)
+        | K::EnvoyArrived(_)
+        | K::EnvoyReturned(_)
+        | K::EnvoyLapsed(_)
+        | K::PetitionFiled(_)
+        | K::PetitionAdmitted(_)
+        | K::PetitionLapsed(_)
+        | K::FoundingProposed(_)
+        | K::FoundingJoined(_)
+        | K::FoundingLapsed(_)
+        | K::RoomFounded(_) // v3 Task 1: events only
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only
@@ -682,4 +826,35 @@ fn genes_row(
         .set("expressed", json(expressed)?)
         .set("basis", opt(basis))
         .room(e)
+}
+
+// v3 Task 1 (migration 15)
+/// The `wealth_ledger` rows of one event: one per account, `line` from 0 in
+/// the order given (debits, then credits). An account named twice has its
+/// deltas summed into its first line.
+fn ledger(e: &Event, lines: Vec<(Account, i64)>) -> Result<Vec<Row>, StoreError> {
+    let mut merged: Vec<(String, i64)> = vec![];
+    for (account, delta) in lines {
+        let key = match account {
+            Account::Treasury => "treasury".to_owned(),
+            Account::Persona(id) => format!("p:{id}"),
+        };
+        match merged.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, d)) => *d += delta,
+            None => merged.push((key, delta)),
+        }
+    }
+    merged
+        .into_iter()
+        .zip(0i64..)
+        .map(|((account, delta), line)| {
+            Ok(Row::new("wealth_ledger", e)?
+                .room(e)?
+                .set("line", int(line))
+                .set("day", e.day.map_or(Value::Null, int))
+                .set("account", text(account))
+                .set("delta", int(delta))
+                .set("kind", text(e.body.name())))
+        })
+        .collect()
 }

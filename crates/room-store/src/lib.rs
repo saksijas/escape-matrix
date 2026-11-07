@@ -6,6 +6,8 @@
 //! thread.
 
 mod project;
+mod society; // v3 Task 1
+mod wealth; // v3 Task 1
 // v0 Task 6
 mod queries;
 mod schema;
@@ -48,6 +50,7 @@ pub use queries::{ActionRequest, PauseRow};
 pub use queries::{resumed_after, spent_since}; // v1 Task 2: spent_since
 // v1 Task 1
 pub use upgrade::{RoomCount, Upgraded, upgrade};
+pub use wealth::{LedgerRow, account_key}; // v3 Task 1
 // v1 Task 2 (R4)
 mod shared;
 pub use queries::OpenReservation;
@@ -106,7 +109,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 14; // v2.2 Task 2: 14. // v2.1 Task 4: 13. // v2.1 Task 3: 12. // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
+pub const SCHEMA_VERSION: u32 = 15; // v3 Task 1: 15. // v2.2 Task 2: 14. // v2.1 Task 4: 13. // v2.1 Task 3: 12. // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -144,6 +147,7 @@ const MIGRATIONS: &[&str] = &[
     schema::V12, // v2.1 Task 3
     schema::V13, // v2.1 Task 4
     schema::V14, // v2.2 Task 2
+    schema::V15, // v3 Task 1
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);

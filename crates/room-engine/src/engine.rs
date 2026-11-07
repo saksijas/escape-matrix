@@ -612,6 +612,7 @@ impl Engine {
                 })
                 .collect(),
             config: cfg.snapshot(),
+            founding: None, // v3 Task 1: a founded room sets this (Task 9)
         };
         let started =
             engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;

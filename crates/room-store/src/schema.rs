@@ -966,6 +966,78 @@ CREATE TABLE persona_genes (
 );
 "#;
 
+// v3 Task 1
+/// Migration 15 (design v3 + wealth design): the coin ledger, departures,
+/// arrivals and the daily budget share, one append-only row each. A pure
+/// addition apart from the view, so it runs in place; the append-only
+/// triggers come from the migrate loop.
+///
+/// `wealth_ledger`: one row per account an event touched in that room's
+/// log (`line` from 0: debits, then credits); `account` is `treasury` or
+/// `p:<persona_id>`; a balance is the sum of `delta`. `persona_departures`:
+/// a persona that left (moved or founded); `living_personas` excludes it,
+/// `persona_status` gets no row. `persona_arrivals`: the target half.
+pub const V15: &str = r#"
+CREATE TABLE wealth_ledger (
+    event_seq INTEGER NOT NULL REFERENCES events(seq),
+    line INTEGER NOT NULL,
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    day INTEGER,
+    account TEXT NOT NULL,
+    delta INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (event_seq, line)
+);
+CREATE INDEX wealth_ledger_account ON wealth_ledger(session_id, account, event_seq);
+
+CREATE TABLE persona_departures (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    to_room TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('moved', 'founded')),
+    move_id TEXT NOT NULL UNIQUE,
+    coins INTEGER NOT NULL,
+    day INTEGER NOT NULL,
+    UNIQUE (session_id, persona_id),
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+
+CREATE TABLE persona_arrivals (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    from_room TEXT NOT NULL,
+    from_persona_id TEXT NOT NULL,
+    move_id TEXT NOT NULL UNIQUE,
+    coins INTEGER NOT NULL,
+    day INTEGER
+);
+
+CREATE TABLE budget_shares (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    living_rooms INTEGER NOT NULL,
+    configured_usd REAL NOT NULL,
+    usd_per_day REAL NOT NULL,
+    share_usd REAL NOT NULL,
+    UNIQUE (session_id, day)
+);
+
+DROP VIEW living_personas;
+CREATE VIEW living_personas AS
+SELECT p.* FROM personas p
+WHERE NOT EXISTS (SELECT 1 FROM persona_status s
+                  WHERE s.session_id = p.session_id AND s.persona_id = p.persona_id)
+  AND NOT EXISTS (SELECT 1 FROM persona_departures d
+                  WHERE d.session_id = p.session_id AND d.persona_id = p.persona_id);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

@@ -19,6 +19,7 @@ pub const TABLES: &[&str] = &[
     "ballots",
     "budget_reservations", // v1 Task 2
     "budget_settlements",  // v1 Task 2
+    "budget_shares",       // v3 Task 1
     "budgets",
     "chronicles",         // chronicler
     "commons",            // v1 Task 4
@@ -33,9 +34,11 @@ pub const TABLES: &[&str] = &[
     "memory_embeddings", // v1 Task 5
     "memory_quarantine", // v1 Task 7
     "model_calls",
-    "norms", // v2.1 Task 3
+    "norms",            // v2.1 Task 3
+    "persona_arrivals", // v3 Task 1
     "persona_changes",
-    "persona_genes", // v2.2 Task 2
+    "persona_departures", // v3 Task 1
+    "persona_genes",      // v2.2 Task 2
     "persona_status",
     "persona_versions",
     "personas",
@@ -47,7 +50,8 @@ pub const TABLES: &[&str] = &[
     "turns",
     "vitality",
     "votes",
-    "whispers", // v2.1 Task 4
+    "wealth_ledger", // v3 Task 1
+    "whispers",      // v2.1 Task 4
 ];
 
 // v2.2 Task 2
@@ -264,6 +268,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
                 value: json!(10),
             }],
             config: json!({"world": {"population": 2}}),
+            founding: None, // v3 Task 1
         }),
     ));
     out.push(put(
@@ -628,6 +633,73 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             days: 1,
         }),
     ));
+    out.extend(v3_events(store)); // v3 Task 1: the four v3 tables
+    out
+}
+
+// v3 Task 1
+/// One event of the v3 scenario, in room `ROOM`, day 2.
+pub fn put_v3(store: &mut Store, body: EventKind) -> Event {
+    let new = store
+        .new_event(Actor::system("society"), body)
+        .session(SessionId::new(ROOM))
+        .day(2);
+    store.append(new).unwrap()
+}
+
+// v3 Task 1
+/// A walker who is paid and then leaves, a newcomer who arrives with coins,
+/// and the budget share: touches `wealth_ledger`, `persona_departures`,
+/// `persona_arrivals` and `budget_shares`.
+pub fn v3_events(store: &mut Store) -> Vec<Event> {
+    let acct = |id: &str| Account::Persona(p(id));
+    let mut out = vec![
+        put_v3(store, born("walker")),
+        put_v3(store, versioned("walker", 1, None)),
+    ];
+    for body in [
+        EventKind::WealthMinted(WealthMinted {
+            to: acct("walker"),
+            amount: 10,
+            why: MintWhy::Seed,
+            note_id: None,
+            cited_by: None,
+        }),
+        EventKind::PersonaDeparted(PersonaDeparted {
+            persona_id: p("walker"),
+            to: room_core::id::RoomId::new("room_2"),
+            reason: DepartReason::Moved,
+            move_id: "move_0001".into(),
+            coins: 10,
+            day: 2,
+        }),
+        EventKind::PersonaArrived(PersonaArrived {
+            move_id: "move_0002".into(),
+            persona_id: p("cfo"),
+            from_room: room_core::id::RoomId::new("room_1"),
+            from_persona_id: p("cfo"),
+            name: "cfo".into(),
+            birth_kind: BirthKind::Seed,
+            parents: vec![],
+            generation: 0,
+            tools_allowed: vec!["web_search".into()],
+            model: None,
+            model_origin: None,
+            genotype: Some(genotype("cfo", "cfo")),
+            expressed: Some(expressed("cfo")),
+            coins: 4,
+            reason: DepartReason::Moved,
+        }),
+        EventKind::BudgetShare(BudgetShare {
+            day: 2,
+            living_rooms: 2,
+            configured_usd: f(3.5),
+            usd_per_day: f(12.0),
+            share_usd: f(3.5),
+        }),
+    ] {
+        out.push(put_v3(store, body));
+    }
     out
 }
 

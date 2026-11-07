@@ -84,6 +84,7 @@ fn smoke(h: &mut Harness) -> RoomId {
             seating: vec![],
             rules: vec![],
             config: json!({"world": {"population": 1}}),
+            founding: None, // v3 Task 1
         }),
     );
     put(

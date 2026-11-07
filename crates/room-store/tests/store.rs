@@ -248,7 +248,8 @@ fn living_personas_excludes_retired() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(living, ["skeptic", "skeptic-ii"]);
+    // v3 Task 1: "walker" departed; "cfo" arrived.
+    assert_eq!(living, ["cfo", "skeptic", "skeptic-ii"]);
     let version: i64 = store
         .conn()
         .query_row(

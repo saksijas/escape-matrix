@@ -84,6 +84,25 @@ pub struct OuterConfig {
     /// loader (never parsed, never in the snapshot). Relative paths in
     /// `paths.seeds` resolve against it ([`OuterConfig::seeds_dir`]).
     pub config_dir: Option<std::path::PathBuf>,
+    // v3 Task 1 (R1)
+    /// `[society]`: the v3 switch, operational like `paths.traits`: read
+    /// from the live `room.toml` at every start and resume. `None` (or both
+    /// false) is exactly v2.2: no new event, tool, prompt line or report
+    /// section.
+    pub society: Option<SocietyConfig>,
+}
+
+// v3 Task 1 (R1, R15)
+/// `[society]`. `wealth`: coins, prices, pay/lend/pact, money votes, broke
+/// retirement. `neighbours`: neighbours block, envoys, moving, founding,
+/// budget split; requires `wealth`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocietyConfig {
+    #[serde(default)]
+    pub wealth: bool,
+    #[serde(default)]
+    pub neighbours: bool,
 }
 
 /// The TOML shape: knob sections sit at the top level, and serde cannot
@@ -112,6 +131,8 @@ struct RawOuterConfig {
     contact: Option<ContactConfig>,
     #[serde(default)] // v1 Task 8
     smtp: Option<SmtpConfig>,
+    #[serde(default)] // v3 Task 1
+    society: Option<SocietyConfig>,
 }
 
 impl From<RawOuterConfig> for OuterConfig {
@@ -133,7 +154,8 @@ impl From<RawOuterConfig> for OuterConfig {
             },
             contact: r.contact, // v1 Task 8
             smtp: r.smtp,
-            config_dir: None, // ruling D41: set by the loader
+            config_dir: None,   // ruling D41: set by the loader
+            society: r.society, // v3 Task 1
         }
     }
 }
@@ -620,7 +642,7 @@ impl RoomKnobs {
         .collect()
     }
 
-    fn validate(&self, caps: &Caps) -> Result<(), ConfigError> {
+    fn validate(&self, caps: &Caps, split: bool) -> Result<(), ConfigError> {
         let (w, p) = (&self.world, &self.persona);
         // v1 Task 1: D4 refuses more than `room_cap` rooms.
         nonzero("world.room_cap", u64::from(w.room_cap))?;
@@ -636,7 +658,8 @@ impl RoomKnobs {
                  caps.usd_per_room_day (per-room hard)",
             );
         }
-        if f64::from(w.room_cap) * w.cost_pressure_usd_per_day > caps.usd_per_day {
+        // v3 Task 1 (R15): with neighbours the budget split guarantees it.
+        if !split && f64::from(w.room_cap) * w.cost_pressure_usd_per_day > caps.usd_per_day {
             return invalid(
                 "world.room_cap × world.cost_pressure_usd_per_day must not exceed \
                  caps.usd_per_day (every room at its soft cap must fit the shared day)",
@@ -937,7 +960,24 @@ impl OuterConfig {
         if let (Some(news), Some(m)) = (&self.news, snap.as_object_mut()) {
             m.insert("news".to_owned(), json!(news));
         }
+        // v3 Task 1: only when set, so older snapshots stay byte-identical.
+        if let (Some(society), Some(m)) = (&self.society, snap.as_object_mut()) {
+            m.insert("society".to_owned(), json!(society));
+        }
         snap
+    }
+
+    // v3 Task 1
+    /// Whether coins, prices and money acts are on (`[society] wealth`).
+    pub fn wealth_on(&self) -> bool {
+        self.society.is_some_and(|s| s.wealth)
+    }
+
+    // v3 Task 1
+    /// Whether neighbours, envoys, moving, founding and the budget split
+    /// are on (`[society] neighbours`; validation requires wealth).
+    pub fn neighbours_on(&self) -> bool {
+        self.society.is_some_and(|s| s.neighbours)
     }
 
     // Ruling D41
@@ -1120,7 +1160,13 @@ impl OuterConfig {
                 env_name("smtp.from_env", from)?;
             }
         }
-        self.knobs.validate(c)?; // retarget Task 3
+        // v3 Task 1
+        if let Some(s) = &self.society {
+            if s.neighbours && !s.wealth {
+                return invalid("society.neighbours needs society.wealth: founding costs coins");
+            }
+        }
+        self.knobs.validate(c, self.neighbours_on())?; // retarget Task 3 (v3 Task 1: split)
         Ok(())
     }
 }
