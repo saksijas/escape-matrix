@@ -35,6 +35,7 @@ pub const TABLES: &[&str] = &[
     "model_calls",
     "norms", // v2.1 Task 3
     "persona_changes",
+    "persona_genes", // v2.2 Task 2
     "persona_status",
     "persona_versions",
     "personas",
@@ -48,6 +49,31 @@ pub const TABLES: &[&str] = &[
     "votes",
     "whispers", // v2.1 Task 4
 ];
+
+// v2.2 Task 2
+/// A genotype of seed atoms: `seed.<a>.<kind>` and `seed.<b>.<kind>`.
+pub fn genotype(a: &str, b: &str) -> room_core::traits::Genotype {
+    room_core::traits::TraitKind::ALL
+        .iter()
+        .map(|&k| {
+            (
+                k,
+                [
+                    format!("seed.{a}.{}", k.as_str()),
+                    format!("seed.{b}.{}", k.as_str()),
+                ],
+            )
+        })
+        .collect()
+}
+
+/// `seed.<a>.<kind>` expressed for every kind.
+pub fn expressed(a: &str) -> room_core::traits::Expressed {
+    room_core::traits::TraitKind::ALL
+        .iter()
+        .map(|&k| (k, format!("seed.{a}.{}", k.as_str())))
+        .collect()
+}
 
 pub const ROOM: &str = "room-2026-11-05-a";
 
@@ -100,7 +126,9 @@ pub fn born(id: &str) -> EventKind {
         model_origin: None,
         seeds: vec![], // v2 Task 2
         mix_fallback: None,
-        origin: None, // v2 Task 5
+        origin: None,   // v2 Task 5
+        genotype: None, // v2.2 Task 2
+        expressed: None,
     })
 }
 
@@ -555,6 +583,20 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
             origin: None, // v2 Task 5
+            // v2.2 Task 2: a genotype given at birth (a `persona_genes` row).
+            genotype: Some(genotype("skeptic", "revenue")),
+            expressed: Some(expressed("skeptic")),
+        }),
+    ));
+    // v2.2 Task 2 (G14): and one recorded for a persona born without.
+    out.push(put(
+        store,
+        Actor::system("genes"),
+        EventKind::PersonaGenotypeRecorded(PersonaGenotypeRecorded {
+            persona_id: p("skeptic"),
+            genotype: genotype("skeptic", "skeptic"),
+            expressed: expressed("skeptic"),
+            basis: "seed".into(),
         }),
     ));
     out.push(put(store, persona_actor(), rewritten("skeptic", 2)));

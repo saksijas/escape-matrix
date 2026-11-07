@@ -9,7 +9,7 @@
 //! kinds and source names out of it (G15), and keeps living people out of
 //! the whole library (G8).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -54,6 +54,13 @@ impl TraitKind {
         }
     }
 }
+
+// v2.2 Task 2 (design v2.2 G3, G10)
+/// A persona's genotype: two alleles (atom ids) of every trait kind, in
+/// kind order.
+pub type Genotype = BTreeMap<TraitKind, [String; 2]>;
+/// The expressed allele (atom id) of each kind.
+pub type Expressed = BTreeMap<TraitKind, String>;
 
 /// Where an atom comes from; also its source group for coverage checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

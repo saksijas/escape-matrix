@@ -1,0 +1,264 @@
+//! Genes of character at birth (v2.2 Task 2; design v2.2 G3, G9–G14).
+//!
+//! With a trait library configured (`paths.traits`), a persona carries a
+//! genotype: two alleles (trait atom ids) of each of the eight kinds, one
+//! of them expressed. Nothing here reaches a prompt (G15): a persona still
+//! sees only its philosophy.
+//!
+//! - **Founders** (G11, [`seed_genes`]): a seed's first allele of each kind
+//!   is its own seed atom (`seed.<seed id>.<kind>`); the second is a random
+//!   library atom of that kind. Both come from one seeded stream,
+//!   `["genes", <seed id>]`: per kind in [`TraitKind::ALL`] order, one
+//!   allele draw (only for a missing seed atom) then one recessive draw;
+//!   after every kind, one tie coin per kind for [`express`]. The coin is
+//!   always drawn, so the alleles never depend on strengths.
+//! - **Expression** (G10, [`express`]): the allele with the higher
+//!   [`strength`] is expressed; a tie goes to the coin.
+//! - **Clones** (G13): the original's genotype and expressed set, exactly
+//!   ([`genes_of`]: derived as the upgrade would when the original, retired
+//!   before v2.2, never had one recorded).
+//! - **Upgrade once** (G14, [`upgrade`]): every living persona without a
+//!   genotype gets one `persona.genotype_recorded` by `system/genes`.
+//!   Children, chosen births and newcomers are born without one until v2.2
+//!   Task 3, so the next start or resume records theirs.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use room_core::event::Actor;
+use room_core::id::PersonaId;
+use room_core::kinds::{BirthKind, EventKind, PersonaGenotypeRecorded};
+use room_core::traits::{Expressed, Genotype, TraitKind, TraitLibrary};
+use room_store::PersonaGenes;
+
+use crate::engine::{Engine, EngineError};
+use crate::rng::Rng;
+
+/// The actor of `persona.genotype_recorded` (as of `persona.gene_recorded`).
+pub const ACTOR: &str = "genes";
+/// The RNG stream of one persona's (or seed's) genotype draws.
+pub const STREAM: &str = "genes";
+/// `basis` of a seed-born persona's recorded genotype.
+pub const BASIS_SEED: &str = "seed";
+/// `basis` prefix of a genotype copied from the nearest seed ancestor.
+pub const BASIS_ANCESTOR: &str = "ancestor:";
+/// `basis` of a genotype drawn at random (no seed ancestor at all).
+pub const BASIS_RANDOM: &str = "random";
+
+/// A genotype and its expressed set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Genes {
+    pub genotype: Genotype,
+    pub expressed: Expressed,
+}
+
+/// How dominant atom `id` is in this room now (G9). The one place a
+/// strength is read: v2.2 Task 4 swaps its source for the room's strength
+/// projection. Until then, the atom's `base_strength` (0 for an id the
+/// library no longer holds).
+pub fn strength(engine: &Engine, id: &str) -> f64 {
+    engine
+        .traits
+        .as_ref()
+        .and_then(|lib| lib.get(id))
+        .map_or(0.0, |a| a.base_strength)
+}
+
+/// A random atom of `kind`: one draw from `rng`.
+fn draw(lib: &TraitLibrary, kind: TraitKind, rng: &mut Rng) -> String {
+    let atoms: Vec<&str> = lib.of_kind(kind).map(|a| a.id.as_str()).collect();
+    // A validated library covers every kind (Task 1), so `atoms` is never
+    // empty.
+    let i = usize::try_from(rng.below(atoms.len() as u64)).expect("index fits usize");
+    atoms[i].to_owned()
+}
+
+/// G10: per kind, the allele with the higher strength; a tie goes to one
+/// coin from `rng`, drawn for every kind whether or not it is needed.
+pub fn express(genotype: &Genotype, strength: &dyn Fn(&str) -> f64, rng: &mut Rng) -> Expressed {
+    genotype
+        .iter()
+        .map(|(kind, [a, b])| {
+            let coin = rng.below(2);
+            let (sa, sb) = (strength(a), strength(b));
+            let pick = if sa > sb || (sa == sb && coin == 0) {
+                a
+            } else {
+                b
+            };
+            (*kind, pick.clone())
+        })
+        .collect()
+}
+
+/// G11: seed `seed_id`'s own atoms plus one random recessive of each kind,
+/// from stream `["genes", seed_id]`.
+pub fn seed_genes(
+    lib: &TraitLibrary,
+    rng_seed: u64,
+    seed_id: &str,
+    strength: &dyn Fn(&str) -> f64,
+) -> Genes {
+    let mut rng = Rng::for_draw(rng_seed, &[STREAM, seed_id]);
+    let genotype: Genotype = TraitKind::ALL
+        .iter()
+        .map(|&kind| {
+            let own = match lib.seed_atom(seed_id, kind) {
+                Some(a) => a.id.clone(),
+                None => draw(lib, kind, &mut rng),
+            };
+            (kind, [own, draw(lib, kind, &mut rng)])
+        })
+        .collect();
+    let expressed = express(&genotype, strength, &mut rng);
+    Genes {
+        genotype,
+        expressed,
+    }
+}
+
+/// Both alleles of every kind at random, from stream `["genes", id]`.
+pub fn random_genes(
+    lib: &TraitLibrary,
+    rng_seed: u64,
+    id: &str,
+    strength: &dyn Fn(&str) -> f64,
+) -> Genes {
+    let mut rng = Rng::for_draw(rng_seed, &[STREAM, id]);
+    let genotype: Genotype = TraitKind::ALL
+        .iter()
+        .map(|&kind| {
+            let a = draw(lib, kind, &mut rng);
+            (kind, [a, draw(lib, kind, &mut rng)])
+        })
+        .collect();
+    let expressed = express(&genotype, strength, &mut rng);
+    Genes {
+        genotype,
+        expressed,
+    }
+}
+
+/// A founder's genes ([`seed_genes`] of its own seed), when the room has a
+/// library.
+pub fn founder(engine: &Engine, seed_id: &str) -> Option<Genes> {
+    let lib = engine.traits.clone()?;
+    Some(seed_genes(&lib, engine.rng_seed, seed_id, &|id| {
+        strength(engine, id)
+    }))
+}
+
+impl From<PersonaGenes> for Genes {
+    fn from(g: PersonaGenes) -> Self {
+        Genes {
+            genotype: g.genotype,
+            expressed: g.expressed,
+        }
+    }
+}
+
+/// `persona`'s recorded genes, or (none recorded) what [`upgrade`] would
+/// record for it now, with its basis. `None` without a library.
+pub fn genes_of(
+    engine: &Engine,
+    persona: &PersonaId,
+) -> Result<Option<(Genes, Option<String>)>, EngineError> {
+    let Some(lib) = engine.traits.clone() else {
+        return Ok(None);
+    };
+    let room = engine.room_id.clone();
+    if let Some(g) = engine.store.lock().persona_genotype(&room, persona)? {
+        let basis = g.basis.clone();
+        return Ok(Some((g.into(), basis)));
+    }
+    let strength = |id: &str| strength(engine, id);
+    let row = engine.store.lock().persona_row(&room, persona)?;
+    let Some(row) = row else {
+        return Err(EngineError::UnknownPersona(persona.clone()));
+    };
+    if row.birth_kind == BirthKind::Seed {
+        let g = seed_genes(&lib, engine.rng_seed, persona.as_str(), &strength);
+        return Ok(Some((g, Some(BASIS_SEED.to_owned()))));
+    }
+    Ok(Some(match nearest_seed_ancestor(engine, persona)? {
+        Some(anc) => {
+            let recorded = engine.store.lock().persona_genotype(&room, &anc)?;
+            let g = match recorded {
+                Some(g) => g.into(),
+                None => seed_genes(&lib, engine.rng_seed, anc.as_str(), &strength),
+            };
+            (g, Some(format!("{BASIS_ANCESTOR}{anc}")))
+        }
+        None => (
+            random_genes(&lib, engine.rng_seed, persona.as_str(), &strength),
+            Some(BASIS_RANDOM.to_owned()),
+        ),
+    }))
+}
+
+/// G14: the nearest seed ancestor of `persona`, breadth first. Each
+/// persona's `persona.born.parents` (in recorded order) then its
+/// `persona.born.seeds` are its ancestors. A seed-born persona of the room
+/// is a seed ancestor, and so is every id named in a `seeds` list (a library
+/// seed, whether or not it was ever born here).
+fn nearest_seed_ancestor(
+    engine: &Engine,
+    persona: &PersonaId,
+) -> Result<Option<PersonaId>, EngineError> {
+    let room = engine.room_id.clone();
+    let mut seen: BTreeSet<(PersonaId, bool)> = BTreeSet::new();
+    let mut queue: VecDeque<(PersonaId, bool)> = VecDeque::new();
+    let push_ancestors =
+        |id: &PersonaId, queue: &mut VecDeque<(PersonaId, bool)>| -> Result<(), EngineError> {
+            let store = engine.store.lock();
+            if let Some(row) = store.persona_row(&room, id)? {
+                queue.extend(row.parents.into_iter().map(|p| (p, false)));
+            }
+            queue.extend(store.born_seeds(&room, id)?.into_iter().map(|s| (s, true)));
+            Ok(())
+        };
+    push_ancestors(persona, &mut queue)?;
+    while let Some((id, from_seeds)) = queue.pop_front() {
+        if !seen.insert((id.clone(), from_seeds)) {
+            continue;
+        }
+        if from_seeds {
+            return Ok(Some(id));
+        }
+        let row = engine.store.lock().persona_row(&room, &id)?;
+        match row {
+            Some(r) if r.birth_kind == BirthKind::Seed => return Ok(Some(id)),
+            Some(_) => push_ancestors(&id, &mut queue)?,
+            None => {}
+        }
+    }
+    Ok(None)
+}
+
+/// G14: each living persona without a genotype gets one
+/// `persona.genotype_recorded` (`system/genes`), in seating order. Without
+/// a library it writes nothing. Once recorded, a persona has a genotype, so
+/// it is never recorded again; its philosophy is untouched.
+pub fn upgrade(engine: &mut Engine) -> Result<(), EngineError> {
+    if engine.traits.is_none() {
+        return Ok(());
+    }
+    let room = engine.room_id.clone();
+    let living = engine.store.lock().living_personas(&room)?;
+    for p in living {
+        let id = p.persona_id;
+        if engine.store.lock().persona_genotype(&room, &id)?.is_some() {
+            continue;
+        }
+        let Some((genes, basis)) = genes_of(engine, &id)? else {
+            continue;
+        };
+        let body = EventKind::PersonaGenotypeRecorded(PersonaGenotypeRecorded {
+            persona_id: id,
+            genotype: genes.genotype,
+            expressed: genes.expressed,
+            basis: basis.unwrap_or_else(|| BASIS_RANDOM.to_owned()),
+        });
+        engine.append(engine.event_now(Actor::system(ACTOR), body))?;
+    }
+    Ok(())
+}

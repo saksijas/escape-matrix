@@ -221,35 +221,22 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 .session(e)
                 .turn(e),
         ],
-        K::PersonaBorn(p) => vec![
-            Row::new("personas", e)?
-                .set("persona_id", text(p.persona_id.as_str()))
-                .set("name", text(&p.name))
-                .set("birth_kind", text(enum_str(&p.birth_kind)?))
-                .set("parents", json(&p.parents)?)
-                .set("generation", int(p.generation))
-                .set("birth_day", e.day.map_or(Value::Null, int))
-                .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
-                .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
-                // v2 Task 1: the gene, NULL without one.
-                .set("model_provider", opt(p.model.as_ref().map(|m| m.provider.as_str())))
-                .set("model_name", opt(p.model.as_ref().map(|m| m.model.as_str())))
-                .set(
-                    "model_reasoning",
-                    match p.model.as_ref().and_then(|m| m.reasoning) {
-                        Some(r) => text(enum_str(&r)?),
-                        None => Value::Null,
-                    },
-                )
-                .set(
-                    "model_origin",
-                    match &p.model_origin {
-                        Some(o) => json(o)?,
-                        None => Value::Null,
-                    },
-                )
-                .room(e)?,
-        ],
+        K::PersonaBorn(p) => {
+            let mut rows = vec![born_row(e, p)?];
+            // v2.2 Task 2: a genotype given at birth.
+            if let (Some(g), Some(x)) = (&p.genotype, &p.expressed) {
+                rows.push(genes_row(e, &p.persona_id, g, x, None)?);
+            }
+            rows
+        }
+        // v2.2 Task 2 (G14): a genotype recorded for a persona born without.
+        K::PersonaGenotypeRecorded(p) => vec![genes_row(
+            e,
+            &p.persona_id,
+            &p.genotype,
+            &p.expressed,
+            Some(&p.basis),
+        )?],
         K::PersonaVersioned(p) => {
             let mutation = enum_str(&p.mutation)?;
             let mut rows = vec![
@@ -635,4 +622,59 @@ fn decision_row(
         .set("decided_by", text(&e.actor.id))
         .set("note", opt_string(note))
         .session(e))
+}
+
+// v2.2 Task 2: split out of `project` (a birth may add a genes row too).
+/// The `personas` row of a `persona.born`.
+fn born_row(e: &Event, p: &PersonaBorn) -> Result<Row, StoreError> {
+    Row::new("personas", e)?
+        .set("persona_id", text(p.persona_id.as_str()))
+        .set("name", text(&p.name))
+        .set("birth_kind", text(enum_str(&p.birth_kind)?))
+        .set("parents", json(&p.parents)?)
+        .set("generation", int(p.generation))
+        .set("birth_day", e.day.map_or(Value::Null, int))
+        .set("inherited_memory_ids", json(&p.inherited_memory_ids)?)
+        .set("tools_allowed", json(&p.tools_allowed)?) // retarget Task 4
+        // v2 Task 1: the gene, NULL without one.
+        .set(
+            "model_provider",
+            opt(p.model.as_ref().map(|m| m.provider.as_str())),
+        )
+        .set(
+            "model_name",
+            opt(p.model.as_ref().map(|m| m.model.as_str())),
+        )
+        .set(
+            "model_reasoning",
+            match p.model.as_ref().and_then(|m| m.reasoning) {
+                Some(r) => text(enum_str(&r)?),
+                None => Value::Null,
+            },
+        )
+        .set(
+            "model_origin",
+            match &p.model_origin {
+                Some(o) => json(o)?,
+                None => Value::Null,
+            },
+        )
+        .room(e)
+}
+
+// v2.2 Task 2 (migration 14)
+/// A `persona_genes` row: `basis` is `None` for a genotype given at birth.
+fn genes_row(
+    e: &Event,
+    persona: &room_core::id::PersonaId,
+    genotype: &room_core::traits::Genotype,
+    expressed: &room_core::traits::Expressed,
+    basis: Option<&str>,
+) -> Result<Row, StoreError> {
+    Row::new("persona_genes", e)?
+        .set("persona_id", text(persona.as_str()))
+        .set("genotype", json(genotype)?)
+        .set("expressed", json(expressed)?)
+        .set("basis", opt(basis))
+        .room(e)
 }

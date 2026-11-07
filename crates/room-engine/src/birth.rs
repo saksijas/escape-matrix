@@ -557,6 +557,10 @@ async fn child_of(
             seeds: vec![],
             mix_fallback: None,
             origin: chosen.as_ref().map(|_| BirthOrigin::Chosen), // v2 Task 5
+            // v2.2 Task 2: no genotype yet (Task 3 inherits one); the next
+            // start or resume records it (G14).
+            genotype: None,
+            expressed: None,
         },
         text,
         birth_provenance(pair, via, reason, evidence),
@@ -965,6 +969,9 @@ fn clone(
         None => None,
     };
     let model_origin = model.as_ref().map(|_| ModelOrigin::Cloned);
+    // v2.2 Task 2 (G13): with a library, the original's genotype and
+    // expressed set, exactly.
+    let genes = crate::genotype::genes_of(engine, &orig.persona_id)?.map(|(g, _)| g);
     let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let mut batch = BirthBatch::new(
         engine,
@@ -983,7 +990,9 @@ fn clone(
             model_origin,
             seeds: vec![],
             mix_fallback: None,
-            origin: None, // v2 Task 5
+            origin: None,                                         // v2 Task 5
+            genotype: genes.as_ref().map(|g| g.genotype.clone()), // v2.2 Task 2
+            expressed: genes.map(|g| g.expressed),
         },
         version.philosophy,
         birth_provenance(
@@ -1111,7 +1120,9 @@ fn single_seed(
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],
             mix_fallback: Some(why),
-            origin: None, // v2 Task 5
+            origin: None,   // v2 Task 5
+            genotype: None, // v2.2 Task 2: Task 3 inherits one
+            expressed: None,
         },
         seed.philosophy.clone(),
         birth_provenance(
@@ -1161,7 +1172,9 @@ async fn mixed(
             model: gene,
             seeds: vec![a.id.clone(), b.id.clone()],
             mix_fallback: None,
-            origin: None, // v2 Task 5
+            origin: None,   // v2 Task 5
+            genotype: None, // v2.2 Task 2: Task 3 inherits one
+            expressed: None,
         },
         text,
         birth_provenance(

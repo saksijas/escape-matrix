@@ -16,6 +16,7 @@ use crate::config::ModelRef; // v2 Task 1
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::{Finite, Vector}; // v1 Task 5: Vector
+use crate::traits::{Expressed, Genotype}; // v2.2 Task 2
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -138,6 +139,8 @@ event_kinds! {
     // News from outside (Mustafa 2026-11-06)
     NewsArrived(NewsArrived) = "news.arrived",
     NewsFailed(NewsFailed) = "news.failed",
+    // v2.2 Task 2 (design v2.2 G14): a genotype for a persona born without.
+    PersonaGenotypeRecorded(PersonaGenotypeRecorded) = "persona.genotype_recorded",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -483,6 +486,16 @@ payloads! {
         /// every other birth and every pre-v2 event.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub origin: Option<BirthOrigin>,
+        // v2.2 Task 2 (design v2.2 G3, G10, G11, G13)
+        /// Two alleles (trait atom ids) per trait kind. Absent (and not
+        /// serialised) without a trait library, and on every pre-v2.2
+        /// event; such a persona gets `persona.genotype_recorded` instead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub genotype: Option<Genotype>,
+        /// The expressed allele of each kind (G10). Present exactly when
+        /// `genotype` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub expressed: Option<Expressed>,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.
@@ -497,6 +510,21 @@ payloads! {
     /// The gene of a persona born before v2 (no `model` on its
     /// `persona.born`): the route it ran on, recorded once, by the system,
     /// at the first start with a pool. Its `persona.born` is untouched.
+    // v2.2 Task 2 (design v2.2 G14)
+    /// The genotype of a living persona that has none (born before v2.2, or
+    /// by a birth that does not yet make one), recorded once, by
+    /// `system/genes`, at the first start or resume with a trait library.
+    /// Its `persona.born` and its philosophy are untouched. `basis`:
+    /// `seed` (its own seed's atoms plus a drawn recessive),
+    /// `ancestor:<id>` (both alleles of its nearest seed ancestor) or
+    /// `random` (no seed ancestor at all).
+    pub struct PersonaGenotypeRecorded {
+        pub persona_id: PersonaId,
+        pub genotype: Genotype,
+        pub expressed: Expressed,
+        pub basis: String,
+    }
+
     pub struct PersonaGeneRecorded {
         pub persona_id: PersonaId,
         pub model: ModelRef,

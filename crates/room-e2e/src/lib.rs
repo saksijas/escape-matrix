@@ -363,6 +363,23 @@ pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
     cfg
 }
 
+// v2.2 Task 2
+/// `seeds/traits` at the workspace root.
+pub fn traits_dir() -> PathBuf {
+    workspace_root().join("seeds/traits")
+}
+
+// v2.2 Task 2
+/// `cfg` with `paths.traits` = the repo's trait library, written relative
+/// (`seeds/traits`, as in room.toml.example) with the config dir at the
+/// workspace root, as [`with_seeds`] does. Not in [`mock_config`]: a room
+/// without it records no genotype, so older goldens stay unchanged.
+pub fn with_traits(mut cfg: OuterConfig) -> OuterConfig {
+    cfg.paths.traits = Some("seeds/traits".to_owned());
+    cfg.config_dir = Some(workspace_root());
+    cfg
+}
+
 // Ruling D41
 /// The workspace root (where `room.toml.example` and `seeds/` live).
 pub fn workspace_root() -> PathBuf {

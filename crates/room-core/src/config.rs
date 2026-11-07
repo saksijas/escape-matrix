@@ -861,6 +861,14 @@ pub struct PathsConfig {
     /// config file's directory ([`OuterConfig::seeds_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seeds: Option<String>,
+    // v2.2 Task 2 (design v2.2 G7, G11, G14)
+    /// The trait library dir (`seeds/traits`, as in room.toml.example).
+    /// With it, every birth the engine knows how to make records a
+    /// genotype; without it (and in every older snapshot, which stays
+    /// byte-identical) no genotype is recorded. Resolved like `seeds`
+    /// ([`OuterConfig::traits_dir`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traits: Option<String>,
 }
 
 impl OuterConfig {
@@ -912,6 +920,17 @@ impl OuterConfig {
         Some(match &self.config_dir {
             Some(dir) if seeds.is_relative() => dir.join(seeds),
             _ => seeds.to_path_buf(),
+        })
+    }
+
+    // v2.2 Task 2
+    /// `paths.traits` resolved as [`OuterConfig::seeds_dir`] resolves
+    /// `paths.seeds`; `None` when unset.
+    pub fn traits_dir(&self) -> Option<std::path::PathBuf> {
+        let traits = std::path::Path::new(self.paths.traits.as_deref()?);
+        Some(match &self.config_dir {
+            Some(dir) if traits.is_relative() => dir.join(traits),
+            _ => traits.to_path_buf(),
         })
     }
 

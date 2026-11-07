@@ -47,7 +47,9 @@ fn born(s: &mut Store, id: &str) {
         model_origin: None,
         seeds: vec![], // v2 Task 2
         mix_fallback: None,
-        origin: None, // v2 Task 5
+        origin: None,   // v2 Task 5
+        genotype: None, // v2.2 Task 2
+        expressed: None,
     });
     let e = s
         .new_event(Actor::system("seed"), body)

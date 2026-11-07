@@ -145,6 +145,11 @@ kill_file = "room.kill"
 # The seed library. A resumed room reads it to find immigrant births
 # (seeds never seated in this room); it never changes a living persona.
 seeds = "seeds/personas"
+# The trait library (v2.2). With it, every birth records a genotype: two
+# copies of each kind of trait, the stronger one expressed. A room started
+# without it gets one recorded per living persona at its first resume with
+# it. Personas never see trait ids, kinds, sources or strengths.
+traits = "seeds/traits"
 
 # Launch knobs (design §5.7). Every key is optional and defaults to the
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas

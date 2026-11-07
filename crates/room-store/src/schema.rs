@@ -945,6 +945,27 @@ CREATE TABLE whispers (
 CREATE INDEX whispers_to ON whispers(session_id, to_id, event_seq);
 "#;
 
+// v2.2 Task 2
+/// Migration 14 (design v2.2 G3, G10, G14): a persona's genotype, one
+/// append-only row per `persona.born` that carries one and per
+/// `persona.genotype_recorded`. `genotype` and `expressed` are the JSON of
+/// the event's maps; `basis` is NULL for a genotype given at birth, else
+/// the recorded `basis`. At most one row per room and persona: a genotype
+/// is fixed for life. A pure addition, so it runs in place; the
+/// append-only triggers come from the migrate loop.
+pub const V14: &str = r#"
+CREATE TABLE persona_genes (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    genotype TEXT NOT NULL,
+    expressed TEXT NOT NULL,
+    basis TEXT,
+    UNIQUE (session_id, persona_id)
+);
+"#;
+
 /// `UPDATE`/`DELETE` triggers for one history table.
 pub fn append_only_triggers(table: &str) -> String {
     format!(

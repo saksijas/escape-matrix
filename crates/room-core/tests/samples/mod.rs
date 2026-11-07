@@ -186,7 +186,9 @@ pub fn all() -> Vec<EventKind> {
             model_origin: None,
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
-            origin: None, // v2 Task 5
+            origin: None,   // v2 Task 5
+            genotype: None, // v2.2 Task 2
+            expressed: None,
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),
@@ -518,6 +520,27 @@ pub fn all() -> Vec<EventKind> {
             day: 4,
             reason: "no usable result".into(),
             why: None,
+        }),
+        // v2.2 Task 2 (G14)
+        K::PersonaGenotypeRecorded(PersonaGenotypeRecorded {
+            persona_id: p("skeptic"),
+            genotype: room_core::traits::TraitKind::ALL
+                .iter()
+                .map(|&k| {
+                    (
+                        k,
+                        [
+                            format!("seed.skeptic.{}", k.as_str()),
+                            format!("hist.socrates.{}", k.as_str()),
+                        ],
+                    )
+                })
+                .collect(),
+            expressed: room_core::traits::TraitKind::ALL
+                .iter()
+                .map(|&k| (k, format!("seed.skeptic.{}", k.as_str())))
+                .collect(),
+            basis: "seed".into(),
         }),
     ]
 }
