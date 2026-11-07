@@ -193,6 +193,22 @@ pub fn open_store_read_only(cfg: &OuterConfig) -> Result<Store, String> {
         .map_err(|e| format!("open {} read-only: {e}", path.display()))
 }
 
+// v2.2 Task 5 (G16)
+/// The trait library `paths.traits` names (`None` when unset), for the
+/// readers that name atoms: the report (`read report`, `export`) and the
+/// web view. An unreadable or invalid library is refused, as `start` and
+/// `resume` refuse it.
+pub fn load_traits(
+    cfg: &OuterConfig,
+) -> Result<Option<Arc<room_core::traits::TraitLibrary>>, String> {
+    match cfg.traits_dir() {
+        Some(dir) => room_core::traits::TraitLibrary::load(&dir)
+            .map(|l| Some(Arc::new(l)))
+            .map_err(|e| format!("paths.traits {}: {e}", dir.display())),
+        None => Ok(None),
+    }
+}
+
 /// `--room-id`, or the DB's only room.
 pub fn resolve_room(store: &Store, room: Option<&str>) -> Result<RoomId, String> {
     let rooms = store.room_ids().map_err(|e| e.to_string())?;

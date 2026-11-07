@@ -462,6 +462,16 @@ fn load_traits(cfg: &OuterConfig) -> Result<Option<Arc<TraitLibrary>>, EngineErr
     }
 }
 
+// v2.2 Task 5 (G16)
+/// Attaches a room's library to its store for the report and the web view.
+/// Only ever attaches: a store shared by several rooms keeps the library
+/// one of them loaded (they share one room.toml).
+fn attach_traits(store: &mut Store, traits: &Option<Arc<TraitLibrary>>) {
+    if traits.is_some() {
+        store.set_traits(traits.clone());
+    }
+}
+
 fn seed_provenance(seed: &Seed) -> Provenance {
     Provenance {
         by: By {
@@ -545,7 +555,8 @@ impl Engine {
         let store = gate.store().clone(); // v1 Task 2
         let traits = load_traits(cfg)?; // v2.2 Task 2: refused before any write
         let (library, cast) = {
-            let s = store.lock();
+            let mut s = store.lock();
+            attach_traits(&mut s, &traits); // v2.2 Task 5
             prepare_start(&s, &knobs, &room_id, rng_seed, seeds)?
         };
         let (ids, clock) = shared_parts(&gate);
@@ -697,6 +708,8 @@ impl Engine {
         };
         let library = crate::personas::load_seeds(&seeds_dir)?;
         let traits = load_traits(cfg)?; // v2.2 Task 2: refused before any write
+        let mut store = store;
+        attach_traits(&mut store, &traits); // v2.2 Task 5
         let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
             .map_err(|e| EngineError::Snapshot(e.to_string()))?;
         let (day, round, reason) = match store.last_day(&room_id)? {

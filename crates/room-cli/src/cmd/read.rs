@@ -76,7 +76,11 @@ pub fn run(ctx: &Ctx, a: ReadArgs) -> CmdResult {
     {
         return follow(&cfg, a.room_id.as_deref(), poll_ms, max_polls);
     }
-    let store = open_store(&cfg, true)?;
+    let mut store = open_store(&cfg, true)?;
+    // v2.2 Task 5: only the report names atoms, so only it reads the library.
+    if matches!(a.what, ReadWhat::Report { .. }) {
+        store.set_traits(super::load_traits(&cfg)?);
+    }
     let room = resolve_room(&store, a.room_id.as_deref())?;
     let e = |e: room_engine::engine::EngineError| e.to_string();
     let out = match a.what {

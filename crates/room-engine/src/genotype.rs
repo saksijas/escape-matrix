@@ -372,3 +372,84 @@ pub fn upgrade(engine: &mut Engine) -> Result<(), EngineError> {
     }
     Ok(())
 }
+
+// v2.2 Task 5 (G16; moved from the inheritance e2e test)
+/// A recessive that came back: a persona born expressing `atom` of `kind`
+/// that it took from `parent`, who carried it hidden, and who had it from
+/// `grandparent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resurfaced {
+    pub kind: TraitKind,
+    pub atom: String,
+    pub parent: PersonaId,
+    pub grandparent: PersonaId,
+}
+
+// v2.2 Task 5 (G16)
+/// Where `child` (born in `events`) expresses an atom that the parent it
+/// came from carried hidden, with the grandparent that gave it to that
+/// parent. Per kind `k`, with X = `child.expressed[k]`: for each `i` with
+/// `child.inherited[k][i] == X`, the parent P is `child.parents[i]` (or
+/// `child.seeds[i]` for a mixed newcomer, which has no parents); when P was
+/// born in `events` with an `inherited` (a founder's genes were its own
+/// founding draw: no grandparent) and `P.expressed[k] != X`, each `j` with
+/// `P.inherited[k][j] == X` names the grandparent `P.parents[j]` (or
+/// `P.seeds[j]`). A pure read of the log; kinds in [`TraitKind::ALL`]
+/// order, then parent order, then grandparent order.
+pub fn resurfaced(events: &[room_core::event::Event], child: &PersonaId) -> Vec<Resurfaced> {
+    use room_core::kinds::PersonaBorn;
+    let born = |id: &PersonaId| -> Option<&PersonaBorn> {
+        events.iter().rev().find_map(|e| match &e.body {
+            EventKind::PersonaBorn(b) if &b.persona_id == id => Some(b),
+            _ => None,
+        })
+    };
+    let lineage = |b: &PersonaBorn| -> Vec<PersonaId> {
+        if b.parents.is_empty() {
+            b.seeds.clone()
+        } else {
+            b.parents.clone()
+        }
+    };
+    let Some(c) = born(child) else {
+        return vec![];
+    };
+    let (Some(inherited), Some(expressed)) = (&c.inherited, &c.expressed) else {
+        return vec![];
+    };
+    let parents = lineage(c);
+    let mut out = vec![];
+    for kind in TraitKind::ALL {
+        let (Some(x), Some(from)) = (expressed.get(&kind), inherited.get(&kind)) else {
+            continue;
+        };
+        for (i, parent) in parents.iter().enumerate().take(2) {
+            if &from[i] != x {
+                continue;
+            }
+            let Some(p) = born(parent) else {
+                continue; // a seed never born here: its founding draw
+            };
+            let (Some(p_inherited), Some(p_expressed)) = (&p.inherited, &p.expressed) else {
+                continue; // a founder: no grandparent behind it
+            };
+            if p_expressed.get(&kind) == Some(x) {
+                continue; // expressed in the parent: not hidden
+            }
+            let Some(p_from) = p_inherited.get(&kind) else {
+                continue;
+            };
+            for (j, gp) in lineage(p).iter().enumerate().take(2) {
+                if &p_from[j] == x {
+                    out.push(Resurfaced {
+                        kind,
+                        atom: x.clone(),
+                        parent: parent.clone(),
+                        grandparent: gp.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}

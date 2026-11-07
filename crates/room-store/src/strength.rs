@@ -143,6 +143,9 @@ impl Fold {
 /// One strength-moving or carrier-making event: (seq, day, kind, payload).
 type Row = (u64, Option<u32>, String, Value);
 
+/// A fold observer: `(day, atom, rise, before)` of each step that moved.
+type Moved<'a> = dyn FnMut(Option<u32>, &str, bool, i64) + 'a;
+
 impl Store {
     fn strength_rows(&self, room: &RoomId) -> Result<Vec<Row>, StoreError> {
         let mut stmt = self.conn().prepare(
@@ -173,7 +176,7 @@ impl Store {
     fn fold(
         fold: &mut Fold,
         rows: &[Row],
-        moved: &mut dyn FnMut(Option<u32>, &str, bool, i64),
+        moved: &mut Moved<'_>,
     ) -> Result<(), StoreError> {
         let id = |p: &Value| p["persona_id"].as_str().unwrap_or_default().to_owned();
         for (_, day, kind, p) in rows {

@@ -94,6 +94,18 @@ impl Web {
         })
     }
 
+    // v2.2 Task 5 (G16)
+    /// Attaches the trait library (`paths.traits`), so the lineage and
+    /// persona pages show atom texts and sources and the report its
+    /// `## Traits` section. Read once, like the store; never written.
+    pub fn with_traits(self, lib: Option<Arc<room_core::traits::TraitLibrary>>) -> Self {
+        {
+            let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            guard.0.set_traits(lib);
+        }
+        self
+    }
+
     /// True when the connection refuses every write.
     pub fn refuses_writes(&self) -> bool {
         let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());

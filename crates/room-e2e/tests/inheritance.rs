@@ -264,32 +264,13 @@ async fn child_gets_one_allele_from_each_parent() {
 }
 
 /// Where a grandchild expresses what the parent it came from carried
-/// hidden: (kind, atom, parent, grandparent).
+/// hidden: (kind, atom, parent, grandparent). v2.2 Task 5: the rule moved
+/// into the engine (`genotype::resurfaced`), where the report uses it.
 fn resurfaced(h: &Harness, grand: &PersonaId) -> Vec<(TraitKind, String, PersonaId, PersonaId)> {
-    let g = born(h, grand);
-    let (inherited, expressed) = (g.inherited.unwrap(), g.expressed.unwrap());
-    let mut out = vec![];
-    for kind in TraitKind::ALL {
-        let x = &expressed[&kind];
-        for (i, parent) in g.parents.iter().enumerate() {
-            if &inherited[&kind][i] != x {
-                continue;
-            }
-            let p = born(h, parent);
-            let Some(p_inherited) = p.inherited else {
-                continue; // a founder: no grandparent behind it
-            };
-            if &p.expressed.unwrap()[&kind] == x {
-                continue; // expressed in the parent: not hidden
-            }
-            for (j, gp) in p.parents.iter().enumerate() {
-                if &p_inherited[&kind][j] == x {
-                    out.push((kind, x.clone(), parent.clone(), gp.clone()));
-                }
-            }
-        }
-    }
-    out
+    room_engine::genotype::resurfaced(&events(h), grand)
+        .into_iter()
+        .map(|r| (r.kind, r.atom, r.parent, r.grandparent))
+        .collect()
 }
 
 #[tokio::test]

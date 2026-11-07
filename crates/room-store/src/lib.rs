@@ -117,6 +117,11 @@ pub struct Store {
     conn: Connection,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGen>,
+    // v2.2 Task 5 (G16)
+    /// The trait library readers name atoms with (the report's `## Traits`
+    /// section, the web view). An operational input like `paths.traits`
+    /// itself: never written to a table, and it changes no stored byte.
+    traits: Option<Arc<room_core::traits::TraitLibrary>>,
 }
 
 const MIGRATIONS: &[&str] = &[
@@ -182,7 +187,12 @@ impl Store {
                  a read-only open never migrates (any writing command, e.g. `room run`, does)"
             )));
         }
-        Ok(Self { conn, clock, ids })
+        Ok(Self {
+            conn,
+            clock,
+            ids,
+            traits: None,
+        })
     }
 
     // v1 Task 9
@@ -210,7 +220,12 @@ impl Store {
             "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut conn)?;
-        Ok(Self { conn, clock, ids })
+        Ok(Self {
+            conn,
+            clock,
+            ids,
+            traits: None,
+        })
     }
 
     // v0 Task 11
@@ -219,6 +234,19 @@ impl Store {
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         let path = self.conn.path().filter(|p| !p.is_empty())?;
         Path::new(path).parent().map(Path::to_path_buf)
+    }
+
+    // v2.2 Task 5 (G16)
+    /// Attaches the trait library `paths.traits` names, so the report and
+    /// the web view can show atom texts and sources. `None` detaches it.
+    pub fn set_traits(&mut self, lib: Option<Arc<room_core::traits::TraitLibrary>>) {
+        self.traits = lib;
+    }
+
+    // v2.2 Task 5 (G16)
+    /// The attached trait library, if any ([`Store::set_traits`]).
+    pub fn traits(&self) -> Option<&room_core::traits::TraitLibrary> {
+        self.traits.as_deref()
     }
 
     /// Read access for queries. History tables reject writes by trigger.
