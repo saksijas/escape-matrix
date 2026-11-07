@@ -12,8 +12,10 @@
 //!   idempotent by its key: (1) the target side lapses its open petitions
 //!   (`today ≥ filed_day + PETITION_DAYS`, or the persona no longer lives
 //!   at home); (2) the home side records `persona.departed` for every
-//!   admitted petition of a living resident with no departure; (3) Task 10
-//!   inserts foundings here; (4) the target side records the arrival batch
+//!   admitted petition of a living resident with no departure; (3)
+//!   foundings ([`crate::founding::settle`], v3 Task 9: the engine's
+//!   founding hook; Task 10 executes the pledged ones there); (4) the target
+//!   side records the arrival batch
 //!   of every departure to it with no arrival ([`arrive`]); (5) a room with
 //!   nobody living ends `room.ended {reason: empty}`.
 //! - [`refill`] (async, after the day start) is R13: one birth per departure
@@ -371,7 +373,8 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
                 .caused_by(cause.clone()),
         )?;
     }
-    // 3. (v3 Task 10: foundings.)
+    // 3. Foundings (v3 Task 9: the hook; Task 10 executes the pledged ones).
+    crate::founding::settle(engine, cause)?; // v3 Task 9
     // 4. Target side: arrivals of every departure to me.
     let arrived: BTreeSet<String> = engine
         .store

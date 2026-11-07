@@ -9,7 +9,12 @@
 //!   (`--room-id`, repeatable, names exactly the rooms to run instead).
 //!   Room `n`'s rng seed is `room_rng_seed(--seed, n)`, so each draws its
 //!   own cast; a pulled kill switch is refused, not cleared;
-//! - an ended (collapsed) room is reported and never run.
+//! - an ended (collapsed) room is reported and never run;
+//! - v3 Task 9: a room founded and not started (the process stopped
+//!   between `room.founded` and its `room.started`) is started
+//!   (`Engine::found_with_gate`), and a room founded while this process runs
+//!   is started on the spot by the factory `run_rooms` is given. Each prints
+//!   `room <id> founded by <founders> from <home>`.
 //!
 //! All rooms share one store, one budget gate (the shared caps of this
 //! room.toml), one router and the kill switch; each runs as its own tokio
@@ -35,7 +40,7 @@ use room_core::id::RoomId;
 use room_core::time::{Clock, SystemClock};
 use room_engine::engine::{Engine, Resumer, RoomSetup};
 use room_engine::personas::room_rng_seed;
-use room_engine::rooms::{Plan, Stop, plan_rooms_for};
+use room_engine::rooms::{Plan, RoomFactory, Stop, plan_rooms_for};
 use room_llm::{BudgetGate, GateCaps};
 use room_store::SharedStore;
 
@@ -177,9 +182,24 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
                 );
                 engines.push(engine);
             }
+            // v3 Task 9 (Review Focus 2)
+            Plan::Found { room } => {
+                let engine = Engine::found_with_gate(
+                    gate.clone(),
+                    cfg,
+                    router.clone(),
+                    boot.search.clone(),
+                    boot.kill.clone(),
+                    room.clone(),
+                )
+                .map_err(|e| format!("room {room}: {e}"))?;
+                print_founded(&shared, &room)?;
+                engines.push(engine);
+            }
             Plan::Ended { .. } => {}
         }
     }
+    let planned: Vec<RoomId> = engines.iter().map(|e| e.room_id.clone()).collect();
     if a.days == Some(0) {
         return Ok(Exit::Ok);
     }
@@ -187,11 +207,33 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     // why) without `[contact]`/`[smtp]`, its env, or in a --mock run.
     let outbox = service_outbox(cfg, &boot.kill, a.mock.is_some()).map(|outbox| ServiceOutbox {
         outbox,
-        store: shared,
+        store: shared.clone(),
     });
-    let ends = run_rooms_mailing(engines, a.days, outbox)?;
+    // v3 Task 9: rooms founded during the run start in this process.
+    let factory = RoomFactory {
+        gate: gate.clone(),
+        cfg: cfg.clone(),
+        router: router.clone(),
+        search: boot.search.clone(),
+        kill: boot.kill.clone(),
+    };
+    let ends = run_rooms_mailing(engines, a.days, outbox, Some(factory))?;
+    for end in ends.iter().filter(|e| !planned.contains(&e.room_id)) {
+        print_founded(&shared, &end.room_id)?;
+    }
     stops.extend(ends.iter().map(|e| e.stop()));
     run_exit(stops)
+}
+
+// v3 Task 9
+/// `room <id> founded by <founders> from <home>`, for a founded room.
+fn print_founded(store: &SharedStore, room: &RoomId) -> Result<(), String> {
+    let line =
+        room_engine::founding::founded_line(&store.lock(), room).map_err(|e| e.to_string())?;
+    if let Some(line) = line {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 // v1 Task 8 (D30, D36, §7)

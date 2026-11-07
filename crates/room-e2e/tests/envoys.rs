@@ -261,6 +261,7 @@ async fn round_trip(name: &str) -> Harness {
         start(&h, &g, "round_trip", &rooms, false),
         Some(3),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -593,18 +594,18 @@ async fn envoy_not_called_at_home_after_arrival() {
     let room2 = all.pop().unwrap();
     let room1 = all.pop().unwrap();
     // room_1 alone: day 1 sends cfo (self-proposed, passed after beat 2).
-    let ends = run_rooms(vec![room1], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room1], Some(1), common::hour(&h), None).await;
     completed(&ends);
     let mut es = engines(ends);
     assert_eq!(of_kind(&log(&h, "room_1"), "envoy.sent").len(), 1);
     // Both at once: room_1's day 2 is in flight when room_2's day 1 start
     // records the arrival (every model call yields to the other room).
     es.push(room2);
-    let ends = run_rooms(es, Some(1), common::hour(&h)).await;
+    let ends = run_rooms(es, Some(1), common::hour(&h), None).await;
     completed(&ends);
     let es = engines(ends);
     // One more day each: room_1's day 3 start brings cfo home.
-    let ends = run_rooms(es, Some(1), common::hour(&h)).await;
+    let ends = run_rooms(es, Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, g));
 
@@ -690,6 +691,7 @@ async fn envoy_needs_consent() {
         start(&h, &g, "consent", &rooms, false),
         Some(4),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -777,6 +779,7 @@ async fn one_envoy_per_host_day() {
         start(&h, &g, "per_day", &rooms, false),
         Some(4),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -831,6 +834,7 @@ async fn agree(name: &str, scenario: &str) -> (Harness, Vec<Event>) {
         start(&h, &g, scenario, &rooms, false),
         Some(2),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -922,6 +926,7 @@ async fn admitted_envoy_departs_once_home() {
         start(&h, &g, "away_petition", &rooms, false),
         Some(1),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -962,14 +967,14 @@ async fn admitted_envoy_departs_once_home() {
         store.append(arrived).unwrap();
     }
     // room_1's day 2: skeptic is away, so it does not leave yet.
-    let ends = run_rooms(vec![room1], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room1], Some(1), common::hour(&h), None).await;
     completed(&ends);
     let room1 = engines(ends).pop().unwrap();
     assert!(of_kind(&log(&h, "room_1"), "persona.departed").is_empty());
     // room_2's day 2 ends; room_1's day 3 brings skeptic home, then it leaves.
-    let ends = run_rooms(vec![room2], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room2], Some(1), common::hour(&h), None).await;
     completed(&ends);
-    let ends = run_rooms(vec![room1], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room1], Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, g));
     let r1 = log(&h, "room_1");

@@ -13,6 +13,7 @@ pub mod tools;
 pub mod acts; // v3 Task 4
 pub mod day;
 pub mod envoys; // v3 Task 8
+pub mod founding; // v3 Task 9
 pub mod moves; // v3 Task 7
 pub mod rules;
 pub mod votes;

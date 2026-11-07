@@ -89,7 +89,7 @@ async fn an_outage_near_the_soft_cap_fails_the_room_and_halts_the_other() {
             std::future::ready(())
         }
     };
-    let ends = run_rooms(engines, None, wait).await;
+    let ends = run_rooms(engines, None, wait, None).await;
     let stops: Vec<Stop> = ends.iter().map(RoomEnd::stop).collect();
     assert_eq!(stops, [Stop::Failed, Stop::Halted], "{stops:?}");
     assert_eq!(verdict(stops), Some(Stop::Failed), "room run exits 1");

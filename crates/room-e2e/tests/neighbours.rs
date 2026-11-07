@@ -106,7 +106,7 @@ fn open(s: &Shared, cfg: &OuterConfig, plan: &[Plan]) -> Vec<Engine> {
                 )
                 .unwrap(),
             ),
-            Plan::Ended { .. } => None,
+            Plan::Ended { .. } | Plan::Found { .. } => None, // v3 Task 9: no founding here
         })
         .collect()
 }
@@ -165,7 +165,7 @@ async fn neighbours_block_each_day() {
     let cfg = cfg(2, 3.5, 12.0, 5.0, ON);
     let s = shared(&h, &cfg);
     let plan = plan_rooms_for(&h.store, 2, &[], true).unwrap();
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(2), common::hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(2), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, s));
 
@@ -287,7 +287,7 @@ async fn budget_share_three_rooms() {
     // room_1 is already at 6.665 of its 6.667 share; the configured soft
     // cap (10) alone would let it go on.
     pre_spend(&s.gate, "room_1", 6.665);
-    let ends = run_rooms(engines, Some(2), common::hour(&h)).await;
+    let ends = run_rooms(engines, Some(2), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, s));
 
@@ -336,7 +336,7 @@ async fn share_rises_when_a_room_ends() {
     let cfg = cfg(3, 10.0, 20.0, 10.0, ON);
     let s = shared(&h, &cfg);
     let plan = plan_rooms_for(&h.store, 3, &[], true).unwrap();
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, s));
     // Task 7 makes this real; here the test appends it.
@@ -364,7 +364,7 @@ async fn share_rises_when_a_room_ends() {
             },
         ]
     );
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, s));
 
@@ -456,7 +456,7 @@ async fn society_off_unchanged() {
     let cfg = cfg(2, 3.5, 12.0, 5.0, "");
     let s = shared(&h, &cfg);
     let plan = plan_rooms_for(&h.store, 2, &[], false).unwrap();
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, s));
     let all = h.store.events(None).unwrap();

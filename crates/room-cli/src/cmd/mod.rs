@@ -478,7 +478,7 @@ pub fn ended_reason(store: &Store, room: &RoomId) -> Result<Option<(String, u32)
 /// it does. Reaching `--days` is a run limit (ruling D19): the room stays
 /// alive for `room resume`; so do a kill and a park.
 pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>, String> {
-    run_rooms_mailing(engines, days, None)
+    run_rooms_mailing(engines, days, None, None)
 }
 
 // v1 Task 8 (D36)
@@ -492,10 +492,12 @@ pub struct ServiceOutbox {
 /// [`run_rooms`] with the outbox polled beside the rooms every
 /// `outbox::POLL_SECONDS`, and once more when they end. Prints one line
 /// per send and per poll error; never the recipient or a credential.
+/// v3 Task 9: `factory` starts rooms founded during the run (`room run`).
 pub fn run_rooms_mailing(
     engines: Vec<Engine>,
     days: Option<u32>,
     outbox: Option<ServiceOutbox>,
+    factory: Option<room_engine::rooms::RoomFactory>,
 ) -> Result<Vec<RoomEnd>, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -511,7 +513,7 @@ pub fn run_rooms_mailing(
             Wait::Budget => budget_poll,
         })
     };
-    let rooms = room_engine::rooms::run_rooms(engines, days, wait);
+    let rooms = room_engine::rooms::run_rooms(engines, days, wait, factory); // v3 Task 9
     // v1 Task 8
     let ends = match &outbox {
         None => rt.block_on(rooms),

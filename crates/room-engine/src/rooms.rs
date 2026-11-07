@@ -17,6 +17,11 @@
 //! once every room's task has ended, and [`verdict`] picks the process's
 //! ending from the rooms' endings.
 //!
+//! v3 Task 9: a room founded while the process runs
+//! ([`crate::founding::open_room`]) is built by the [`RoomFactory`]
+//! [`run_rooms`] was given and runs as one more task; one founded before a
+//! stop is planned as [`Plan::Found`] and started by the next `room run`.
+//!
 //! Scheduling: the tasks share one thread (a `LocalSet`), so they
 //! interleave at every `.await` (a provider call, a wait) and between
 //! days (each task yields after each day). Every append goes through the
@@ -45,18 +50,29 @@ pub enum Plan {
     Continue(RoomId),
     /// A room that recorded `room.ended`: never run again.
     Ended { room: RoomId },
+    // v3 Task 9 (Review Focus 2)
+    /// A room a `room.founded` names that has no `rooms` row (its process
+    /// stopped between the founding and the start): started with
+    /// [`Engine::found_with_gate`].
+    Found { room: RoomId },
 }
 
 impl Plan {
     pub fn room(&self) -> &RoomId {
         match self {
-            Plan::Start { room, .. } | Plan::Continue(room) | Plan::Ended { room } => room,
+            Plan::Start { room, .. }
+            | Plan::Continue(room)
+            | Plan::Ended { room }
+            | Plan::Found { room } => room, // v3 Task 9
         }
     }
 }
 
 /// The rooms one `room run` runs, in order. Reads only.
 ///
+/// - v3 Task 9: a room founded and not started is [`Plan::Found`] (after
+///   the held rooms when unnamed; when named); its slot was counted when it
+///   was founded.
 /// - `named` empty: every room the store holds (in start order), then new
 ///   rooms until the plan holds `cap` rooms. A new room's slot is the
 ///   number of rooms before it plus one, and its id the first free
@@ -90,6 +106,9 @@ pub fn plan_rooms_for(
             Plan::Continue(room.clone())
         })
     };
+    // v3 Task 9: founded rooms not started yet (their slot was counted when
+    // they were founded).
+    let founded = crate::founding::founded_unstarted(store)?;
     if !named.is_empty() {
         let mut seen = BTreeSet::new();
         let mut plan = vec![];
@@ -100,6 +119,8 @@ pub fn plan_rooms_for(
             }
             if held.contains(room) {
                 plan.push(existing(room)?);
+            } else if founded.contains(room) {
+                plan.push(Plan::Found { room: room.clone() }); // v3 Task 9
             } else {
                 slot += 1;
                 plan.push(Plan::Start {
@@ -121,12 +142,22 @@ pub fn plan_rooms_for(
         return Ok(plan);
     }
     let mut plan = held.iter().map(existing).collect::<Result<Vec<_>, _>>()?;
+    // v3 Task 9 (R14): and every founded room not started yet.
+    plan.extend(
+        founded
+            .iter()
+            .map(|room| Plan::Found { room: room.clone() }),
+    );
     // v3 Task 6 (R14): a held store is only continued; the free slots are
     // for founding.
     if no_fill && !held.is_empty() {
         return Ok(plan);
     }
-    let mut taken: BTreeSet<String> = held.iter().map(|r| r.as_str().to_owned()).collect();
+    let mut taken: BTreeSet<String> = held
+        .iter()
+        .chain(&founded) // v3 Task 9
+        .map(|r| r.as_str().to_owned())
+        .collect();
     while plan.len() < cap_n {
         let slot = plan.len() + 1;
         let mut n = slot;
@@ -231,10 +262,40 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
     })
 }
 
+// v3 Task 9 (plan Architecture)
+/// What builds a room founded while [`run_rooms`] runs: the process's
+/// shared gate, live room.toml, router, search and kill switch (the same
+/// ones `room run` built its starting engines with).
+#[derive(Clone)]
+pub struct RoomFactory {
+    pub gate: room_llm::BudgetGate,
+    pub cfg: room_core::config::OuterConfig,
+    pub router: Arc<room_llm::Router>,
+    pub search: Arc<dyn room_core::search::WebSearch>,
+    pub kill: Arc<room_tools::KillSwitch>,
+}
+
+impl RoomFactory {
+    /// [`Engine::found_with_gate`] for `room`.
+    pub fn found(&self, room: &RoomId) -> Result<Engine, EngineError> {
+        Engine::found_with_gate(
+            self.gate.clone(),
+            &self.cfg,
+            self.router.clone(),
+            self.search.clone(),
+            self.kill.clone(),
+            room.clone(),
+        )
+    }
+}
+
 /// Runs every engine as its own tokio task on this thread (a `LocalSet`;
 /// engines are not `Send`) until each has ended; returns their endings in
-/// the engines' order. `max_days` limits each room's days from now
-/// (ruling D19); `None` runs until stop-all, a park or collapse.
+/// spawn order: the given engines first, in their order, then the rooms
+/// founded during the run, in the order they were founded. `max_days`
+/// limits each room's days from its start in this run (ruling D19; a
+/// founded room gets the same limit); `None` runs until stop-all, a park
+/// or collapse.
 ///
 /// `wait(room, what)` is each room's [`Engine::run_attended`] wait (the CLI
 /// sleeps real time; tests advance the fake clock). A collapsed room's
@@ -245,67 +306,156 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
 /// (keys scrubbed, when the store is usable) and every other room stops at
 /// its next turn boundary or wait ([`Engine::check_halt`]), so the process
 /// ends and its supervisor restarts every room.
+///
+/// v3 Task 9: every engine gets the process's founded-room sender
+/// ([`Engine::set_founded`]). A room founded during the run
+/// ([`crate::founding::open_room`]) is built by `factory` and spawned on
+/// the same `LocalSet` with the same `max_days`, halt and router watch. A
+/// factory error records `room.paused "failed: …"` in the new room's log
+/// and halts the process (R12), like a failed room. Without a factory, or
+/// once the process is halting, a founded room is left founded; the next
+/// `room run` starts it ([`Plan::Found`]).
 pub async fn run_rooms<W, F>(
     mut engines: Vec<Engine>,
     max_days: Option<u32>,
     wait: W,
+    factory: Option<RoomFactory>,
 ) -> Vec<RoomEnd>
 where
     W: Fn(&RoomId, Wait) -> F + Clone + 'static,
     F: Future<Output = ()> + 'static,
 {
     let halt: Halt = Arc::new(std::sync::OnceLock::new());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RoomId>(); // v3 Task 9
     for e in &mut engines {
         e.set_halt(halt.clone());
         // Final whole-branch review M4: retry waits observe it too.
         e.router.watch_halt(halt.clone());
+        e.set_founded(tx.clone()); // v3 Task 9
     }
     let local = tokio::task::LocalSet::new();
-    local
-        .run_until(async move {
-            let tasks: Vec<_> = engines
-                .into_iter()
-                .map(|e| {
-                    let keep = (e.room_id.clone(), e.store.clone(), e.router.clone());
-                    let task =
-                        tokio::task::spawn_local(drive(e, max_days, wait.clone(), halt.clone()));
-                    (keep, task)
-                })
-                .collect();
-            let mut ends = vec![];
-            for ((room_id, store, router), t) in tasks {
-                match t.await {
-                    Ok(end) => ends.push(end),
-                    Err(e) => {
-                        let msg = if e.is_panic() {
-                            panic_text(e.into_panic())
-                        } else {
-                            format!("task cancelled: {e}")
+    // v3 Task 9: the loop that joins the rooms and starts founded ones is
+    // itself a task on the `LocalSet`, so a founding's wake-up takes its
+    // turn in the queue among the rooms' days (the `run_until` future is
+    // polled only between batches of task polls, so a loop there would see
+    // a founding only after the other rooms had run many days).
+    let supervise = async move {
+        // v3 Task 9: a `JoinSet`, so a founded room joins the running
+        // ones; each task's ending goes to its spawn slot.
+        let mut set = tokio::task::JoinSet::new();
+        let mut slots: Vec<Option<RoomEnd>> = vec![];
+        let mut keep: Vec<(tokio::task::Id, usize, Kept)> = vec![];
+        let spawn = |e: Engine,
+                     set: &mut tokio::task::JoinSet<RoomEnd>,
+                     slots: &mut Vec<Option<RoomEnd>>,
+                     keep: &mut Vec<(tokio::task::Id, usize, Kept)>| {
+            let kept = (e.room_id.clone(), e.store.clone(), e.router.clone());
+            let handle = set.spawn_local(drive(e, max_days, wait.clone(), halt.clone()));
+            keep.push((handle.id(), slots.len(), kept));
+            slots.push(None);
+        };
+        for e in engines {
+            spawn(e, &mut set, &mut slots, &mut keep);
+        }
+        loop {
+            let founded = if set.is_empty() {
+                // A room founded by a task that has since ended.
+                match rx.try_recv() {
+                    Ok(room) => room,
+                    Err(_) => break,
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    joined = set.join_next_with_id() => {
+                        let Some(joined) = joined else { continue };
+                        let (id, end) = match joined {
+                            Ok((id, end)) => (id, Ok(end)),
+                            Err(e) => (e.id(), Err(e)),
                         };
-                        let _ = halt.set(room_id.clone());
-                        let err = EngineError::Panicked(msg);
-                        let reason = failed_reason(&router, &err);
-                        let body = EventKind::RoomPaused(RoomPaused { reason });
-                        // Best effort: the failure is recorded when the
-                        // store still takes an append.
-                        let _ = {
-                            let mut s = store.lock();
-                            let ev = s
-                                .new_event(Actor::system("engine"), body)
-                                .session(SessionId::new(room_id.as_str()));
-                            s.append(ev)
+                        let Some(pos) = keep.iter().position(|k| k.0 == id) else {
+                            continue;
                         };
-                        ends.push(RoomEnd {
-                            room_id,
-                            engine: None,
-                            outcome: Err(err),
+                        let (_, slot, (room_id, store, router)) = keep.swap_remove(pos);
+                        slots[slot] = Some(match end {
+                            Ok(end) => end,
+                            Err(e) => {
+                                let msg = if e.is_panic() {
+                                    panic_text(e.into_panic())
+                                } else {
+                                    format!("task cancelled: {e}")
+                                };
+                                failed_end(&halt, room_id, &store, &router, EngineError::Panicked(msg))
+                            }
                         });
+                        continue;
                     }
+                    Some(room) = rx.recv() => room,
+                }
+            };
+            // v3 Task 9: start the founded room, unless nobody builds
+            // it or the process is halting (a restart starts it).
+            let Some(factory) = &factory else { continue };
+            if halt.get().is_some() {
+                continue;
+            }
+            match factory.found(&founded) {
+                Ok(mut e) => {
+                    e.set_halt(halt.clone());
+                    e.router.watch_halt(halt.clone());
+                    e.set_founded(tx.clone());
+                    spawn(e, &mut set, &mut slots, &mut keep);
+                }
+                Err(err) => {
+                    let end =
+                        failed_end(&halt, founded, factory.gate.store(), &factory.router, err);
+                    slots.push(Some(end));
                 }
             }
-            ends
+        }
+        slots.into_iter().flatten().collect::<Vec<_>>()
+    };
+    local
+        .run_until(async move {
+            match tokio::task::spawn_local(supervise).await {
+                Ok(ends) => ends,
+                Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                Err(e) => panic!("the rooms' supervisor was cancelled: {e}"),
+            }
         })
         .await
+}
+
+/// What [`run_rooms`] keeps of a spawned room to record its failure.
+type Kept = (RoomId, room_store::SharedStore, Arc<room_llm::Router>);
+
+/// A room that failed outside its own task (a panic, a factory error):
+/// halts the process first (R12), records `room.paused "failed: …"` in the
+/// room's log (best effort), and returns its ending.
+fn failed_end(
+    halt: &Halt,
+    room_id: RoomId,
+    store: &room_store::SharedStore,
+    router: &room_llm::Router,
+    err: EngineError,
+) -> RoomEnd {
+    let _ = halt.set(room_id.clone());
+    let reason = failed_reason(router, &err);
+    let body = EventKind::RoomPaused(RoomPaused { reason });
+    // Best effort: the failure is recorded when the store still takes an
+    // append.
+    let _ = {
+        let mut s = store.lock();
+        let ev = s
+            .new_event(Actor::system("engine"), body)
+            .session(SessionId::new(room_id.as_str()));
+        s.append(ev)
+    };
+    RoomEnd {
+        room_id,
+        engine: None,
+        outcome: Err(err),
+    }
 }
 
 /// The text of a panic payload.

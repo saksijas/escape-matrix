@@ -152,6 +152,14 @@ pub fn show_neighbours(
 // v3 Task 6 (R15)
 /// One `budget.share` per room per day: `min(soft cap, usd_per_day / living
 /// rooms)`, `living_rooms` counting this room.
+///
+/// v3 Task 9 (Task 6 follow-up): a share is recorded at each room's own day
+/// start. A room founded mid-day has its `rooms` row before its day 1, so
+/// its first share counts it as living (a fresh share over n + 1 rooms);
+/// the other rooms keep the share of their day start (over n) until their
+/// next one. So for up to a day the soft caps summed over the rooms can
+/// exceed `usd_per_day`; the shared hard daily cap (`caps.usd_per_day`,
+/// enforced by the budget gate over every room) still bounds the spend.
 pub fn record_share(
     engine: &mut Engine,
     cause: &room_core::id::EventId,

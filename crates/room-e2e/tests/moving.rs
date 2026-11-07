@@ -258,6 +258,7 @@ async fn move_admitted() {
         start(&h, &g, "move_admitted", &rooms),
         Some(3),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -466,7 +467,13 @@ async fn arrival_id_suffixed_when_taken() {
         spec("room_3", 3, &["moderator", "cfo", "futurist"], 3),
     ];
     let g = gate(&h, &rooms[0].cfg);
-    let ends = run_rooms(start(&h, &g, "suffix", &rooms), Some(5), common::hour(&h)).await;
+    let ends = run_rooms(
+        start(&h, &g, "suffix", &rooms),
+        Some(5),
+        common::hour(&h),
+        None,
+    )
+    .await;
     completed(&ends);
     drop((ends, g));
 
@@ -531,7 +538,13 @@ async fn move_lapsed() {
     let h = Harness::new("moving_lapse");
     let rooms = two_rooms();
     let g = gate(&h, &rooms[0].cfg);
-    let ends = run_rooms(start(&h, &g, "lapse", &rooms), Some(4), common::hour(&h)).await;
+    let ends = run_rooms(
+        start(&h, &g, "lapse", &rooms),
+        Some(4),
+        common::hour(&h),
+        None,
+    )
+    .await;
     completed(&ends);
     drop((ends, g));
 
@@ -572,6 +585,7 @@ async fn move_survives_restart_between_halves() {
         start(&h, &g, "move_admitted", &rooms),
         Some(2),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -582,6 +596,7 @@ async fn move_survives_restart_between_halves() {
         resume(&h, &g, "move_admitted", &[&rooms[0]]),
         Some(1),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -602,6 +617,7 @@ async fn move_survives_restart_between_halves() {
         resume(&h, &g, "move_admitted", &[&rooms[0], &rooms[1]]),
         Some(2),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -640,7 +656,13 @@ async fn lone_persona_refills() {
         spec("room_2", 2, &["moderator", "contrarian", "ethicist"], 3),
     ];
     let g = gate(&h, &rooms[0].cfg);
-    let ends = run_rooms(start(&h, &g, "lone", &rooms), Some(3), common::hour(&h)).await;
+    let ends = run_rooms(
+        start(&h, &g, "lone", &rooms),
+        Some(3),
+        common::hour(&h),
+        None,
+    )
+    .await;
     completed(&ends);
     drop((ends, g));
 
@@ -686,7 +708,7 @@ async fn room_empties_and_ends() {
     assert_eq!(h.store.slot_rooms().unwrap(), 0);
     let engines = start(&h, &g, "empties", &rooms);
     assert_eq!(h.store.slot_rooms().unwrap(), 2);
-    let ends = run_rooms(engines, Some(3), common::hour(&h)).await;
+    let ends = run_rooms(engines, Some(3), common::hour(&h), None).await;
     drop(g);
     assert_eq!(ends[0].room_id, RoomId::new("room_1"));
     assert_eq!(
@@ -787,6 +809,7 @@ async fn admitted_to_an_ended_room_frees_the_petitioner() {
         start(&h, &g, "ended_target", &rooms),
         Some(1),
         common::hour(&h),
+        None,
     )
     .await;
     completed(&ends);
@@ -797,14 +820,14 @@ async fn admitted_to_an_ended_room_frees_the_petitioner() {
     assert_eq!(of_kind(&log(&h, "room_2"), "petition.admitted").len(), 1);
     assert_eq!(of_kind(&log(&h, "room_3"), "petition.admitted").len(), 2);
     // room_2 alone: both residents leave, the room ends empty.
-    let ends = run_rooms(vec![room2], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room2], Some(1), common::hour(&h), None).await;
     assert_eq!(
         ends[0].outcome.as_ref().map_err(ToString::to_string),
         Ok(&DayOutcome::Emptied)
     );
     drop(ends);
     // room_1's day 2: no departure to the ended room; cfo can ask again.
-    let ends = run_rooms(vec![room1, room3], Some(1), common::hour(&h)).await;
+    let ends = run_rooms(vec![room1, room3], Some(1), common::hour(&h), None).await;
     completed(&ends);
     drop((ends, g));
     let r1 = log(&h, "room_1");
