@@ -800,7 +800,7 @@ pub async fn take_turn(
         if call.name == CONTACT_USER
             && let Some(price) = crate::wealth::price(engine, SpendOn::Email)?
         {
-            let have = crate::wealth::try_balance(engine, persona_id)?;
+            let have = crate::wealth::spendable(engine, persona_id)?; // fix round 1
             if have < i64::from(price) {
                 engine.append(
                     engine

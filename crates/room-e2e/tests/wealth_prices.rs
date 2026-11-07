@@ -349,3 +349,36 @@ async fn search_and_letter_priced() {
     finish(&h);
     h.assert_artifact(&room());
 }
+
+// v3 Task 3 fix round 1
+/// A bought beat keeps its price: with 4 coins and no free beat the
+/// innovator may spend only 2 on anything else, so its search is refused,
+/// its words are charged and 2 coins are left.
+#[tokio::test]
+async fn bought_beat_reserves_its_price() {
+    let h = Harness::new("wealth_prices_reserve");
+    let cfg = cfg(2, 1);
+    let search: Arc<dyn WebSearch> = Arc::new(
+        FakeSearch::from_fixture(&room_e2e::fixture_path("action_queue.search.json")).unwrap(),
+    );
+    let mut engine = start(&h, &cfg, "wealth_prices_reserve", search);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let searches = results(&ev, "web_search");
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].0, ToolOutcome::Failed);
+    assert_eq!(
+        searches[0].1["message"],
+        "web_search costs 3 coins; you have 2"
+    );
+    let mine: Vec<(SpendOn, u32)> = spent(&ev)
+        .into_iter()
+        .filter(|(by, _, _)| by == "innovator")
+        .map(|(_, on, n)| (on, n))
+        .collect();
+    assert_eq!(mine, vec![(SpendOn::Beat, 2)]);
+    assert_eq!(balance(&h, "innovator"), 2);
+    finish(&h);
+    h.assert_artifact(&room());
+}

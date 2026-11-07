@@ -1012,15 +1012,37 @@ fn pay_for_child(
             "{b} offered {offered} of the {owed} still owed after {a} paid {first_pays}"
         )));
     }
-    for (who, share) in [(a, first_pays), (b, owed)] {
+    // Fix round 1: a resumed tick (a halt, a kill, a crash between the two
+    // charges) reuses what this wish already paid and charges the rest.
+    let cause = &wished.second;
+    let day = engine.day;
+    let room = engine.room_id.clone();
+    let already: Vec<PersonaId> = engine
+        .store
+        .lock()
+        .events_on_day(&room, &["wealth.spent"], day)?
+        .into_iter()
+        .filter(|e| e.caused_by.as_ref() == Some(cause))
+        .filter_map(|e| match e.body {
+            EventKind::WealthSpent(s) if s.on == SpendOn::Birth => Some(s.by),
+            _ => None,
+        })
+        .collect();
+    let shares = [(a, first_pays), (b, owed)];
+    for (who, share) in shares {
+        if already.contains(who) {
+            continue;
+        }
         let have = crate::wealth::try_balance(engine, who)?;
         if have < i64::from(share) {
             return Ok(Err(format!("{who} could not pay {share}: has {have}")));
         }
     }
-    let cause = &wished.second;
-    crate::wealth::charge_amount(engine, a, SpendOn::Birth, first_pays, None, cause)?;
-    crate::wealth::charge_amount(engine, b, SpendOn::Birth, owed, None, cause)?;
+    for (who, share) in shares {
+        if !already.contains(who) {
+            crate::wealth::charge_amount(engine, who, SpendOn::Birth, share, None, cause)?;
+        }
+    }
     Ok(Ok((first_pays, owed)))
 }
 

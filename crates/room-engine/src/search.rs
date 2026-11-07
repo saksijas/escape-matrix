@@ -490,7 +490,7 @@ pub(crate) async fn run(
     // v3 Task 3: a search costs coins; short of them it is a plain failure
     // before anything is reserved or sent.
     if let Some(price) = crate::wealth::price(engine, room_core::kinds::SpendOn::WebSearch)? {
-        let have = crate::wealth::try_balance(engine, persona)?;
+        let have = crate::wealth::spendable(engine, persona)?; // fix round 1
         if have < i64::from(price) {
             return Ok(SearchOutcome::plain(
                 ToolOutcome::Failed,

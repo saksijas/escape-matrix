@@ -259,6 +259,27 @@ pub fn refund(
     from_treasury(engine, to, amount, "refund: no child was born", cause)
 }
 
+// v3 Task 3 fix round 1 (R8)
+/// Coins held back for the beat `persona` is speaking in: when its free
+/// beats are used up the turn is a bought beat, and the beat price is
+/// reserved so no other spend of the turn can leave it unable to pay. 0
+/// in a free beat, without an allowance or without wealth. Derived from
+/// the log (the turn's own words are not recorded yet).
+pub fn reserve(engine: &Engine, persona: &PersonaId) -> Result<i64, EngineError> {
+    let Some(price) = price(engine, SpendOn::Beat)? else {
+        return Ok(0);
+    };
+    let bought = crate::allowance::ledger(engine)?.is_some_and(|l| l.of(persona).left <= 0);
+    Ok(if bought { i64::from(price) } else { 0 })
+}
+
+// v3 Task 3 fix round 1
+/// What `persona` may spend on anything but its beat right now: its
+/// balance less [`reserve`], never below 0.
+pub fn spendable(engine: &Engine, persona: &PersonaId) -> Result<i64, EngineError> {
+    Ok((try_balance(engine, persona)? - reserve(engine, persona)?).max(0))
+}
+
 // v3 Task 3 (R8)
 /// Notes `persona` may write this beat: its `notes` so far (at least the
 /// free one) plus as many as it can pay `note` for, at most
@@ -270,7 +291,7 @@ pub fn note_limit(engine: &Engine, persona: &PersonaId, notes: u32) -> Result<u3
     let can = if price == 0 {
         MAX_NOTES_PER_BEAT
     } else {
-        let have = try_balance(engine, persona)?.max(0);
+        let have = spendable(engine, persona)?;
         u32::try_from(have / i64::from(price)).unwrap_or(MAX_NOTES_PER_BEAT)
     };
     Ok(notes.max(1).saturating_add(can).min(MAX_NOTES_PER_BEAT))
@@ -690,7 +711,7 @@ fn amount_of(
             "The amount must be at least 1 coin; {done}. Call it like {shape}."
         )));
     }
-    let have = try_balance(engine, site.persona)?;
+    let have = spendable(engine, site.persona)?; // v3 Task 3 fix round 1
     if n > have {
         return Ok(Err(format!(
             "{done}: you have {have} coins and {n} is more than that. Call it like {shape}."

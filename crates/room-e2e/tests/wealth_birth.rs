@@ -174,3 +174,91 @@ async fn chosen_birth_paid() {
     common::coins_conserved(&h, &room());
     h.assert_artifact(&room());
 }
+
+// v3 Task 3 fix round 1
+/// A tick that stopped after one or both parents were charged (a halt or
+/// kill during the blend, or a crash between the two charges) charges
+/// nobody twice when it resumes, and the child is born once.
+async fn charged_once_after_cut(name: &str, keep_spent: usize) {
+    let full = Harness::new(&format!("{name}_full"));
+    let cfg = cfg();
+    let kill = full.kill_switch();
+    let router = room_e2e::mock_router(
+        &cfg,
+        Arc::new(full.mock("wealth_birth")),
+        kill.clone(),
+        None,
+    );
+    let mut engine = Engine::start(
+        full.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: room(),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let all = full.store.events(None).unwrap();
+    let cut = all
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::WealthSpent(s) if s.on == SpendOn::Birth))
+        .nth(keep_spent - 1)
+        .expect("the parents' charges")
+        .seq;
+    let prefix: Vec<Event> = all.into_iter().filter(|e| e.seq <= cut).collect();
+
+    let h = Harness::crashed(name, &prefix);
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("wealth_birth")), kill.clone(), None);
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        room(),
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let spent: Vec<(String, u32)> = ev
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthSpent(s) if s.on == SpendOn::Birth => {
+                Some((s.by.to_string(), s.amount))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spent,
+        vec![("innovator".to_owned(), 12), ("moderator".to_owned(), 8)]
+    );
+    let born = ev
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::PersonaBorn(b) if b.origin == Some(room_core::kinds::BirthOrigin::Chosen)))
+        .count();
+    assert_eq!(born, 1);
+    assert_eq!(balance(&h, "innovator"), 0);
+    assert_eq!(balance(&h, "moderator"), 4);
+    h.assert_replay_equal();
+    common::coins_conserved(&h, &room());
+}
+
+#[tokio::test]
+async fn resume_after_both_parents_paid_charges_once() {
+    charged_once_after_cut("wealth_birth_resume_both", 2).await;
+}
+
+#[tokio::test]
+async fn resume_between_the_two_charges_charges_once() {
+    charged_once_after_cut("wealth_birth_resume_first", 1).await;
+}
