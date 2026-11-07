@@ -395,6 +395,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
+    // v3 Task 5: the wealth section, only in a room with an `economy`.
+    if let Some(section) = wealth_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
     // v2 Task 6 (design v2 §5.5, D46): the minds, after the count
     // sections. Only in a room with a pool or a gene, so reports of rooms
     // without either stay byte-identical.
@@ -433,6 +438,14 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             && e.actor.id == EVOLUTION_ACTOR
     };
     let mut vote_rule: BTreeMap<String, String> = BTreeMap::new();
+    // v3 Task 5: a typed act's vote is named by its act, not "?".
+    let acts: BTreeMap<String, String> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ActProposed(a) => Some((a.vote_id.to_string(), act_label(&a.act))),
+            _ => None,
+        })
+        .collect();
     for e in events {
         // v2.1 Task 3 (A7): a norm proposal's vote is on the norm.
         if let EventKind::NormProposed(n) = &e.body {
@@ -449,6 +462,10 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             }
             let what = match (&v.rule, &v.question) {
                 (Some(rule), _) => rule.clone(),
+                // v3 Task 5: an act proposal's vote is on its act.
+                (None, None) if acts.contains_key(v.vote_id.as_str()) => {
+                    acts[v.vote_id.as_str()].clone()
+                }
                 (None, Some(q)) => format!("question \"{}\"", flat(q)),
                 _ => "?".to_owned(),
             };
@@ -1609,4 +1626,271 @@ fn cut_off(raw: &str) -> bool {
         .and_then(Value::as_str)
         == Some("length")
         || v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens")
+}
+
+// v3 Task 5
+/// A short label for an act proposal, for the report's vote lines.
+fn act_label(act: &room_core::kinds::Act) -> String {
+    use room_core::kinds::Act;
+    match act {
+        Act::SendEnvoy { persona, to_room } => format!("act: send {persona} to {to_room}"),
+        Act::Admit { petition } => format!("act: admit petition {}", flat(petition)),
+        Act::Tax { rate, from, to } => {
+            format!("act: tax {} of {} to {}", rate.get(), name(from), name(to))
+        }
+        Act::Fine {
+            persona, amount, ..
+        } => format!("act: fine {persona} {amount}"),
+        Act::SpendTreasury { to, amount, .. } => {
+            format!("act: pay {to} {amount} from the treasury")
+        }
+    }
+}
+
+// v3 Task 5
+/// The Gini coefficient of `xs` (negatives as 0), 0 for none or all zero.
+fn gini(xs: &[i64]) -> f64 {
+    let mut v: Vec<f64> = xs.iter().map(|x| (*x).max(0) as f64).collect();
+    let n = v.len() as f64;
+    let sum: f64 = v.iter().sum();
+    if v.is_empty() || sum <= 0.0 {
+        return 0.0;
+    }
+    v.sort_by(f64::total_cmp);
+    let weighted: f64 = v
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (i as f64 + 1.0) * x)
+        .sum();
+    (2.0 * weighted) / (n * sum) - (n + 1.0) / n
+}
+
+// v3 Task 5
+/// `## Wealth` for `day`, from the log and the ledger only; `None` in a
+/// room without an `economy` rule (so older reports stay byte-identical).
+pub fn wealth_section(
+    store: &Store,
+    room: &RoomId,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    if store
+        .current_rule(room, crate::wealth::ECONOMY_RULE)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let end_seq = store.day_ended_seq(room, day)?.unwrap_or(i64::MAX);
+    let balances = store.balances_before(room, end_seq)?;
+    let retired = store.retired_personas(room)?;
+    let gone: BTreeSet<String> = retired
+        .iter()
+        .filter(|r| r.day < day)
+        .map(|r| r.persona_id.to_string())
+        .collect();
+    let change: BTreeMap<String, i64> =
+        store
+            .ledger_rows(room, Some(day))?
+            .into_iter()
+            .fold(BTreeMap::new(), |mut m, r| {
+                *m.entry(r.account).or_default() += r.delta;
+                m
+            });
+    let on_day = |kinds: &[&str]| store.events_on_day(room, kinds, day);
+    let pname = |id: &str| {
+        store
+            .persona_row(room, &room_core::id::PersonaId::new(id))
+            .ok()
+            .flatten()
+            .map_or_else(String::new, |r| flat(&r.name))
+    };
+    let mut out = String::from("\n## Wealth\n\n");
+    out.push_str("| Persona | Id | Coins | Change today |\n|---|---|---|---|\n");
+    let mut residents: Vec<(String, i64)> = vec![];
+    for (account, coins) in &balances {
+        let Some(id) = account.strip_prefix("p:") else {
+            continue;
+        };
+        if gone.contains(id) {
+            continue;
+        }
+        residents.push((id.to_owned(), *coins));
+        let _ = writeln!(
+            out,
+            "| {} | {id} | {coins} | {:+} |",
+            pname(id),
+            change.get(account).copied().unwrap_or(0)
+        );
+    }
+    let treasury = balances.get("treasury").copied().unwrap_or(0);
+    let _ = writeln!(out, "\nTreasury: {treasury}.");
+    let coins: Vec<i64> = residents.iter().map(|(_, c)| *c).collect();
+    let _ = writeln!(out, "\nGini of residents' balances: {:.3}", gini(&coins));
+
+    out.push_str("\n### Biggest transfers\n\n");
+    let mut paid: Vec<(u32, String)> = on_day(&["wealth.paid"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p) => Some((
+                p.amount,
+                format!(
+                    "{} → {}: {} coins ({})",
+                    acct(&p.from),
+                    acct(&p.to),
+                    p.amount,
+                    flat(&p.memo)
+                ),
+            )),
+            _ => None,
+        })
+        .collect();
+    paid.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let top: Vec<String> = paid.into_iter().take(3).map(|(_, l)| l).collect();
+    list(&mut out, &top);
+
+    // Loans: made up to the end of the day, not repaid by then.
+    let loans: Vec<_> = store.events_up_to_day(room, &["loan.made", "loan.repaid"], day)?;
+    let repaid: BTreeSet<String> = loans
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::LoanRepaid(r) => Some(r.loan_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let (mut open, mut defaulted) = (vec![], vec![]);
+    for e in &loans {
+        if let EventKind::LoanMade(l) = &e.body
+            && !repaid.contains(&l.loan_id)
+        {
+            let line = format!(
+                "{} lent {} {} coins, due day {}",
+                l.lender, l.borrower, l.amount, l.due_day
+            );
+            if l.due_day < day {
+                defaulted.push(line)
+            } else {
+                open.push(line)
+            }
+        }
+    }
+    out.push_str("\n### Loans open\n\n");
+    list(&mut out, &open);
+    out.push_str("\n### Loans defaulted\n\n");
+    list(&mut out, &defaulted);
+
+    out.push_str("\n### Pacts\n\n");
+    let pacts: Vec<String> = on_day(&["pact.proposed", "pact.accepted"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PactProposed(p) => Some(format!("{} proposed to {}", p.by, p.with)),
+            EventKind::PactAccepted(p) => Some(format!("{} accepted {}", p.by, p.pact_id)),
+            _ => None,
+        })
+        .collect();
+    list(&mut out, &pacts);
+
+    out.push_str("\n### Taxes, fines and treasury spending\n\n");
+    let all_day = store.session_events(&SessionId::new(room.as_str()))?;
+    let acts: BTreeMap<String, String> = all_day
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ActProposed(a) => Some((a.vote_id.to_string(), act_label(&a.act))),
+            _ => None,
+        })
+        .collect();
+    let mut money: Vec<String> =
+        on_day(&["act.passed", "wealth.taxed", "wealth.fined", "wealth.spent"])?
+            .iter()
+            .filter_map(|e| match &e.body {
+                EventKind::ActPassed(p) => {
+                    acts.get(p.vote_id.as_str()).map(|a| format!("passed {a}"))
+                }
+                EventKind::WealthTaxed(t) => Some(format!(
+                    "tax on {} levied: {} to the treasury",
+                    name(&t.from),
+                    t.treasury
+                )),
+                EventKind::WealthFined(f) => Some(format!(
+                    "{} fined {} of {} asked",
+                    f.persona, f.taken, f.asked
+                )),
+                _ => None,
+            })
+            .collect();
+    money.dedup();
+    list(&mut out, &money);
+
+    out.push_str("\n### Ended the day broke\n\n");
+    let mut broke = vec![];
+    for (id, coins) in &residents {
+        if *coins <= 0 {
+            let n = crate::wealth::streak_in(
+                store,
+                room,
+                &room_core::id::PersonaId::new(id.as_str()),
+                day,
+            )?;
+            broke.push(format!("{id}: {coins} coins, {n} day(s) running"));
+        }
+    }
+    for r in retired.iter().filter(|r| r.day == day) {
+        let id = r.persona_id.as_str();
+        if r.reason.starts_with("broke") && !residents.iter().any(|(p, _)| p == id) {
+            let n = crate::wealth::streak_in(store, room, &r.persona_id, day)?;
+            broke.push(format!("{id}: 0 coins, {n} day(s) running"));
+        }
+    }
+    list(&mut out, &broke);
+
+    out.push_str("\n### Broke retirements and inheritances\n\n");
+    let leavers: Vec<String> = on_day(&["persona.retired", "wealth.inherited"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaRetired(r) if r.reason.starts_with("broke") => {
+                Some(format!("{} left the room with nothing", r.persona_id))
+            }
+            EventKind::WealthInherited(i) => Some(format!(
+                "{}'s {} coins: children {}, treasury {}",
+                i.from,
+                i.amount,
+                if i.children.is_empty() {
+                    "none".to_owned()
+                } else {
+                    i.children
+                        .iter()
+                        .map(|(k, v)| format!("{k} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+                i.treasury
+            )),
+            _ => None,
+        })
+        .collect();
+    list(&mut out, &leavers);
+
+    out.push_str("\n### Citation income\n\n");
+    let mut cites: BTreeMap<String, u32> = BTreeMap::new();
+    for e in on_day(&["wealth.minted"])? {
+        if let EventKind::WealthMinted(m) = &e.body
+            && m.why == room_core::kinds::MintWhy::Citation
+            && let room_core::kinds::Account::Persona(p) = &m.to
+        {
+            *cites.entry(p.to_string()).or_default() += m.amount;
+        }
+    }
+    let cites: Vec<String> = cites
+        .into_iter()
+        .map(|(p, n)| format!("{p}: {n}"))
+        .collect();
+    list(&mut out, &cites);
+    Ok(Some(out))
+}
+
+// v3 Task 5
+/// An account as the report names it: `treasury` or the persona's id.
+fn acct(a: &room_core::kinds::Account) -> String {
+    match a {
+        room_core::kinds::Account::Treasury => "treasury".to_owned(),
+        room_core::kinds::Account::Persona(p) => p.to_string(),
+    }
 }

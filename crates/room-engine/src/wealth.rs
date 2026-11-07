@@ -1224,3 +1224,181 @@ pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
         e.income, e.cite, e.cite_cap, e.beat, e.note, e.web_search, e.email, e.birth
     )))
 }
+
+// ------------------------------------------------------------ v3 Task 5
+
+// v3 Task 5
+/// Consecutive days a resident must end at 0 coins or less to leave.
+pub const BROKE_DAYS: u32 = 3;
+// v3 Task 5
+/// A broke retirement happens only while more than this many live.
+pub const BROKE_FLOOR: usize = 3;
+// v3 Task 5
+/// At most this many broke retirements a day.
+pub const BROKE_RETIREMENTS_PER_DAY: usize = 1;
+// v3 Task 5
+/// `persona.retired.reason` of a broke retirement.
+pub const BROKE_REASON: &str = "broke: left the room with nothing";
+
+// v3 Task 5
+/// Consecutive days, ending `today`, on which `persona` ended with a
+/// balance of 0 or less, from the store alone (the report reads it too).
+/// `today` is read as of now unless its `day.ended` exists; an earlier day
+/// as of its `day.ended`. A day before the persona's first ledger row, or
+/// one that never ended, ends the streak.
+pub fn streak_in(
+    store: &room_store::Store,
+    room: &room_core::id::RoomId,
+    persona: &PersonaId,
+    today: u32,
+) -> Result<u32, room_store::StoreError> {
+    let key = room_store::account_key(&account(persona));
+    let mut n = 0;
+    let mut day = today;
+    while day >= 1 {
+        let seq = match store.day_ended_seq(room, day)? {
+            Some(seq) => seq,
+            None if day == today => i64::MAX,
+            None => break,
+        };
+        match store.balances_before(room, seq)?.get(&key) {
+            Some(b) if *b <= 0 => n += 1,
+            _ => break,
+        }
+        day -= 1;
+    }
+    Ok(n)
+}
+
+// v3 Task 5
+/// [`streak_in`] for the engine's room.
+pub fn broke_streak(engine: &Engine, persona: &PersonaId, today: u32) -> Result<u32, EngineError> {
+    Ok(streak_in(
+        &engine.store.lock(),
+        &engine.room_id,
+        persona,
+        today,
+    )?)
+}
+
+// v3 Task 5
+/// Retires the resident who has been broke longest, if any has been broke
+/// [`BROKE_DAYS`] days: at most [`BROKE_RETIREMENTS_PER_DAY`] a day (read
+/// from the log, so a resumed tick keeps it) and only while more than
+/// [`BROKE_FLOOR`] live. Longest streak first, then the lower balance, then
+/// seat order. Returns who left.
+pub fn broke_retirement(engine: &mut Engine) -> Result<Option<PersonaId>, EngineError> {
+    if !engine.society.wealth || economy(engine)?.is_none() {
+        return Ok(None);
+    }
+    let (room, day) = (engine.room_id.clone(), engine.day);
+    let already = engine
+        .store
+        .lock()
+        .events_on_day(&room, &["persona.retired"], day)?
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::PersonaRetired(r) if r.reason == BROKE_REASON))
+        .count();
+    if already >= BROKE_RETIREMENTS_PER_DAY {
+        return Ok(None);
+    }
+    let living = engine.store.lock().living_personas(&room)?;
+    if living.len() <= BROKE_FLOOR {
+        return Ok(None);
+    }
+    let mut broke: Vec<(u32, i64, usize, PersonaId)> = vec![];
+    for (seat, p) in living.iter().enumerate() {
+        let streak = broke_streak(engine, &p.persona_id, day)?;
+        if streak >= BROKE_DAYS {
+            broke.push((
+                streak,
+                try_balance(engine, &p.persona_id)?,
+                seat,
+                p.persona_id.clone(),
+            ));
+        }
+    }
+    broke.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let Some((_, _, _, who)) = broke.into_iter().next() else {
+        return Ok(None);
+    };
+    engine.append(system(
+        engine,
+        EventKind::PersonaRetired(room_core::kinds::PersonaRetired {
+            persona_id: who.clone(),
+            reason: BROKE_REASON.into(),
+            day,
+        }),
+    ))?;
+    Ok(Some(who))
+}
+
+// v3 Task 5
+/// A retired persona's coins: equally (floor) to its living children in
+/// this room, the remainder (or all) to the treasury, one
+/// `wealth.inherited` caused by the retirement. Nothing when it holds no
+/// coins, so a second call (a resumed tick) records nothing. Children are
+/// `Child` births naming it as a parent; a clone is not one.
+pub fn on_retired(
+    engine: &mut Engine,
+    persona: &PersonaId,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    if !engine.society.wealth || economy(engine)?.is_none() {
+        return Ok(());
+    }
+    let held = try_balance(engine, persona)?;
+    if held <= 0 {
+        return Ok(());
+    }
+    let amount = u32::try_from(held)
+        .map_err(|_| EngineError::Rules(format!("{persona} holds an impossible {held} coins")))?;
+    let room = engine.room_id.clone();
+    let mut kids: Vec<PersonaId> = vec![];
+    let living = engine.store.lock().living_personas(&room)?;
+    for p in living {
+        let row = engine.store.lock().persona_row(&room, &p.persona_id)?;
+        if row.is_some_and(|r| {
+            r.birth_kind == room_core::kinds::BirthKind::Child && r.parents.contains(persona)
+        }) {
+            kids.push(p.persona_id);
+        }
+    }
+    let share = u32::try_from(kids.len())
+        .ok()
+        .filter(|n| *n > 0)
+        .map_or(0, |n| amount / n);
+    let children: BTreeMap<PersonaId, u32> = if share > 0 {
+        kids.into_iter().map(|k| (k, share)).collect()
+    } else {
+        BTreeMap::new()
+    };
+    let given = share * u32::try_from(children.len()).unwrap_or(0);
+    engine.append(
+        system(
+            engine,
+            EventKind::WealthInherited(room_core::kinds::WealthInherited {
+                from: persona.clone(),
+                amount,
+                children,
+                treasury: amount - given,
+            }),
+        )
+        .caused_by(cause.clone()),
+    )?;
+    Ok(())
+}
+
+// v3 Task 5
+/// [`on_retired`] for every retired persona still holding coins: finishes
+/// an inheritance a crash cut off, and runs after each retirement.
+pub fn settle_inheritance(engine: &mut Engine) -> Result<(), EngineError> {
+    if !engine.society.wealth {
+        return Ok(());
+    }
+    let retired = engine.store.lock().retired_personas(&engine.room_id)?;
+    for r in retired {
+        on_retired(engine, &r.persona_id, &r.event_id)?;
+    }
+    Ok(())
+}

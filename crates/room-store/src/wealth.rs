@@ -157,3 +157,39 @@ impl Store {
             .map(room_core::id::EventId::new))
     }
 }
+
+// v3 Task 5
+impl Store {
+    /// The `seq` of `day`'s `day.ended` in `room`, if it has ended.
+    pub fn day_ended_seq(&self, room: &RoomId, day: u32) -> Result<Option<i64>, StoreError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT seq FROM events WHERE session_id = ?1 AND kind = 'day.ended' \
+                 AND json_extract(json, '$.payload.day') = ?2 ORDER BY seq LIMIT 1",
+                (room.as_str(), day),
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+}
+
+// v3 Task 5
+impl Store {
+    /// Events of the given `kinds` in `room` under any sim day up to and
+    /// including `day`, in `seq` order.
+    pub fn events_up_to_day(
+        &self,
+        room: &RoomId,
+        kinds: &[&str],
+        day: u32,
+    ) -> Result<Vec<room_core::event::Event>, StoreError> {
+        let mut out = vec![];
+        for d in 0..=day {
+            out.extend(self.events_on_day(room, kinds, d)?);
+        }
+        out.sort_by_key(|e| e.seq);
+        Ok(out)
+    }
+}

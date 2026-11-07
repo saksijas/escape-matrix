@@ -1,0 +1,224 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 12,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 12,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I settle up.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "video-desk",
+      "amount": 2,
+      "memo": "everything I have"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

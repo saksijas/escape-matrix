@@ -67,7 +67,7 @@ use crate::engine::{Engine, EngineError};
 use crate::rng::Rng;
 use crate::supervisor::{self, Stagnant, Verdict}; // v2 Task 4
 use crate::vitality::{self, EVOLUTION_ACTOR};
-use crate::{birth, mutation, rules};
+use crate::{birth, mutation, rules, wealth}; // v3 Task 5
 
 /// The `stagnation` rule's value (design §5.11).
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -225,6 +225,20 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         vitality::record(engine, id, &v)?;
     }
 
+    // 1b. v3 Task 5: a resident broke three days running leaves with
+    // nothing (at most one a day, never below the floor); step 4b refills.
+    // The stagnation pass below sees only who still lives.
+    wealth::broke_retirement(engine)?;
+    wealth::settle_inheritance(engine)?;
+    let ids: Vec<_> = if engine.society.wealth {
+        let living = engine.store.lock().living_personas(&room)?;
+        ids.into_iter()
+            .filter(|id| living.iter().any(|p| &p.persona_id == id))
+            .collect()
+    } else {
+        ids
+    };
+
     // 2. v2 Task 4 (design v2 §5.4; D45, D50): stagnation nominates, the
     // supervisor judges, and only both together retire, the same tick.
     // v2 final fix wave (V-R14, Mustafa 2026-11-06): every nominee is
@@ -280,6 +294,9 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
             retired_today = true;
         }
     }
+
+    // v3 Task 5: a stagnation retiree's coins go to its children.
+    wealth::settle_inheritance(engine)?;
 
     // 3. (v2.1 Task 7, A12: the chair is retired; no hand-off.)
 
