@@ -108,6 +108,7 @@ const DESIGN_KINDS: &[&str] = &[
     "news.failed",   // news from outside
     "human.shown",   // reply reaches requester
     "operator.said", // operator broadcast
+    "outcome.shown", // requester learns outcome
 ];
 
 fn clock() -> FakeClock {

@@ -142,6 +142,8 @@ event_kinds! {
     HumanShown(HumanShown) = "human.shown",
     // Operator broadcast (2026-11-07): `room say`.
     OperatorSaid(OperatorSaid) = "operator.said",
+    // Requester learns outcome (2026-11-07): an approve/deny shown in a turn.
+    OutcomeShown(OutcomeShown) = "outcome.shown",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -757,6 +759,18 @@ payloads! {
     /// persona's next turn (`human.shown`). An event, no table.
     pub struct OperatorSaid {
         pub text: String,
+    }
+
+    // Requester learns outcome (2026-11-07)
+    /// Mustafa's decision on `action_id` reached its requester `persona_id`:
+    /// its turn prompt showed the outcome once, beside his words (actor
+    /// `system/human`; `caused_by` = the `action.approved` or
+    /// `action.denied`; `turn_id` = the turn that showed it). An action is
+    /// decided at most once, so a decision with no `outcome.shown` is still
+    /// to be shown. An event, no table.
+    pub struct OutcomeShown {
+        pub persona_id: PersonaId,
+        pub action_id: ActionId,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

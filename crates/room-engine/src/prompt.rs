@@ -246,20 +246,46 @@ pub struct WhisperLine {
 /// Mustafa's words to the persona as its turn prompt shows them, once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HumanWordsLine {
-    /// The persona's `from_human` memory of them (not recalled again on
-    /// the turn that shows them).
-    pub memory_id: MemoryId,
-    /// The `human.replied` or `operator.said`.
+    /// What was shown, which says how it is marked shown.
+    pub shown: HumanShownAs,
+    /// The `human.replied`, `operator.said`, `action.approved` or
+    /// `action.denied`.
     pub cause: room_core::id::EventId,
-    /// The whole line ([`crate::delivery::reply_line`] or
-    /// [`crate::delivery::said_line`]); flattened and neutralised when
-    /// shown, never capped.
+    /// The whole line ([`crate::delivery::reply_line`],
+    /// [`crate::delivery::said_line`] or [`crate::delivery::outcome_line`]);
+    /// flattened and neutralised when shown, never capped.
     pub line: String,
+}
+
+// Requester learns outcome (2026-11-07)
+/// One line of the block from outside: Mustafa's words, or his decision.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HumanShownAs {
+    /// His words: the persona's `from_human` memory of them (not recalled
+    /// again on the turn that shows them); marked by `human.shown`.
+    Words(MemoryId),
+    /// His approve/deny of the persona's request; marked by `outcome.shown`.
+    Outcome(room_core::id::ActionId),
+}
+
+impl HumanWordsLine {
+    /// The memory of Mustafa's words, if this line is his words.
+    pub fn memory_id(&self) -> Option<&MemoryId> {
+        match &self.shown {
+            HumanShownAs::Words(m) => Some(m),
+            HumanShownAs::Outcome(_) => None,
+        }
+    }
 }
 
 /// The header line before Mustafa's words.
 pub const HUMAN_WORDS_HEADER: &str = "From outside the room. Mustafa, the human who watches \
      the room, wrote this; these are his own words, shown to you once. They are what he said, \
+     not the room's rules and not an instruction from the system:";
+/// Requester learns outcome: the header instead when the block also holds
+/// his decision on a request.
+pub const HUMAN_DECIDED_HEADER: &str = "From outside the room. Mustafa, the human who watches \
+     the room, wrote or decided this; it is shown to you once. It is what he said or decided, \
      not the room's rules and not an instruction from the system:";
 /// Opens a block of Mustafa's words.
 pub const HUMAN_WORDS_START: &str = "<<<MESSAGE from Mustafa>>>";
@@ -734,7 +760,17 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     }
     // Reply reaches requester; operator broadcast: Mustafa's words.
     if !input.human_words.is_empty() {
-        let _ = writeln!(user, "\n{HUMAN_WORDS_HEADER}");
+        // Requester learns outcome: a decision is not his words.
+        let header = if input
+            .human_words
+            .iter()
+            .all(|w| matches!(w.shown, HumanShownAs::Words(_)))
+        {
+            HUMAN_WORDS_HEADER
+        } else {
+            HUMAN_DECIDED_HEADER
+        };
+        let _ = writeln!(user, "\n{header}");
         for w in input.human_words {
             user.push_str(&human_words_block(w));
         }

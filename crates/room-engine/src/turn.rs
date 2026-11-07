@@ -563,7 +563,7 @@ pub async fn take_turn(
     // Reply reaches requester; operator broadcast: Mustafa's words not
     // yet shown, in their own block, so not also recalled.
     let human_words = crate::delivery::prompt_lines(engine, persona_id, snap)?;
-    whisper_memories.extend(human_words.iter().map(|w| w.memory_id.clone()));
+    whisper_memories.extend(human_words.iter().filter_map(|w| w.memory_id().cloned()));
     let injected = inject(
         engine,
         persona_id,
@@ -671,7 +671,8 @@ pub async fn take_turn(
     };
     let role = if is_moderator { "moderator" } else { "persona" };
     let mut outcome = call_model(engine, &ctx, role, req.clone(), Some(&turn_id)).await?;
-    // Reply reaches requester: the call carried Mustafa's words.
+    // Reply reaches requester: the call carried Mustafa's words (and,
+    // requester learns outcome, his decisions).
     crate::delivery::mark_shown(engine, persona_id, &turn_id, &human_words)?;
 
     // Review Focus 2: unreadable tool JSON → one retry, told what was wrong.
