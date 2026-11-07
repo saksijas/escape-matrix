@@ -513,6 +513,8 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::ChronicleFailed(_) // chronicler: events only
         | K::NewsArrived(_) // news from outside: events only
         | K::NewsFailed(_)
+        | K::FloorGiven(_) // v2.2 Task 5b (G18): events only
+        | K::FloorSpent(_)
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only

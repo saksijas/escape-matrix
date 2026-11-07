@@ -256,6 +256,45 @@ pub fn news_row(e: &room_core::event::Event) -> Option<Value> {
     }
 }
 
+// v2.2 Task 5b (design v2.2 G18)
+/// A `floor.spent` as a transcript row: `{"voiceless": true, seq, ts,
+/// day, round, persona_id, name}`; `name` from `names` (birth names by
+/// id). Shown as `· <Name> has no voice left today`.
+pub fn voiceless_row(
+    e: &room_core::event::Event,
+    names: &BTreeMap<String, Value>,
+) -> Option<Value> {
+    match &e.body {
+        room_core::kinds::EventKind::FloorSpent(f) => Some(json!({
+            "voiceless": true,
+            "seq": e.seq,
+            "ts": e.ts.to_rfc3339(),
+            "day": f.day,
+            "round": e.round,
+            "persona_id": f.persona_id.as_str(),
+            "name": names.get(f.persona_id.as_str()).cloned().unwrap_or(Value::Null),
+        })),
+        _ => None,
+    }
+}
+
+// v2.2 Task 5b
+/// Birth names of the room's personas, by id.
+fn birth_names(store: &Store, room: &RoomId) -> Result<BTreeMap<String, Value>, EngineError> {
+    Ok(rows(
+        store,
+        "SELECT persona_id, name FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+        room,
+        &[],
+    )?
+    .into_iter()
+    .filter_map(|r| {
+        let id = r.get("persona_id")?.as_str()?.to_owned();
+        Some((id, r.get("name").cloned().unwrap_or(Value::Null)))
+    })
+    .collect())
+}
+
 // News from outside
 /// [`transcript_json`]'s turns with the room's headlines ([`news_row`])
 /// among them, in `seq` order: what the Markdown transcript and the web
@@ -268,8 +307,20 @@ pub fn transcript_items(store: &Store, room: &RoomId) -> Result<Vec<Value>, Engi
         .iter()
         .filter_map(news_row)
         .collect();
-    if !news.is_empty() {
+    // v2.2 Task 5b (G18): who ran out of voice, where it happened.
+    let spent = store.floor_events(room, None)?;
+    let voiceless: Vec<Value> = if spent.is_empty() {
+        vec![]
+    } else {
+        let names = birth_names(store, room)?;
+        spent
+            .iter()
+            .filter_map(|e| voiceless_row(e, &names))
+            .collect()
+    };
+    if !news.is_empty() || !voiceless.is_empty() {
         items.extend(news);
+        items.extend(voiceless);
         items.sort_by_key(|t| t["seq"].as_u64().unwrap_or_default());
     }
     Ok(items)
@@ -330,6 +381,15 @@ pub fn turn_md(out: &mut String, t: &Value, at: &mut MdCursor) {
         );
         return;
     }
+    // v2.2 Task 5b (G18): a persona that ran out of voice, one quiet line.
+    if t["voiceless"] == true {
+        let _ = write!(
+            out,
+            "\n· {} has no voice left today\n",
+            crate::prompt::one_line(t["name"].as_str().unwrap_or("?"))
+        );
+        return;
+    }
     // v2.1 Task 7 (A14): a silent turn is one quiet line.
     let text = t["text"].as_str().unwrap_or("");
     if crate::beat::is_silent_text(text) {
@@ -378,7 +438,11 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
     let whispered = events
         .iter()
         .any(|e| matches!(e.body, EventKind::WhisperSent(_)));
-    let names: BTreeMap<String, Value> = if spoken.is_empty() && !whispered {
+    // v2.2 Task 5b: and who ran out of voice.
+    let voiceless = events
+        .iter()
+        .any(|e| matches!(e.body, EventKind::FloorSpent(_)));
+    let names: BTreeMap<String, Value> = if spoken.is_empty() && !whispered && !voiceless {
         BTreeMap::new()
     } else {
         rows(
@@ -434,7 +498,10 @@ pub fn transcript_after(store: &Store, room: &RoomId, after: u64) -> Result<Tail
         }
     }
     let news: Vec<Value> = events.iter().filter_map(news_row).collect();
-    if whispered || !news.is_empty() {
+    if voiceless {
+        turns.extend(events.iter().filter_map(|e| voiceless_row(e, &names)));
+    }
+    if whispered || voiceless || !news.is_empty() {
         turns.extend(news);
         turns.sort_by_key(|t| t["seq"].as_u64().unwrap_or_default());
     }

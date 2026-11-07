@@ -265,6 +265,35 @@ impl From<PersonaGenes> for Genes {
     }
 }
 
+// v2.2 Task 5b (design v2.2 G17, G19)
+/// The text of `persona`'s expressed want, for its own prompts: `None`
+/// without a library or a recorded genotype, or when `philosophy` already
+/// holds that text. Shown as a plain last line of the self block, never
+/// labelled (G15); a recessive want is never shown.
+pub fn want_line(
+    engine: &Engine,
+    persona: &PersonaId,
+    philosophy: &str,
+) -> Result<Option<String>, EngineError> {
+    let Some(lib) = engine.traits.as_ref() else {
+        return Ok(None);
+    };
+    let Some(genes) = engine
+        .store
+        .lock()
+        .persona_genotype(&engine.room_id, persona)?
+    else {
+        return Ok(None);
+    };
+    let text = genes
+        .expressed
+        .get(&TraitKind::Wants)
+        .and_then(|id| lib.get(id))
+        .map(|a| a.text.trim().to_owned())
+        .filter(|t| !t.is_empty() && !philosophy.contains(t.as_str()));
+    Ok(text)
+}
+
 /// `persona`'s recorded genes, or (none recorded) what [`upgrade`] would
 /// record for it now, with its basis. `None` without a library.
 pub fn genes_of(

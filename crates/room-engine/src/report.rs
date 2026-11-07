@@ -511,6 +511,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     if whispers > 0 {
         let _ = writeln!(out, "\nWhispers: {whispers}");
     }
+    // v2.2 Task 5b (G18): who gave the floor to whom, and who ran out of
+    // voice; only in a room with the speaking allowance.
+    if let Some(line) = trades(events, &window, from != day) {
+        let _ = writeln!(out, "\n{line}");
+    }
 
     // Reflection failures by reason, always all four. Distillation, blend
     // and mutation record their name as the reason; a failed reflection
@@ -850,6 +855,53 @@ fn atom_name(lib: &TraitLibrary, id: &str) -> String {
         }
         None => format!("{} (not in the library)", flat(id)),
     }
+}
+
+// v2.2 Task 5b (design v2.2 G18)
+/// The `Trades:` line: every `floor.given` of the window (`<from> gave the
+/// floor to <to> (beat B)`), then everyone who ran out of voice
+/// (`floor.spent`). `None` in a room that never had `speak_beats` (older
+/// reports stay byte-identical). With a window longer than a day, each
+/// entry names its day too.
+fn trades(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
+    let has = events
+        .iter()
+        .any(|e| matches!(&e.body, EventKind::RuleApplied(r) if r.rule == crate::allowance::RULE));
+    if !has {
+        return None;
+    }
+    let at = |e: &Event| match (days, e.day, e.round) {
+        (true, Some(d), Some(r)) => format!("day {d}, beat {r}"),
+        (_, _, Some(r)) => format!("beat {r}"),
+        _ => "beat ?".to_owned(),
+    };
+    let mut gave = vec![];
+    let mut spent = vec![];
+    for e in window {
+        match &e.body {
+            EventKind::FloorGiven(g) => gave.push(format!(
+                "{} gave the floor to {} ({})",
+                flat(g.from.as_str()),
+                flat(g.to.as_str()),
+                at(e)
+            )),
+            EventKind::FloorSpent(s) => {
+                spent.push(format!("{} ({})", flat(s.persona_id.as_str()), at(e)));
+            }
+            _ => {}
+        }
+    }
+    let gave = if gave.is_empty() {
+        "nobody gave the floor".to_owned()
+    } else {
+        gave.join("; ")
+    };
+    let spent = if spent.is_empty() {
+        "nobody".to_owned()
+    } else {
+        spent.join(", ")
+    };
+    Some(format!("Trades: {gave}. No voice left: {spent}."))
 }
 
 // v2.2 Task 5 (G16)

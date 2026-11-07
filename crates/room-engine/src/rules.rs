@@ -42,6 +42,14 @@ pub const RULES: &[&str] = &[
 /// refused like a rule off the list ([`validate_room_patch`]).
 pub const POOL_RULES: &[&str] = &["model_mutation_rate"];
 
+// v2.2 Task 5b (design v2.2 G18)
+/// Rules a room has only when it has a trait library (seeded after
+/// [`POOL_RULES`], or once at a live room's v2.2 resume,
+/// [`v2_2_speak_beats`]). Like a pool rule, a room without one cannot
+/// patch it ([`validate_room_patch`]), so older rooms and goldens are
+/// unchanged.
+pub const GENE_RULES: &[&str] = &[crate::allowance::RULE];
+
 /// Bounds on the scalar rules. The design leaves them open; these keep a
 /// vote from making the room unrunnable or unbounded (the money walls
 /// still apply on top).
@@ -69,6 +77,13 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
         seeds.push((
             "model_mutation_rate".to_owned(),
             Value::from(engine.knobs.persona.model_mutation_rate),
+        ));
+    }
+    // v2.2 Task 5b (G18): the speaking allowance, only with a library.
+    if engine.traits.is_some() {
+        seeds.push((
+            crate::allowance::RULE.to_owned(),
+            Value::from(engine.knobs.speak_beats()),
         ));
     }
     for (rule, value) in seeds {
@@ -117,6 +132,50 @@ pub fn retire_chair(engine: &mut Engine) -> Result<(), EngineError> {
     let body = EventKind::RuleRetired(room_core::kinds::RuleRetired {
         rule: "chair".into(),
         reason: CHAIR_RETIRED_REASON.into(),
+    });
+    engine.append(engine.event_now(Actor::system("rules"), body))?;
+    Ok(())
+}
+
+// v2.2 Task 5b (design v2.2 G18)
+/// The reason recorded on a live room's one-time `speak_beats`.
+pub const V2_2_SPEAK_BEATS_REASON: &str =
+    "v2.2 default: the speaking allowance comes with the genes (design v2.2 G18)";
+
+// v2.2 Task 5b (design v2.2 G18)
+/// At a room's start or resume under v2.2 with a trait library: a room
+/// that has never had a `speak_beats` rule gets one system `rule.applied`
+/// v1 (`via: "v2_2_default"`), the knob's value capped at the room's
+/// current `rounds_per_day`. Exactly once: once applied, the rule exists.
+/// A room without a library gets nothing. It takes effect from the next
+/// day that starts (a day reads the rule as it stood at `day.started`).
+pub fn v2_2_speak_beats(engine: &mut Engine) -> Result<(), EngineError> {
+    let rule = crate::allowance::RULE;
+    if engine.traits.is_none()
+        || engine
+            .store
+            .lock()
+            .current_rule(&engine.room_id, rule)?
+            .is_some()
+    {
+        return Ok(());
+    }
+    let rounds: u32 = get(&engine.store.lock(), &engine.room_id, "rounds_per_day")?;
+    let value = engine.knobs.speak_beats().clamp(1, rounds.max(1));
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: rule.into(),
+        from_version: None,
+        to_version: 1,
+        value: Value::from(value),
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "v2_2_default".into(),
+            },
+            reason: V2_2_SPEAK_BEATS_REASON.into(),
+            evidence: vec!["design v2.2 G18".into()],
+        },
     });
     engine.append(engine.event_now(Actor::system("rules"), body))?;
     Ok(())
@@ -314,7 +373,7 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 /// it cannot be applied. (v2.1 Task 7 fix round 1: no rule reads the
 /// living set any more since the chair is retired, so it is not taken.)
 pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
-    if !RULES.contains(&name) && !POOL_RULES.contains(&name) {
+    if !RULES.contains(&name) && !POOL_RULES.contains(&name) && !GENE_RULES.contains(&name) {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
             RULES.join(", ")
@@ -337,6 +396,9 @@ pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
         "stagnation_days" => whole(name, value, STAGNATION_DAYS_RANGE),
         "mutation_rate" => unit(name, "the value", value),
         "model_mutation_rate" => unit(name, "the value", value), // v2 Task 2
+        // v2.2 Task 5b (G18): at most the rounds a day can have; the room's
+        // own `rounds_per_day` is checked in [`validate_room_patch`].
+        "speak_beats" => whole(name, value, (1, ROUNDS_PER_DAY_RANGE.1)),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
         "mutation_operators" => operators(value),
@@ -358,7 +420,7 @@ pub fn validate_room_patch(
     // Fix round 1: the rules this room has, pool rules included when
     // seeded, so a pooled room's personas learn `model_mutation_rate`.
     let mut listed: Vec<&str> = RULES.to_vec();
-    for rule in POOL_RULES {
+    for rule in POOL_RULES.iter().chain(GENE_RULES) {
         if store
             .current_rule(room, rule)
             .map_err(|e| e.to_string())?
@@ -373,7 +435,23 @@ pub fn validate_room_patch(
             listed.join(", ")
         ));
     }
-    validate_patch(name, patch)
+    let value = validate_patch(name, patch)?;
+    // v2.2 Task 5b (G18): `speak_beats` is 1..=`rounds_per_day`.
+    if name == crate::allowance::RULE {
+        let rounds = store
+            .current_rule(room, "rounds_per_day")
+            .map_err(|e| e.to_string())?
+            .and_then(|(_, v)| v.as_u64())
+            .unwrap_or(ROUNDS_PER_DAY_RANGE.1);
+        if value.as_u64().is_some_and(|n| n > rounds) {
+            return Err(format!(
+                "`{name}` must be a whole number from 1 to the room's rounds_per_day ({rounds}); \
+                 got {}.",
+                short(&value)
+            ));
+        }
+    }
+    Ok(value)
 }
 
 /// A JSON value shortened for an error message.

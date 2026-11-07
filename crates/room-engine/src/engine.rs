@@ -830,6 +830,7 @@ impl Engine {
             crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
             crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
             crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
+            crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -847,6 +848,7 @@ impl Engine {
         crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
         crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
         crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
+        crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
         Ok(engine)
     }
 

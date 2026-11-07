@@ -107,6 +107,8 @@ const DESIGN_KINDS: &[&str] = &[
     "news.arrived",              // news from outside
     "news.failed",               // news from outside
     "persona.genotype_recorded", // v2.2 Task 2 (G14)
+    "floor.given",               // v2.2 Task 5b (G18)
+    "floor.spent",               // v2.2 Task 5b (G18)
 ];
 
 fn clock() -> FakeClock {

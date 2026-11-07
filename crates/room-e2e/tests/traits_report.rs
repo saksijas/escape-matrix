@@ -488,5 +488,73 @@ async fn no_trait_id_in_any_prompt() {
     let day = assert_no_trait_in_prompts(&h, &lib);
     assert!(day >= 5, "a whole day of turns, reflections and a compose");
     scanned += day;
+    // v2.2 Task 5b (G17–G19): the new prompt text (a persona's want line,
+    // the speaking allowance and give_floor) is scanned too, and is there.
+    let h = Harness::new("traits_prompts_allowance");
+    allowance_days(&h).await;
+    let days = assert_no_trait_in_prompts(&h, &lib);
+    let bodies: Vec<String> = h
+        .store
+        .events(None)
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) => Some(r.body.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("left today). Silence costs nothing."))
+    );
+    assert!(bodies.iter().any(|b| b.contains("\"give_floor\"")));
+    // Each want as it reads inside a JSON body (escaped, unquoted).
+    let wants: Vec<String> = lib
+        .atoms()
+        .iter()
+        .filter(|a| a.kind == TraitKind::Wants)
+        .map(|a| {
+            let j = serde_json::to_string(a.text.trim()).unwrap();
+            j[1..j.len() - 1].to_owned()
+        })
+        .collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|b| wants.iter().any(|w| b.contains(w.as_str()))),
+        "a want line reached a prompt"
+    );
+    scanned += days;
     assert!(scanned >= 10, "only {scanned} requests");
+}
+
+// v2.2 Task 5b
+/// wants_allowance.rs's `allowance` room: two days of the speaking
+/// allowance, a gift and voiceless personas.
+async fn allowance_days(h: &Harness) {
+    let cfg = room_e2e::with_traits(room_e2e::mock_config(
+        "[world]\npopulation = 3\nrounds_per_day = 5\nspeak_beats = 2\n\
+         [persona]\nmutation_rate = 0.0\n",
+    ));
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("allowance")), kill.clone(), None);
+    let mut engine = Engine::start(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: RoomId::new(ROOM),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        engine.run(Some(2)).await.unwrap(),
+        room_engine::day::DayOutcome::Completed
+    );
 }

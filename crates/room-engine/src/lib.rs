@@ -56,3 +56,5 @@ pub mod whispers;
 pub mod news;
 // v2.1 Task 7
 pub mod beat;
+// v2.2 Task 5b
+pub mod allowance;

@@ -745,6 +745,17 @@ impl Store {
             .optional()?)
     }
 
+    // v2.2 Task 5b (design v2.2 G18)
+    /// The `seq` of `day`'s `day.started`, ended or not.
+    pub fn day_started_seq(&self, room: &RoomId, day: u32) -> Result<Option<i64>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MIN(event_seq) FROM days WHERE session_id = ?1 AND day = ?2 \
+             AND phase = 'started'",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
     // v0 Task 8
     /// `(round, slot)` of every turn spoken on `day`.
     pub fn spoken_slots(

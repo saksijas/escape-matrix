@@ -173,11 +173,7 @@ impl Store {
 
     /// Folds `rows` into `fold`; `moved(day, atom, rise, before)` sees
     /// each step that moved an atom.
-    fn fold(
-        fold: &mut Fold,
-        rows: &[Row],
-        moved: &mut Moved<'_>,
-    ) -> Result<(), StoreError> {
+    fn fold(fold: &mut Fold, rows: &[Row], moved: &mut Moved<'_>) -> Result<(), StoreError> {
         let id = |p: &Value| p["persona_id"].as_str().unwrap_or_default().to_owned();
         for (_, day, kind, p) in rows {
             let mut on = |atom: &str, rise: bool, before: i64| moved(*day, atom, rise, before);

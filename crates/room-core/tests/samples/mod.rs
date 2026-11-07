@@ -544,5 +544,15 @@ pub fn all() -> Vec<EventKind> {
                 .collect(),
             basis: "seed".into(),
         }),
+        // v2.2 Task 5b (G18)
+        K::FloorGiven(FloorGiven {
+            from: p("skeptic"),
+            to: p("moderator"),
+            day: 3,
+        }),
+        K::FloorSpent(FloorSpent {
+            persona_id: p("skeptic"),
+            day: 3,
+        }),
     ]
 }

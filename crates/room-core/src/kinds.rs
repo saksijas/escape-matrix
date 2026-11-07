@@ -141,6 +141,9 @@ event_kinds! {
     NewsFailed(NewsFailed) = "news.failed",
     // v2.2 Task 2 (design v2.2 G14): a genotype for a persona born without.
     PersonaGenotypeRecorded(PersonaGenotypeRecorded) = "persona.genotype_recorded",
+    // v2.2 Task 5b (design v2.2 G18): the speaking allowance.
+    FloorGiven(FloorGiven) = "floor.given",
+    FloorSpent(FloorSpent) = "floor.spent",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -542,6 +545,28 @@ payloads! {
         pub genotype: Genotype,
         pub expressed: Expressed,
         pub basis: String,
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// A `give_floor` call (actor: the giver; `caused_by` = its tool
+    /// call): one of `from`'s remaining speaking beats of sim `day` goes to
+    /// `to`, another living persona, usable that day only. Recorded only
+    /// when the giver had one left and `to` had received fewer than three
+    /// that day. An event, no table: the allowance is derived from the log.
+    pub struct FloorGiven {
+        pub from: PersonaId,
+        pub to: PersonaId,
+        pub day: u32,
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// `persona_id` has no speaking beat left on sim `day` (actor
+    /// `system/floor`): it is not called again that day. Recorded once each
+    /// time its allowance reaches zero; the transcript shows it as
+    /// `· <Name> has no voice left today`. An event, no table.
+    pub struct FloorSpent {
+        pub persona_id: PersonaId,
+        pub day: u32,
     }
 
     pub struct PersonaGeneRecorded {

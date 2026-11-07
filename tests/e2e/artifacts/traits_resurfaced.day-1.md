@@ -1,6 +1,6 @@
 # Day 1 report: room-traits
 
-Written by code from the event log up to seq 63 (2026-11-05T00:01:14.000Z); no model was called.
+Written by code from the event log up to seq 64 (2026-11-05T00:01:15.000Z); no model was called.
 
 ## Spoke
 
@@ -133,6 +133,8 @@ Share of the 48 expressed traits of the living (hidden alleles not counted).
 ### Population shortfall
 
 - none
+
+Trades: nobody gave the floor. No voice left: nobody.
 
 ## Reflection failures
 

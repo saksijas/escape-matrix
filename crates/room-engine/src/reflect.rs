@@ -196,7 +196,7 @@ pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
+fn system_prompt(engine: &Engine, p: &LivingPersona, want: Option<&str>) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
@@ -206,7 +206,7 @@ fn system_prompt(engine: &Engine, p: &LivingPersona) -> String {
         clean(p.persona_id.as_str()),
         engine.day,
         p.version,
-        clean(&p.philosophy).trim_end(),
+        crate::prompt::self_text(&p.philosophy, want), // v2.2 Task 5b (G17, G19)
     );
     let _ = write!(
         s,
@@ -464,7 +464,12 @@ async fn reflect_one(
         kind: CallKind::Reflect,
     };
     let mut req = ChatRequest {
-        system: system_prompt(engine, persona),
+        // v2.2 Task 5b (G17, G19): the expressed want, unlabelled.
+        system: system_prompt(
+            engine,
+            persona,
+            crate::genotype::want_line(engine, id, &persona.philosophy)?.as_deref(),
+        ),
         messages: vec![Message {
             role: Role::User,
             content: user_prompt(engine, persona)?,
@@ -581,7 +586,9 @@ fn handle(
         // v2.1 final fix I2: a room (turn) tool called at night is a plain
         // failure that says how to do it at night, never an `unknown_tool`
         // escape (mirrors a turn calling `reflect`, turn.rs).
-        if ROOM_TOOLS.contains(&call.name.as_str()) {
+        if ROOM_TOOLS.contains(&call.name.as_str())
+            || room_tools::tools::FLOOR_TOOLS.contains(&call.name.as_str())
+        {
             // Not the reflection's failure reason: that stays reflect's own.
             let message = night_message(&call.name);
             engine.append(
@@ -680,6 +687,10 @@ fn night_message(tool: &str) -> String {
     let instead = match tool {
         REWRITE_PHILOSOPHY => "at night, rewrite through reflect's rewrite_philosophy field",
         PASS => "the beats are over for today, so there is nothing to stay silent in",
+        // v2.2 Task 5b (G18)
+        room_tools::tools::GIVE_FLOOR => {
+            "the beats are over for today, and today's unused beats expire tonight"
+        }
         _ => "call it in a turn tomorrow",
     };
     format!("{tool} is a turn tool and does nothing at night; {instead}.")

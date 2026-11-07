@@ -424,6 +424,19 @@ impl Store {
         rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
     }
 
+    // v2.2 Task 5b (design v2.2 G18)
+    /// The room's `floor.given` and `floor.spent` events, of sim `day` only
+    /// when given, in `seq` order.
+    pub fn floor_events(&self, room: &RoomId, day: Option<u32>) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json FROM events WHERE session_id = ?1 \
+             AND kind IN ('floor.given', 'floor.spent') \
+             AND (?2 IS NULL OR json_extract(json, '$.payload.day') = ?2) ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
     // v1 Task 9
     /// The highest `seq` of `room`'s events (0 when it has none).
     pub fn room_last_seq(&self, room: &RoomId) -> Result<u64, StoreError> {

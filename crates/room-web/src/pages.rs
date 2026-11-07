@@ -226,6 +226,12 @@ pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
            val(&n["headline"]), " — ", val(&n["source"]), " (", val(&n["url"]), ")</div>");
         return h;
     }
+    // v2.2 Task 5b (G18): a persona that ran out of voice, one quiet line.
+    if t["voiceless"] == true {
+        w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
+           val(&t["name"]), " has no voice left today</div>");
+        return h;
+    }
     // v2.1 Task 7 (A14): a silent turn is one quiet line.
     if t["text"].as_str().is_none_or(|x| x.trim().is_empty()) {
         w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
@@ -300,7 +306,7 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
         // shown, not counted.
         let spoken = ts
             .iter()
-            .filter(|t| t["whisper"] != true && t.get("news").is_none())
+            .filter(|t| t["whisper"] != true && t.get("news").is_none() && t["voiceless"] != true)
             .count();
         day_open(&mut h, day, spoken, i == latest);
         for t in ts {
