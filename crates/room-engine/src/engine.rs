@@ -788,6 +788,7 @@ impl Engine {
             }
             crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
             crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
+            crate::rules::stagnation_5_days(&mut engine)?; // stagnation 5 days (2026-11-07)
             crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
             crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
             return Ok(engine);
@@ -804,6 +805,7 @@ impl Engine {
         }
         crate::genes::reconcile(&mut engine, None)?; // v2 Task 3 (D51, D52)
         crate::rules::v2_stagnation_default(&mut engine)?; // v2 Task 6 (V-R12)
+        crate::rules::stagnation_5_days(&mut engine)?; // stagnation 5 days (2026-11-07)
         crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
         crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
         Ok(engine)
