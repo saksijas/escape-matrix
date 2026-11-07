@@ -9,18 +9,26 @@
 //!   is its own seed atom (`seed.<seed id>.<kind>`); the second is a random
 //!   library atom of that kind. Both come from one seeded stream,
 //!   `["genes", <seed id>]`: per kind in [`TraitKind::ALL`] order, one
-//!   allele draw (only for a missing seed atom) then one recessive draw;
-//!   after every kind, one tie coin per kind for [`express`]. The coin is
-//!   always drawn, so the alleles never depend on strengths.
-//! - **Expression** (G10, [`express`]): the allele with the higher
-//!   [`strength`] is expressed; a tie goes to the coin.
+//!   allele draw (only for a missing seed atom) then one recessive draw.
+//!   The founder expresses its own seed atom of every kind and the drawn
+//!   copy stays hidden (N3, 2026-11-07); when the draw equals the seed atom
+//!   the pair is homozygous and that atom is simply expressed. No tie coin
+//!   is drawn: the coins came last in this private stream, so dropping them
+//!   moves no other draw. A single-seed newcomer gets founder genes too.
+//! - **Expression** (G10, [`express`]): for real inheritance only
+//!   ([`inherit`]: children, chosen births, mixed newcomers), the allele
+//!   with the higher [`strength`] is expressed; a tie goes to the coin.
+//!   [`random_genes`] (no seed ancestor at all) also uses it.
 //! - **Clones** (G13): the original's genotype and expressed set, exactly
 //!   ([`genes_of`]: derived as the upgrade would when the original, retired
 //!   before v2.2, never had one recorded).
 //! - **Upgrade once** (G14, [`upgrade`]): every living persona without a
 //!   genotype gets one `persona.genotype_recorded` by `system/genes`.
 //!   (v2.2 Task 3: every birth now carries one, so the upgrade only meets
-//!   personas born before the room had a library.)
+//!   personas born before the room had a library.) A seed-born persona gets
+//!   [`seed_genes`] (its seed atoms expressed); any other copies its
+//!   nearest seed ancestor's genotype and expressed set, which are that
+//!   ancestor's seed atoms unless it recorded others.
 //! - **Inheritance** (G3, G12, [`inherit`]; v2.2 Task 3): a child, chosen
 //!   child or mixed newcomer takes, per kind, one random allele of each
 //!   parent's two; with `mutation_rate`, one random kind's allele is then
@@ -196,14 +204,11 @@ pub fn inherit(
     }
 }
 
-/// G11: seed `seed_id`'s own atoms plus one random recessive of each kind,
-/// from stream `["genes", seed_id]`.
-pub fn seed_genes(
-    lib: &TraitLibrary,
-    rng_seed: u64,
-    seed_id: &str,
-    strength: &dyn Fn(&str) -> f64,
-) -> Genes {
+/// G11 (N3): seed `seed_id`'s own atoms, expressed, plus one random
+/// hidden copy of each kind, from stream `["genes", seed_id]`. The first
+/// allele is always the expressed one (a kind the seed lacks an atom of
+/// expresses its first draw); strengths play no part.
+pub fn seed_genes(lib: &TraitLibrary, rng_seed: u64, seed_id: &str) -> Genes {
     let mut rng = Rng::for_draw(rng_seed, &[STREAM, seed_id]);
     let genotype: Genotype = TraitKind::ALL
         .iter()
@@ -215,7 +220,11 @@ pub fn seed_genes(
             (kind, [own, draw(lib, kind, &mut rng)])
         })
         .collect();
-    let expressed = express(&genotype, strength, &mut rng);
+    // N3: no tie coins; they were the stream's last draws.
+    let expressed: Expressed = genotype
+        .iter()
+        .map(|(kind, [own, _hidden])| (*kind, own.clone()))
+        .collect();
     Genes {
         genotype,
         expressed,
@@ -250,10 +259,7 @@ pub fn founder(engine: &Engine, seed_id: &str) -> Result<Option<Genes>, EngineEr
     let Some(lib) = engine.traits.clone() else {
         return Ok(None);
     };
-    let s = strengths(engine)?;
-    Ok(Some(seed_genes(&lib, engine.rng_seed, seed_id, &|id| {
-        s.of(id)
-    })))
+    Ok(Some(seed_genes(&lib, engine.rng_seed, seed_id)))
 }
 
 impl From<PersonaGenes> for Genes {
@@ -308,14 +314,12 @@ pub fn genes_of(
         let basis = g.basis.clone();
         return Ok(Some((g.into(), basis)));
     }
-    let s = strengths(engine)?;
-    let strength = |id: &str| s.of(id);
     let row = engine.store.lock().persona_row(&room, persona)?;
     let Some(row) = row else {
         return Err(EngineError::UnknownPersona(persona.clone()));
     };
     if row.birth_kind == BirthKind::Seed {
-        let g = seed_genes(&lib, engine.rng_seed, persona.as_str(), &strength);
+        let g = seed_genes(&lib, engine.rng_seed, persona.as_str());
         return Ok(Some((g, Some(BASIS_SEED.to_owned()))));
     }
     Ok(Some(match nearest_seed_ancestor(engine, persona)? {
@@ -323,12 +327,15 @@ pub fn genes_of(
             let recorded = engine.store.lock().persona_genotype(&room, &anc)?;
             let g = match recorded {
                 Some(g) => g.into(),
-                None => seed_genes(&lib, engine.rng_seed, anc.as_str(), &strength),
+                None => seed_genes(&lib, engine.rng_seed, anc.as_str()),
             };
             (g, Some(format!("{BASIS_ANCESTOR}{anc}")))
         }
         None => (
-            random_genes(&lib, engine.rng_seed, persona.as_str(), &strength),
+            {
+                let s = strengths(engine)?;
+                random_genes(&lib, engine.rng_seed, persona.as_str(), &|id| s.of(id))
+            },
             Some(BASIS_RANDOM.to_owned()),
         ),
     }))

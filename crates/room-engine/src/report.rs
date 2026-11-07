@@ -885,7 +885,9 @@ fn atom_name(lib: &TraitLibrary, id: &str) -> String {
 /// floor to <to> (beat B)`), then everyone who ran out of voice
 /// (`floor.spent`). `None` in a room that never had `speak_beats` (older
 /// reports stay byte-identical). With a window longer than a day, each
-/// entry names its day too.
+/// entry names its day too. Final review: personas by name, as the
+/// transcript names them (the name they were born with); the id follows in
+/// parentheses only when two living personas share that name.
 fn trades(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
     let has = events
         .iter()
@@ -898,18 +900,46 @@ fn trades(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
         (_, _, Some(r)) => format!("beat {r}"),
         _ => "beat ?".to_owned(),
     };
+    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut living: BTreeSet<&str> = BTreeSet::new();
+    for e in events {
+        match &e.body {
+            EventKind::PersonaBorn(b) => {
+                names.insert(b.persona_id.as_str(), b.name.as_str());
+                living.insert(b.persona_id.as_str());
+            }
+            EventKind::PersonaRetired(r) => {
+                living.remove(r.persona_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    let shared = |name: &str| {
+        living
+            .iter()
+            .filter(|id| names.get(*id) == Some(&name))
+            .count()
+            > 1
+    };
+    let who = |id: &room_core::id::PersonaId| -> String {
+        match names.get(id.as_str()) {
+            Some(n) if shared(n) => format!("{} ({})", flat(n), flat(id.as_str())),
+            Some(n) => flat(n),
+            None => flat(id.as_str()),
+        }
+    };
     let mut gave = vec![];
     let mut spent = vec![];
     for e in window {
         match &e.body {
             EventKind::FloorGiven(g) => gave.push(format!(
                 "{} gave the floor to {} ({})",
-                flat(g.from.as_str()),
-                flat(g.to.as_str()),
+                who(&g.from),
+                who(&g.to),
                 at(e)
             )),
             EventKind::FloorSpent(s) => {
-                spent.push(format!("{} ({})", flat(s.persona_id.as_str()), at(e)));
+                spent.push(format!("{} ({})", who(&s.persona_id), at(e)));
             }
             _ => {}
         }

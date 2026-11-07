@@ -29,7 +29,7 @@ Chosen births: 1 (innovator + video-desk → persona_0001)
 
 ## Traits
 
-Atoms alive: 59 (31 expressed, 28 only hidden) in 5 living personas with genes
+Atoms alive: 59 (35 expressed, 24 only hidden) in 5 living personas with genes
 
 ### Strength changes
 
@@ -67,32 +67,23 @@ Atoms alive: 59 (31 expressed, 28 only hidden) in 5 living personas with genes
 
 ### Most spread
 
-- "I believe the most interesting thing happening right now is…" (Agentic Pulse, belief): 3 carriers (3 expressed, 0 hidden)
-- "I refuse to put words in someone's mouth. I refuse to smoot…" (Translator, refuses): 3 carriers (3 expressed, 0 hidden)
-- "I value courage, discipline and the comrade who holds the l…" (Soldier, values): 2 carriers (2 expressed, 0 hidden)
-- "I argue with a table, even a spoken one: inputs, outputs, w…" (CFO, argues): 2 carriers (2 expressed, 0 hidden)
+- "I refuse to put words in someone's mouth. I refuse to smoot…" (Translator, refuses): 3 carriers (2 expressed, 1 hidden)
+- "I believe the most interesting thing happening right now is…" (Agentic Pulse, belief): 3 carriers (1 expressed, 2 hidden)
+- "I value motion, curiosity and nerve. I value the first draf…" (Innovator, values): 2 carriers (2 expressed, 0 hidden)
 - "I want to be the one who started it, whatever it turns out …" (Innovator, wants): 2 carriers (2 expressed, 0 hidden)
+- "I think in pipelines: every clip is a chain of steps, and t…" (Video Desk, temperament): 2 carriers (2 expressed, 0 hidden)
 
 ### Sources by living share
 
 Share of the 40 expressed traits of the living (hidden alleles not counted).
 
-- Translator: 6 (15%)
-- Video Desk: 6 (15%)
-- Innovator: 5 (12%)
-- Agentic Pulse: 3 (8%)
-- Moderator: 3 (8%)
-- Soldier: 3 (8%)
-- CFO: 2 (5%)
-- Flight Agent: 2 (5%)
-- Markets: 2 (5%)
-- Technologist: 2 (5%)
-- Cleopatra: 1 (2%)
-- Contrarian: 1 (2%)
+- Innovator: 10 (25%)
+- Video Desk: 10 (25%)
+- Translator: 9 (22%)
+- Moderator: 8 (20%)
+- Agentic Pulse: 1 (2%)
+- CFO: 1 (2%)
 - Heretic: 1 (2%)
-- Joan of Arc: 1 (2%)
-- Peasant: 1 (2%)
-- Room Mocks: 1 (2%)
 
 ### Resurfaced
 
@@ -116,7 +107,7 @@ Share of the 40 expressed traits of the living (hidden alleles not counted).
 
 - none
 
-Trades: nobody gave the floor. No voice left: innovator (beat 1), moderator (beat 1), video-desk (beat 1), translator (beat 1).
+Trades: nobody gave the floor. No voice left: Innovator (beat 1), Moderator (beat 1), Video Desk (beat 1), Translator (beat 1).
 
 ## Reflection failures
 

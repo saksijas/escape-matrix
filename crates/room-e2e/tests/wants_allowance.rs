@@ -513,8 +513,8 @@ async fn allowance_given_and_spent() {
     let report = room_engine::report::render(&h.store, &RoomId::new(ROOM), 1).unwrap();
     assert!(
         report.contains(
-            "\nTrades: innovator gave the floor to video-desk (beat 1). \
-             No voice left: innovator (beat 1), moderator (beat 2), video-desk (beat 3).\n"
+            "\nTrades: Innovator gave the floor to Video Desk (beat 1). \
+             No voice left: Innovator (beat 1), Moderator (beat 2), Video Desk (beat 3).\n"
         ),
         "{report}"
     );

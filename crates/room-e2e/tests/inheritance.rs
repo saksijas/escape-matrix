@@ -20,6 +20,10 @@
 //!   not see every expressed text, or it sees a hidden allele, an atom id,
 //!   a kind word as a label, or a source name (G15, G19).
 //! - A mixed newcomer's alleles do not come from its two seeds.
+//! - (final review I2) The compose system prompt hints at a kind ("what it
+//!   longs for"), or does not ask to keep every line; an expressed atom the
+//!   library no longer holds is silently left out of the prompt instead of
+//!   failing the birth.
 //! - Live projections differ from their replay.
 //! - (Task 2 review) A birth leaves a persona without a genotype, so a
 //!   resume in a room with the library records one by upgrade.
@@ -44,10 +48,11 @@ use serde_json::{Value, json};
 const ROOM: &str = "room-inheritance";
 /// The room seed of every scenario, found by trying seeds 1..60 (a
 /// throwaway loop, not kept): with seed 9 the grandchild of
-/// [`two_generations`] expresses three alleles its parent carried hidden,
-/// and four of the sixteen kinds of the two births hold alleles of
-/// different strength (seed 7 had none, so it could not show the
-/// stronger winning).
+/// [`two_generations`] expresses alleles its parent carried hidden, and
+/// some kinds of the two births hold alleles of different strength (seed 7
+/// had none, so it could not show the stronger winning). Still true after
+/// final review I1 (founders express their seed atoms); the tests assert
+/// both.
 const SEED: u64 = 9;
 
 fn library() -> TraitLibrary {
@@ -342,19 +347,28 @@ async fn mutation_swaps_an_allele() {
 
 /// The text of every message of each recorded `compose` request.
 fn compose_requests(h: &Harness) -> Vec<String> {
+    compose_calls(h).into_iter().map(|(_, user)| user).collect()
+}
+
+/// (system message, every message joined) of each recorded `compose`
+/// request.
+fn compose_calls(h: &Harness) -> Vec<(String, String)> {
     events(h)
         .iter()
         .filter_map(|e| match &e.body {
             EventKind::ModelRequest(r) => {
                 let tools = serde_json::to_string(&r.body["tools"]).unwrap();
                 tools.contains(r#""name":"compose""#).then(|| {
-                    r.body["messages"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                    let messages = r.body["messages"].as_array().unwrap();
+                    let text = |system: bool| {
+                        messages
+                            .iter()
+                            .filter(|m| !system || m["role"] == "system")
+                            .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    (text(true), text(false))
                 })
             }
             _ => None,
@@ -453,13 +467,10 @@ async fn newcomer_inherits_from_its_seeds() {
     let b = born(&h, &id);
     assert_eq!(b.seeds.len(), 2, "a mixed newcomer");
     assert_eq!(b.mix_fallback, None);
-    // The seeds' alleles never depend on strength (only their expression
-    // does), so the strengths at the birth rebuild them exactly.
-    let at = strengths_at_birth(&h, &lib, &b);
-    let at = |a: &str| at[a];
+    // The seeds' genes never depend on strength (final review I1).
     let parents = [
-        seed_genes(&lib, SEED, b.seeds[0].as_str(), &at).genotype,
-        seed_genes(&lib, SEED, b.seeds[1].as_str(), &at).genotype,
+        seed_genes(&lib, SEED, b.seeds[0].as_str()).genotype,
+        seed_genes(&lib, SEED, b.seeds[1].as_str()).genotype,
     ];
     assert_inherits(&h, &b, &parents);
     assert_stronger_expressed(&h, &lib, &b);
@@ -551,6 +562,86 @@ async fn chosen_child_inherits() {
     let prompts = compose_requests(&h);
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("chose to have a child together"));
+    h.assert_artifact(&RoomId::new(ROOM));
+    h.assert_replay_equal();
+}
+
+// Final review I2: the compose call names no kind and asks for every line.
+#[tokio::test]
+async fn compose_prompt_keeps_every_line_and_hints_no_kind() {
+    let h = Harness::new("inherit_compose_prompt");
+    two_generations(&h, SEED, 0.0).await;
+    let calls = compose_calls(&h);
+    assert_eq!(calls.len(), 2);
+    for (system, user) in &calls {
+        assert!(!system.to_lowercase().contains("long"), "a hint at wants");
+        assert!(system.contains("Keep every line's meaning and leave none out."));
+        // Eight lines, one per kind.
+        let lines = user
+            .split("The lines it is made of:\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\nCompose now.")
+            .next()
+            .unwrap();
+        assert_eq!(lines.lines().count(), TraitKind::ALL.len());
+    }
+}
+
+// Final review I2: a child whose expressed atom the library no longer
+// holds is not composed from seven lines; the child fails as a failed
+// blend does (`reflection.failed`), with no compose call, and the birth
+// falls through to the next kind.
+#[tokio::test]
+async fn missing_expressed_atom_fails_the_child() {
+    let h = Harness::new("inherit_missing_atom");
+    let mut engine = start(&h, SEED);
+    force_rule(
+        &mut engine,
+        "birth",
+        json!({"child": 1.0, "clone": 0.0, "immigrant": 0.0}),
+    );
+    let founders = living(&engine);
+    vitality(&mut engine, &founders[0], 0.5);
+    vitality(&mut engine, &founders[1], 0.4);
+    // Every founder's `wants` alleles leave the library, so the child
+    // expresses a `wants` atom it does not hold.
+    let lib = library();
+    let mut gone = std::collections::BTreeSet::new();
+    for f in &founders {
+        gone.extend(genes(&h, f).genotype[&TraitKind::Wants].iter().cloned());
+    }
+    let kept: Vec<_> = lib
+        .atoms()
+        .iter()
+        .filter(|a| !gone.contains(&a.id))
+        .cloned()
+        .collect();
+    engine.traits = Some(Arc::new(TraitLibrary::from_atoms(kept).unwrap()));
+    let (_, kind) = birth::one(&mut engine, None).await.unwrap().unwrap();
+    assert_ne!(kind, BirthKind::Child, "the child failed");
+    drop(engine);
+    // The next kind may compose (a mixed newcomer); the child never did.
+    assert!(
+        !compose_calls(&h)
+            .iter()
+            .any(|(_, user)| user.contains("Its parents:")),
+        "no child prompt short of a line"
+    );
+    let failed: Vec<String> = events(&h)
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ReflectionFailed(r) => Some(r.reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert!(
+        failed[0].starts_with("blend: expressed wants atom ")
+            && failed[0].ends_with(" is not in the trait library"),
+        "{}",
+        failed[0]
+    );
     h.assert_artifact(&RoomId::new(ROOM));
     h.assert_replay_equal();
 }

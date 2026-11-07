@@ -4,7 +4,9 @@
 //! Ways it can fail, each covered below:
 //! - A founder's first allele is not its own seed atom, its second is not a
 //!   library atom of the same kind, a kind is missing, the expressed allele
-//!   is the weaker one, or the draw is not reproducible from the room seed.
+//!   is not its own seed atom (final review I1: the drawn copy is always
+//!   hidden, even when it is stronger), or the draw is not reproducible
+//!   from the room seed.
 //! - A founder's philosophy is not its seed text.
 //! - A clone's genotype or expressed set differs from its original's.
 //! - The upgrade records a genotype twice for one persona (resumed twice),
@@ -134,13 +136,15 @@ fn assert_no_atom_in_prompts(ev: &[Event], lib: &TraitLibrary) {
     }
 }
 
-/// G10, G11: a seed founder's genes.
+/// G11 (final review I1): a seed founder's genes. Returns how many kinds
+/// hide a drawn copy stronger than the expressed seed atom.
 fn assert_founder(
     lib: &TraitLibrary,
     seed: &str,
     genotype: &room_core::traits::Genotype,
     expressed: &room_core::traits::Expressed,
-) {
+) -> usize {
+    let mut stronger_hidden = 0;
     assert_eq!(genotype.len(), TraitKind::ALL.len(), "{seed}: every kind");
     assert_eq!(expressed.len(), TraitKind::ALL.len());
     for kind in TraitKind::ALL {
@@ -152,17 +156,17 @@ fn assert_founder(
         );
         let rec = lib.get(b).expect("the second allele is a library atom");
         assert_eq!(rec.kind, kind, "{b} is of kind {}", kind.as_str());
-        let x = &expressed[&kind];
-        assert!(x == a || x == b, "{x} is one of the two alleles");
-        let (sa, sb) = (lib.get(a).unwrap().base_strength, rec.base_strength);
-        let other = if x == a { sb } else { sa };
-        let mine = lib.get(x).unwrap().base_strength;
-        assert!(
-            mine >= other,
-            "{seed} {}: the stronger is expressed",
+        assert_eq!(
+            &expressed[&kind],
+            a,
+            "{seed} {}: its own seed atom is expressed, the drawn copy hidden",
             kind.as_str()
         );
+        if rec.base_strength > lib.get(a).unwrap().base_strength {
+            stronger_hidden += 1;
+        }
     }
+    stronger_hidden
 }
 
 #[tokio::test]
@@ -177,11 +181,11 @@ async fn founder_carries_seed_atoms_and_a_recessive() {
     let ev = events(&h, ROOM);
     let born = borns(&ev);
     assert_eq!(born.len(), 4);
-    let mut recessives = 0;
+    let (mut recessives, mut stronger_hidden) = (0, 0);
     for b in &born {
         assert_eq!(b.birth_kind, BirthKind::Seed);
         let (g, x) = (b.genotype.clone().unwrap(), b.expressed.clone().unwrap());
-        assert_founder(&lib, b.persona_id.as_str(), &g, &x);
+        stronger_hidden += assert_founder(&lib, b.persona_id.as_str(), &g, &x);
         recessives += g.values().filter(|[a, b]| a != b).count();
         // The projection holds exactly what the birth recorded.
         let row = genes(&h, ROOM, &b.persona_id).unwrap();
@@ -194,6 +198,8 @@ async fn founder_carries_seed_atoms_and_a_recessive() {
         );
     }
     assert!(recessives > 0, "founders carry hidden alleles");
+    // Final review I1: strength never overrides a founder's seed atom.
+    assert!(stronger_hidden > 0, "some hidden copy is the stronger one");
     assert!(recorded(&ev).is_empty(), "founders need no upgrade");
     // The room records where its library is, as written.
     let EventKind::RoomStarted(s) = &ev[0].body else {
@@ -301,28 +307,12 @@ async fn clone_copies_genotype() {
         .unwrap();
     assert_eq!(imm.seeds.len(), 2, "a mixed newcomer");
     let lib = library();
-    // v2.2 Task 4: retirements and the clones' parenthood move strengths,
-    // so the seeds' genes are rebuilt with the strengths the newcomer was
-    // born by (their alleles never depend on strength; only expression
-    // does).
-    let seq = ev
-        .iter()
-        .find(|e| matches!(&e.body, EventKind::PersonaBorn(b) if b.persona_id == imm.persona_id))
-        .unwrap()
-        .seq;
-    let at = h
-        .store
-        .trait_strengths_as_of(
-            &RoomId::new(ROOM),
-            &lib,
-            room_store::StrengthAsOf::BeforeSeq(seq),
-        )
-        .unwrap();
-    let base = |a: &str| at[a];
+    // The seeds' genotypes never depend on strength (final review I1:
+    // nor does a seed's expression).
     let inherited = imm.inherited.clone().unwrap();
     for kind in TraitKind::ALL {
         for (i, seed) in imm.seeds.iter().enumerate() {
-            let g = room_engine::genotype::seed_genes(&lib, SEED, seed.as_str(), &base);
+            let g = room_engine::genotype::seed_genes(&lib, SEED, seed.as_str());
             assert!(g.genotype[&kind].contains(&inherited[&kind][i]));
         }
     }
@@ -379,6 +369,8 @@ async fn upgrade_records_genotype_once() {
             (ActorKind::System, "genes")
         );
         assert_eq!(r.basis, BASIS_SEED);
+        // Final review I1: it keeps its own seed atoms expressed.
+        assert_founder(&library(), r.persona_id.as_str(), &r.genotype, &r.expressed);
         let founder = genes(&h2, ROOM, &r.persona_id).unwrap();
         assert_eq!(
             (&r.genotype, &r.expressed),
@@ -445,6 +437,8 @@ async fn upgrade_child_takes_nearest_seed_ancestor() {
     let anc = genes(&h, ROOM, ancestor).unwrap();
     assert_eq!(anc.basis.as_deref(), Some(BASIS_SEED));
     assert_eq!((&c.genotype, &c.expressed), (&anc.genotype, &anc.expressed));
+    // Final review I1: so it expresses the ancestor's seed atoms.
+    assert_founder(&library(), ancestor.as_str(), &c.genotype, &c.expressed);
     assert_eq!(philosophy(&h, ROOM, &child.persona_id), child_text);
     assert_no_atom_in_prompts(&ev, &library());
 

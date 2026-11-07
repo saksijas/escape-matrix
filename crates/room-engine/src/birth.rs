@@ -52,6 +52,7 @@ use room_core::kinds::{
 };
 use room_core::kinds::{BirthOrigin, ChildWishLapsed}; // v2 Task 5
 use room_core::seed::Seed;
+use room_core::traits::TraitKind; // final review I2
 use room_llm::{CallContext, CallKind, ChatRequest, Message, Role};
 use room_store::{LivingPersona, Memory};
 use room_tools::tools::{BLEND, COMPOSE}; // v2.2 Task 3: COMPOSE
@@ -425,6 +426,17 @@ async fn child(
             )?;
             Ok(None)
         }
+        // Final review I2: the same failure, with no call behind it.
+        Made::Uncomposable(why) => {
+            engine.append(engine.event_now(
+                actor(),
+                EventKind::ReflectionFailed(ReflectionFailed {
+                    persona_id: a.persona_id.clone(),
+                    reason: format!("{BLEND_FAILED}: {why}"),
+                }),
+            ))?;
+            Ok(None)
+        }
     }
 }
 
@@ -433,6 +445,9 @@ async fn child(
 enum Made {
     Born(PersonaId),
     Failed(EventId),
+    // Final review I2: an expressed atom the library no longer holds; no
+    // compose call was made.
+    Uncomposable(String),
 }
 
 // v2 Task 5 (D54)
@@ -464,6 +479,11 @@ async fn child_of(
     };
     let (system, user, tool) = match &inheritance {
         Some(inh) => {
+            // Final review I2: never a prompt short of a line.
+            let lines = match compose_user(engine, inh) {
+                Ok(lines) => lines,
+                Err(why) => return Ok(Made::Uncomposable(why)),
+            };
             let made = if chosen.is_some() {
                 "A new persona is born in the room from two parents who chose to have a child \
                  together."
@@ -476,7 +496,7 @@ async fn child_of(
                     "Its parents: {} and {}.\n\n{}",
                     clean(&a.name),
                     clean(&b.name),
-                    compose_user(engine, inh)
+                    lines
                 ),
                 COMPOSE,
             )
@@ -746,28 +766,39 @@ fn compose_system(made: &str) -> String {
     format!(
         "{made} It is made of the lines below; each is something it is. Write it: one \
          philosophy, first person, 150 to 300 words, that lives every line as one whole person \
-         in its own words, woven together with no list and no headings, leaving none out \
-         (what it longs for too), and a short name for it. Call compose once."
+         in its own words, woven together with no list and no headings. Keep every line's \
+         meaning and leave none out. Give it a short name. Call compose once."
     )
 }
 
 // v2.2 Task 3 (G4, G15, G19)
 /// The compose call's lines: the expressed atoms' texts, one per line in
 /// kind order, unlabelled. Hidden alleles stay silent (G19).
-fn compose_user(engine: &Engine, inh: &Inheritance) -> String {
+///
+/// Final review I2: an expressed atom the library does not hold is an
+/// error (the birth fails as a failed compose would), never a prompt with
+/// a line left out.
+fn compose_user(engine: &Engine, inh: &Inheritance) -> Result<String, String> {
     let lib = engine
         .traits
         .clone()
         .expect("composition needs the trait library");
     let mut out = String::from("The lines it is made of:\n");
-    for id in inh.genes.expressed.values() {
-        if let Some(atom) = lib.get(id) {
-            out.push_str(clean(atom.text.trim()).trim_end());
-            out.push('\n');
-        }
+    for kind in TraitKind::ALL {
+        let Some(id) = inh.genes.expressed.get(&kind) else {
+            return Err(format!("no expressed {} atom", kind.as_str()));
+        };
+        let Some(atom) = lib.get(id) else {
+            return Err(format!(
+                "expressed {} atom {id} is not in the trait library",
+                kind.as_str()
+            ));
+        };
+        out.push_str(clean(atom.text.trim()).trim_end());
+        out.push('\n');
     }
     out.push_str("\nCompose now.\n");
-    out
+    Ok(out)
 }
 
 // v2 Task 5 (design v2 §5.7, D54): chosen parenthood.
@@ -898,6 +929,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Ok(Made::Failed(response)) => {
                 format!("{LAPSE_BLEND_FAILED}: no valid blend call after one retry ({response})")
             }
+            Ok(Made::Uncomposable(why)) => format!("{LAPSE_BLEND_FAILED}: {why}"), // final review I2
             // The child was committed and its random mutation stopped (a
             // clamp, a kill): the birth stands; evolution step 4a finishes
             // the mutation on the resumed tick. Never a lapse.
@@ -1178,12 +1210,10 @@ async fn immigrant(
     // the seeds are not its parents, so the call names neither.
     let inheritance = match engine.traits.clone() {
         Some(lib) => {
-            // Only the seeds' alleles are inherited (they never depend on
-            // strength); the newborn is expressed by `inherit_genotypes`.
-            let strengths = genotype::strengths(engine)?; // v2.2 Task 4
-            let strength = |id: &str| strengths.of(id);
-            let ga = genotype::seed_genes(&lib, engine.rng_seed, a.id.as_str(), &strength);
-            let gb = genotype::seed_genes(&lib, engine.rng_seed, b.id.as_str(), &strength);
+            // Only the seeds' alleles are inherited; the newborn is
+            // expressed by strength in `inherit_genotypes` (G10).
+            let ga = genotype::seed_genes(&lib, engine.rng_seed, a.id.as_str());
+            let gb = genotype::seed_genes(&lib, engine.rng_seed, b.id.as_str());
             Some(inherit_genotypes(
                 engine,
                 index,
@@ -1199,7 +1229,16 @@ async fn immigrant(
                 "A newcomer arrives in the room, made of lines that have never been in it \
                  together.",
             ),
-            compose_user(engine, inh),
+            // Final review I2: never a prompt short of a line; the mix
+            // fails as a failed blend would, to a single-seed newcomer.
+            match compose_user(engine, inh) {
+                Ok(lines) => lines,
+                Err(why) => {
+                    engine.check_walls()?;
+                    let why = format!("{MIX_BLEND_FAILED}: {why}");
+                    return single_seed(engine, cause, &a, gene, why).map(Some);
+                }
+            },
             COMPOSE,
         ),
         None => (

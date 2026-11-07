@@ -61,17 +61,22 @@ atoms): the plan gates any live use on that review.
    and only then, before its next beat:
    - **a genotype is recorded once per living persona**: one
      `persona.genotype_recorded` (actor `system/genes`). A seed-born
-     persona gets its seed's atoms plus one random hidden copy per kind;
-     a child, clone or newcomer born before v2.2 gets both copies from its
-     nearest seed ancestor (`basis` names it). Philosophies are untouched,
+     persona gets its seed's atoms, expressed, plus one random hidden copy
+     per kind (the hidden copy is never expressed, even when stronger);
+     a child, clone or newcomer born before v2.2 copies its nearest seed
+     ancestor's genotype and expressed set, so it expresses that
+     ancestor's seed atoms (`basis` names it). Only children, chosen
+     births and mixed newcomers born from now on express by strength. Philosophies are untouched,
      but from the next beat each persona's prompt carries its expressed
      want as a plain last line, unless its philosophy already says it;
    - **`speak_beats` is seeded once**: one `rule.applied` (`via:
      "v2_2_default"`, actor `system/rules`), the knob capped at the room's
      current `rounds_per_day`. It applies from the next day that starts,
      so a day already under way finishes without an allowance;
-   - **`give_floor` is granted**: one `persona.tools_granted` (actor
-     `system/floor`) per living persona that lacks it.
+   - **`give_floor` is granted** not at resume but at the start of the
+     next day the room runs (`allowance::grant`, once the `speak_beats`
+     rule exists): one `persona.tools_granted` (actor `system/tools`) per
+     living persona that lacks it.
    A later restart records none of these again. Births from then on carry
    genes and use `compose`.
 5. **Check** after the first full day: `room read report --day N` has a

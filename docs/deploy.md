@@ -343,14 +343,16 @@ refuses the start before anything is written.
 2. **Once, at each room's first start or resume with the library** (a
    paused room: when it is next resumed, before its next beat):
    - one `persona.genotype_recorded` (actor `system/genes`) per living
-     persona: a seed-born persona gets its seed's atoms plus one random
-     hidden copy; anyone else both copies from its nearest seed ancestor.
+     persona: a seed-born persona gets its seed's atoms, expressed, plus
+     one random hidden copy; anyone else copies its nearest seed
+     ancestor's genotype and expressed set (that ancestor's seed atoms).
      Philosophies are not touched;
    - one `rule.applied` of `speak_beats` (`via: "v2_2_default"`): the
      knob `[world] speak_beats` (default 6) capped at the room's
      `rounds_per_day`. It takes effect from the next day that starts;
-   - one `persona.tools_granted` (actor `system/floor`) per living
-     persona, granting `give_floor`.
+   - at the start of the next day the room runs (not at resume), one
+     `persona.tools_granted` (actor `system/tools`) per living persona,
+     granting `give_floor`.
    A later restart records none of them again.
 3. **Cost.** A persona is called only while it has beats left, so a day
    costs at most `speak_beats` (plus gifts) × living turn calls, less than

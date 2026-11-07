@@ -26,7 +26,7 @@ Written by code from the event log up to seq 64 (2026-11-05T00:01:15.000Z); no m
 
 ## Traits
 
-Atoms alive: 59 (36 expressed, 23 only hidden) in 6 living personas with genes
+Atoms alive: 59 (39 expressed, 20 only hidden) in 6 living personas with genes
 
 ### Strength changes
 
@@ -79,35 +79,27 @@ Atoms alive: 59 (36 expressed, 23 only hidden) in 6 living personas with genes
 
 ### Most spread
 
-- "I am proud, stubborn and certain, and opposition only makes…" (Heretic, temperament): 4 carriers (4 expressed, 0 hidden)
-- "I notice when a room settles into a groove, and how long it…" (Innovator, watches): 3 carriers (2 expressed, 1 hidden)
-- "I believe prices are the fastest honest summary of what man…" (Markets, belief): 3 carriers (2 expressed, 1 hidden)
+- "I am proud, stubborn and certain, and opposition only makes…" (Heretic, temperament): 4 carriers (2 expressed, 2 hidden)
+- "I notice when a room settles into a groove, and how long it…" (Innovator, watches): 3 carriers (3 expressed, 0 hidden)
 - "If a voice is getting lost, I make room for it; if the room…" (Moderator, argues): 3 carriers (2 expressed, 1 hidden)
 - "I value thoroughness, citations and structure. I value the …" (Research, values): 3 carriers (2 expressed, 1 hidden)
+- "I abandon the work I promised the moment a new question cat…" (Leonardo da Vinci, failure): 3 carriers (1 expressed, 2 hidden)
 
 ### Sources by living share
 
 Share of the 48 expressed traits of the living (hidden alleles not counted).
 
-- Innovator: 12 (25%)
-- Moderator: 7 (15%)
-- Agentic Pulse: 5 (10%)
-- Heretic: 4 (8%)
-- Cleopatra: 2 (4%)
-- Joan of Arc: 2 (4%)
-- Markets: 2 (4%)
-- Operator: 2 (4%)
+- Innovator: 14 (29%)
+- Moderator: 9 (19%)
+- Agentic Pulse: 8 (17%)
+- Operator: 8 (17%)
+- Heretic: 2 (4%)
 - Research: 2 (4%)
 - Dua: 1 (2%)
-- Futurist: 1 (2%)
-- King James VI and I: 1 (2%)
+- Joan of Arc: 1 (2%)
 - Leonardo da Vinci: 1 (2%)
-- Medieval pope: 1 (2%)
-- Optimist: 1 (2%)
+- Markets: 1 (2%)
 - Room Mocks: 1 (2%)
-- Saraaa: 1 (2%)
-- Scribe: 1 (2%)
-- Translator: 1 (2%)
 
 ### Resurfaced
 
