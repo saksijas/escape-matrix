@@ -13,6 +13,11 @@ mod schema;
 mod upgrade;
 // v1 Task 8
 mod outbox;
+// v2.2 Task 4
+mod strength;
+pub use strength::{
+    MAX as STRENGTH_MAX, MIN as STRENGTH_MIN, STEP as STRENGTH_STEP, StrengthAsOf, StrengthChange,
+};
 
 use std::path::Path;
 use std::sync::Arc;

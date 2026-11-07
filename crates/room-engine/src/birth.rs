@@ -713,7 +713,7 @@ fn inherit_from(
 
 // v2.2 Task 3
 /// [`genotype::inherit`] with the room's library, seed, day, current
-/// `mutation_rate` rule and [`genotype::strength`]. Only called with a
+/// `mutation_rate` rule and [`genotype::strengths`]. Only called with a
 /// library.
 fn inherit_genotypes(
     engine: &Engine,
@@ -726,6 +726,7 @@ fn inherit_genotypes(
         .clone()
         .expect("inheritance needs the trait library");
     let rate: f64 = rules::get(&engine.store.lock(), &engine.room_id, "mutation_rate")?;
+    let strengths = genotype::strengths(engine)?; // v2.2 Task 4
     Ok(genotype::inherit(
         &lib,
         engine.rng_seed,
@@ -734,7 +735,7 @@ fn inherit_genotypes(
         a,
         b,
         rate,
-        &|id| genotype::strength(engine, id),
+        &|id| strengths.of(id),
     ))
 }
 
@@ -1177,7 +1178,10 @@ async fn immigrant(
     // the seeds are not its parents, so the call names neither.
     let inheritance = match engine.traits.clone() {
         Some(lib) => {
-            let strength = |id: &str| genotype::strength(engine, id);
+            // Only the seeds' alleles are inherited (they never depend on
+            // strength); the newborn is expressed by `inherit_genotypes`.
+            let strengths = genotype::strengths(engine)?; // v2.2 Task 4
+            let strength = |id: &str| strengths.of(id);
             let ga = genotype::seed_genes(&lib, engine.rng_seed, a.id.as_str(), &strength);
             let gb = genotype::seed_genes(&lib, engine.rng_seed, b.id.as_str(), &strength);
             Some(inherit_genotypes(
@@ -1255,7 +1259,7 @@ fn single_seed(
     gene: Option<ModelRef>,
     why: String,
 ) -> Result<PersonaId, EngineError> {
-    let genes = genotype::founder(engine, seed.id.as_str()); // v2.2 Task 3
+    let genes = genotype::founder(engine, seed.id.as_str())?; // v2.2 Task 3
     let mut batch = BirthBatch::new(
         engine,
         cause,

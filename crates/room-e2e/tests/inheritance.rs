@@ -24,6 +24,7 @@
 //! - (Task 2 review) A birth leaves a persona without a genotype, so a
 //!   resume in a room with the library records one by upgrade.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use room_core::config::OuterConfig;
@@ -37,7 +38,7 @@ use room_engine::birth;
 use room_engine::engine::{Engine, RoomSetup};
 use room_engine::genotype::seed_genes;
 use room_engine::personas::load_seeds;
-use room_store::PersonaGenes;
+use room_store::{PersonaGenes, StrengthAsOf};
 use serde_json::{Value, json};
 
 const ROOM: &str = "room-inheritance";
@@ -172,8 +173,22 @@ async fn two_generations(h: &Harness, rng_seed: u64, rate: f64) -> (PersonaId, P
     (child, grand)
 }
 
-fn strength(lib: &TraitLibrary, id: &str) -> f64 {
-    lib.get(id).unwrap().base_strength
+// v2.2 Task 4: strengths drift (a child's parents grow stronger), so a
+// birth is checked against the room's strengths just before its
+// `persona.born`, the ones it was expressed by.
+/// Every atom's strength when `b` was born (any room of the harness).
+fn strengths_at_birth(h: &Harness, lib: &TraitLibrary, b: &PersonaBorn) -> BTreeMap<String, f64> {
+    let e = h
+        .store
+        .events(None)
+        .unwrap()
+        .into_iter()
+        .find(|e| matches!(&e.body, EventKind::PersonaBorn(x) if x.persona_id == b.persona_id))
+        .unwrap();
+    let room = RoomId::new(e.session_id.unwrap().as_str());
+    h.store
+        .trait_strengths_as_of(&room, lib, StrengthAsOf::BeforeSeq(e.seq))
+        .unwrap()
 }
 
 /// G12: every kind, one allele from each parent's two, in parent order.
@@ -199,7 +214,9 @@ fn assert_inherits(h: &Harness, b: &PersonaBorn, parents: &[Genotype; 2]) {
 
 /// G10: the expressed allele is one of the two and never the weaker.
 /// Returns how many kinds had two alleles of different strength.
-fn assert_stronger_expressed(lib: &TraitLibrary, b: &PersonaBorn) -> usize {
+fn assert_stronger_expressed(h: &Harness, lib: &TraitLibrary, b: &PersonaBorn) -> usize {
+    let at = strengths_at_birth(h, lib, b);
+    let strength = |_: &TraitLibrary, id: &str| at[id];
     let (g, x) = (b.genotype.as_ref().unwrap(), b.expressed.as_ref().unwrap());
     assert_eq!(x.len(), TraitKind::ALL.len());
     let mut decided = 0;
@@ -302,7 +319,7 @@ async fn stronger_allele_is_expressed() {
     let lib = library();
     let decided: usize = [&child, &grand]
         .into_iter()
-        .map(|id| assert_stronger_expressed(&lib, &born(&h, id)))
+        .map(|id| assert_stronger_expressed(&h, &lib, &born(&h, id)))
         .sum();
     assert!(decided > 0, "some kind had a stronger and a weaker allele");
     h.assert_artifact(&RoomId::new(ROOM));
@@ -335,7 +352,7 @@ async fn mutation_swaps_an_allele() {
         assert_ne!(m.from, m.to);
         assert_eq!(lib.get(&m.to).unwrap().kind, m.kind, "same kind");
         // Expression reads the mutated genotype.
-        assert_stronger_expressed(&lib, &b);
+        assert_stronger_expressed(&h, &lib, &b);
         assert_eq!(genes(&h, id).genotype, genotype);
     }
     h.assert_artifact(&RoomId::new(ROOM));
@@ -455,13 +472,16 @@ async fn newcomer_inherits_from_its_seeds() {
     let b = born(&h, &id);
     assert_eq!(b.seeds.len(), 2, "a mixed newcomer");
     assert_eq!(b.mix_fallback, None);
-    let base = |a: &str| strength(&lib, a);
+    // The seeds' alleles never depend on strength (only their expression
+    // does), so the strengths at the birth rebuild them exactly.
+    let at = strengths_at_birth(&h, &lib, &b);
+    let at = |a: &str| at[a];
     let parents = [
-        seed_genes(&lib, SEED, b.seeds[0].as_str(), &base).genotype,
-        seed_genes(&lib, SEED, b.seeds[1].as_str(), &base).genotype,
+        seed_genes(&lib, SEED, b.seeds[0].as_str(), &at).genotype,
+        seed_genes(&lib, SEED, b.seeds[1].as_str(), &at).genotype,
     ];
     assert_inherits(&h, &b, &parents);
-    assert_stronger_expressed(&lib, &b);
+    assert_stronger_expressed(&h, &lib, &b);
     // Its compose call names neither seed: they are not its parents.
     let prompts = compose_requests(&h);
     assert_eq!(prompts.len(), 1);
@@ -546,7 +566,7 @@ async fn chosen_child_inherits() {
         genes(&h, &child.parents[1]).genotype,
     ];
     assert_inherits(&h, &child, &parents);
-    assert_stronger_expressed(&library(), &child);
+    assert_stronger_expressed(&h, &library(), &child);
     let prompts = compose_requests(&h);
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("chose to have a child together"));

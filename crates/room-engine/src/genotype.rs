@@ -30,7 +30,7 @@
 //!   mutation coin; on a mutation, its kind, its slot and its atom; then
 //!   the tie coins of [`express`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use room_core::event::Actor;
 use room_core::id::PersonaId;
@@ -63,16 +63,34 @@ pub struct Genes {
     pub expressed: Expressed,
 }
 
-/// How dominant atom `id` is in this room now (G9). The one place a
-/// strength is read: v2.2 Task 4 swaps its source for the room's strength
-/// projection. Until then, the atom's `base_strength` (0 for an id the
-/// library no longer holds).
-pub fn strength(engine: &Engine, id: &str) -> f64 {
-    engine
-        .traits
-        .as_ref()
-        .and_then(|lib| lib.get(id))
-        .map_or(0.0, |a| a.base_strength)
+/// How dominant each atom is in this room now (G9): the one place
+/// strengths are read (v2.2 Task 4). The room's strengths derived from its
+/// events ([`room_store::Store::trait_strengths`]: `base_strength` moved
+/// by survivals, parenthoods and retirements of carriers). Read once per
+/// birth, so every allele of it is weighed against the same log prefix.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Strengths(BTreeMap<String, f64>);
+
+impl Strengths {
+    /// Atom `id`'s strength; 0 for an id the library no longer holds.
+    pub fn of(&self, id: &str) -> f64 {
+        self.0.get(id).copied().unwrap_or(0.0)
+    }
+}
+
+/// The room's current [`Strengths`] (empty without a library).
+pub fn strengths(engine: &Engine) -> Result<Strengths, EngineError> {
+    let Some(lib) = engine.traits.as_ref() else {
+        return Ok(Strengths::default());
+    };
+    Ok(Strengths(
+        engine.store.lock().trait_strengths(&engine.room_id, lib)?,
+    ))
+}
+
+/// Atom `id`'s current strength in this room (see [`strengths`]).
+pub fn strength(engine: &Engine, id: &str) -> Result<f64, EngineError> {
+    Ok(strengths(engine)?.of(id))
 }
 
 /// A random atom of `kind`: one draw from `rng`.
@@ -228,11 +246,14 @@ pub fn random_genes(
 
 /// A founder's genes ([`seed_genes`] of its own seed), when the room has a
 /// library.
-pub fn founder(engine: &Engine, seed_id: &str) -> Option<Genes> {
-    let lib = engine.traits.clone()?;
-    Some(seed_genes(&lib, engine.rng_seed, seed_id, &|id| {
-        strength(engine, id)
-    }))
+pub fn founder(engine: &Engine, seed_id: &str) -> Result<Option<Genes>, EngineError> {
+    let Some(lib) = engine.traits.clone() else {
+        return Ok(None);
+    };
+    let s = strengths(engine)?;
+    Ok(Some(seed_genes(&lib, engine.rng_seed, seed_id, &|id| {
+        s.of(id)
+    })))
 }
 
 impl From<PersonaGenes> for Genes {
@@ -258,7 +279,8 @@ pub fn genes_of(
         let basis = g.basis.clone();
         return Ok(Some((g.into(), basis)));
     }
-    let strength = |id: &str| strength(engine, id);
+    let s = strengths(engine)?;
+    let strength = |id: &str| s.of(id);
     let row = engine.store.lock().persona_row(&room, persona)?;
     let Some(row) = row else {
         return Err(EngineError::UnknownPersona(persona.clone()));

@@ -1103,7 +1103,7 @@ impl Engine {
             .pool()
             .map(|p| crate::personas::draw_gene(p, self.rng_seed, &seed.id));
         // v2.2 Task 2 (G11): a founder's genotype, with a library.
-        let genes = crate::genotype::founder(self, seed.id.as_str());
+        let genes = crate::genotype::founder(self, seed.id.as_str())?;
         let born = self.append(self.event(
             actor(),
             EventKind::PersonaBorn(PersonaBorn {

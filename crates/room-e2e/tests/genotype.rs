@@ -301,7 +301,24 @@ async fn clone_copies_genotype() {
         .unwrap();
     assert_eq!(imm.seeds.len(), 2, "a mixed newcomer");
     let lib = library();
-    let base = |a: &str| lib.get(a).unwrap().base_strength;
+    // v2.2 Task 4: retirements and the clones' parenthood move strengths,
+    // so the seeds' genes are rebuilt with the strengths the newcomer was
+    // born by (their alleles never depend on strength; only expression
+    // does).
+    let seq = ev
+        .iter()
+        .find(|e| matches!(&e.body, EventKind::PersonaBorn(b) if b.persona_id == imm.persona_id))
+        .unwrap()
+        .seq;
+    let at = h
+        .store
+        .trait_strengths_as_of(
+            &RoomId::new(ROOM),
+            &lib,
+            room_store::StrengthAsOf::BeforeSeq(seq),
+        )
+        .unwrap();
+    let base = |a: &str| at[a];
     let inherited = imm.inherited.clone().unwrap();
     for kind in TraitKind::ALL {
         for (i, seed) in imm.seeds.iter().enumerate() {
