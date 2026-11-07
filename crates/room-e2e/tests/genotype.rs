@@ -239,7 +239,8 @@ async fn founder_carries_seed_atoms_and_a_recessive() {
 async fn clone_copies_genotype() {
     // The `birth_fallback` scenario (selection_birth.rs), with a library:
     // day 2 retires the Moderator and Innovator, both cloned, then a mixed
-    // newcomer arrives.
+    // newcomer arrives. v2.2 Task 3: its fixture `genotype_clone` answers
+    // the newcomer's call with `compose` (it is composed from its genes).
     const ROOM: &str = "room-genotype-clone";
     let h = Harness::new("genotype_clone");
     let cfg = room_e2e::with_traits(room_e2e::mock_config(
@@ -247,7 +248,7 @@ async fn clone_copies_genotype() {
          [persona]\nstagnation_days = 2\nmutation_rate = 0.0\n\
          [social]\nseed_memories = \"rich\"\n",
     ));
-    let mock = Arc::new(h.mock("birth_fallback"));
+    let mock = Arc::new(h.mock("genotype_clone"));
     let mut engine = start(&h, ROOM, &cfg, mock.clone()).unwrap();
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
     drop(engine);
@@ -292,30 +293,27 @@ async fn clone_copies_genotype() {
             (orig.genotype, orig.expressed)
         );
     }
-    // The newcomer is born without one (v2.2 Task 3 inherits); the next
-    // resume records it from its first seed.
+    // v2.2 Task 3: the mixed newcomer is born with genes inherited from
+    // its two seeds, so the next resume records nothing.
     let imm = born
         .iter()
         .find(|b| b.birth_kind == BirthKind::Immigrant)
         .unwrap();
-    assert_eq!(
-        (imm.genotype.as_ref(), imm.expressed.as_ref()),
-        (None, None)
-    );
-    assert!(recorded(&ev).is_empty());
+    assert_eq!(imm.seeds.len(), 2, "a mixed newcomer");
+    let lib = library();
+    let base = |a: &str| lib.get(a).unwrap().base_strength;
+    let inherited = imm.inherited.clone().unwrap();
+    for kind in TraitKind::ALL {
+        for (i, seed) in imm.seeds.iter().enumerate() {
+            let g = room_engine::genotype::seed_genes(&lib, SEED, seed.as_str(), &base);
+            assert!(g.genotype[&kind].contains(&inherited[&kind][i]));
+        }
+    }
+    let row = genes(&h, ROOM, &imm.persona_id).unwrap();
+    assert_eq!(Some(row.genotype), imm.genotype.clone());
     drop(resume(&h, ROOM, &cfg, mock));
     let ev = events(&h, ROOM);
-    let rec = recorded(&ev);
-    assert_eq!(rec.len(), 1);
-    assert_eq!(rec[0].1.persona_id, imm.persona_id);
-    assert_eq!(rec[0].1.basis, format!("{BASIS_ANCESTOR}{}", imm.seeds[0]));
-    let lib = library();
-    assert_founder(
-        &lib,
-        imm.seeds[0].as_str(),
-        &rec[0].1.genotype,
-        &rec[0].1.expressed,
-    );
+    assert!(recorded(&ev).is_empty(), "every birth carried its genes");
     assert_no_atom_in_prompts(&ev, &lib);
 
     h.assert_artifact(&RoomId::new(ROOM));

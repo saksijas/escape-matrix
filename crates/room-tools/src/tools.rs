@@ -20,6 +20,10 @@ pub const DISTILL: &str = "distill";
 // through the gateway.
 pub const BLEND: &str = "blend";
 pub const MUTATE: &str = "mutate";
+// v2.2 Task 3 (design v2.2 G4, G12): offered only by a birth's composition
+// call, which writes a new persona from its expressed trait texts; like
+// `blend`, not in [`REGISTRY`].
+pub const COMPOSE: &str = "compose";
 // v1 Task 7 (design v1 §5.4 D29): offered only to the drift auditor
 // (`system/auditor`); like `blend`, not in [`REGISTRY`].
 pub const AUDIT: &str = "audit";
@@ -324,6 +328,16 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["name", "text"],
             ),
         ),
+        // v2.2 Task 3: offered only in a birth's composition call.
+        COMPOSE => (
+            COMPOSE,
+            "Write the new persona made of the lines given: its name and its philosophy, \
+             first person, in its own words.",
+            object(
+                json!({"name": {"type": "string"}, "text": {"type": "string"}}),
+                &["name", "text"],
+            ),
+        ),
         // v0 Task 10: offered only in a random mutation call.
         MUTATE => (
             MUTATE,
@@ -462,6 +476,7 @@ pub fn example(name: &str) -> &'static str {
         // v0 Task 10
         BLEND => r#"{"name": "…", "text": "…"}"#,
         MUTATE => r#"{"text": "…"}"#,
+        COMPOSE => r#"{"name": "…", "text": "…"}"#, // v2.2 Task 3
         // v1 Task 7
         AUDIT => r#"{"verdicts": [{"note_id": "mem_…", "verdict": "faithful", "reason": "…"}]}"#,
         // chronicler

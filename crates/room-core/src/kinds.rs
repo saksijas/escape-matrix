@@ -16,7 +16,7 @@ use crate::config::ModelRef; // v2 Task 1
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::{Finite, Vector}; // v1 Task 5: Vector
-use crate::traits::{Expressed, Genotype}; // v2.2 Task 2
+use crate::traits::{Expressed, Genotype, TraitKind}; // v2.2 Task 2 (Task 3: TraitKind)
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -496,6 +496,25 @@ payloads! {
         /// `genotype` is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub expressed: Option<Expressed>,
+        // v2.2 Task 3 (design v2.2 G3, G12)
+        /// For a child, chosen child or mixed newcomer: per kind, the
+        /// allele drawn from each parent (`[from parents[0], from
+        /// parents[1]]`; a newcomer's "parents" are `seeds[0]`, `seeds[1]`),
+        /// before any [`AlleleMutation`]. Absent for every other birth.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub inherited: Option<Genotype>,
+        /// The one allele a birth's mutation swapped (`mutation_rate`), if
+        /// any: `genotype` is `inherited` with `from` replaced by `to`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mutation: Option<AlleleMutation>,
+    }
+
+    // v2.2 Task 3 (design v2.2 G12)
+    /// One allele of `kind` replaced by a random library atom of that kind.
+    pub struct AlleleMutation {
+        pub kind: TraitKind,
+        pub from: String,
+        pub to: String,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.

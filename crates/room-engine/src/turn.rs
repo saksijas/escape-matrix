@@ -46,7 +46,7 @@ use room_tools::tools::REFLECT;
 // v0 Task 9
 use room_tools::tools::DISTILL;
 // v0 Task 10
-use room_tools::tools::{BLEND, MUTATE};
+use room_tools::tools::{BLEND, COMPOSE, MUTATE}; // v2.2 Task 3: COMPOSE
 // v0 Task 11
 use crate::search;
 use room_tools::tools::WEB_SEARCH;
@@ -514,7 +514,7 @@ pub async fn take_turn(
         .iter()
         .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
         // v0 Task 10: never on a turn (not in any birth list either).
-        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE)
+        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE && t.as_str() != COMPOSE)
         .cloned()
         .collect();
     let tool_specs = schemas(&turn_tools);

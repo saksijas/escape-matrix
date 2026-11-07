@@ -213,16 +213,58 @@ fn sentences(text: &str) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Problem {
     DuplicateId(String),
-    BadId { id: String },
-    MissingKind { group: SourceKind, kind: TraitKind },
-    StrengthOutOfRange { id: String, strength: f64 },
+    BadId {
+        id: String,
+    },
+    MissingKind {
+        group: SourceKind,
+        kind: TraitKind,
+    },
+    StrengthOutOfRange {
+        id: String,
+        strength: f64,
+    },
     BlankText(String),
-    TooManySentences { id: String, sentences: usize },
-    TextTooLong { id: String, chars: usize },
-    SourceNameInText { id: String, name: String },
-    KindWordInText { id: String, word: String },
-    IdInText { id: String, other: String },
-    ForbiddenName { id: String, name: String },
+    TooManySentences {
+        id: String,
+        sentences: usize,
+    },
+    TextTooLong {
+        id: String,
+        chars: usize,
+    },
+    SourceNameInText {
+        id: String,
+        name: String,
+    },
+    KindWordInText {
+        id: String,
+        word: String,
+    },
+    IdInText {
+        id: String,
+        other: String,
+    },
+    ForbiddenName {
+        id: String,
+        name: String,
+    },
+    // v2.2 Task 3 (Task 1 review)
+    /// The id's third segment (`<group>.<who>.<kind>[.n]`) is not `kind`.
+    IdKindMismatch {
+        id: String,
+        kind: TraitKind,
+    },
+    /// `derived` on an atom that is not a seed atom.
+    DerivedNotSeed {
+        id: String,
+    },
+    /// One seed's atoms carry two source names; `expected` is the first.
+    SeedNameMismatch {
+        id: String,
+        name: String,
+        expected: String,
+    },
 }
 
 impl fmt::Display for Problem {
@@ -256,6 +298,16 @@ impl fmt::Display for Problem {
             Problem::ForbiddenName { id, name } => {
                 write!(f, "{id}: names a living person ({name})")
             }
+            Problem::IdKindMismatch { id, kind } => {
+                write!(f, "{id}: the id's kind segment is not {}", kind.as_str())
+            }
+            Problem::DerivedNotSeed { id } => {
+                write!(f, "{id}: only a seed atom may be derived")
+            }
+            Problem::SeedNameMismatch { id, name, expected } => write!(
+                f,
+                "{id}: source name {name:?}, but this seed's atoms say {expected:?}"
+            ),
         }
     }
 }
@@ -358,6 +410,33 @@ fn validate(atoms: &[Atom]) -> Vec<Problem> {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
         if !id_ok {
             problems.push(Problem::BadId { id: a.id.clone() });
+        }
+        // v2.2 Task 3 (Task 1 review): `<group>.<who>.<kind>[.n]`, so
+        // `seed_atom` and every reader of an id agree with `kind`.
+        if a.id.split('.').nth(2) != Some(a.kind.as_str()) {
+            problems.push(Problem::IdKindMismatch {
+                id: a.id.clone(),
+                kind: a.kind,
+            });
+        }
+        if a.derived && a.source.kind != SourceKind::Seed {
+            problems.push(Problem::DerivedNotSeed { id: a.id.clone() });
+        }
+    }
+
+    // v2.2 Task 3 (Task 1 review): one source name per seed id.
+    let mut seed_names: BTreeMap<&str, &str> = BTreeMap::new();
+    for a in atoms.iter().filter(|a| a.source.kind == SourceKind::Seed) {
+        let Some(seed) = a.id.split('.').nth(1) else {
+            continue;
+        };
+        let expected = *seed_names.entry(seed).or_insert(a.source.name.as_str());
+        if expected != a.source.name {
+            problems.push(Problem::SeedNameMismatch {
+                id: a.id.clone(),
+                name: a.source.name.clone(),
+                expected: expected.to_owned(),
+            });
         }
     }
 

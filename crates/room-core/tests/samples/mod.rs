@@ -189,6 +189,8 @@ pub fn all() -> Vec<EventKind> {
             origin: None,   // v2 Task 5
             genotype: None, // v2.2 Task 2
             expressed: None,
+            inherited: None, // v2.2 Task 3
+            mutation: None,
         }),
         K::VitalityComputed(VitalityComputed {
             persona_id: p("skeptic"),

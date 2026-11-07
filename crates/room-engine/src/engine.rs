@@ -1122,6 +1122,8 @@ impl Engine {
                 model: gene,                                          // v2 Task 1
                 genotype: genes.as_ref().map(|g| g.genotype.clone()), // v2.2 Task 2
                 expressed: genes.map(|g| g.expressed),
+                inherited: None, // v2.2 Task 3
+                mutation: None,
             }),
         ))?;
         let versioned = self.append(

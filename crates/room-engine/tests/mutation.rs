@@ -34,6 +34,8 @@ fn born(s: &mut Store, room: &str, id: &str, kind: BirthKind, parents: &[&str]) 
         origin: None,   // v2 Task 5
         genotype: None, // v2.2 Task 2
         expressed: None,
+        inherited: None, // v2.2 Task 3
+        mutation: None,
     });
     let e = s
         .new_event(Actor::system("test"), body)

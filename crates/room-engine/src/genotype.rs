@@ -19,14 +19,22 @@
 //!   before v2.2, never had one recorded).
 //! - **Upgrade once** (G14, [`upgrade`]): every living persona without a
 //!   genotype gets one `persona.genotype_recorded` by `system/genes`.
-//!   Children, chosen births and newcomers are born without one until v2.2
-//!   Task 3, so the next start or resume records theirs.
+//!   (v2.2 Task 3: every birth now carries one, so the upgrade only meets
+//!   personas born before the room had a library.)
+//! - **Inheritance** (G3, G12, [`inherit`]; v2.2 Task 3): a child, chosen
+//!   child or mixed newcomer takes, per kind, one random allele of each
+//!   parent's two; with `mutation_rate`, one random kind's allele is then
+//!   replaced by another library atom of that kind. One seeded stream,
+//!   `["genes-birth", <day>, <n>]` (`n` = births already that day): per
+//!   kind in [`TraitKind::ALL`] order, one pick from each parent; then the
+//!   mutation coin; on a mutation, its kind, its slot and its atom; then
+//!   the tie coins of [`express`].
 
 use std::collections::{BTreeSet, VecDeque};
 
 use room_core::event::Actor;
 use room_core::id::PersonaId;
-use room_core::kinds::{BirthKind, EventKind, PersonaGenotypeRecorded};
+use room_core::kinds::{AlleleMutation, BirthKind, EventKind, PersonaGenotypeRecorded};
 use room_core::traits::{Expressed, Genotype, TraitKind, TraitLibrary};
 use room_store::PersonaGenes;
 
@@ -43,6 +51,10 @@ pub const BASIS_SEED: &str = "seed";
 pub const BASIS_ANCESTOR: &str = "ancestor:";
 /// `basis` of a genotype drawn at random (no seed ancestor at all).
 pub const BASIS_RANDOM: &str = "random";
+
+// v2.2 Task 3
+/// The RNG stream of a birth's inheritance (with the day and birth index).
+pub const BIRTH_STREAM: &str = "genes-birth";
 
 /// A genotype and its expressed set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,8 +78,9 @@ pub fn strength(engine: &Engine, id: &str) -> f64 {
 /// A random atom of `kind`: one draw from `rng`.
 fn draw(lib: &TraitLibrary, kind: TraitKind, rng: &mut Rng) -> String {
     let atoms: Vec<&str> = lib.of_kind(kind).map(|a| a.id.as_str()).collect();
-    // A validated library covers every kind (Task 1), so `atoms` is never
-    // empty.
+    // Never empty: library validation (`TraitLibrary::from_atoms`, Task 1)
+    // rejects a library in which any source group lacks a kind, so every
+    // kind has atoms. `rng.below(0)` would otherwise panic here.
     let i = usize::try_from(rng.below(atoms.len() as u64)).expect("index fits usize");
     atoms[i].to_owned()
 }
@@ -88,6 +101,81 @@ pub fn express(genotype: &Genotype, strength: &dyn Fn(&str) -> f64, rng: &mut Rn
             (*kind, pick.clone())
         })
         .collect()
+}
+
+// v2.2 Task 3 (G3, G12)
+/// What a birth inherits: its genes, the allele drawn from each parent
+/// per kind (before the mutation), and the mutation, if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inheritance {
+    pub genes: Genes,
+    pub inherited: Genotype,
+    pub mutation: Option<AlleleMutation>,
+}
+
+// v2.2 Task 3 (G3, G10, G12)
+/// The genes of a birth from parents `a` and `b` (stream `["genes-birth",
+/// day, n]`, see the module doc). `rate` is the room's `mutation_rate`; a
+/// mutation always swaps in an atom other than the one it replaces.
+#[allow(clippy::too_many_arguments)]
+pub fn inherit(
+    lib: &TraitLibrary,
+    rng_seed: u64,
+    day: u32,
+    n: u32,
+    a: &Genotype,
+    b: &Genotype,
+    rate: f64,
+    strength: &dyn Fn(&str) -> f64,
+) -> Inheritance {
+    let (d, k) = (day.to_string(), n.to_string());
+    let mut rng = Rng::for_draw(rng_seed, &[BIRTH_STREAM, &d, &k]);
+    let pick = |parent: &Genotype, kind: TraitKind, rng: &mut Rng| -> String {
+        let i = usize::try_from(rng.below(2)).expect("index fits usize");
+        match parent.get(&kind) {
+            Some(alleles) => alleles[i].clone(),
+            // A parent's genotype always holds every kind (G6); a library
+            // that gained a kind since is drawn fresh.
+            None => draw(lib, kind, rng),
+        }
+    };
+    let inherited: Genotype = TraitKind::ALL
+        .iter()
+        .map(|&kind| {
+            let from_a = pick(a, kind, &mut rng);
+            (kind, [from_a, pick(b, kind, &mut rng)])
+        })
+        .collect();
+    let mut genotype = inherited.clone();
+    let mut mutation = None;
+    if rng.unit() < rate {
+        let kind = TraitKind::ALL
+            [usize::try_from(rng.below(TraitKind::ALL.len() as u64)).expect("index fits usize")];
+        let slot = usize::try_from(rng.below(2)).expect("index fits usize");
+        let from = genotype[&kind][slot].clone();
+        let others: Vec<&str> = lib
+            .of_kind(kind)
+            .map(|x| x.id.as_str())
+            .filter(|id| *id != from)
+            .collect();
+        if !others.is_empty() {
+            let i = usize::try_from(rng.below(others.len() as u64)).expect("index fits usize");
+            let to = others[i].to_owned();
+            if let Some(alleles) = genotype.get_mut(&kind) {
+                alleles[slot] = to.clone();
+            }
+            mutation = Some(AlleleMutation { kind, from, to });
+        }
+    }
+    let expressed = express(&genotype, strength, &mut rng);
+    Inheritance {
+        genes: Genes {
+            genotype,
+            expressed,
+        },
+        inherited,
+        mutation,
+    }
 }
 
 /// G11: seed `seed_id`'s own atoms plus one random recessive of each kind,

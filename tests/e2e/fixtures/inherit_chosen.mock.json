@@ -1,0 +1,184 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "challenge",
+   "text": "I disagree with the last speaker."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Nobody decided anything.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Waiting is also a choice.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 1 I spoke once.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "What I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "video-desk and I disagree about almost everything.",
+        "importance": 7,
+        "about_persona_id": "video-desk",
+        "respect": 0.6,
+        "warmth": -0.4
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "video-desk",
+       "reason": "We fight well; a child of both would see further."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "On day 1 I spoke once.",
+        "importance": 5
+       },
+       {
+        "kind": "reflection",
+        "text": "What I said changed what I think.",
+        "importance": 6
+       },
+       {
+        "kind": "relationship",
+        "text": "innovator and I disagree about almost everything.",
+        "importance": 7,
+        "about_persona_id": "innovator",
+        "respect": 0.3,
+        "warmth": -0.7
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "innovator",
+       "reason": "I dislike them, and still I want what we would make."
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

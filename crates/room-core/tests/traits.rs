@@ -13,6 +13,10 @@
 //! - A seed persona lacks one of its eight atoms, or its atom carries
 //!   another seed's name, so G11 founding cannot find it.
 //! - A file does not parse, or carries an unknown field.
+//! - (v2.2 Task 3, from the Task 1 review) An id's kind segment names
+//!   another kind than the atom's `kind`, so `seed_atom` finds the wrong
+//!   atom; `derived` is set on a historical or archetype atom; one seed's
+//!   atoms carry two different source names.
 
 use std::path::{Path, PathBuf};
 
@@ -307,6 +311,77 @@ fn kind_word_and_id_in_text_are_rejected() {
             .any(|p| matches!(p, Problem::IdInText { other, .. } if other == "arch.smith.wants")),
         "{p:?}"
     );
+}
+
+// v2.2 Task 3 (Task 1 review)
+#[test]
+fn id_kind_segment_must_match_kind() {
+    let mut atoms = minimal();
+    // `seed.tester.belief` claims to be a temperament.
+    atoms[0].kind = TraitKind::Temperament;
+    atoms[9].id = "hist.oldone".into(); // no kind segment at all
+    let p = problems(atoms);
+    assert!(
+        p.contains(&Problem::IdKindMismatch {
+            id: "seed.tester.belief".into(),
+            kind: TraitKind::Temperament
+        }),
+        "{p:?}"
+    );
+    assert!(
+        p.contains(&Problem::IdKindMismatch {
+            id: "hist.oldone".into(),
+            kind: TraitKind::Temperament
+        }),
+        "{p:?}"
+    );
+    // A numbered historical atom keeps its kind in the third segment.
+    let mut atoms = minimal();
+    let mut extra = atoms[8].clone();
+    extra.id = "hist.oldone.belief.2".into();
+    atoms.push(extra);
+    assert_eq!(problems(atoms), vec![]);
+}
+
+// v2.2 Task 3 (Task 1 review)
+#[test]
+fn derived_only_on_seed_atoms() {
+    let mut atoms = minimal();
+    atoms[0].derived = true; // a seed atom: fine
+    atoms[8].derived = true; // hist.oldone.belief
+    atoms[16].derived = true; // arch.smith.belief
+    let p = problems(atoms);
+    assert_eq!(
+        p,
+        vec![
+            Problem::DerivedNotSeed {
+                id: "hist.oldone.belief".into()
+            },
+            Problem::DerivedNotSeed {
+                id: "arch.smith.belief".into()
+            },
+        ]
+    );
+}
+
+// v2.2 Task 3 (Task 1 review)
+#[test]
+fn seed_source_name_is_consistent() {
+    let mut atoms = minimal();
+    atoms[3].source.name = "Someone Else".into();
+    let p = problems(atoms);
+    assert_eq!(
+        p,
+        vec![Problem::SeedNameMismatch {
+            id: "seed.tester.argues".into(),
+            name: "Someone Else".into(),
+            expected: "Tester".into(),
+        }]
+    );
+    // Historical sources may name themselves freely per atom group.
+    let mut atoms = minimal();
+    atoms[10].source.name = "Old One Again".into();
+    assert_eq!(problems(atoms), vec![]);
 }
 
 #[test]

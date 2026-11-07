@@ -129,6 +129,8 @@ pub fn born(id: &str) -> EventKind {
         origin: None,   // v2 Task 5
         genotype: None, // v2.2 Task 2
         expressed: None,
+        inherited: None, // v2.2 Task 3
+        mutation: None,
     })
 }
 
@@ -586,6 +588,8 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
             // v2.2 Task 2: a genotype given at birth (a `persona_genes` row).
             genotype: Some(genotype("skeptic", "revenue")),
             expressed: Some(expressed("skeptic")),
+            inherited: None, // v2.2 Task 3
+            mutation: None,
         }),
     ));
     // v2.2 Task 2 (G14): and one recorded for a persona born without.
