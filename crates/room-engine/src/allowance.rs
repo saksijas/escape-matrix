@@ -327,6 +327,16 @@ pub(crate) fn give(
         ));
     };
     let receiver_name = receiver.name.clone();
+    // v3 Task 8 (R10): an envoy away cannot be handed a beat.
+    if crate::envoys::is_away(engine, &target)? {
+        return Ok((
+            ToolOutcome::Failed,
+            message(format!(
+                "{} is away as an envoy, so nothing was given.",
+                one_line(&cap(&receiver_name))
+            )),
+        ));
+    }
     let mine = ledger.of(site.persona).left - i64::from(speaking_now);
     if mine < 1 {
         return Ok((

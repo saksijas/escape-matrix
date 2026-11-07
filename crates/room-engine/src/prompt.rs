@@ -480,6 +480,17 @@ pub enum RoomNotice {
         id: PersonaId,
         from: RoomId,
     },
+    // v3 Task 8 (v3 design §2): shown on every turn while true.
+    /// A guest of today: `<Name>, an envoy from <room>, is here today.`
+    EnvoyHere {
+        name: String,
+        from: RoomId,
+    },
+    /// A resident away as an envoy: `<Name> is away as an envoy to <room>.`
+    EnvoyAway {
+        name: String,
+        to: RoomId,
+    },
 }
 
 // v2.1 Task 1
@@ -503,6 +514,21 @@ impl RoomNotice {
                     "{} arrived from {}.",
                     clean(&one_line(&cap(name))),
                     clean(&one_line(&cap(from.as_str())))
+                );
+            }
+            // v3 Task 8: the brief's fixed copy.
+            Self::EnvoyHere { name, from } => {
+                return format!(
+                    "{}, an envoy from {}, is here today.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(from.as_str())))
+                );
+            }
+            Self::EnvoyAway { name, to } => {
+                return format!(
+                    "{} is away as an envoy to {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(to.as_str())))
                 );
             }
         };

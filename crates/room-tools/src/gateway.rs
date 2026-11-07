@@ -43,7 +43,8 @@ use crate::tools::{
     PROPOSE_ACT,
 };
 // v3 Task 7
-use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS};
+use crate::tools::{ACCEPT_ENVOY, ACCEPT_ENVOY_KEYS};
+use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS}; // v3 Task 8
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -455,6 +456,16 @@ impl Gateway {
                 ASK_TO_JOIN_KEYS,
                 args,
                 &["room", "letter"],
+                &[],
+                &[],
+            ),
+            // v3 Task 8: which vote is the engine's.
+            ACCEPT_ENVOY => self.shaped_call(
+                ACCEPT_ENVOY,
+                "agrees to go as an envoy",
+                ACCEPT_ENVOY_KEYS,
+                args,
+                &["vote_id"],
                 &[],
                 &[],
             ),

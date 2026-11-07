@@ -272,7 +272,9 @@ async fn move_admitted() {
     assert_eq!(p["persona"], "cfo");
     assert_eq!(p["from_room"], "room_1");
     assert_eq!(p["letter"], LETTER);
-    assert_eq!(p["day"], 0, "room_2 had not started a day yet");
+    // v3 Task 8 (Task 7 follow-up b): room_2 had not started a day yet,
+    // so the petition counts from its day 1.
+    assert_eq!(p["day"], 1, "room_2 had not started a day yet");
     assert_eq!(filed[0].actor.id, "cfo@room_1");
     let called = r1
         .iter()
@@ -760,4 +762,73 @@ async fn room_empties_and_ends() {
         serde_json::from_value::<StopReason>(p["reason"].clone()).unwrap()
     );
     replay_all(&h, &["room_1", "room_2"]);
+}
+
+// v3 Task 8 (Task 7 follow-up a): an admitted petition whose target room
+// ended before the home's next day start has no departure, and it no longer
+// blocks a new petition. room_2's two residents leave for room_3 (room_2
+// ends empty at its day 2 start) after room_2 admitted room_1's cfo; room_1's
+// day 2 start then has nowhere to send cfo, and cfo asks room_3 instead.
+#[tokio::test]
+async fn admitted_to_an_ended_room_frees_the_petitioner() {
+    let h = Harness::new("moving_ended_target");
+    let rooms = [
+        spec("room_1", 1, &["moderator", "cfo", "skeptic"], 3),
+        RoomSpec {
+            id: "room_2",
+            index: 2,
+            seeds: &["moderator", "cfo"],
+            cfg: cfg(2, 3),
+        },
+        spec("room_3", 3, &["moderator", "contrarian", "ethicist"], 3),
+    ];
+    let g = gate(&h, &rooms[0].cfg);
+    let ends = run_rooms(
+        start(&h, &g, "ended_target", &rooms),
+        Some(1),
+        common::hour(&h),
+    )
+    .await;
+    completed(&ends);
+    let mut engines: Vec<Engine> = ends.into_iter().map(|e| e.engine.unwrap()).collect();
+    let room3 = engines.pop().unwrap();
+    let room2 = engines.pop().unwrap();
+    let room1 = engines.pop().unwrap();
+    assert_eq!(of_kind(&log(&h, "room_2"), "petition.admitted").len(), 1);
+    assert_eq!(of_kind(&log(&h, "room_3"), "petition.admitted").len(), 2);
+    // room_2 alone: both residents leave, the room ends empty.
+    let ends = run_rooms(vec![room2], Some(1), common::hour(&h)).await;
+    assert_eq!(
+        ends[0].outcome.as_ref().map_err(ToString::to_string),
+        Ok(&DayOutcome::Emptied)
+    );
+    drop(ends);
+    // room_1's day 2: no departure to the ended room; cfo can ask again.
+    let ends = run_rooms(vec![room1, room3], Some(1), common::hour(&h)).await;
+    completed(&ends);
+    drop((ends, g));
+    let r1 = log(&h, "room_1");
+    assert!(of_kind(&r1, "persona.departed").is_empty());
+    let asked: Vec<(Option<u32>, room_core::kinds::ToolOutcome)> = r1
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "ask_to_join" => Some((e.day, r.outcome)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (Some(1), room_core::kinds::ToolOutcome::Ok),
+            (Some(2), room_core::kinds::ToolOutcome::Ok)
+        ]
+    );
+    let filed: Vec<Value> = of_kind(&log(&h, "room_3"), "petition.filed")
+        .iter()
+        .map(|e| payload(e))
+        .filter(|p| p["from_room"] == "room_1")
+        .collect();
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0]["persona"], "cfo");
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
 }

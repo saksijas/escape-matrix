@@ -554,10 +554,13 @@ pub(crate) fn levy_wealth(
     let (shares, treasury) = match to {
         TaxTo::Treasury => (BTreeMap::new(), total),
         TaxTo::EqualShares => {
-            let n = u32::try_from(living.len()).unwrap_or(u32::MAX).max(1);
+            // v3 Task 8 (R5, R10): split among the present residents (an
+            // away envoy is not here to share).
+            let present = crate::votes::present_ids(engine)?;
+            let n = u32::try_from(present.len()).unwrap_or(u32::MAX).max(1);
             let each = total / n;
             let shares: BTreeMap<PersonaId, u32> = if each > 0 {
-                living.iter().map(|p| (p.clone(), each)).collect()
+                present.iter().map(|p| (p.clone(), each)).collect()
             } else {
                 BTreeMap::new()
             };
@@ -627,10 +630,13 @@ fn tax_income(
     let (shares, treasury) = match to {
         TaxTo::Treasury => (BTreeMap::new(), total),
         TaxTo::EqualShares => {
-            let n = u32::try_from(living.len()).unwrap_or(u32::MAX).max(1);
+            // v3 Task 8 (R5, R10): split among the present residents (an
+            // away envoy is not here to share).
+            let present = crate::votes::present_ids(engine)?;
+            let n = u32::try_from(present.len()).unwrap_or(u32::MAX).max(1);
             let each = total / n;
             let shares: BTreeMap<PersonaId, u32> = if each > 0 {
-                living.iter().map(|p| (p.clone(), each)).collect()
+                present.iter().map(|p| (p.clone(), each)).collect()
             } else {
                 BTreeMap::new()
             };
@@ -742,6 +748,21 @@ fn counterpart(
     to: &str,
     done: &str,
 ) -> Result<Result<(PersonaId, String), String>, EngineError> {
+    counterpart_in(engine, site, tool, to, done, false)
+}
+
+// v3 Task 8 (R9, R10, R21)
+/// [`counterpart`]; with `guests`, a guest of today counts too (a resident
+/// pays or pacts with a guest). A guest caller deals with residents only,
+/// and nobody deals with a resident away as an envoy.
+fn counterpart_in(
+    engine: &Engine,
+    site: &CallSite<'_>,
+    tool: &str,
+    to: &str,
+    done: &str,
+    guests: bool,
+) -> Result<Result<(PersonaId, String), String>, EngineError> {
     let shape = format!("{tool} {}", example(tool));
     if to.is_empty() {
         return Ok(Err(format!(
@@ -755,7 +776,22 @@ fn counterpart(
     }
     let living = engine.store.lock().living_personas(&engine.room_id)?;
     if let Some(p) = living.iter().find(|p| p.persona_id.as_str() == to) {
+        // v3 Task 8 (R10)
+        if crate::envoys::is_away(engine, &p.persona_id)? {
+            return Ok(Err(format!(
+                "{} is away as an envoy, so {done}.",
+                one_line(&cap(&p.name))
+            )));
+        }
         return Ok(Ok((p.persona_id.clone(), p.name.clone())));
+    }
+    // v3 Task 8: a guest of today, for a resident caller.
+    let caller_guest = crate::envoys::guest_seat(engine, site.persona)?.is_some();
+    if guests
+        && !caller_guest
+        && let Some((g, name)) = crate::envoys::guest_named(engine, &PersonaId::new(to))?
+    {
+        return Ok(Ok((g.id, name)));
     }
     let others: Vec<String> = living
         .iter()
@@ -794,13 +830,27 @@ fn amount_of(
             "The amount must be at least 1 coin; {done}. Call it like {shape}."
         )));
     }
-    let have = spendable(engine, site.persona)?; // v3 Task 3 fix round 1
+    let have = purse(engine, site.persona)?; // v3 Task 3 fix round 1; v3 Task 8
     if n > have {
         return Ok(Err(format!(
             "{done}: you have {have} coins and {n} is more than that. Call it like {shape}."
         )));
     }
     Ok(Ok(u32::try_from(n).unwrap_or(u32::MAX)))
+}
+
+// v3 Task 8 (v3 design §7)
+/// What `persona` may spend here: a guest's balance at home (it buys
+/// nothing abroad, so nothing is reserved), else [`spendable`].
+fn purse(engine: &Engine, persona: &PersonaId) -> Result<i64, EngineError> {
+    match crate::envoys::guest_seat(engine, persona)? {
+        Some(g) => Ok(engine
+            .store
+            .lock()
+            .balance(&g.home, &account(&g.home_id))?
+            .max(0)),
+        None => spendable(engine, persona),
+    }
 }
 
 /// A deferred `pay`: the `tool.result` outcome and value.
@@ -813,10 +863,11 @@ pub(crate) fn pay(
         return no_coins(PAY);
     }
     let done = "nothing was paid";
-    let (target, target_name) = match counterpart(engine, site, PAY, &str_arg(args, "to"), done)? {
-        Ok(t) => t,
-        Err(m) => return failed(m),
-    };
+    let (target, target_name) =
+        match counterpart_in(engine, site, PAY, &str_arg(args, "to"), done, true)? {
+            Ok(t) => t,
+            Err(m) => return failed(m),
+        };
     let amount = match amount_of(engine, site, PAY, args, done)? {
         Ok(n) => n,
         Err(m) => return failed(m),
@@ -831,6 +882,66 @@ pub(crate) fn pay(
         return failed(format!(
             "The memo is {chars} characters and at most {MEMO_MAX} fit; {done}. Shorten it and \
              pay again."
+        ));
+    }
+    // v3 Task 8 (R9, R22): between a guest and a resident, two halves,
+    // one per log, one `transfer_id`, in one transaction.
+    let payer_guest = crate::envoys::guest_seat(engine, site.persona)?;
+    let payee_guest = crate::envoys::guest_seat(engine, &target)?;
+    if let Some(away) = payer_guest.as_ref().or(payee_guest.as_ref()) {
+        let transfer_id = engine.ids().next_id(prefix::TRANSFER);
+        let here = &engine.room_id;
+        let (host_side, home_side, home_from, home_to) = if payer_guest.is_some() {
+            (
+                PaySide::Credit,
+                PaySide::Debit,
+                away.home_id.clone(),
+                crate::society::qualified(here, &target),
+            )
+        } else {
+            (
+                PaySide::Debit,
+                PaySide::Credit,
+                crate::society::qualified(here, site.persona),
+                away.home_id.clone(),
+            )
+        };
+        let host_half = engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::WealthPaid(WealthPaid {
+                    transfer_id: transfer_id.clone(),
+                    from: account(site.persona),
+                    to: account(&target),
+                    amount,
+                    memo: memo.clone(),
+                    side: host_side,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone());
+        let home_half = crate::envoys::home_event(
+            engine,
+            &away.home,
+            Actor::system(crate::envoys::ACTOR),
+            EventKind::WealthPaid(WealthPaid {
+                transfer_id,
+                from: account(&home_from),
+                to: account(&home_to),
+                amount,
+                memo,
+                side: home_side,
+            }),
+        )?
+        .caused_by(site.called.clone());
+        engine.store.lock().append_all(vec![host_half, home_half])?;
+        let left = purse(engine, site.persona)?;
+        return Ok((
+            ToolOutcome::Ok,
+            message(format!(
+                "Paid {} ({target}) {amount} coins. You have {left} coins.",
+                one_line(&cap(&target_name))
+            )),
         ));
     }
     let paid = engine.append(
@@ -993,11 +1104,11 @@ pub(crate) fn pact(
         return no_coins(PACT);
     }
     let done = "no pact was proposed";
-    let (target, target_name) = match counterpart(engine, site, PACT, &str_arg(args, "with"), done)?
-    {
-        Ok(t) => t,
-        Err(m) => return failed(m),
-    };
+    let (target, target_name) =
+        match counterpart_in(engine, site, PACT, &str_arg(args, "with"), done, true)? {
+            Ok(t) => t,
+            Err(m) => return failed(m),
+        };
     let terms = str_arg(args, "terms");
     let chars = terms.chars().count();
     if !(1..=PACT_TERMS_MAX).contains(&chars) {
@@ -1112,6 +1223,28 @@ fn short_name(name: &str) -> String {
 
 /// The wealth block of `persona`'s turn prompt, `None` when wealth is off.
 pub fn prompt_block(engine: &Engine, persona: &PersonaId) -> Result<Option<String>, EngineError> {
+    block(engine, persona, None)
+}
+
+// v3 Task 8 (R20)
+/// A guest's wealth block: its own balance (at home) and the host
+/// residents' balances, with the host's treasury and its pacts here.
+pub fn guest_block(
+    engine: &Engine,
+    seat: &crate::envoys::Seat,
+) -> Result<Option<String>, EngineError> {
+    let own = engine
+        .store
+        .lock()
+        .balance(&seat.home, &account(&seat.home_id))?;
+    block(engine, &seat.id, Some(own))
+}
+
+fn block(
+    engine: &Engine,
+    persona: &PersonaId,
+    own: Option<i64>, // v3 Task 8: a guest's balance at home
+) -> Result<Option<String>, EngineError> {
     if !engine.society.wealth || economy(engine)?.is_none() {
         return Ok(None);
     }
@@ -1141,7 +1274,7 @@ pub fn prompt_block(engine: &Engine, persona: &PersonaId) -> Result<Option<Strin
         .collect();
     let mut lines = vec![format!(
         "Coins (everyone sees everyone's): you have {}. {}. Treasury: {treasury}.",
-        coins(persona),
+        own.unwrap_or_else(|| coins(persona)),
         list.join(", ")
     )];
     let all_loans = loans(engine)?;

@@ -1047,3 +1047,43 @@ pub fn append_only_triggers(table: &str) -> String {
          BEGIN SELECT RAISE(ABORT, 'append-only table {table}: DELETE rejected'); END;\n"
     )
 }
+
+// v3 Task 8
+/// Migration 16 (plan R9): a guest notes its host's commons under its
+/// qualified id (`<id>@<home>`), which no `personas` row of the host holds,
+/// so `commons` loses its foreign key to `personas` (every other column,
+/// index and row is kept). SQLite cannot drop a constraint in place: the
+/// rows are copied aside, the table is recreated and the rows put back,
+/// with the foreign keys `commons_embeddings` holds on `commons` deferred
+/// to the commit so they are checked against the restored rows. A trigger
+/// keeps the old guarantee for every id that is not qualified: its author
+/// is a persona of the room. The append-only triggers come back from the
+/// migrate loop.
+pub const V16: &str = r#"
+PRAGMA defer_foreign_keys = ON;
+CREATE TABLE commons_v16 AS SELECT * FROM commons;
+DROP TABLE commons;
+CREATE TABLE commons (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    note_id TEXT NOT NULL UNIQUE,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    cites TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    turn_id TEXT
+);
+CREATE INDEX commons_room ON commons(session_id, event_seq);
+CREATE INDEX commons_round ON commons(session_id, persona_id, day, round);
+INSERT INTO commons SELECT * FROM commons_v16 ORDER BY event_seq;
+DROP TABLE commons_v16;
+CREATE TRIGGER commons_author BEFORE INSERT ON commons
+WHEN instr(NEW.persona_id, '@') = 0
+ AND NOT EXISTS (SELECT 1 FROM personas
+                 WHERE session_id = NEW.session_id AND persona_id = NEW.persona_id)
+BEGIN
+    SELECT RAISE(ABORT, 'commons.noted by a persona not of this room');
+END;
+"#;

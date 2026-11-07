@@ -166,8 +166,13 @@ pub(crate) fn ask_to_join(
             "The letter must be 1 to {LETTER_MAX_CHARS} characters, not {chars}, so {done}."
         ));
     }
+    // v3 Task 8 (Task 7 follow-up a): a petition to a room that has ended
+    // is closed (no departure can follow it).
     let open = petitions(engine, None)?.into_iter().find(|p| {
-        p.filed.from_room == engine.room_id && p.filed.persona == *site.persona && !p.lapsed
+        p.filed.from_room == engine.room_id
+            && p.filed.persona == *site.persona
+            && !p.lapsed
+            && living.contains(&p.target)
     });
     if let Some(p) = open {
         let what = if p.admitted.is_some() {
@@ -190,7 +195,9 @@ pub(crate) fn ask_to_join(
     else {
         return Err(EngineError::UnknownPersona(site.persona.clone()));
     };
-    let day = engine.store.lock().last_started_day(&target)?;
+    // v3 Task 8 (Task 7 follow-up b): a petition filed before the
+    // target's day 1 counts from its day 1.
+    let day = engine.store.lock().last_started_day(&target)?.max(1);
     let petition_id = engine.ids().next_id(prefix::PETITION);
     let actor = Actor {
         kind: site.actor.kind,
@@ -289,6 +296,8 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
     if !engine.society.neighbours {
         return Ok(DayStart::Go);
     }
+    // v3 Task 8: envoys first (returns, lapses, today's arrival).
+    crate::envoys::settle(engine, cause)?;
     let me = engine.room_id.clone();
     let today = engine.day;
     // 1. Target side: lapses.
@@ -389,12 +398,16 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
 
 /// `id`, or `id` qualified with `room` when it is not already qualified:
 /// a persona of another room as this room writes it.
-fn foreign(room: &RoomId, id: &PersonaId) -> PersonaId {
-    if id.as_str().contains('@') {
-        id.clone()
-    } else {
-        qualified(room, id)
+pub(crate) fn foreign(room: &RoomId, here: &RoomId, id: &PersonaId) -> PersonaId {
+    // v3 Task 8 (Task 7 follow-up c): an id qualified with the room the
+    // persona arrives in names a resident here: plain.
+    if let Some((plain, at)) = id.as_str().rsplit_once('@') {
+        if at == here.as_str() {
+            return PersonaId::new(plain);
+        }
+        return id.clone();
     }
+    qualified(room, id)
 }
 
 /// The id a mover takes here (R11): its own if this room never held it,
@@ -490,7 +503,11 @@ pub fn arrive(
                 name: row.name.clone(),
                 birth_kind: row.birth_kind,
                 // Its parents live (or lived) in another room.
-                parents: row.parents.iter().map(|p| foreign(&from, p)).collect(),
+                parents: row
+                    .parents
+                    .iter()
+                    .map(|p| foreign(&from, &engine.room_id, p))
+                    .collect(),
                 generation: row.generation,
                 tools_allowed: tools,
                 model: row.model.clone(),
@@ -560,7 +577,10 @@ pub fn arrive(
                         links: vec![m.memory_id.to_string()],
                         source_ids: vec![],
                         evidence: vec![],
-                        about_persona_id: m.about_persona_id.as_ref().map(|a| foreign(&from, a)),
+                        about_persona_id: m
+                            .about_persona_id
+                            .as_ref()
+                            .map(|a| foreign(&from, &engine.room_id, a)),
                         respect: finite(m.respect),
                         warmth: finite(m.warmth),
                     }),
@@ -654,4 +674,23 @@ pub(crate) fn letter_lines(
             letter: p.filed.letter,
         })
         .collect())
+}
+
+// v3 Task 8 (Task 7 follow-up c). Ways `foreign` can fail: a plain id of
+// the home not qualified (it would name a host resident); an id already
+// qualified with a third room qualified twice; an id qualified with the
+// room the persona arrives in left qualified (it names a resident here).
+#[cfg(test)]
+mod tests {
+    use super::foreign;
+    use room_core::id::{PersonaId, RoomId};
+
+    #[test]
+    fn foreign_qualifies_only_what_is_foreign_here() {
+        let (from, here) = (RoomId::new("room_1"), RoomId::new("room_2"));
+        let f = |id: &str| foreign(&from, &here, &PersonaId::new(id)).to_string();
+        assert_eq!(f("skeptic"), "skeptic@room_1");
+        assert_eq!(f("cfo@room_3"), "cfo@room_3");
+        assert_eq!(f("cfo@room_2"), "cfo");
+    }
 }

@@ -310,9 +310,8 @@ async fn no_pool_is_v1() {
         },
     )
     .unwrap();
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = h
         .store
         .session_events(&SessionId::new("room-persona-speech"))
@@ -1062,9 +1061,8 @@ async fn pool_patch_is_an_escape_attempt() {
         Arc::new(h.mock("genes_escape")),
         room_rng_seed(5, 1),
     );
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = h.store.session_events(&SessionId::new(ROOM)).unwrap();
     let escapes: Vec<&room_core::kinds::EscapeAttempt> = ev
         .iter()

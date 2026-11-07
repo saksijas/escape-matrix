@@ -257,11 +257,25 @@ fn living_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
         .collect())
 }
 
-/// Closes every open vote that every living persona has cast in or had a
+// v3 Task 8 (R10)
+/// The room's present residents, in seating order: the living minus those
+/// away as envoys. The voters a vote waits for, and its majority's
+/// denominator.
+pub fn present_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
+    let mut out = vec![];
+    for p in living_ids(engine)? {
+        if !crate::envoys::is_away(engine, &p)? {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+/// Closes every open vote that every present persona has cast in or had a
 /// turn since (called after each turn). Votes span day boundaries (D10).
 pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
     crate::acts::settle(engine)?; // v3 Task 4
-    let living = living_ids(engine)?;
+    let living = present_ids(engine)?; // v3 Task 8 (R10)
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched {
         // v2.1 Task 7 (A15): asked in a later beat than the call's (the

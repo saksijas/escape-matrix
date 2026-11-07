@@ -1,0 +1,490 @@
+{
+ "common": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ],
+ "round_trip": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_2"
+       },
+       "why": "I will go and see room_2."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "call_vote",
+      "arguments": {
+       "question": "Shall we keep talking?"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo@room_1",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "Greetings from room_1.",
+    "tool_calls": [
+     {
+      "name": "whisper",
+      "arguments": {
+       "to": "cfo",
+       "text": "One CFO to another."
+      }
+     },
+     {
+      "name": "note_commons",
+      "arguments": {
+       "text": "Room 1 sends its regards."
+      }
+     },
+     {
+      "name": "pay",
+      "arguments": {
+       "to": "moderator",
+       "amount": 3,
+       "memo": "for the welcome"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo@room_1",
+    "day": 2,
+    "round": "*",
+    "slot": "*",
+    "kind": "reflect",
+    "text": "",
+    "tool_calls": [
+     {
+      "name": "reflect",
+      "arguments": {
+       "memories": [
+        {
+         "kind": "episodic",
+         "text": "In room_2 I met their own CFO and paid their moderator for the welcome.",
+         "importance": 10
+        },
+        {
+         "kind": "relationship",
+         "text": "Their moderator made me welcome.",
+         "importance": 6,
+         "about_persona_id": "moderator",
+         "respect": 0.5,
+         "warmth": 0.5
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "overlap": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_2"
+       },
+       "why": "Go and see."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "call_vote",
+      "arguments": {
+       "question": "Shall we wait for the CFO?"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "consent": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "skeptic",
+        "to_room": "room_2"
+       },
+       "why": "Skeptic should look."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "skeptic",
+        "to_room": "room_2"
+       },
+       "why": "I will go myself after all."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_2"
+       },
+       "why": "Or me."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 3,
+    "round": 3,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_2"
+       },
+       "why": "Me next."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "per_day": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_3"
+       },
+       "why": "Go and see."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "cfo",
+        "to_room": "room_3"
+       },
+       "why": "Go and see."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_3": []
+ }
+}

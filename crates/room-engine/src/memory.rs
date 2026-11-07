@@ -66,6 +66,30 @@ pub fn write(
     caused_by: Option<EventId>,
     m: NewMemory,
 ) -> Result<Memory, EngineError> {
+    write_in(engine, actor, caused_by, m, None)
+}
+
+// v3 Task 8 (plan R9)
+/// [`write`] into `home`'s log, on its latest started day: a guest's
+/// memory, written by its host's engine (the cross-room rule: facts about
+/// a persona's self go to its home log).
+pub fn write_home(
+    engine: &mut Engine,
+    home: &room_core::id::RoomId,
+    actor: Actor,
+    caused_by: Option<EventId>,
+    m: NewMemory,
+) -> Result<Memory, EngineError> {
+    write_in(engine, actor, caused_by, m, Some(home))
+}
+
+fn write_in(
+    engine: &mut Engine,
+    actor: Actor,
+    caused_by: Option<EventId>,
+    m: NewMemory,
+    home: Option<&room_core::id::RoomId>, // v3 Task 8
+) -> Result<Memory, EngineError> {
     if m.text.trim().is_empty() {
         return Err(EngineError::Memory("a memory needs text".into()));
     }
@@ -96,7 +120,11 @@ pub fn write(
         kind: m.kind,
         text: m.text,
         importance: m.importance,
-        day: engine.day,
+        // v3 Task 8: a guest's memory carries its home's day.
+        day: match home {
+            Some(h) => engine.store.lock().last_started_day(h)?,
+            None => engine.day,
+        },
         links: m.links,
         source_ids: m.source_ids,
         evidence: m.evidence,
@@ -118,7 +146,10 @@ pub fn write(
         respect: m.respect, // v1 Task 6
         warmth: m.warmth,
     });
-    let mut event = engine.event_now(actor, body);
+    let mut event = match home {
+        Some(h) => crate::envoys::home_event(engine, h, actor, body)?, // v3 Task 8
+        None => engine.event_now(actor, body),
+    };
     if let Some(cause) = caused_by {
         event = event.caused_by(cause);
     }
@@ -289,6 +320,7 @@ pub async fn embed_day(engine: &mut Engine) -> Result<(), EngineError> {
 pub(crate) async fn query_vector(
     engine: &mut Engine,
     ctx: &room_llm::CallContext,
+    self_room: &room_core::id::RoomId, // v3 Task 8: a guest's home
     persona: &PersonaId,
     query: &str,
 ) -> Result<Option<room_core::json::Embedding>, EngineError> {
@@ -300,9 +332,7 @@ pub(crate) async fn query_vector(
     }
     let any = {
         let store = engine.store.lock();
-        !store
-            .memory_vectors(&engine.room_id, persona, &model)?
-            .is_empty()
+        !store.memory_vectors(self_room, persona, &model)?.is_empty()
             || !store.note_vectors(&engine.room_id, &model)?.is_empty()
     };
     if !any {

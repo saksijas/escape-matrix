@@ -191,11 +191,51 @@ pub async fn run_reflection(engine: &mut Engine) -> Result<(), EngineError> {
         if done.contains(&persona.persona_id) {
             continue;
         }
+        // v3 Task 8 (R10): an envoy away reflects in its host, not here.
+        if crate::envoys::is_away(engine, &persona.persona_id)? {
+            continue;
+        }
         engine.check_walls()?;
         let slot = u32::try_from(slot).unwrap_or(u32::MAX);
-        reflect_one(engine, persona, slot).await?;
+        reflect_one(engine, persona, slot, None).await?;
+    }
+    // v3 Task 8 (R9): then today's guests, after the residents.
+    for (i, seat) in crate::envoys::guests_today(engine)?.iter().enumerate() {
+        if done.contains(&seat.id) {
+            continue;
+        }
+        let slot = u32::try_from(living.len() + i).unwrap_or(u32::MAX);
+        reflect_guest(engine, seat, slot).await?;
     }
     Ok(())
+}
+
+// v3 Task 8 (R9)
+/// A guest's end-of-day reflection in its host: the host's day, memories
+/// only (no rewrite, no wish). The call and its tool records are the
+/// host's; the memories are its self's, written to its home log
+/// ([`memory::write_home`]) on the home's latest started day, about the
+/// host's residents by their qualified ids, with no evidence (the ids it
+/// could cite are the host's).
+pub async fn reflect_guest(
+    engine: &mut Engine,
+    seat: &crate::envoys::Seat,
+    slot: u32,
+) -> Result<(), EngineError> {
+    let Some(home) = engine
+        .store
+        .lock()
+        .living_persona(&seat.home, &seat.home_id)?
+    else {
+        return Ok(());
+    };
+    engine.check_walls()?;
+    // As the host names it.
+    let me = LivingPersona {
+        persona_id: seat.id.clone(),
+        ..home
+    };
+    reflect_one(engine, &me, slot, Some(seat)).await
 }
 
 // v3 Task 3 (R7)
@@ -272,6 +312,105 @@ fn system_prompt(engine: &Engine, p: &LivingPersona, want: Option<&str>) -> Stri
     s
 }
 
+// v3 Task 8 (R9)
+/// A guest's reflection system prompt: its self, the host's day, memories
+/// only.
+fn guest_system_prompt(
+    engine: &Engine,
+    p: &LivingPersona,
+    seat: &crate::envoys::Seat,
+    want: Option<&str>,
+) -> String {
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "You are {} (id: {}), an envoy from {}. Day {} in {} is over; it is time to \
+         reflect.\n\n\
+         Your philosophy (version {}), in your own words:\n{}\n\n",
+        clean(&p.name),
+        clean(p.persona_id.as_str()),
+        clean(seat.home.as_str()),
+        engine.day,
+        clean(engine.room_id.as_str()),
+        p.version,
+        crate::prompt::self_text(&p.philosophy, want),
+    );
+    let _ = writeln!(
+        s,
+        "Call reflect once. Write {REFLECT_MIN} to {REFLECT_MAX} memories of today. Each \
+         memory is one of: episodic (something that happened), relationship (about one \
+         other persona; set about_persona_id to its id), reflection (what it means to you). \
+         Give each an importance from {IMPORTANCE_MIN} to {IMPORTANCE_MAX}. These memories \
+         are what you will remember; they go home with you. A relationship memory may also \
+         carry respect and warmth, each a number from -1 to 1. As a guest you write \
+         memories only."
+    );
+    s
+}
+
+// v3 Task 8
+/// A guest's `reflect` arguments with only its memories.
+fn memories_only(args: &Value) -> Value {
+    match args.as_object() {
+        Some(o) => {
+            let mut o = o.clone();
+            o.remove("rewrite_philosophy");
+            o.remove("want_child_with");
+            Value::Object(o)
+        }
+        None => args.clone(),
+    }
+}
+
+// v3 Task 8 (R9)
+/// Writes a guest's accepted memories to its home log; returns its
+/// `tool.result`.
+fn write_guest(
+    engine: &mut Engine,
+    seat: &crate::envoys::Seat,
+    actor: &Actor,
+    called: &EventId,
+    reflection: Accepted,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    let n = reflection.memories.len();
+    let host = engine.room_id.clone();
+    let home_actor = Actor {
+        id: seat.home_id.to_string(),
+        ..actor.clone()
+    };
+    let mut ids = vec![];
+    for m in reflection.memories {
+        let memory = memory::write_home(
+            engine,
+            &seat.home,
+            home_actor.clone(),
+            Some(called.clone()),
+            NewMemory {
+                persona_id: seat.home_id.clone(),
+                kind: m.kind,
+                text: m.text,
+                importance: m.importance,
+                about: m.about.map(|a| crate::society::qualified(&host, &a)),
+                source_ids: vec![],
+                evidence: vec![],
+                links: vec![],
+                respect: m.respect,
+                warmth: m.warmth,
+            },
+        )?;
+        ids.push(memory.memory_id.to_string());
+    }
+    let message = if n == 1 {
+        "1 memory written; it goes home with you.".to_owned()
+    } else {
+        format!("{n} memories written; they go home with you.")
+    };
+    Ok((
+        ToolOutcome::Ok,
+        json!({ "message": message, "memory_ids": ids }),
+    ))
+}
+
 // Bond rule (Mustafa, 2026-11-06)
 /// The bond rule in plain words, its numbers from the knobs.
 fn bond_rule(k: &room_core::config::PersonaKnobs) -> String {
@@ -308,7 +447,7 @@ fn bond_rule(k: &room_core::config::PersonaKnobs) -> String {
     s
 }
 
-fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError> {
+fn user_prompt(engine: &Engine, p: &LivingPersona, guest: bool) -> Result<String, EngineError> {
     let mut s = String::new();
     let _ = writeln!(s, "Day {}.", engine.day);
     let others: Vec<String> = engine
@@ -398,7 +537,9 @@ fn user_prompt(engine: &Engine, p: &LivingPersona) -> Result<String, EngineError
     }
     // v2 Task 5 (design v2 §5.7, D54): its own current feelings toward
     // each persona it could name for a child.
-    let _ = write!(s, "{}", candidates(engine, p)?);
+    if !guest {
+        let _ = write!(s, "{}", candidates(engine, p)?); // v3 Task 8: not a guest's
+    }
     let _ = write!(s, "\nReflect now.\n");
     Ok(s)
 }
@@ -479,9 +620,10 @@ async fn reflect_one(
     engine: &mut Engine,
     persona: &LivingPersona,
     slot: u32,
+    guest: Option<&crate::envoys::Seat>, // v3 Task 8
 ) -> Result<(), EngineError> {
     let id = &persona.persona_id;
-    let is_moderator = id.as_str() == MODERATOR_ID;
+    let is_moderator = guest.is_none() && id.as_str() == MODERATOR_ID;
     let actor = if is_moderator {
         Actor::moderator(id.as_str(), persona.version)
     } else {
@@ -502,14 +644,29 @@ async fn reflect_one(
     };
     let mut req = ChatRequest {
         // v2.2 Task 5b (G17, G19): the expressed want, unlabelled.
-        system: system_prompt(
-            engine,
-            persona,
-            crate::genotype::want_line(engine, id, &persona.philosophy)?.as_deref(),
-        ),
+        system: match guest {
+            None => system_prompt(
+                engine,
+                persona,
+                crate::genotype::want_line(engine, id, &persona.philosophy)?.as_deref(),
+            ),
+            // v3 Task 8
+            Some(seat) => guest_system_prompt(
+                engine,
+                persona,
+                seat,
+                crate::genotype::want_line_in(
+                    engine,
+                    &seat.home,
+                    &seat.home_id,
+                    &persona.philosophy,
+                )?
+                .as_deref(),
+            ),
+        },
         messages: vec![Message {
             role: Role::User,
-            content: user_prompt(engine, persona)?,
+            content: user_prompt(engine, persona, guest.is_some())?,
         }],
         tools: reflect_tools(engine), // v3 Task 3
         max_tokens: REFLECT_MAX_TOKENS,
@@ -525,6 +682,7 @@ async fn reflect_one(
         &first.response,
         &first.response_event,
         1,
+        guest,
     )?
     else {
         return Ok(());
@@ -566,6 +724,7 @@ async fn reflect_one(
         &second.response,
         &second.response_event,
         2,
+        guest,
     )?
     else {
         return Ok(());
@@ -587,6 +746,7 @@ async fn reflect_one(
 /// Records the response's tool calls; writes the memories of the first
 /// valid `reflect` call. `None` = accepted; `Some(reason)` = nothing
 /// written, and why.
+#[allow(clippy::too_many_arguments)]
 fn handle(
     engine: &mut Engine,
     persona: &PersonaId,
@@ -594,6 +754,7 @@ fn handle(
     response: &ChatResponse,
     response_event: &EventId,
     attempt: u32,
+    guest: Option<&crate::envoys::Seat>, // v3 Task 8
 ) -> Result<Option<String>, EngineError> {
     let gateway = Gateway::new(
         BTreeSet::from([REFLECT.to_owned()]),
@@ -678,10 +839,20 @@ fn handle(
                         json!({"message": "only the first reflect call of a reflection is read"}),
                     )
                 } else {
-                    match check(engine, persona, args)? {
+                    // v3 Task 8: a guest's reflection is its memories only.
+                    let args = match guest {
+                        Some(_) => memories_only(args),
+                        None => args.clone(),
+                    };
+                    match check(engine, persona, &args)? {
                         Ok(reflection) => {
                             accepted = true;
-                            write_all(engine, persona, actor, &called.id, reflection)?
+                            match guest {
+                                Some(seat) => {
+                                    write_guest(engine, seat, actor, &called.id, reflection)?
+                                }
+                                None => write_all(engine, persona, actor, &called.id, reflection)?,
+                            }
                         }
                         Err(reason) => {
                             failure.get_or_insert(reason.clone());

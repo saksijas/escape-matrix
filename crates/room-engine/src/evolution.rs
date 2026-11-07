@@ -221,6 +221,10 @@ pub async fn tick(engine: &mut Engine) -> Result<(), EngineError> {
         if born_today(engine, id)? || engine.store.lock().vitality_on(&room, id, day)?.is_some() {
             continue;
         }
+        // v3 Task 8 (R10): no vitality row while away as an envoy.
+        if crate::envoys::is_away(engine, id)? {
+            continue;
+        }
         let v = vitality::compute(&engine.store.lock(), &engine.room_id, id, day, &ids)?;
         vitality::record(engine, id, &v)?;
     }

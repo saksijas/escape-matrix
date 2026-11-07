@@ -323,8 +323,21 @@ pub(crate) fn check(
                 Err(NOT_AVAILABLE.to_owned())
             }
         }
-        // Task 8 fills this arm.
-        Act::SendEnvoy { .. } => Err(NOT_AVAILABLE.to_owned()),
+        // v3 Task 8: a present resident, to another living room, one envoy
+        // (and one envoy vote) at a time.
+        Act::SendEnvoy { persona, to_room } => {
+            if !engine.society.neighbours {
+                Err(NOT_AVAILABLE.to_owned())
+            } else if resident(engine, persona)?.is_none() {
+                Err(no_such_resident(engine, persona)?)
+            } else if let Some(open) = crate::envoys::open_vote(engine)? {
+                Err(format!(
+                    "another envoy vote is open ({open}); one at a time"
+                ))
+            } else {
+                crate::envoys::send_check(engine, persona, to_room)?
+            }
+        }
     })
 }
 
@@ -334,6 +347,7 @@ fn apply(
     engine: &mut Engine,
     vote_id: &VoteId,
     act: &Act,
+    proposer: &PersonaId, // v3 Task 8
     cause: &EventId,
 ) -> Result<(), EngineError> {
     match act {
@@ -356,7 +370,10 @@ fn apply(
             crate::wealth::from_treasury(engine, to, *amount, reason.trim(), cause)
         }
         Act::Admit { petition } => crate::moves::admit(engine, vote_id, petition, cause), // v3 Task 7
-        Act::SendEnvoy { .. } => Ok(()),
+        // v3 Task 8: sent now with consent, else it waits for it.
+        Act::SendEnvoy { persona, to_room } => {
+            crate::envoys::on_passed(engine, vote_id, proposer, persona, to_room, cause)
+        }
     }
 }
 
@@ -367,8 +384,11 @@ fn effected(act: &Act, today: &[Event], passed: &EventId) -> bool {
         Act::Tax {
             from: TaxBase::Income,
             ..
-        }
-        | Act::SendEnvoy { .. } => true,
+        } => true,
+        // v3 Task 8: sent (by the pass or a later consent), whatever caused it.
+        Act::SendEnvoy { .. } => today.iter().any(|e| {
+            matches!(&e.body, EventKind::EnvoySent(s) if Some(&s.vote_id) == vote_of(today, passed).as_ref())
+        }),
         // v3 Task 7
         Act::Admit { .. } => today
             .iter()
@@ -387,6 +407,15 @@ fn effected(act: &Act, today: &[Event], passed: &EventId) -> bool {
             .filter(by_passed)
             .any(|e| matches!(e.body, EventKind::WealthPaid(_))),
     }
+}
+
+// v3 Task 8
+/// The vote whose `act.passed` is `passed`, from `today`'s rows.
+fn vote_of(today: &[Event], passed: &EventId) -> Option<VoteId> {
+    today.iter().find_map(|e| match &e.body {
+        EventKind::ActPassed(p) if e.id == *passed => Some(p.vote_id.clone()),
+        _ => None,
+    })
 }
 
 fn reject(
@@ -465,7 +494,7 @@ fn conclude(
     if let Err(reason) = check(engine, act, proposer)? {
         return reject(engine, vote_id, reason, &passed_id);
     }
-    apply(engine, vote_id, act, &passed_id)
+    apply(engine, vote_id, act, proposer, &passed_id)
 }
 
 /// Finishes what a stopped process left (crash or kill between a vote's
@@ -543,6 +572,8 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "wealth.fined",
                             "wealth.paid",
                             "petition.admitted", // v3 Task 7
+                            "envoy.sent",        // v3 Task 8
+                            "act.passed",        // v3 Task 8
                         ],
                         engine.day,
                     )?),
@@ -611,8 +642,9 @@ pub(crate) fn vote_text(
             name(to)?,
             one_line(&cap(reason))
         ),
+        // v3 Task 8: the brief's fixed copy.
         Act::SendEnvoy { persona, to_room } => {
-            format!("sending {} to room {}", name(persona)?, to_room)
+            format!("sending {} as an envoy to {}", name(persona)?, to_room)
         }
         Act::Admit { petition } => format!("admitting petition {}", one_line(&cap(petition))),
     };

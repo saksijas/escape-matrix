@@ -112,7 +112,16 @@ pub const ASK_TO_JOIN_KEYS: &[&str] = &["room", "letter"];
 pub const LETTER_MAX_CHARS: usize = 1000;
 /// The tools of a room with `[society] neighbours`, granted once to every
 /// living resident and appended to its new births.
-pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN];
+pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN, ACCEPT_ENVOY]; // v3 Task 8: accept_envoy
+
+// v3 Task 8 (v3 design §2; plan R9): envoys and guests.
+/// Agree to go as the envoy a `send_envoy` vote names you for.
+pub const ACCEPT_ENVOY: &str = "accept_envoy";
+/// The only argument names `accept_envoy` takes.
+pub const ACCEPT_ENVOY_KEYS: &[&str] = &["vote_id"];
+/// Exactly the tools a guest (an envoy in its host room) is offered: no
+/// vote, propose_*, rewrite, search, contact, lend or give_floor.
+pub const GUEST_TOOLS: &[&str] = &[PASS, WHISPER, NOTE_COMMONS, PAY, PACT, ACCEPT_PACT];
 
 /// `tools` with every name of `add` it lacks appended, in order.
 pub fn with_tools(tools: &[String], add: &[&str]) -> Vec<String> {
@@ -200,6 +209,8 @@ pub const REGISTRY: &[&str] = &[
     PROPOSE_ACT,
     // v3 Task 7
     ASK_TO_JOIN,
+    // v3 Task 8
+    ACCEPT_ENVOY,
 ];
 
 // Chronicler
@@ -619,6 +630,14 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["room", "letter"],
             ),
         ),
+        // v3 Task 8 (v3 design §2)
+        ACCEPT_ENVOY => (
+            ACCEPT_ENVOY,
+            "Agree to go as the envoy that send_envoy vote `vote_id` names you for. If the vote \
+             passes (or has passed), you are a guest in that room for one of its days, then \
+             come home.",
+            object(json!({"vote_id": {"type": "string"}}), &["vote_id"]),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -675,6 +694,7 @@ pub fn example(name: &str) -> &'static str {
         ACCEPT_PACT => r#"{"id": "pact_…"}"#,
         // v3 Task 7
         ASK_TO_JOIN => r#"{"room": "<room id>", "letter": "…"}"#,
+        ACCEPT_ENVOY => r#"{"vote_id": "vote_…"}"#, // v3 Task 8
         // v3 Task 4
         PROPOSE_ACT => {
             r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#

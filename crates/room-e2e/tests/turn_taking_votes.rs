@@ -263,7 +263,8 @@ async fn patch_outside_schema_rejected() {
     let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
     let innovator = PersonaId::new("innovator");
     engine.day = 5;
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = events(&h);
 
     let rejected: Vec<(String, String)> = ev
@@ -306,7 +307,8 @@ async fn patch_outside_schema_rejected() {
     );
 
     // Next turn: the reasons reach the persona, each capped.
-    take_turn(&mut engine, &innovator, 1).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 1).await.unwrap();
     let ev = events(&h);
     let user = user_prompt(&ev, 1);
     assert!(user.contains("`trust_decay`"), "{user}");
@@ -380,9 +382,8 @@ async fn budget_pause_latches() {
 
     // Paused stays paused: no router call, no new event.
     assert_eq!(engine.run(None).await.unwrap(), DayOutcome::Paused);
-    let err = take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap_err();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    let err = take_turn(&mut engine, &tt_seat, 0).await.unwrap_err();
     assert!(matches!(err, EngineError::Paused { .. }), "{err:?}");
     assert_eq!(mock.calls(), calls);
     assert_eq!(events(&h).len(), before);
@@ -459,9 +460,8 @@ async fn chair_patch_is_refused() {
     let cfg = room_e2e::mock_config("[world]\npopulation = 3\nrounds_per_day = 2\n");
     let mut engine = start(&h, &cfg, Arc::new(h.mock("turn_taking_votes")));
     engine.day = 6;
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = events(&h);
     let rejected: Vec<String> = ev
         .iter()

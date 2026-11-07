@@ -793,7 +793,7 @@ fn v14_database_migrates_in_place() {
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16); // v3 Task 8: and V16
     assert_eq!(living(&s), before, "the view reads differently after V15");
     let tables = s.table_names().unwrap();
     for t in [

@@ -34,6 +34,7 @@ use room_core::kinds::{DayEnded, DayStarted, EventKind, RoomCollapsed};
 use room_core::time::Timestamp;
 
 use crate::engine::{Engine, EngineError};
+use crate::envoys::Seat; // v3 Task 8
 use crate::turn::take_turn;
 use crate::{rules, votes};
 // v0 Task 7
@@ -221,12 +222,19 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
             let mut anyone = false;
             for p in &living {
+                if crate::envoys::is_away(engine, p)? {
+                    continue; // v3 Task 8 (R10)
+                }
                 let bal = if price.is_some() {
                     crate::wealth::try_balance(engine, p)?
                 } else {
                     0
                 };
                 anyone |= ledger.voiced_or_buys(p, bal, price);
+            }
+            // v3 Task 8: a guest with a free beat keeps the beat going.
+            for g in crate::envoys::guests_today(engine)? {
+                anyone |= ledger.voiced(&g.id);
             }
             if !begun && !anyone {
                 engine.round = beat.saturating_sub(1).max(1);
@@ -235,6 +243,11 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
         for (seat, persona) in living.iter().enumerate() {
             if spoken.contains(&(beat, persona.clone())) {
+                continue;
+            }
+            // v3 Task 8 (R10, Review Focus 1): away as an envoy, read at its
+            // seat, so an arrival recorded mid-beat in its host counts.
+            if crate::envoys::is_away(engine, persona)? {
                 continue;
             }
             // v2.2 Task 5b (G18): no voice left, not called (read at its
@@ -252,10 +265,35 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                 }
             }
             let seat = u32::try_from(seat).unwrap_or(u32::MAX);
-            if let Err(e) = take_turn(engine, persona, seat).await {
+            let resident = Seat::resident(engine, persona); // v3 Task 8
+            if let Err(e) = take_turn(engine, &resident, seat).await {
                 return stop(e);
             }
             crate::allowance::announce(engine)?; // v2.2 Task 5b
+        }
+        // v3 Task 8 (R9): then today's guests, in arrival order, each with
+        // the host's free beats (a guest buys none abroad).
+        for (i, guest) in crate::envoys::guests_today(engine)?.iter().enumerate() {
+            if spoken.contains(&(beat, guest.id.clone())) {
+                continue;
+            }
+            let at_home = engine
+                .store
+                .lock()
+                .living_persona(&guest.home, &guest.home_id)?
+                .is_some();
+            if !at_home {
+                continue;
+            }
+            if let Some(l) = crate::allowance::ledger(engine)?
+                && !l.voiced(&guest.id)
+            {
+                continue;
+            }
+            let slot = u32::try_from(living.len() + i).unwrap_or(u32::MAX);
+            if let Err(e) = take_turn(engine, guest, slot).await {
+                return stop(e);
+            }
         }
         // A15: votes close after the beat, never inside it.
         votes::close_ready(engine)?;
