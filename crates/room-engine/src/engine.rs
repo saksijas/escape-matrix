@@ -212,6 +212,10 @@ pub struct Engine {
     /// When this room's news arrives ([`OuterConfig::news_cadence`] of the
     /// live `room.toml`).
     pub news_cadence: room_core::config::NewsCadence,
+    // v3 Task 2 (R1)
+    /// `[society]` of the live room.toml, read at every start and resume
+    /// (an operational switch, like `traits`): what is on for this room.
+    pub society: room_core::config::SocietyConfig,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -581,10 +585,11 @@ impl Engine {
             traits,                     // v2.2 Task 2
             search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(),        // chronicler
-            chronicler_role: cfg.chronicler_role(), // chronicler role
-            news_per_day: news,                     // news from outside
-            news_cadence: cfg.news_cadence(),       // Brave budget
+            chronicler: cfg.chronicler_on(),          // chronicler
+            chronicler_role: cfg.chronicler_role(),   // chronicler role
+            news_per_day: news,                       // news from outside
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -618,6 +623,7 @@ impl Engine {
             engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
         // v0 Task 6: the sandbox rules as rule.applied v1.
         crate::rules::seed_rules(&mut engine, &started.id)?;
+        crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
 
         for seed in engine.cast.clone() {
             engine.seat_seed(&seed)?;
@@ -794,10 +800,11 @@ impl Engine {
             // v0 Task 11: operational, like the seeds dir.
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(),        // chronicler
-            chronicler_role: cfg.chronicler_role(), // chronicler role
-            news_per_day: news,                     // news from outside
-            news_cadence: cfg.news_cadence(),       // Brave budget
+            chronicler: cfg.chronicler_on(),          // chronicler
+            chronicler_role: cfg.chronicler_role(),   // chronicler role
+            news_per_day: news,                       // news from outside
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -833,6 +840,7 @@ impl Engine {
             crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
             crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
             crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
+            crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -852,6 +860,7 @@ impl Engine {
         crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
         crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
         crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
+        crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
         Ok(engine)
     }
 
@@ -902,7 +911,8 @@ impl Engine {
             chronicler: cfg.chronicler_on(),
             chronicler_role: cfg.chronicler_role(),
             news_per_day: news,
-            news_cadence: cfg.news_cadence(), // Brave budget
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
             killed: false,
             paused: None,
             budget_hold: None,

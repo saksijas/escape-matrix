@@ -60,3 +60,6 @@ pub mod beat;
 pub mod allowance;
 // Reply reaches requester; operator broadcast
 pub mod delivery;
+// v3 Task 2
+pub mod society;
+pub mod wealth;

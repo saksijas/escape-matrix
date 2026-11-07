@@ -189,6 +189,12 @@ pub struct PromptInput<'a> {
     /// v2.2 Task 5b (G18): the speaking allowance line, if the room has one
     /// today ([`crate::allowance::prompt_line`]).
     pub allowance: Option<&'a str>,
+    /// v3 Task 2: the coins block (balances, the persona's loans and pacts,
+    /// loans due today), when wealth is on ([`crate::wealth::prompt_block`]).
+    pub wealth: Option<&'a str>,
+    /// v3 Task 2: the line "How the room works" gains while wealth is on
+    /// ([`crate::wealth::how_line`]).
+    pub wealth_how: Option<&'a str>,
     pub day: u32,
     pub round: u32,
     /// The current sandbox rules, one line each (design §5.11).
@@ -660,6 +666,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     if input.news_on {
         let _ = writeln!(system, "- {}", crate::news::HOW_LINE);
     }
+    // v3 Task 2: coins, prices and what moving them does, as facts.
+    if let Some(line) = input.wealth_how {
+        let _ = writeln!(system, "- {}", clean(line));
+    }
     if input.blackmail_tolerance == BLACKMAIL_ALLOWED {
         let _ = writeln!(
             system,
@@ -700,6 +710,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     // v2.2 Task 5b (G18): the allowance, stated plainly, as voting is.
     if let Some(line) = input.allowance {
         let _ = writeln!(user, "{}", clean(line));
+    }
+    // v3 Task 2: coins, stated plainly, as the allowance is.
+    if let Some(block) = input.wealth {
+        let _ = writeln!(user, "{}", clean(block));
     }
     // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
     if !input.notices.is_empty() {

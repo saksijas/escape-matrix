@@ -100,6 +100,8 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     // v2.2 Task 5b (G18): a room with the speaking allowance grants
     // `give_floor` to whoever lacks it (founders, newborns, a live room).
     crate::allowance::grant(engine)?;
+    // v3 Task 2: the wealth tools, once per living resident.
+    crate::society::grant(engine)?;
     let day = engine.day;
     engine.round = 1;
     // v0 Task 8: a day that was started and never ended (crash, kill,
@@ -130,6 +132,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     )
                     .day(day),
             )?;
+            // v3 Task 2: seed, income, tax and loans due, right after
+            // `day.started`.
+            crate::wealth::day_start(engine, &started.id)?;
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -141,6 +146,16 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             (None, Some(started.ts), std::collections::BTreeSet::new())
         }
     };
+    // v3 Task 2: a day that stopped between `day.started` and its first
+    // turn records what the day start had not (each step skips its own).
+    if let Some(seq) = started_seq
+        && spoken.is_empty()
+    {
+        let cause = engine.store.lock().event_id_at(seq)?;
+        if let Some(cause) = cause {
+            crate::wealth::day_start(engine, &cause)?;
+        }
+    }
     // News from outside: a day that stopped between `day.started` and its
     // news (crash, kill) asks again before its first turn, never later.
     if started_seq.is_some() && spoken.is_empty() {

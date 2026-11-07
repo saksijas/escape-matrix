@@ -82,3 +82,78 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
+
+// v3 Task 2
+impl Store {
+    /// The author of commons note `note_id` in `room`, or `None` when the
+    /// room has no such note (a citation of another room's note names
+    /// nobody here).
+    pub fn commons_author(
+        &self,
+        room: &RoomId,
+        note_id: &str,
+    ) -> Result<Option<room_core::id::PersonaId>, StoreError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT persona_id FROM commons WHERE session_id = ?1 AND note_id = ?2",
+                [room.as_str(), note_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(room_core::id::PersonaId::new))
+    }
+}
+
+// v3 Task 2
+impl Store {
+    /// Events of the given `kinds` recorded in `room` under sim `day`, in
+    /// `seq` order (the envelope's `day`).
+    pub fn events_on_day(
+        &self,
+        room: &RoomId,
+        kinds: &[&str],
+        day: u32,
+    ) -> Result<Vec<room_core::event::Event>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(vec![]);
+        }
+        let marks = vec!["?"; kinds.len()].join(", ");
+        let sql = format!(
+            "SELECT json FROM events WHERE kind IN ({marks}) AND session_id = ?{a} \
+             AND json_extract(json, '$.day') = ?{b} ORDER BY seq",
+            a = kinds.len() + 1,
+            b = kinds.len() + 2
+        );
+        let mut params: Vec<&str> = kinds.to_vec();
+        params.push(room.as_str());
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(
+                params
+                    .iter()
+                    .map(|p| rusqlite::types::Value::Text((*p).to_owned()))
+                    .chain([rusqlite::types::Value::Integer(i64::from(day))]),
+            ),
+            |r| r.get::<_, String>(0),
+        )?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+}
+
+// v3 Task 2
+impl Store {
+    /// The id of the event at `seq` (a resumed day's `day.started` is known
+    /// by its seq).
+    pub fn event_id_at(&self, seq: i64) -> Result<Option<room_core::id::EventId>, StoreError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn()
+            .query_row("SELECT id FROM events WHERE seq = ?1", [seq], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(room_core::id::EventId::new))
+    }
+}

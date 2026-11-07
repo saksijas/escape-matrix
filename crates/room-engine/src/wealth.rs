@@ -1,0 +1,958 @@
+//! v3 Task 2 (wealth design; plan R4..R7, R20): coins.
+//!
+//! A room with `[society] wealth = true` has the room rule `economy`
+//! ([`crate::rules::v3_economy`]) and a coin ledger folded from the log
+//! (`wealth_ledger`; a balance is the sum of an account's deltas). Coins are
+//! minted in exactly three ways: a `seed` (a resident with no ledger row
+//! ever), the daily `income`, and a `citation` (someone else cites your
+//! note). Personas move or promise coins with `pay`, `lend`, `pact` and
+//! `accept_pact`; a refusal is a plain tool result and records nothing.
+//!
+//! Everything here is derived from the log, so a resumed day and a replay
+//! agree: [`day_start`] skips whatever the day already recorded.
+//!
+//! What a prompt shows ([`prompt_block`], [`how_line`]): balances, the
+//! persona's own loans and pacts, loans due today, and the prices. Never
+//! who earned a coin from whom.
+
+use std::collections::BTreeMap;
+
+use room_core::event::{Actor, Event};
+use room_core::id::{EventId, PersonaId, prefix};
+use room_core::kinds::{
+    Account, Act, CommonsNoted, EventKind, LoanDue, LoanMade, LoanRepaid, MintWhy, PactAccepted,
+    PactProposed, PaySide, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid, WealthTaxed,
+};
+use room_tools::tools::{ACCEPT_PACT, LEND, PACT, PAY, example};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::engine::{Engine, EngineError};
+use crate::prompt::{cap, one_line};
+use crate::votes::CallSite;
+
+pub use crate::rules::ECONOMY_RULE;
+
+/// The actor of every system wealth event.
+pub const ACTOR: &str = "wealth";
+/// The longest memo of a payment, in characters.
+pub const MEMO_MAX: usize = 200;
+/// The longest terms of a loan.
+pub const LOAN_TERMS_MAX: usize = 300;
+/// The longest terms of a pact.
+pub const PACT_TERMS_MAX: usize = 500;
+/// A loan falls due at most this many days after the day it is made.
+pub const LOAN_DAYS_MAX: u32 = 30;
+/// Pacts one persona may propose in a day.
+pub const PACTS_PER_DAY: u32 = 3;
+/// A name in a coins line is cut to this many characters.
+const NAME_CAP: usize = 40;
+
+// v3 Task 2 (R4)
+/// The `economy` rule's value: prices and income. Survival numbers and the
+/// founding cost are code constants, not rule fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Economy {
+    /// Coins a resident is seeded with.
+    pub start: u32,
+    /// Coins every resident gets at each day start.
+    pub income: u32,
+    /// Coins an author gets when another resident cites its note.
+    pub cite: u32,
+    /// The most citations of one note that pay in a day.
+    pub cite_cap: u32,
+    /// A beat beyond a persona's free ones.
+    pub beat: u32,
+    /// Each note after the first in a beat.
+    pub note: u32,
+    pub web_search: u32,
+    /// A letter to Mustafa (`contact_user`).
+    pub email: u32,
+    /// A child, paid by both parents.
+    pub birth: u32,
+    /// What a child starts with, from the treasury.
+    pub child_start: u32,
+}
+
+impl Economy {
+    /// The value a room is seeded with (the wealth design's table).
+    pub const DEFAULT: Economy = Economy {
+        start: 10,
+        income: 2,
+        cite: 1,
+        cite_cap: 3,
+        beat: 2,
+        note: 1,
+        web_search: 3,
+        email: 5,
+        birth: 20,
+        child_start: 10,
+    };
+
+    /// The rule value as JSON.
+    pub fn to_value(self) -> Value {
+        serde_json::to_value(self).expect("an Economy serialises")
+    }
+}
+
+/// The room's `economy`, or `None` when it has no such rule.
+pub fn economy(engine: &Engine) -> Result<Option<Economy>, EngineError> {
+    let Some((_, value)) = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, ECONOMY_RULE)?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|e| EngineError::Rules(format!("rule `economy` does not fit its schema: {e}")))
+}
+
+/// The ledger account of a persona.
+pub fn account(p: &PersonaId) -> Account {
+    Account::Persona(p.clone())
+}
+
+/// `p`'s balance, or the store's error.
+pub fn try_balance(engine: &Engine, p: &PersonaId) -> Result<i64, EngineError> {
+    Ok(engine.store.lock().balance(&engine.room_id, &account(p))?)
+}
+
+/// `p`'s balance in coins. A store error reads as 0 here (the callers that
+/// can fail use [`try_balance`]).
+pub fn balance(engine: &Engine, p: &PersonaId) -> i64 {
+    try_balance(engine, p).unwrap_or(0)
+}
+
+fn message(text: String) -> Value {
+    json!({ "message": text })
+}
+
+fn failed(text: String) -> Result<(ToolOutcome, Value), EngineError> {
+    Ok((ToolOutcome::Failed, message(text)))
+}
+
+fn system(engine: &Engine, body: EventKind) -> room_core::event::NewEvent {
+    engine.event_now(Actor::system(ACTOR), body)
+}
+
+// ------------------------------------------------------------- loans etc
+
+/// One loan as the log has it.
+#[derive(Debug, Clone)]
+struct Loan {
+    made: LoanMade,
+    made_seq: u64,
+    repaid: bool,
+    due_recorded_on: Vec<u32>,
+}
+
+fn loans(engine: &Engine) -> Result<Vec<Loan>, EngineError> {
+    let events = engine.store.lock().society_events(
+        &["loan.made", "loan.due", "loan.repaid"],
+        Some(&engine.room_id),
+    )?;
+    let mut out: Vec<Loan> = vec![];
+    for e in events {
+        match e.body {
+            EventKind::LoanMade(made) => out.push(Loan {
+                made,
+                made_seq: e.seq,
+                repaid: false,
+                due_recorded_on: vec![],
+            }),
+            EventKind::LoanRepaid(LoanRepaid { loan_id }) => {
+                if let Some(l) = out.iter_mut().find(|l| l.made.loan_id == loan_id) {
+                    l.repaid = true;
+                }
+            }
+            EventKind::LoanDue(LoanDue { loan_id, .. }) => {
+                if let (Some(l), Some(day)) =
+                    (out.iter_mut().find(|l| l.made.loan_id == loan_id), e.day)
+                {
+                    l.due_recorded_on.push(day);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// One pact as the log has it.
+#[derive(Debug, Clone)]
+struct PactRow {
+    proposed: PactProposed,
+    accepted: bool,
+}
+
+fn pacts(engine: &Engine) -> Result<Vec<PactRow>, EngineError> {
+    let events = engine
+        .store
+        .lock()
+        .society_events(&["pact.proposed", "pact.accepted"], Some(&engine.room_id))?;
+    let mut out: Vec<PactRow> = vec![];
+    for e in events {
+        match e.body {
+            EventKind::PactProposed(proposed) => out.push(PactRow {
+                proposed,
+                accepted: false,
+            }),
+            EventKind::PactAccepted(PactAccepted { pact_id, .. }) => {
+                if let Some(p) = out.iter_mut().find(|p| p.proposed.pact_id == pact_id) {
+                    p.accepted = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+// ------------------------------------------------------------ day start
+
+/// The standing income tax: `(rate, to)` of the latest passed `tax` act
+/// whose base is income (a rate of 0 repeals), if any.
+fn income_tax(engine: &Engine) -> Result<Option<(f64, TaxTo)>, EngineError> {
+    let events = engine
+        .store
+        .lock()
+        .society_events(&["act.proposed", "act.passed"], Some(&engine.room_id))?;
+    let mut proposed: BTreeMap<String, Act> = BTreeMap::new();
+    let mut standing = None;
+    for e in events {
+        match e.body {
+            EventKind::ActProposed(p) => {
+                proposed.insert(p.vote_id.to_string(), p.act);
+            }
+            EventKind::ActPassed(p) => {
+                if let Some(Act::Tax {
+                    rate,
+                    from: TaxBase::Income,
+                    to,
+                }) = proposed.get(p.vote_id.as_str())
+                {
+                    let rate = rate.get().clamp(0.0, 1.0);
+                    standing = (rate > 0.0).then_some((rate, *to));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(standing)
+}
+
+/// Run at each day's start, right after `day.started` (and again on a
+/// resumed day that has not begun speaking): the seed for every resident
+/// without a ledger row, the day's income, the standing income tax, and
+/// `loan.due` for the loans falling due today. Idempotent: each step skips
+/// what the day already recorded.
+pub fn day_start(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
+    if !engine.society.wealth {
+        return Ok(());
+    }
+    let Some(eco) = economy(engine)? else {
+        return Ok(());
+    };
+    let day = engine.day;
+    let room = engine.room_id.clone();
+    let living: Vec<PersonaId> = engine
+        .store
+        .lock()
+        .living_personas(&room)?
+        .into_iter()
+        .map(|p| p.persona_id)
+        .collect();
+    // 1. seed_missing: no ledger row ever in this room.
+    if eco.start > 0 {
+        let touched = engine.store.lock().balances(&room)?;
+        for p in &living {
+            let key = room_store::account_key(&account(p));
+            if touched.contains_key(&key) {
+                continue;
+            }
+            mint(engine, p, eco.start, MintWhy::Seed, cause)?;
+        }
+    }
+    // 2. income, in seat order, once a day each.
+    let today =
+        engine
+            .store
+            .lock()
+            .events_on_day(&room, &["wealth.minted", "wealth.taxed"], day)?;
+    let mut income_today: BTreeMap<PersonaId, u32> = BTreeMap::new();
+    for e in &today {
+        if let EventKind::WealthMinted(m) = &e.body {
+            if let (MintWhy::Income, Account::Persona(p)) = (m.why, &m.to) {
+                *income_today.entry(p.clone()).or_default() += m.amount;
+            }
+        }
+    }
+    if eco.income > 0 {
+        for p in &living {
+            if income_today.contains_key(p) {
+                continue;
+            }
+            mint(engine, p, eco.income, MintWhy::Income, cause)?;
+            income_today.insert(p.clone(), eco.income);
+        }
+    }
+    // 3. the standing income tax, once a day.
+    let taxed_today = today.iter().any(|e| {
+        matches!(&e.body, EventKind::WealthTaxed(t) if t.from == TaxBase::Income && t.vote_id.is_none())
+    });
+    if !taxed_today && let Some((rate, to)) = income_tax(engine)? {
+        tax_income(engine, &living, &income_today, rate, to, cause)?;
+    }
+    // 4. loans falling due today and not yet repaid.
+    for l in loans(engine)? {
+        if l.made.due_day == day && !l.repaid && !l.due_recorded_on.contains(&day) {
+            let body = EventKind::LoanDue(LoanDue {
+                loan_id: l.made.loan_id.clone(),
+                lender: l.made.lender.clone(),
+                borrower: l.made.borrower.clone(),
+                owed: l.made.amount,
+            });
+            engine.append(system(engine, body).caused_by(cause.clone()))?;
+        }
+    }
+    Ok(())
+}
+
+fn mint(
+    engine: &mut Engine,
+    to: &PersonaId,
+    amount: u32,
+    why: MintWhy,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let body = EventKind::WealthMinted(WealthMinted {
+        to: account(to),
+        amount,
+        why,
+        note_id: None,
+        cited_by: None,
+    });
+    engine.append(system(engine, body).caused_by(cause.clone()))?;
+    Ok(())
+}
+
+/// R5: taken per persona = `floor(rate × income)`; to the treasury, or
+/// split equally (floor) among the residents with the remainder to the
+/// treasury.
+fn tax_income(
+    engine: &mut Engine,
+    living: &[PersonaId],
+    income: &BTreeMap<PersonaId, u32>,
+    rate: f64,
+    to: TaxTo,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let mut taken: BTreeMap<PersonaId, u32> = BTreeMap::new();
+    for p in living {
+        let base = f64::from(income.get(p).copied().unwrap_or(0));
+        // `+ 1e-9` keeps 0.1 × 10 from floating down to 0.
+        let cut = ((rate * base) + 1e-9).floor();
+        let cut = if cut.is_finite() && cut >= 0.0 {
+            // Truncation is the floor taken just above; the cut never
+            // exceeds the base, a u32.
+            cut as u32
+        } else {
+            0
+        };
+        if cut > 0 {
+            taken.insert(p.clone(), cut);
+        }
+    }
+    let total: u32 = taken.values().sum();
+    if total == 0 {
+        return Ok(());
+    }
+    let (shares, treasury) = match to {
+        TaxTo::Treasury => (BTreeMap::new(), total),
+        TaxTo::EqualShares => {
+            let n = u32::try_from(living.len()).unwrap_or(u32::MAX).max(1);
+            let each = total / n;
+            let shares: BTreeMap<PersonaId, u32> = if each > 0 {
+                living.iter().map(|p| (p.clone(), each)).collect()
+            } else {
+                BTreeMap::new()
+            };
+            (shares, total - each * n)
+        }
+    };
+    let finite = room_core::json::Finite::new(rate)
+        .map_err(|_| EngineError::Rules("an income tax rate was not finite".into()))?;
+    let body = EventKind::WealthTaxed(WealthTaxed {
+        vote_id: None,
+        from: TaxBase::Income,
+        rate: finite,
+        to,
+        taken,
+        shares,
+        treasury,
+    });
+    engine.append(system(engine, body).caused_by(cause.clone()))?;
+    Ok(())
+}
+
+// ----------------------------------------------------------- citations
+
+/// After a `commons.noted`: each cited note of this room authored by a
+/// living resident other than the citer mints `cite` coins for its author,
+/// while that note has minted fewer than `cite_cap` today.
+pub fn on_note(engine: &mut Engine, note_event: &Event) -> Result<(), EngineError> {
+    if !engine.society.wealth {
+        return Ok(());
+    }
+    let EventKind::CommonsNoted(CommonsNoted { persona, cites, .. }) = &note_event.body else {
+        return Ok(());
+    };
+    let Some(eco) = economy(engine)? else {
+        return Ok(());
+    };
+    if eco.cite == 0 || eco.cite_cap == 0 {
+        return Ok(());
+    }
+    let room = engine.room_id.clone();
+    for note_id in cites {
+        let author = engine.store.lock().commons_author(&room, note_id)?;
+        let Some(author) = author else { continue };
+        if author == *persona
+            || engine
+                .store
+                .lock()
+                .living_persona(&room, &author)?
+                .is_none()
+        {
+            continue;
+        }
+        let minted_today = engine
+            .store
+            .lock()
+            .events_on_day(&room, &["wealth.minted"], engine.day)?
+            .iter()
+            .filter(|e| {
+                matches!(&e.body, EventKind::WealthMinted(m)
+                    if m.why == MintWhy::Citation && m.note_id.as_deref() == Some(note_id.as_str()))
+            })
+            .count();
+        if u32::try_from(minted_today).unwrap_or(u32::MAX) >= eco.cite_cap {
+            continue;
+        }
+        let body = EventKind::WealthMinted(WealthMinted {
+            to: account(&author),
+            amount: eco.cite,
+            why: MintWhy::Citation,
+            note_id: Some(note_id.clone()),
+            cited_by: Some(persona.clone()),
+        });
+        let mut new = system(engine, body).caused_by(note_event.id.clone());
+        if let Some(turn) = &note_event.turn_id {
+            new = new.turn(turn.clone());
+        }
+        engine.append(new)?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ the tools
+
+fn str_arg(args: &Value, key: &str) -> String {
+    args.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+fn int_arg(args: &Value, key: &str) -> Option<i64> {
+    args.get(key).and_then(Value::as_i64)
+}
+
+/// Why wealth tools do nothing in a room without coins.
+fn no_coins(tool: &str) -> Result<(ToolOutcome, Value), EngineError> {
+    failed(format!(
+        "There are no coins in this room, so {tool} did nothing."
+    ))
+}
+
+/// A resident of the room named `to`, other than the caller: its name, or
+/// the refusal to return.
+fn counterpart(
+    engine: &Engine,
+    site: &CallSite<'_>,
+    tool: &str,
+    to: &str,
+    done: &str,
+) -> Result<Result<(PersonaId, String), String>, EngineError> {
+    let shape = format!("{tool} {}", example(tool));
+    if to.is_empty() {
+        return Ok(Err(format!(
+            "{tool} needs the id of a persona of the room; {done}. Call it like {shape}."
+        )));
+    }
+    if to == site.persona.as_str() {
+        return Ok(Err(format!(
+            "You cannot {tool} yourself; {done}. Call it like {shape}."
+        )));
+    }
+    let living = engine.store.lock().living_personas(&engine.room_id)?;
+    if let Some(p) = living.iter().find(|p| p.persona_id.as_str() == to) {
+        return Ok(Ok((p.persona_id.clone(), p.name.clone())));
+    }
+    let others: Vec<String> = living
+        .iter()
+        .filter(|p| p.persona_id != *site.persona)
+        .map(|p| p.persona_id.to_string())
+        .collect();
+    Ok(Err(format!(
+        "There is no one in the room with the id {}, so {done}. You can use: {}. Call it like \
+         {shape}.",
+        one_line(&cap(to)),
+        if others.is_empty() {
+            "no one".to_owned()
+        } else {
+            others.join(", ")
+        }
+    )))
+}
+
+/// The amount of a `pay` or `lend`, checked against the caller's balance:
+/// the whole number, or the refusal.
+fn amount_of(
+    engine: &Engine,
+    site: &CallSite<'_>,
+    tool: &str,
+    args: &Value,
+    done: &str,
+) -> Result<Result<u32, String>, EngineError> {
+    let shape = format!("{tool} {}", example(tool));
+    let Some(n) = int_arg(args, "amount") else {
+        return Ok(Err(format!(
+            "{tool} needs `amount`, a whole number of coins; {done}. Call it like {shape}."
+        )));
+    };
+    if n < 1 {
+        return Ok(Err(format!(
+            "The amount must be at least 1 coin; {done}. Call it like {shape}."
+        )));
+    }
+    let have = try_balance(engine, site.persona)?;
+    if n > have {
+        return Ok(Err(format!(
+            "{done}: you have {have} coins and {n} is more than that. Call it like {shape}."
+        )));
+    }
+    Ok(Ok(u32::try_from(n).unwrap_or(u32::MAX)))
+}
+
+/// A deferred `pay`: the `tool.result` outcome and value.
+pub(crate) fn pay(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    if economy(engine)?.is_none() || !engine.society.wealth {
+        return no_coins(PAY);
+    }
+    let done = "nothing was paid";
+    let (target, target_name) = match counterpart(engine, site, PAY, &str_arg(args, "to"), done)? {
+        Ok(t) => t,
+        Err(m) => return failed(m),
+    };
+    let amount = match amount_of(engine, site, PAY, args, done)? {
+        Ok(n) => n,
+        Err(m) => return failed(m),
+    };
+    let memo = args
+        .get("memo")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let chars = memo.chars().count();
+    if chars > MEMO_MAX {
+        return failed(format!(
+            "The memo is {chars} characters and at most {MEMO_MAX} fit; {done}. Shorten it and \
+             pay again."
+        ));
+    }
+    let paid = engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::WealthPaid(WealthPaid {
+                    transfer_id: engine.ids().next_id(prefix::TRANSFER),
+                    from: account(site.persona),
+                    to: account(&target),
+                    amount,
+                    memo,
+                    side: PaySide::Both,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    repay_covered(engine, site.persona, &target, &paid.id)?;
+    let left = try_balance(engine, site.persona)?;
+    Ok((
+        ToolOutcome::Ok,
+        message(format!(
+            "Paid {} ({target}) {amount} coins. You have {left} coins.",
+            one_line(&cap(&target_name))
+        )),
+    ))
+}
+
+/// `loan.repaid` for each open loan from `payer` to `payee` that the
+/// payments since it was made now cover.
+fn repay_covered(
+    engine: &mut Engine,
+    payer: &PersonaId,
+    payee: &PersonaId,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let open: Vec<Loan> = loans(engine)?
+        .into_iter()
+        .filter(|l| !l.repaid && l.made.lender == *payee && l.made.borrower == *payer)
+        .collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    let payments = engine
+        .store
+        .lock()
+        .society_events(&["wealth.paid"], Some(&engine.room_id))?;
+    for l in open {
+        let paid: u64 = payments
+            .iter()
+            .filter(|e| e.seq > l.made_seq)
+            .filter_map(|e| match &e.body {
+                EventKind::WealthPaid(p)
+                    if p.side != PaySide::Credit
+                        && p.from == account(payer)
+                        && p.to == account(payee) =>
+                {
+                    Some(u64::from(p.amount))
+                }
+                _ => None,
+            })
+            .sum();
+        if paid >= u64::from(l.made.amount) {
+            let body = EventKind::LoanRepaid(LoanRepaid {
+                loan_id: l.made.loan_id.clone(),
+            });
+            engine.append(system(engine, body).caused_by(cause.clone()))?;
+        }
+    }
+    Ok(())
+}
+
+/// A deferred `lend`.
+pub(crate) fn lend(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    if economy(engine)?.is_none() || !engine.society.wealth {
+        return no_coins(LEND);
+    }
+    let done = "nothing was lent";
+    let (target, target_name) = match counterpart(engine, site, LEND, &str_arg(args, "to"), done)? {
+        Ok(t) => t,
+        Err(m) => return failed(m),
+    };
+    let amount = match amount_of(engine, site, LEND, args, done)? {
+        Ok(n) => n,
+        Err(m) => return failed(m),
+    };
+    let today = engine.day;
+    let shape = format!("{LEND} {}", example(LEND));
+    let due = int_arg(args, "due_day").and_then(|d| u32::try_from(d).ok());
+    let Some(due_day) = due.filter(|d| *d > today && *d <= today + LOAN_DAYS_MAX) else {
+        return failed(format!(
+            "`due_day` must be a day after today (day {today}) and at most {LOAN_DAYS_MAX} days \
+             on; {done}. Call it like {shape}."
+        ));
+    };
+    let terms = args
+        .get("terms")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let chars = terms.chars().count();
+    if chars > LOAN_TERMS_MAX {
+        return failed(format!(
+            "The terms are {chars} characters and at most {LOAN_TERMS_MAX} fit; {done}."
+        ));
+    }
+    let loan_id = engine.ids().next_id(prefix::LOAN);
+    engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::LoanMade(LoanMade {
+                    loan_id: loan_id.clone(),
+                    lender: site.persona.clone(),
+                    borrower: target.clone(),
+                    amount,
+                    due_day,
+                    terms,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    let left = try_balance(engine, site.persona)?;
+    Ok((
+        ToolOutcome::Ok,
+        message(format!(
+            "Lent {} ({target}) {amount} coins as {loan_id}, due day {due_day}. Nothing \
+             enforces it. You have {left} coins.",
+            one_line(&cap(&target_name))
+        )),
+    ))
+}
+
+/// A deferred `pact`.
+pub(crate) fn pact(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    if economy(engine)?.is_none() || !engine.society.wealth {
+        return no_coins(PACT);
+    }
+    let done = "no pact was proposed";
+    let (target, target_name) = match counterpart(engine, site, PACT, &str_arg(args, "with"), done)?
+    {
+        Ok(t) => t,
+        Err(m) => return failed(m),
+    };
+    let terms = str_arg(args, "terms");
+    let chars = terms.chars().count();
+    if !(1..=PACT_TERMS_MAX).contains(&chars) {
+        return failed(format!(
+            "The terms must be 1 to {PACT_TERMS_MAX} characters (yours are {chars}); {done}. \
+             Call it like {PACT} {}.",
+            example(PACT)
+        ));
+    }
+    let proposed_today = engine
+        .store
+        .lock()
+        .events_on_day(&engine.room_id, &["pact.proposed"], engine.day)?
+        .iter()
+        .filter(|e| matches!(&e.body, EventKind::PactProposed(p) if p.by == *site.persona))
+        .count();
+    if u32::try_from(proposed_today).unwrap_or(u32::MAX) >= PACTS_PER_DAY {
+        return Ok((
+            ToolOutcome::Clamped,
+            message(format!(
+                "You can propose {PACTS_PER_DAY} pacts a day and have proposed them, so this \
+                 one was not proposed. You can propose again tomorrow."
+            )),
+        ));
+    }
+    let pact_id = engine.ids().next_id(prefix::PACT);
+    engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::PactProposed(PactProposed {
+                    pact_id: pact_id.clone(),
+                    by: site.persona.clone(),
+                    with: target.clone(),
+                    terms,
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        message(format!(
+            "Proposed {pact_id} to {} ({target}). It binds only by agreement; they see it and \
+             can accept it with accept_pact.",
+            one_line(&cap(&target_name))
+        )),
+    ))
+}
+
+/// A deferred `accept_pact`.
+pub(crate) fn accept_pact(
+    engine: &mut Engine,
+    site: &CallSite<'_>,
+    args: &Value,
+) -> Result<(ToolOutcome, Value), EngineError> {
+    if economy(engine)?.is_none() || !engine.society.wealth {
+        return no_coins(ACCEPT_PACT);
+    }
+    let id = str_arg(args, "id");
+    let all = pacts(engine)?;
+    let open: Vec<&PactRow> = all
+        .iter()
+        .filter(|p| !p.accepted && p.proposed.with == *site.persona)
+        .collect();
+    let Some(row) = open.iter().find(|p| p.proposed.pact_id == id) else {
+        let listed: Vec<String> = open.iter().map(|p| p.proposed.pact_id.clone()).collect();
+        return failed(format!(
+            "No pact {} is waiting for you to accept, so nothing was accepted. {} Call it like \
+             {ACCEPT_PACT} {}.",
+            one_line(&cap(&id)),
+            if listed.is_empty() {
+                "No pact is waiting for you.".to_owned()
+            } else {
+                format!("Waiting for you: {}.", listed.join(", "))
+            },
+            example(ACCEPT_PACT)
+        ));
+    };
+    let by = row.proposed.by.clone();
+    engine.append(
+        engine
+            .event_now(
+                site.actor.clone(),
+                EventKind::PactAccepted(PactAccepted {
+                    pact_id: id.clone(),
+                    by: site.persona.clone(),
+                }),
+            )
+            .turn(site.turn_id.clone())
+            .caused_by(site.called.clone()),
+    )?;
+    Ok((
+        ToolOutcome::Ok,
+        message(format!(
+            "You accepted {id} with {by}. It binds only by agreement."
+        )),
+    ))
+}
+
+// ------------------------------------------------------------- prompts
+
+/// A name for a coins line: one line, cut short.
+fn short_name(name: &str) -> String {
+    let one = one_line(name);
+    let mut out: String = one.chars().take(NAME_CAP).collect();
+    if one.chars().count() > NAME_CAP {
+        out.push('…');
+    }
+    out
+}
+
+/// The wealth block of `persona`'s turn prompt, `None` when wealth is off.
+pub fn prompt_block(engine: &Engine, persona: &PersonaId) -> Result<Option<String>, EngineError> {
+    if !engine.society.wealth || economy(engine)?.is_none() {
+        return Ok(None);
+    }
+    let room = &engine.room_id;
+    let living = engine.store.lock().living_personas(room)?;
+    let names: BTreeMap<PersonaId, String> = living
+        .iter()
+        .map(|p| (p.persona_id.clone(), short_name(&p.name)))
+        .collect();
+    let name_of = |p: &PersonaId| {
+        names
+            .get(p)
+            .cloned()
+            .unwrap_or_else(|| short_name(p.as_str()))
+    };
+    let balances = engine.store.lock().balances(room)?;
+    let coins = |p: &PersonaId| {
+        balances
+            .get(&room_store::account_key(&account(p)))
+            .copied()
+            .unwrap_or(0)
+    };
+    let treasury = balances.get("treasury").copied().unwrap_or(0);
+    let list: Vec<String> = living
+        .iter()
+        .map(|p| format!("{} {}", name_of(&p.persona_id), coins(&p.persona_id)))
+        .collect();
+    let mut lines = vec![format!(
+        "Coins (everyone sees everyone's): you have {}. {}. Treasury: {treasury}.",
+        coins(persona),
+        list.join(", ")
+    )];
+    let all_loans = loans(engine)?;
+    let mut mine: Vec<String> = vec![];
+    for l in all_loans.iter().filter(|l| !l.repaid) {
+        if l.made.borrower == *persona {
+            mine.push(format!(
+                "you owe {} {} by day {}.",
+                name_of(&l.made.lender),
+                l.made.amount,
+                l.made.due_day
+            ));
+        } else if l.made.lender == *persona {
+            mine.push(format!(
+                "{} owes you {} by day {}.",
+                name_of(&l.made.borrower),
+                l.made.amount,
+                l.made.due_day
+            ));
+        }
+    }
+    if !mine.is_empty() {
+        lines.push(format!("Your loans: {}", mine.join(" ")));
+    }
+    let mut kept: Vec<String> = vec![];
+    for p in pacts(engine)? {
+        let other = if p.proposed.by == *persona {
+            &p.proposed.with
+        } else if p.proposed.with == *persona {
+            &p.proposed.by
+        } else {
+            continue;
+        };
+        kept.push(format!(
+            "with {} ({}, {}): {}",
+            name_of(other),
+            p.proposed.pact_id,
+            if p.accepted { "accepted" } else { "proposed" },
+            one_line(&cap(&p.proposed.terms))
+        ));
+    }
+    if !kept.is_empty() {
+        lines.push(format!("Your pacts: {}", kept.join("; ")));
+    }
+    let due: Vec<String> = all_loans
+        .iter()
+        .filter(|l| !l.repaid && l.due_recorded_on.contains(&engine.day))
+        .map(|l| {
+            format!(
+                "{} owes {} {} coins.",
+                name_of(&l.made.borrower),
+                name_of(&l.made.lender),
+                l.made.amount
+            )
+        })
+        .collect();
+    if !due.is_empty() {
+        lines.push(format!("Due today: {}", due.join(" ")));
+    }
+    Ok(Some(lines.join("\n")))
+}
+
+/// The line "How the room works" gains while wealth is on, with the rule's
+/// numbers; `None` when it is off.
+pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
+    if !engine.society.wealth {
+        return Ok(None);
+    }
+    let Some(e) = economy(engine)? else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "Coins: everyone gets {} at the start of each day; when someone else cites your note \
+         on the commons you get {} (at most {} a note a day). pay, lend and pact move or \
+         promise coins; nothing enforces a loan or a pact. Prices: a beat beyond your free \
+         ones {}, each note after the first in a beat {}, web_search {}, a letter to Mustafa \
+         {}, a child {} paid by both parents. Whoever ends three days in a row with 0 coins \
+         or less leaves the room with nothing, unless that would leave fewer than three.",
+        e.income, e.cite, e.cite_cap, e.beat, e.note, e.web_search, e.email, e.birth
+    )))
+}

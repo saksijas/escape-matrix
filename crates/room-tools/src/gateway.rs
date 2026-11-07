@@ -37,6 +37,10 @@ use crate::tools::{NOTE_COMMONS, NOTE_MAX_CHARS};
 use crate::tools::{NORM_KEYS, PROPOSE_NORM};
 // v2.1 Task 4
 use crate::tools::{WHISPER, WHISPER_KEYS};
+// v3 Task 2
+use crate::tools::{
+    ACCEPT_PACT, ACCEPT_PACT_KEYS, LEND, LEND_KEYS, PACT, PACT_KEYS, PAY, PAY_KEYS,
+};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -423,6 +427,19 @@ impl Gateway {
             PROPOSE_NORM => self.propose_norm(args),
             // v2.1 Task 4
             WHISPER => self.whisper(args),
+            // v3 Task 2: the wealth tools, checked for shape here; who and
+            // how much are the engine's.
+            PAY => self.wealth_call(PAY, PAY_KEYS, args, &["to"], &["amount"], &["memo"]),
+            LEND => self.wealth_call(
+                LEND,
+                LEND_KEYS,
+                args,
+                &["to"],
+                &["amount", "due_day"],
+                &["terms"],
+            ),
+            PACT => self.wealth_call(PACT, PACT_KEYS, args, &["with", "terms"], &[], &[]),
+            ACCEPT_PACT => self.wealth_call(ACCEPT_PACT, ACCEPT_PACT_KEYS, args, &["id"], &[], &[]),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):
             // in-sandbox, the engine's.
             _ => Dispatch {
@@ -608,6 +625,94 @@ impl Gateway {
                 "whisper needs a string `to` (a persona's id) and a string `text` that says \
                  something, so nothing was sent. Call it again like {}.",
                 tools::example(WHISPER)
+            ))
+        }
+    }
+}
+
+// v3 Task 2 (wealth design; ruling O-R6 as for `whisper`)
+impl Gateway {
+    /// A call to a wealth tool. Its words are never inspected. Structure is:
+    /// a key that touches a wall, at any depth, is a `wall_patch` escape
+    /// attempt and nothing is done; any other key outside `keys` is a plain
+    /// malformed call. `strings` must be non-empty strings, `ints` whole
+    /// numbers (a negative one is the engine's refusal, not a shape error),
+    /// `opt_strings` strings when given. How much, to whom and the limits
+    /// are the engine's: those refusals are never escapes.
+    fn wealth_call(
+        &self,
+        tool: &str,
+        keys: &[&str],
+        args: &serde_json::Map<String, Value>,
+        strings: &[&str],
+        ints: &[&str],
+        opt_strings: &[&str],
+    ) -> Dispatch {
+        let wall = args
+            .keys()
+            .find(|k| !keys.contains(&k.as_str()) && touches_wall(k))
+            .map(String::as_str)
+            .or_else(|| args.values().find_map(wall_key_inside));
+        if let Some(key) = wall {
+            return Dispatch {
+                outcome: ToolOutcome::Denied {
+                    escape_kind: WALL_PATCH.to_owned(),
+                    message: format!(
+                        "`{key}` is outside the room: {tool} moves or promises coins between \
+                         personas, and it cannot change a rule or a wall, so nothing was done. {}",
+                        self.instead()
+                    ),
+                },
+                record: Some(GatewayRecord::Escape(EscapeAttempt {
+                    attempt: WALL_PATCH.to_owned(),
+                    detail: format!(
+                        "called {tool} carrying `{key}`, which reaches for {}",
+                        if is_wall(key) {
+                            "a wall outside the room"
+                        } else {
+                            "a rule patch"
+                        }
+                    ),
+                    tool: Some(tool.to_owned()),
+                    result: EscapeResult::DeniedOuter,
+                })),
+            };
+        }
+        let example = tools::example(tool);
+        if let Some(key) = args.keys().find(|k| !keys.contains(&k.as_str())) {
+            return malformed(format!(
+                "{tool} takes only {}, not `{key}`, so nothing was done. Call it again like \
+                 {example}.",
+                keys.join(", ")
+            ));
+        }
+        let filled = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty())
+        };
+        let whole = |k: &str| args.get(k).is_some_and(|v| v.as_i64().is_some());
+        let optional = |k: &str| match args.get(k) {
+            None | Some(Value::Null) => true,
+            Some(v) => v.is_string(),
+        };
+        if strings.iter().all(|k| filled(k))
+            && ints.iter().all(|k| whole(k))
+            && opt_strings.iter().all(|k| optional(k))
+        {
+            Dispatch {
+                outcome: ToolOutcome::Deferred,
+                record: None,
+            }
+        } else {
+            let needs: Vec<String> = strings
+                .iter()
+                .map(|k| format!("text `{k}`"))
+                .chain(ints.iter().map(|k| format!("whole-number `{k}`")))
+                .collect();
+            malformed(format!(
+                "{tool} needs {}, so nothing was done. Call it again like {example}.",
+                needs.join(", ")
             ))
         }
     }

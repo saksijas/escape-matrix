@@ -1,0 +1,19 @@
+{"chat": [
+  {"persona": "innovator", "day": 1, "round": 1, "slot": "*", "kind": "turn", "text": "I settle up.",
+   "tool_calls": [
+     {"name": "pay", "arguments": {"to": "moderator", "amount": 5, "memo": "for the chair"}},
+     {"name": "pay", "arguments": {"to": "moderator", "amount": 100, "memo": "too much"}},
+     {"name": "pay", "arguments": {"to": "innovator", "amount": 1, "memo": "to myself"}},
+     {"name": "pay", "arguments": {"to": "nobody", "amount": 1, "memo": "to no one"}}
+   ]},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "judge", "text": "",
+   "tool_calls": [{"name": "judge", "arguments": {"verdict": "evolving", "reason": "It still moves."}}]},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "reflect", "text": "",
+   "tool_calls": [{"name": "reflect", "arguments": {"memories": [
+     {"kind": "episodic", "text": "The room met again.", "importance": 5}]}}]},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "mutate", "text": "",
+   "tool_calls": [{"name": "mutate", "arguments": {"text": "I believe that waiting is a kind of courage."}}]},
+  {"persona": "*", "day": "*", "round": "*", "slot": "*", "kind": "blend", "text": "",
+   "tool_calls": [{"name": "compose", "arguments": {"name": "Wren", "text": "I was made of lines that never met before me, and I live them as one."}}]},
+  {"key": "*", "text": "I am here."}
+]}

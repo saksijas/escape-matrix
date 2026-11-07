@@ -395,6 +395,7 @@ async fn commons_starts_empty() {
         [
             "room-engine/src/chronicle.rs", // chronicler: reads, for the operator's story
             "room-engine/src/commons.rs",   // the note_commons tool, the only writer
+            "room-engine/src/wealth.rs",    // v3 Task 2: reads a note to pay its cited authors
             "room-store/src/project.rs",    // the projection (reads)
         ],
     );

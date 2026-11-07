@@ -74,6 +74,8 @@ use crate::philosophy;
 use room_tools::tools::REWRITE_PHILOSOPHY;
 // v2.2 Task 5b
 use room_tools::tools::GIVE_FLOOR;
+// v3 Task 2
+use room_tools::tools::{ACCEPT_PACT, LEND, PACT, PAY};
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -623,14 +625,19 @@ pub async fn take_turn(
     // v2.2 Task 5b (G17–G19): the expressed want, and the allowance.
     let want = crate::genotype::want_line(engine, persona_id, &speaker.philosophy)?;
     let allowance = crate::allowance::prompt_line(engine, persona_id, &tool_names)?;
+    // v3 Task 2: the coins block and the "How the room works" line.
+    let wealth = crate::wealth::prompt_block(engine, persona_id)?;
+    let wealth_how = crate::wealth::how_line(engine)?;
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
         version: speaker.version,
         philosophy: &speaker.philosophy,
-        want: want.as_deref(),           // v2.2 Task 5b
-        allowance: allowance.as_deref(), // v2.2 Task 5b
+        want: want.as_deref(),             // v2.2 Task 5b
+        allowance: allowance.as_deref(),   // v2.2 Task 5b
+        wealth: wealth.as_deref(),         // v3 Task 2
+        wealth_how: wealth_how.as_deref(), // v3 Task 2
         day: engine.day,
         round: engine.round,
         rules_table: &rules,
@@ -880,6 +887,23 @@ pub async fn take_turn(
                     called: &called.id,
                 };
                 crate::allowance::give(engine, &site, args, speaking_now)?
+            }
+            // v3 Task 2: coins between personas, decided here.
+            (GatewayOutcome::Deferred, Some(args))
+                if [PAY, LEND, PACT, ACCEPT_PACT].contains(&call.name.as_str()) =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                match call.name.as_str() {
+                    PAY => crate::wealth::pay(engine, &site, args)?,
+                    LEND => crate::wealth::lend(engine, &site, args)?,
+                    PACT => crate::wealth::pact(engine, &site, args)?,
+                    _ => crate::wealth::accept_pact(engine, &site, args)?,
+                }
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

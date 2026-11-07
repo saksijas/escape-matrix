@@ -598,12 +598,15 @@ async fn child_of(
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             // v2.1 Task 2 (O-R4): and the room's tools.
-            tools_allowed: room_tools::tools::with_room_tools(
-                &STANDARD_TOOLS
-                    .iter()
-                    .map(|t| (*t).to_owned())
-                    .collect::<Vec<_>>(),
-            ),
+            tools_allowed: crate::society::born_tools(
+                engine,
+                room_tools::tools::with_room_tools(
+                    &STANDARD_TOOLS
+                        .iter()
+                        .map(|t| (*t).to_owned())
+                        .collect::<Vec<_>>(),
+                ),
+            ), // v3 Task 2
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -1133,7 +1136,7 @@ fn clone(
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             // v1 Task 4 (D5): a clone is a new birth, so it gets the
             // commons tool even when its original was born without it.
-            tools_allowed: with_commons(&row.tools_allowed),
+            tools_allowed: crate::society::born_tools(engine, with_commons(&row.tools_allowed)), // v3 Task 2
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -1309,7 +1312,10 @@ fn single_seed(
             parents: vec![],
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
-            tools_allowed: room_tools::tools::with_room_tools(&seed.tools_allowed), // v2.1 Task 2 (O-R4)
+            tools_allowed: crate::society::born_tools(
+                engine,
+                room_tools::tools::with_room_tools(&seed.tools_allowed),
+            ), // v2.1 Task 2 (O-R4); v3 Task 2
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],
@@ -1366,7 +1372,7 @@ async fn mixed(
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
             // Both seeds' tools; a new birth always gets the commons.
-            tools_allowed: with_commons(&tools),
+            tools_allowed: crate::society::born_tools(engine, with_commons(&tools)), // v3 Task 2
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene,
             seeds: vec![a.id.clone(), b.id.clone()],

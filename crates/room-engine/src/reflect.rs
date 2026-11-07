@@ -588,6 +588,8 @@ fn handle(
         // escape (mirrors a turn calling `reflect`, turn.rs).
         if ROOM_TOOLS.contains(&call.name.as_str())
             || room_tools::tools::FLOOR_TOOLS.contains(&call.name.as_str())
+            || room_tools::tools::WEALTH_TOOLS.contains(&call.name.as_str())
+        // v3 Task 2
         {
             // Not the reflection's failure reason: that stays reflect's own.
             let message = night_message(&call.name);

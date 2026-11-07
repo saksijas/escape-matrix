@@ -198,8 +198,10 @@ fn input<'a>(
         name: "Skeptic",
         version: 3,
         philosophy,
-        want: None,      // v2.2 Task 5b
-        allowance: None, // v2.2 Task 5b
+        want: None,       // v2.2 Task 5b
+        allowance: None,  // v2.2 Task 5b
+        wealth: None,     // v3 Task 2
+        wealth_how: None, // v3 Task 2
         day: 2,
         round: 4,
         rules_table: "- rounds_per_day (v1): 10",

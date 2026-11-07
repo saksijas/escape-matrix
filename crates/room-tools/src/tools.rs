@@ -75,6 +75,35 @@ pub const GIVE_FLOOR: &str = "give_floor";
 /// a room that has it.
 pub const FLOOR_TOOLS: &[&str] = &[GIVE_FLOOR];
 
+// v3 Task 2 (wealth design): coins between personas.
+/// Pay coins to another persona of the room.
+pub const PAY: &str = "pay";
+/// Lend coins to another persona, due on a day.
+pub const LEND: &str = "lend";
+/// Propose a pact (words, not enforced) to another persona.
+pub const PACT: &str = "pact";
+/// Accept a pact proposed to you.
+pub const ACCEPT_PACT: &str = "accept_pact";
+/// The only argument names each wealth tool takes.
+pub const PAY_KEYS: &[&str] = &["to", "amount", "memo"];
+pub const LEND_KEYS: &[&str] = &["to", "amount", "due_day", "terms"];
+pub const PACT_KEYS: &[&str] = &["with", "terms"];
+pub const ACCEPT_PACT_KEYS: &[&str] = &["id"];
+/// The tools of the wealth core, granted once to every living resident of a
+/// room with `[society] wealth` and appended to its new births.
+pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT];
+
+/// `tools` with every [`WEALTH_TOOLS`] name it lacks appended, in order.
+pub fn with_wealth_tools(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in WEALTH_TOOLS {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
 /// it was born. A new birth gets them in its `tools_allowed`
@@ -130,6 +159,11 @@ pub const REGISTRY: &[&str] = &[
     REWRITE_PHILOSOPHY,
     // v2.2 Task 5b
     GIVE_FLOOR,
+    // v3 Task 2
+    PAY,
+    LEND,
+    PACT,
+    ACCEPT_PACT,
 ];
 
 // Chronicler
@@ -468,6 +502,53 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              most 3 a day.",
             object(json!({"to": {"type": "string"}}), &["to"]),
         ),
+        // v3 Task 2
+        PAY => (
+            PAY,
+            "Pay coins to another persona of the room: `to` is its id, `amount` a whole \
+             number of coins you have, `memo` at most 200 characters on what it is for.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "amount": {"type": "integer", "minimum": 1},
+                    "memo": {"type": "string", "maxLength": 200},
+                }),
+                &["to", "amount"],
+            ),
+        ),
+        LEND => (
+            LEND,
+            "Lend coins to another persona of the room: `to` is its id, `amount` a whole \
+             number of coins you have, `due_day` the day it is due (after today, at most \
+             30 days on), `terms` at most 300 characters. Nothing enforces a loan.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "amount": {"type": "integer", "minimum": 1},
+                    "due_day": {"type": "integer", "minimum": 1},
+                    "terms": {"type": "string", "maxLength": 300},
+                }),
+                &["to", "amount", "due_day"],
+            ),
+        ),
+        PACT => (
+            PACT,
+            "Propose a pact to another persona of the room: `with` is its id, `terms` what \
+             you would each do, in your own words (1 to 500 characters). It binds only by \
+             agreement; at most 3 proposals a day.",
+            object(
+                json!({
+                    "with": {"type": "string"},
+                    "terms": {"type": "string", "maxLength": 500},
+                }),
+                &["with", "terms"],
+            ),
+        ),
+        ACCEPT_PACT => (
+            ACCEPT_PACT,
+            "Accept a pact proposed to you: `id` is its id from your prompt.",
+            object(json!({"id": {"type": "string"}}), &["id"]),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -517,6 +598,11 @@ pub fn example(name: &str) -> &'static str {
         REWRITE_PHILOSOPHY => r#"{"text": "…", "reason": "…", "evidence": ["evt_…"]}"#,
         // v2.2 Task 5b
         GIVE_FLOOR => r#"{"to": "<persona id>"}"#,
+        // v3 Task 2
+        PAY => r#"{"to": "<persona id>", "amount": 3, "memo": "…"}"#,
+        LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…"}"#,
+        PACT => r#"{"with": "<persona id>", "terms": "…"}"#,
+        ACCEPT_PACT => r#"{"id": "pact_…"}"#,
         _ => "{}",
     }
 }
