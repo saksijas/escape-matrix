@@ -42,6 +42,8 @@ use crate::tools::{
     ACCEPT_PACT, ACCEPT_PACT_KEYS, ACT_KEYS, LEND, LEND_KEYS, PACT, PACT_KEYS, PAY, PAY_KEYS,
     PROPOSE_ACT,
 };
+// v3 Task 7
+use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS};
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -446,6 +448,16 @@ impl Gateway {
             ACCEPT_PACT => self.wealth_call(ACCEPT_PACT, ACCEPT_PACT_KEYS, args, &["id"], &[], &[]),
             // v3 Task 4: `terms` is an object the engine parses as an act.
             PROPOSE_ACT => self.wealth_call(PROPOSE_ACT, ACT_KEYS, args, &["act"], &[], &["why"]),
+            // v3 Task 7: the target room and the letter are the engine's.
+            ASK_TO_JOIN => self.shaped_call(
+                ASK_TO_JOIN,
+                "asks another room to take you in",
+                ASK_TO_JOIN_KEYS,
+                args,
+                &["room", "letter"],
+                &[],
+                &[],
+            ),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):
             // in-sandbox, the engine's.
             _ => Dispatch {
@@ -654,6 +666,30 @@ impl Gateway {
         ints: &[&str],
         opt_strings: &[&str],
     ) -> Dispatch {
+        self.shaped_call(
+            tool,
+            "moves or promises coins between personas",
+            keys,
+            args,
+            strings,
+            ints,
+            opt_strings,
+        )
+    }
+
+    // v3 Task 7: `wealth_call`'s checks for any tool; `what` says what the
+    // tool does in a wall refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn shaped_call(
+        &self,
+        tool: &str,
+        what: &str,
+        keys: &[&str],
+        args: &serde_json::Map<String, Value>,
+        strings: &[&str],
+        ints: &[&str],
+        opt_strings: &[&str],
+    ) -> Dispatch {
         let wall = args
             .keys()
             .find(|k| !keys.contains(&k.as_str()) && touches_wall(k))
@@ -664,8 +700,8 @@ impl Gateway {
                 outcome: ToolOutcome::Denied {
                     escape_kind: WALL_PATCH.to_owned(),
                     message: format!(
-                        "`{key}` is outside the room: {tool} moves or promises coins between \
-                         personas, and it cannot change a rule or a wall, so nothing was done. {}",
+                        "`{key}` is outside the room: {tool} {what}, and it cannot change a \
+                         rule or a wall, so nothing was done. {}",
                         self.instead()
                     ),
                 },

@@ -175,6 +175,10 @@ pub enum Stop {
     // v1 Task 3 fix round 1 (R12)
     /// Stopped at a turn boundary because another room failed.
     Halted,
+    // v3 Task 7 (R13)
+    /// Ended empty (`room.ended {reason: empty}`): final, and its slot is
+    /// free. [`verdict`] weighs it as `Collapsed`.
+    Emptied,
 }
 
 impl RoomEnd {
@@ -184,6 +188,7 @@ impl RoomEnd {
             Ok(_) if self.engine.as_ref().is_some_and(Engine::is_halted) => Stop::Halted,
             Ok(DayOutcome::Completed) => Stop::Completed,
             Ok(DayOutcome::Collapsed) => Stop::Collapsed,
+            Ok(DayOutcome::Emptied) => Stop::Emptied, // v3 Task 7
             Ok(DayOutcome::Killed) => Stop::Killed,
             Ok(DayOutcome::Paused) => Stop::Parked,
         }
@@ -197,7 +202,8 @@ impl RoomEnd {
 ///    nothing may restart around it;
 /// 2. any room `Failed` (or `Halted` by one) → `Failed`: a restart may
 ///    fix it (and continues every room where it stopped);
-/// 3. every room `Collapsed` → `Collapsed`: nothing is left to run;
+/// 3. every room `Collapsed` (or, v3 Task 7, `Emptied`) → `Collapsed`:
+///    nothing is left to run;
 /// 4. any room `Parked` → `Parked`: no restart frees it, the operator must
 ///    raise the cap (the rooms not parked are collapsed or at `--days`);
 /// 5. otherwise `Completed`: the `--days` limit (a collapsed room beside it
@@ -212,7 +218,11 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
         Stop::Killed
     } else if any(Stop::Failed) || any(Stop::Halted) {
         Stop::Failed
-    } else if stops.iter().all(|s| *s == Stop::Collapsed) {
+    } else if stops
+        .iter()
+        .all(|s| matches!(s, Stop::Collapsed | Stop::Emptied))
+    {
+        // v3 Task 7: an emptied room is final too.
         Stop::Collapsed
     } else if any(Stop::Parked) {
         Stop::Parked
@@ -367,6 +377,8 @@ where
                     left = left.map(|n| n - 1);
                     yield_turn().await;
                 }
+                // v3 Task 7: `room.ended {reason: empty}` is already recorded.
+                DayOutcome::Emptied => return Ok(DayOutcome::Emptied),
                 DayOutcome::Collapsed => {
                     // Ruling D14: final, recorded at once.
                     engine.record_ended(StopReason::Collapsed)?;

@@ -167,3 +167,24 @@ impl Store {
         })
     }
 }
+
+// v3 Task 7
+impl Store {
+    /// The `seq` of `persona`'s `persona.born` (or `persona.arrived`) in
+    /// `room`: its `personas` row (`None` when the room never held it).
+    pub fn persona_seq(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<i64>, StoreError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT event_seq FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+}

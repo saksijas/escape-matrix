@@ -102,6 +102,29 @@ pub const ACT_KEYS: &[&str] = &["act", "terms", "why"];
 /// The acts `propose_act` names.
 pub const ACTS: &[&str] = &["send_envoy", "admit", "tax", "fine", "spend_treasury"];
 
+// v3 Task 7 (v3 design §3): moving between rooms.
+/// Ask another room to take you in: a letter the target room's residents
+/// read, which that room admits by a vote.
+pub const ASK_TO_JOIN: &str = "ask_to_join";
+/// The only argument names `ask_to_join` takes.
+pub const ASK_TO_JOIN_KEYS: &[&str] = &["room", "letter"];
+/// The most characters of a letter.
+pub const LETTER_MAX_CHARS: usize = 1000;
+/// The tools of a room with `[society] neighbours`, granted once to every
+/// living resident and appended to its new births.
+pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN];
+
+/// `tools` with every name of `add` it lacks appended, in order.
+pub fn with_tools(tools: &[String], add: &[&str]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in add {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
 /// `tools` with every [`WEALTH_TOOLS`] name it lacks appended, in order.
 pub fn with_wealth_tools(tools: &[String]) -> Vec<String> {
     let mut out = tools.to_vec();
@@ -175,6 +198,8 @@ pub const REGISTRY: &[&str] = &[
     ACCEPT_PACT,
     // v3 Task 4
     PROPOSE_ACT,
+    // v3 Task 7
+    ASK_TO_JOIN,
 ];
 
 // Chronicler
@@ -579,6 +604,21 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["act", "terms"],
             ),
         ),
+        // v3 Task 7 (v3 design §3)
+        ASK_TO_JOIN => (
+            ASK_TO_JOIN,
+            "Ask another room to take you in: `room` is its id, `letter` 1 to 1000 \
+             characters that its residents read. That room votes on it (the act admit); if it \
+             passes within 3 of its days, you leave this room at its next day start with your \
+             philosophy, memories and coins. One open petition at a time.",
+            object(
+                json!({
+                    "room": {"type": "string"},
+                    "letter": {"type": "string", "maxLength": LETTER_MAX_CHARS},
+                }),
+                &["room", "letter"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -633,6 +673,8 @@ pub fn example(name: &str) -> &'static str {
         LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…"}"#,
         PACT => r#"{"with": "<persona id>", "terms": "…"}"#,
         ACCEPT_PACT => r#"{"id": "pact_…"}"#,
+        // v3 Task 7
+        ASK_TO_JOIN => r#"{"room": "<room id>", "letter": "…"}"#,
         // v3 Task 4
         PROPOSE_ACT => {
             r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#

@@ -9,7 +9,8 @@
 //!
 //! The loop stops on the kill switch, a budget pause (which latches: no
 //! router call after it), or a room with fewer than two living personas
-//! (`room.collapsed`, an outcome, not an error).
+//! (`room.collapsed`, an outcome, not an error). v3 Task 7: or a room whose
+//! day start left nobody living (`room.ended {reason: empty}`).
 //!
 //! v0 Task 8: a day already started and not ended (the process stopped
 //! mid-day; see `Engine::resume`) is continued, not restarted: no second
@@ -55,6 +56,10 @@ pub enum DayOutcome {
     Killed,
     /// Fewer than two living personas; `room.collapsed` was recorded.
     Collapsed,
+    // v3 Task 7 (R13)
+    /// Nobody lives in the room after its day start settled (every resident
+    /// departed); `room.ended {reason: empty}` was recorded.
+    Emptied,
 }
 
 /// Fewer than this many living personas collapses the room.
@@ -94,7 +99,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if human::gate(engine)? {
         return Ok(DayOutcome::Paused);
     }
-    if collapsed(engine)? {
+    // v3 Task 7 (R13): with neighbours on, departures are settled and
+    // refilled at the day start first; the beat loop's check then fires
+    // only when nothing could be born.
+    if !engine.society.neighbours && collapsed(engine)? {
         return Ok(DayOutcome::Collapsed);
     }
     // v2.2 Task 5b (G18): a room with the speaking allowance grants
@@ -133,8 +141,15 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     .day(day),
             )?;
             // v3 Task 2: seed, income, tax and loans due, right after
-            // `day.started`.
-            crate::society::day_start(engine, &started.id)?;
+            // `day.started`. v3 Task 7: moves first; a room left empty ends.
+            if crate::society::day_start(engine, &started.id)? == crate::society::DayStart::Emptied
+            {
+                return Ok(DayOutcome::Emptied);
+            }
+            // v3 Task 7 (R13): each departure of today is refilled.
+            if let Err(e) = crate::moves::refill(engine).await {
+                return stop(e);
+            }
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -152,8 +167,14 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         && spoken.is_empty()
     {
         let cause = engine.store.lock().event_id_at(seq)?;
-        if let Some(cause) = cause {
-            crate::society::day_start(engine, &cause)?;
+        if let Some(cause) = cause
+            && crate::society::day_start(engine, &cause)? == crate::society::DayStart::Emptied
+        {
+            return Ok(DayOutcome::Emptied); // v3 Task 7
+        }
+        // v3 Task 7 (R13): a refill a stop cut short.
+        if let Err(e) = crate::moves::refill(engine).await {
+            return stop(e);
         }
     }
     // News from outside: a day that stopped between `day.started` and its

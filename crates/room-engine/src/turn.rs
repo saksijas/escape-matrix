@@ -606,19 +606,31 @@ pub async fn take_turn(
         .into_iter()
         .map(|c| {
             // v2.1 Task 2 (O-R5): with the id.
-            if c.joined {
-                RoomNotice::Joined {
+            match (c.joined, c.room) {
+                // v3 Task 7: a move names the other room.
+                (true, Some(from)) => RoomNotice::Arrived {
                     name: c.name,
                     id: c.persona_id,
-                }
-            } else {
-                RoomNotice::Left {
+                    from,
+                },
+                (false, Some(to)) => RoomNotice::Moved {
                     name: c.name,
                     id: c.persona_id,
-                }
+                    to,
+                },
+                (true, None) => RoomNotice::Joined {
+                    name: c.name,
+                    id: c.persona_id,
+                },
+                (false, None) => RoomNotice::Left {
+                    name: c.name,
+                    id: c.persona_id,
+                },
             }
         })
         .collect();
+    // v3 Task 7: petitions' letters to this room, once each.
+    let letters = crate::moves::letter_lines(engine, persona_id, snap.before)?;
     // v2.1 Task 3 (A7): the norms in force.
     let norm_lines = norms::prompt_lines(engine)?;
     // News from outside: the day's headline, if one arrived.
@@ -662,6 +674,7 @@ pub async fn take_turn(
         human_words: &human_words,        // reply reaches requester
         news_on: engine.news_per_day > 0, // news from outside
         news: news.as_ref(),
+        letters: &letters, // v3 Task 7
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -955,6 +968,18 @@ pub async fn take_turn(
                     room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
                     _ => crate::wealth::accept_pact(engine, &site, args)?,
                 }
+            }
+            // v3 Task 7: a petition to another room, filed in its log.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::ASK_TO_JOIN =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                crate::moves::ask_to_join(engine, &site, args)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

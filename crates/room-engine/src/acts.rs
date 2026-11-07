@@ -12,8 +12,9 @@
 //! (`wealth.taxed`, plan R5); `tax` on income only becomes the standing
 //! income tax, which the wealth day start reads from `act.proposed` and
 //! `act.passed`; `fine` is `wealth.fined` (R6); `spend_treasury` is
-//! `wealth.paid` from the treasury. `send_envoy` and `admit` are other
-//! tasks' arms; until then they refuse.
+//! `wealth.paid` from the treasury. v3 Task 7: `admit` (neighbours on) is
+//! `petition.admitted` ([`crate::moves`]). `send_envoy` is Task 8's arm;
+//! until then it refuses.
 //!
 //! Crash and resume: the outcome and its effect are separate appends, so
 //! [`settle`] (run before every close pass) finishes what a stopped
@@ -314,8 +315,16 @@ pub(crate) fn check(
                 reason_ok(reason)
             }
         }
-        // Tasks 7 and 8 fill these arms.
-        Act::SendEnvoy { .. } | Act::Admit { .. } => Err(NOT_AVAILABLE.to_owned()),
+        // v3 Task 7: an open petition to this room, with neighbours on.
+        Act::Admit { petition } => {
+            if engine.society.neighbours {
+                crate::moves::admit_check(engine, petition)?
+            } else {
+                Err(NOT_AVAILABLE.to_owned())
+            }
+        }
+        // Task 8 fills this arm.
+        Act::SendEnvoy { .. } => Err(NOT_AVAILABLE.to_owned()),
     })
 }
 
@@ -346,7 +355,8 @@ fn apply(
         Act::SpendTreasury { to, amount, reason } => {
             crate::wealth::from_treasury(engine, to, *amount, reason.trim(), cause)
         }
-        Act::SendEnvoy { .. } | Act::Admit { .. } => Ok(()),
+        Act::Admit { petition } => crate::moves::admit(engine, vote_id, petition, cause), // v3 Task 7
+        Act::SendEnvoy { .. } => Ok(()),
     }
 }
 
@@ -358,8 +368,12 @@ fn effected(act: &Act, today: &[Event], passed: &EventId) -> bool {
             from: TaxBase::Income,
             ..
         }
-        | Act::SendEnvoy { .. }
-        | Act::Admit { .. } => true,
+        | Act::SendEnvoy { .. } => true,
+        // v3 Task 7
+        Act::Admit { .. } => today
+            .iter()
+            .filter(by_passed)
+            .any(|e| matches!(e.body, EventKind::PetitionAdmitted(_))),
         Act::Tax { .. } => today
             .iter()
             .filter(by_passed)
@@ -524,7 +538,12 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                     Some(t) => t,
                     None => today.insert(engine.store.lock().events_on_day(
                         &room,
-                        &["wealth.taxed", "wealth.fined", "wealth.paid"],
+                        &[
+                            "wealth.taxed",
+                            "wealth.fined",
+                            "wealth.paid",
+                            "petition.admitted", // v3 Task 7
+                        ],
                         engine.day,
                     )?),
                 };

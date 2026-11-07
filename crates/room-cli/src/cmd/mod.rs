@@ -575,6 +575,10 @@ fn print_end(end: &RoomEnd) -> Result<(), String> {
         Ok(DayOutcome::Collapsed) => {
             println!("room {room} ended: collapsed after day {}", days()?);
         }
+        // v3 Task 7 (R13)
+        Ok(DayOutcome::Emptied) => {
+            println!("room {room} ended: empty after day {}", days()?);
+        }
         Ok(DayOutcome::Killed) => eprintln!(
             "room {room} stopped: the kill switch is pulled ({}); \
              `room resume` releases it (recorded) and continues",
@@ -612,7 +616,7 @@ pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
         return Err("no room ran".into());
     };
     match end.stop() {
-        Stop::Completed | Stop::Collapsed => Ok(Exit::Ok),
+        Stop::Completed | Stop::Collapsed | Stop::Emptied => Ok(Exit::Ok), // v3 Task 7
         Stop::Killed => Ok(Exit::Killed),
         Stop::Parked => Ok(Exit::Paused),
         Stop::Failed | Stop::Halted => Err(format!("room {} stopped", end.room_id)),
@@ -630,7 +634,7 @@ pub fn run_exit(stops: Vec<Stop>) -> CmdResult {
     match room_engine::rooms::verdict(stops) {
         None => Err("no room to run".into()),
         Some(Stop::Completed) => Ok(Exit::Ok),
-        Some(Stop::Collapsed) => Ok(Exit::Ended),
+        Some(Stop::Collapsed | Stop::Emptied) => Ok(Exit::Ended), // v3 Task 7
         Some(Stop::Killed) => Ok(Exit::Killed),
         Some(Stop::Parked) => Ok(Exit::Paused),
         Some(Stop::Failed | Stop::Halted) => Err(format!(

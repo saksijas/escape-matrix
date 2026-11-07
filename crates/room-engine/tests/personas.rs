@@ -203,6 +203,7 @@ fn input<'a>(
         wealth: None,     // v3 Task 2
         wealth_how: None, // v3 Task 2
         neighbours: None, // v3 Task 6
+        letters: &[],     // v3 Task 7
         day: 2,
         round: 4,
         rules_table: "- rounds_per_day (v1): 10",

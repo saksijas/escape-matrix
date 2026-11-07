@@ -226,7 +226,9 @@ async fn neighbours_block_each_day() {
                 "{room} day {day}:\n{user}\nwant {want}"
             );
             for text in [user, system] {
-                let lower = text.to_lowercase();
+                // v3 Task 7: a tool's own name (`ask_to_join`) is a name,
+                // not advice; the words around the tools are checked.
+                let lower = text.to_lowercase().replace("ask_to_join", "");
                 for word in lower.split(|c: char| !c.is_alphabetic()) {
                     assert!(
                         !matches!(word, "visit" | "visits" | "join" | "found"),

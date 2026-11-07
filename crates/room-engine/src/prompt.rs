@@ -61,7 +61,7 @@
 
 use std::fmt::Write;
 
-use room_core::id::{MemoryId, PersonaId};
+use room_core::id::{MemoryId, PersonaId, RoomId};
 use room_core::kinds::MemoryKind;
 use room_tools::tools::PASS;
 use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
@@ -242,6 +242,43 @@ pub struct PromptInput<'a> {
     pub news_on: bool,
     /// The day's headlines as one untrusted block ([`crate::news::prompt_block`]).
     pub news: Option<&'a Untrusted>,
+    // v3 Task 7 (v3 design §3)
+    /// Letters of petitions to this room not yet shown to the persona,
+    /// oldest first ([`crate::moves::letter_lines`]).
+    pub letters: &'a [LetterLine],
+}
+
+// v3 Task 7 (v3 design §3)
+/// One petition's letter as a turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LetterLine {
+    pub petition_id: String,
+    /// The petitioner's display name.
+    pub name: String,
+    pub from_room: RoomId,
+    /// Verbatim; flattened and neutralised when shown, never capped (it is
+    /// at most [`room_tools::tools::LETTER_MAX_CHARS`] characters).
+    pub letter: String,
+}
+
+/// Opens a letter: `<<<LETTER from <Name> of <room> (petition <id>)>>>`.
+pub const LETTER_START: &str = "<<<LETTER from ";
+/// Closes a letter.
+pub const LETTER_END: &str = "<<<END LETTER>>>";
+
+// v3 Task 7
+/// One letter on one line, every part neutralised (the name and ids
+/// capped), so its text cannot close the block, open another or fake a
+/// line: `<<<LETTER from {Name} of {room} (petition {id})>>> {letter}
+/// <<<END LETTER>>>`.
+pub fn letter_line(l: &LetterLine) -> String {
+    format!(
+        "{LETTER_START}{} of {} (petition {})>>> {} {LETTER_END}",
+        clean(&one_line(&cap(&l.name))),
+        clean(&one_line(&cap(l.from_room.as_str()))),
+        clean(&one_line(&cap(&l.petition_id))),
+        clean(&one_line(&l.letter))
+    )
 }
 
 // v2.1 Task 4 (design v2.1 A8)
@@ -422,8 +459,27 @@ fn push_norms(user: &mut String, header: &str, lines: &str) {
 /// O-R5: the id tells same-named personas apart.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomNotice {
-    Joined { name: String, id: PersonaId },
-    Left { name: String, id: PersonaId },
+    Joined {
+        name: String,
+        id: PersonaId,
+    },
+    Left {
+        name: String,
+        id: PersonaId,
+    },
+    // v3 Task 7 (v3 design §3)
+    /// A resident left for another room: `<Name> left for <room>.`
+    Moved {
+        name: String,
+        id: PersonaId,
+        to: RoomId,
+    },
+    /// A persona arrived from another room: `<Name> arrived from <room>.`
+    Arrived {
+        name: String,
+        id: PersonaId,
+        from: RoomId,
+    },
 }
 
 // v2.1 Task 1
@@ -434,6 +490,21 @@ impl RoomNotice {
         let (name, id, what) = match self {
             Self::Joined { name, id } => (name, id, "joined"),
             Self::Left { name, id } => (name, id, "left"),
+            // v3 Task 7: the brief's fixed copy (the room, not the id).
+            Self::Moved { name, to, .. } => {
+                return format!(
+                    "{} left for {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(to.as_str())))
+                );
+            }
+            Self::Arrived { name, from, .. } => {
+                return format!(
+                    "{} arrived from {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(from.as_str())))
+                );
+            }
         };
         format!(
             "{} (id: {}) has {what} the room.",
@@ -824,6 +895,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         let _ = writeln!(user, "\n{WHISPERS_HEADER}");
         for w in input.whispers {
             user.push_str(&whisper_block(w));
+        }
+    }
+    // v3 Task 7: petitions' letters to this room, each on its own line.
+    if !input.letters.is_empty() {
+        let _ = writeln!(user);
+        for l in input.letters {
+            let _ = writeln!(user, "{}", letter_line(l));
         }
     }
     // News from outside: the block alone, no words around it.

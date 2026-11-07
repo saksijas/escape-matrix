@@ -6,7 +6,7 @@ use room_core::event::Actor;
 use room_core::id::{PersonaId, RoomId};
 use room_core::json::Finite;
 use room_core::kinds::{BudgetShare, EventKind, Neighbour, NeighboursShown, PersonaToolsGranted};
-use room_tools::tools::{WEALTH_TOOLS, with_wealth_tools};
+use room_tools::tools::{NEIGHBOUR_TOOLS, WEALTH_TOOLS, with_tools, with_wealth_tools};
 
 use crate::engine::{Engine, EngineError};
 
@@ -17,15 +17,26 @@ pub fn qualified(room: &RoomId, id: &PersonaId) -> PersonaId {
 }
 
 /// Granted once per living resident at the top of every day: the wealth
-/// tools with wealth on (`persona.tools_granted`, `system/tools`). Writes
+/// tools with wealth on (v3 Task 7: and the neighbour tools with
+/// neighbours on) (`persona.tools_granted`, `system/tools`). Writes
 /// nothing when every resident holds them, or when society is off.
 pub fn grant(engine: &mut Engine) -> Result<(), EngineError> {
     if !engine.society.wealth {
         return Ok(());
     }
     let living = engine.store.lock().living_personas(&engine.room_id)?;
+    // v3 Task 7: and the neighbour tools with neighbours on.
+    let all: Vec<&str> = if engine.society.neighbours {
+        WEALTH_TOOLS
+            .iter()
+            .chain(NEIGHBOUR_TOOLS)
+            .copied()
+            .collect()
+    } else {
+        WEALTH_TOOLS.to_vec()
+    };
     for p in living {
-        let tools: Vec<String> = WEALTH_TOOLS
+        let tools: Vec<String> = all
             .iter()
             .filter(|t| !p.tools_allowed.iter().any(|o| o == *t))
             .map(|t| (*t).to_owned())
@@ -45,8 +56,14 @@ pub fn grant(engine: &mut Engine) -> Result<(), EngineError> {
 /// `tools` as a new birth records them: with the wealth tools appended
 /// while wealth is on, unchanged otherwise.
 pub fn born_tools(engine: &Engine, tools: Vec<String>) -> Vec<String> {
-    if engine.society.wealth {
+    let tools = if engine.society.wealth {
         with_wealth_tools(&tools)
+    } else {
+        tools
+    };
+    // v3 Task 7
+    if engine.society.neighbours {
+        with_tools(&tools, NEIGHBOUR_TOOLS)
     } else {
         tools
     }
@@ -65,11 +82,15 @@ pub enum DayStart {
 /// The one ordered entry point `run_day` calls after `day.started` (and on
 /// a resumed day while nobody has spoken): wealth's day start, then the
 /// neighbours block, then the budget share. Each step skips what the day
-/// already recorded. (Task 7+ put `moves::settle` first.)
+/// already recorded. v3 Task 7: `moves::settle` first; a room it ends
+/// (nobody left) records nothing more.
 pub fn day_start(
     engine: &mut Engine,
     cause: &room_core::id::EventId,
 ) -> Result<DayStart, EngineError> {
+    if crate::moves::settle(engine, cause)? == DayStart::Emptied {
+        return Ok(DayStart::Emptied);
+    }
     crate::wealth::day_start(engine, cause)?;
     show_neighbours(engine, cause)?;
     record_share(engine, cause)?;

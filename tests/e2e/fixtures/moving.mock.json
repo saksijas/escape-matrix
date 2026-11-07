@@ -1,0 +1,619 @@
+{
+ "common": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ],
+ "move_admitted": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I keep the books. I would like to keep yours."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "suffix": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I keep the books. I would like to keep yours."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "persona_0002",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I was born here and would like to see more."
+      }
+     }
+    ]
+   }
+  ],
+  "room_3": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I count too."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0002"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "moderator",
+    "day": 4,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0003"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 4,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "lapse": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I keep the books. I would like to keep yours."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "lone": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would rather live with you."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would rather live with you."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would rather live with you."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would rather live with you."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "designer",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would rather live with you."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "contrarian",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0002"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "empties": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "We would both rather live with you."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "We would both rather live with you."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "contrarian",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0002"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}
