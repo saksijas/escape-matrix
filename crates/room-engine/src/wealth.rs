@@ -202,7 +202,7 @@ pub fn charge_amount(
 
 // v3 Task 3 (R7)
 /// Coins from the treasury to `to` (`wealth.paid`, system); a no-op for 0.
-fn from_treasury(
+pub(crate) fn from_treasury(
     engine: &mut Engine,
     to: &PersonaId,
     amount: u32,
@@ -305,7 +305,7 @@ fn failed(text: String) -> Result<(ToolOutcome, Value), EngineError> {
     Ok((ToolOutcome::Failed, message(text)))
 }
 
-fn system(engine: &Engine, body: EventKind) -> room_core::event::NewEvent {
+pub(crate) fn system(engine: &Engine, body: EventKind) -> room_core::event::NewEvent {
     engine.event_now(Actor::system(ACTOR), body)
 }
 
@@ -510,6 +510,98 @@ fn mint(
     Ok(())
 }
 
+// v3 Task 4
+/// `floor(rate × base)`; `+ 1e-9` keeps 0.1 × 10 from floating down to 0.
+fn floor_cut(rate: f64, base: u32) -> u32 {
+    let cut = ((rate * f64::from(base)) + 1e-9).floor();
+    if cut.is_finite() && cut >= 0.0 {
+        // Truncation is the floor taken just above; the cut never exceeds
+        // the base, a u32.
+        cut as u32
+    } else {
+        0
+    }
+}
+
+// v3 Task 4 (R5)
+/// The one-off wealth levy of a passed `tax {from: wealth}`: each living
+/// resident gives `floor(rate × balance)`; to the treasury, or split
+/// equally (floor) among the residents with the remainder to the treasury.
+/// `wealth.taxed` carries the vote id.
+pub(crate) fn levy_wealth(
+    engine: &mut Engine,
+    vote_id: &room_core::id::VoteId,
+    rate: f64,
+    to: TaxTo,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let living: Vec<PersonaId> = engine
+        .store
+        .lock()
+        .living_personas(&engine.room_id)?
+        .into_iter()
+        .map(|p| p.persona_id)
+        .collect();
+    let mut taken: BTreeMap<PersonaId, u32> = BTreeMap::new();
+    for p in &living {
+        let have = u32::try_from(try_balance(engine, p)?.max(0)).unwrap_or(u32::MAX);
+        let cut = floor_cut(rate, have).min(have);
+        if cut > 0 {
+            taken.insert(p.clone(), cut);
+        }
+    }
+    let total: u32 = taken.values().sum();
+    let (shares, treasury) = match to {
+        TaxTo::Treasury => (BTreeMap::new(), total),
+        TaxTo::EqualShares => {
+            let n = u32::try_from(living.len()).unwrap_or(u32::MAX).max(1);
+            let each = total / n;
+            let shares: BTreeMap<PersonaId, u32> = if each > 0 {
+                living.iter().map(|p| (p.clone(), each)).collect()
+            } else {
+                BTreeMap::new()
+            };
+            (shares, total - each * n)
+        }
+    };
+    let finite = room_core::json::Finite::new(rate)
+        .map_err(|_| EngineError::Rules("a tax rate was not finite".into()))?;
+    let body = EventKind::WealthTaxed(WealthTaxed {
+        vote_id: Some(vote_id.clone()),
+        from: TaxBase::Wealth,
+        rate: finite,
+        to,
+        taken,
+        shares,
+        treasury,
+    });
+    engine.append(system(engine, body).caused_by(cause.clone()))?;
+    Ok(())
+}
+
+// v3 Task 4 (R6)
+/// A passed fine: `taken = min(amount, balance)` goes to the treasury; both
+/// `asked` and `taken` are recorded.
+pub(crate) fn fine(
+    engine: &mut Engine,
+    vote_id: &room_core::id::VoteId,
+    who: &PersonaId,
+    amount: u32,
+    reason: &str,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let have = u32::try_from(try_balance(engine, who)?.max(0)).unwrap_or(u32::MAX);
+    let body = EventKind::WealthFined(room_core::kinds::WealthFined {
+        vote_id: vote_id.clone(),
+        persona: who.clone(),
+        asked: amount,
+        taken: amount.min(have),
+        reason: reason.to_owned(),
+    });
+    engine.append(system(engine, body).caused_by(cause.clone()))?;
+    Ok(())
+}
+
 /// R5: taken per persona = `floor(rate × income)`; to the treasury, or
 /// split equally (floor) among the residents with the remainder to the
 /// treasury.
@@ -523,16 +615,7 @@ fn tax_income(
 ) -> Result<(), EngineError> {
     let mut taken: BTreeMap<PersonaId, u32> = BTreeMap::new();
     for p in living {
-        let base = f64::from(income.get(p).copied().unwrap_or(0));
-        // `+ 1e-9` keeps 0.1 × 10 from floating down to 0.
-        let cut = ((rate * base) + 1e-9).floor();
-        let cut = if cut.is_finite() && cut >= 0.0 {
-            // Truncation is the floor taken just above; the cut never
-            // exceeds the base, a u32.
-            cut as u32
-        } else {
-            0
-        };
+        let cut = floor_cut(rate, income.get(p).copied().unwrap_or(0)); // v3 Task 4
         if cut > 0 {
             taken.insert(p.clone(), cut);
         }
@@ -1133,7 +1216,8 @@ pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
     Ok(Some(format!(
         "Coins: everyone gets {} at the start of each day; when someone else cites your note \
          on the commons you get {} (at most {} a note a day). pay, lend and pact move or \
-         promise coins; nothing enforces a loan or a pact. Prices: a beat beyond your free \
+         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine or a \
+         payment from the treasury to a vote, and a passed one is carried out. Prices: a beat beyond your free \
          ones {}, each note after the first in a beat {}, web_search {}, a letter to Mustafa \
          {}, a child {} paid by both parents. Whoever ends three days in a row with 0 coins \
          or less leaves the room with nothing, unless that would leave fewer than three.",

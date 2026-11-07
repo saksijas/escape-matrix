@@ -937,7 +937,8 @@ pub async fn take_turn(
             }
             // v3 Task 2: coins between personas, decided here.
             (GatewayOutcome::Deferred, Some(args))
-                if [PAY, LEND, PACT, ACCEPT_PACT].contains(&call.name.as_str()) =>
+                if [PAY, LEND, PACT, ACCEPT_PACT, room_tools::tools::PROPOSE_ACT]
+                    .contains(&call.name.as_str()) =>
             {
                 let site = CallSite {
                     persona: persona_id,
@@ -949,6 +950,7 @@ pub async fn take_turn(
                     PAY => crate::wealth::pay(engine, &site, args)?,
                     LEND => crate::wealth::lend(engine, &site, args)?,
                     PACT => crate::wealth::pact(engine, &site, args)?,
+                    room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
                     _ => crate::wealth::accept_pact(engine, &site, args)?,
                 }
             }

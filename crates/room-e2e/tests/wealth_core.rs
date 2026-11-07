@@ -223,7 +223,8 @@ async fn seed_and_income() {
         .iter()
         .filter(|e| {
             e.body.name() == "persona.tools_granted"
-                && payload(e)["tools"] == json!(["pay", "lend", "pact", "accept_pact"])
+                && payload(e)["tools"]
+                    == json!(["pay", "lend", "pact", "accept_pact", "propose_act"])
         })
         .map(payload)
         .collect();
@@ -611,7 +612,7 @@ async fn live_room_upgrades_once() {
     );
     assert!(before.iter().all(|e| {
         e.body.name() != "persona.tools_granted"
-            || payload(e)["tools"] != json!(["pay", "lend", "pact", "accept_pact"])
+            || payload(e)["tools"] != json!(["pay", "lend", "pact", "accept_pact", "propose_act"])
     }));
     // Resume with it on and run the first v3 day.
     let on = cfg(1, true);

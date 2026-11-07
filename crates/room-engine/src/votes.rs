@@ -260,6 +260,7 @@ fn living_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
 /// Closes every open vote that every living persona has cast in or had a
 /// turn since (called after each turn). Votes span day boundaries (D10).
 pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
+    crate::acts::settle(engine)?; // v3 Task 4
     let living = living_ids(engine)?;
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched {
@@ -312,6 +313,10 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
             abstain,
             total,
         };
+        // v3 Task 4 (R16): a typed act's vote.
+        if engine.society.wealth && crate::acts::proposal_of(engine, &vote.vote_id)?.is_some() {
+            return crate::acts::close(engine, vote, &tally, &closed.id);
+        }
         return crate::norms::close(engine, vote, &tally, &closed.id);
     }
     let (Some(rule), Some(patch), false) = (&vote.rule, &vote.patch, vote.non_binding) else {
@@ -409,8 +414,16 @@ pub fn prompt_lines(
             (None, None) => crate::norms::proposal_of(engine, &vote.vote_id)?,
             _ => None,
         };
+        // v3 Task 4 (R16): a typed act shows what it would do.
+        let act = match (&vote.rule, &vote.question) {
+            (None, None) if norm.is_none() && engine.society.wealth => {
+                crate::acts::proposal_of(engine, &vote.vote_id)?
+            }
+            _ => None,
+        };
         let what = match (&vote.rule, &vote.patch, &vote.question) {
             _ if norm.is_some() => String::new(),
+            _ if act.is_some() => String::new(), // v3 Task 4
             (Some(rule), Some(patch), _) => {
                 let value = patch.get("value").unwrap_or(patch);
                 format!("{} proposes setting {rule} to {value}", vote.proposer)
@@ -426,9 +439,12 @@ pub fn prompt_lines(
             .find(|b| &b.voter == persona);
         lines.push(OpenVoteLine {
             vote_id: vote.vote_id.to_string(),
-            text: norm
-                .as_ref()
-                .map_or_else(|| cap(&what), crate::norms::vote_text), // v2.1 Task 3
+            text: if let Some((a, who)) = &act {
+                crate::acts::vote_text(engine, a, who)? // v3 Task 4
+            } else {
+                norm.as_ref()
+                    .map_or_else(|| cap(&what), crate::norms::vote_text) // v2.1 Task 3
+            },
             norm_text: norm.and_then(|p| p.text), // v2.1 Task 3 fix round 1
             your_ballot: mine.map(|b| b.ballot),
         });

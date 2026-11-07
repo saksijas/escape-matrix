@@ -10,6 +10,7 @@ pub mod turn;
 // v0 Task 5
 pub mod tools;
 // v0 Task 6 (v2.1 Task 7: the chair is retired)
+pub mod acts; // v3 Task 4
 pub mod day;
 pub mod rules;
 pub mod votes;

@@ -39,7 +39,8 @@ use crate::tools::{NORM_KEYS, PROPOSE_NORM};
 use crate::tools::{WHISPER, WHISPER_KEYS};
 // v3 Task 2
 use crate::tools::{
-    ACCEPT_PACT, ACCEPT_PACT_KEYS, LEND, LEND_KEYS, PACT, PACT_KEYS, PAY, PAY_KEYS,
+    ACCEPT_PACT, ACCEPT_PACT_KEYS, ACT_KEYS, LEND, LEND_KEYS, PACT, PACT_KEYS, PAY, PAY_KEYS,
+    PROPOSE_ACT,
 };
 
 /// `action_kind` of a queued `contact_user`.
@@ -443,6 +444,8 @@ impl Gateway {
             ),
             PACT => self.wealth_call(PACT, PACT_KEYS, args, &["with", "terms"], &[], &[]),
             ACCEPT_PACT => self.wealth_call(ACCEPT_PACT, ACCEPT_PACT_KEYS, args, &["id"], &[], &[]),
+            // v3 Task 4: `terms` is an object the engine parses as an act.
+            PROPOSE_ACT => self.wealth_call(PROPOSE_ACT, ACT_KEYS, args, &["act"], &[], &["why"]),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):
             // in-sandbox, the engine's.
             _ => Dispatch {

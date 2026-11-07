@@ -91,7 +91,16 @@ pub const PACT_KEYS: &[&str] = &["with", "terms"];
 pub const ACCEPT_PACT_KEYS: &[&str] = &["id"];
 /// The tools of the wealth core, granted once to every living resident of a
 /// room with `[society] wealth` and appended to its new births.
-pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT];
+pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT, PROPOSE_ACT]; // v3 Task 4
+
+// v3 Task 4 (plan R16): typed proposals.
+/// Put a typed act to the room's vote: a tax, a fine, a payment from the
+/// treasury (and, in rooms with neighbours, an envoy or an admission).
+pub const PROPOSE_ACT: &str = "propose_act";
+/// The only argument names `propose_act` takes.
+pub const ACT_KEYS: &[&str] = &["act", "terms", "why"];
+/// The acts `propose_act` names.
+pub const ACTS: &[&str] = &["send_envoy", "admit", "tax", "fine", "spend_treasury"];
 
 /// `tools` with every [`WEALTH_TOOLS`] name it lacks appended, in order.
 pub fn with_wealth_tools(tools: &[String]) -> Vec<String> {
@@ -164,6 +173,8 @@ pub const REGISTRY: &[&str] = &[
     LEND,
     PACT,
     ACCEPT_PACT,
+    // v3 Task 4
+    PROPOSE_ACT,
 ];
 
 // Chronicler
@@ -549,6 +560,25 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             "Accept a pact proposed to you: `id` is its id from your prompt.",
             object(json!({"id": {"type": "string"}}), &["id"]),
         ),
+        // v3 Task 4 (R16)
+        PROPOSE_ACT => (
+            PROPOSE_ACT,
+            "Put an act to the room's vote: `act` is one of tax, fine, spend_treasury (and \
+             send_envoy or admit, in rooms with neighbours); `terms` are the act's details; \
+             `why` at most 500 characters. A tax has `rate` (0 to 1, two decimals at most), \
+             `from` (income or wealth) and `to` (treasury or equal_shares); a fine has \
+             `persona`, `amount` (1 to 1000) and `reason`; spend_treasury has `to`, `amount` \
+             and `reason`. It passes if more than half of the living vote yes and is then \
+             carried out. At most one open act vote each.",
+            object(
+                json!({
+                    "act": {"type": "string", "enum": ACTS},
+                    "terms": {"type": "object"},
+                    "why": {"type": "string", "maxLength": 500},
+                }),
+                &["act", "terms"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -603,6 +633,10 @@ pub fn example(name: &str) -> &'static str {
         LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…"}"#,
         PACT => r#"{"with": "<persona id>", "terms": "…"}"#,
         ACCEPT_PACT => r#"{"id": "pact_…"}"#,
+        // v3 Task 4
+        PROPOSE_ACT => {
+            r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#
+        }
         _ => "{}",
     }
 }
