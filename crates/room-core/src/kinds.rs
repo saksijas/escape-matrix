@@ -138,6 +138,10 @@ event_kinds! {
     // News from outside (Mustafa 2026-11-06)
     NewsArrived(NewsArrived) = "news.arrived",
     NewsFailed(NewsFailed) = "news.failed",
+    // Reply reaches requester (2026-11-07): Mustafa's words shown in a turn.
+    HumanShown(HumanShown) = "human.shown",
+    // Operator broadcast (2026-11-07): `room say`.
+    OperatorSaid(OperatorSaid) = "operator.said",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -732,6 +736,27 @@ payloads! {
         // Brave budget: why the day was to have news; absent on older lines.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub why: Option<NewsWhy>,
+    }
+
+    // Reply reaches requester (2026-11-07)
+    /// Mustafa's words reached `persona_id`: its turn prompt showed them,
+    /// once, outside the memory block (actor `system/human`; `caused_by` =
+    /// the `human.replied` or `operator.said`; `turn_id` = the turn that
+    /// showed them). `memory_id` is the persona's `from_human` memory of
+    /// those words, written with them, so one delivery is one memory: a
+    /// memory with no `human.shown` is still to be shown. An event, no table.
+    pub struct HumanShown {
+        pub persona_id: PersonaId,
+        pub memory_id: MemoryId,
+    }
+
+    // Operator broadcast (2026-11-07)
+    /// `room say "<text>"`: Mustafa speaks to the whole room (actor: the
+    /// operator). Written with one `from_human` memory per persona living
+    /// then, each caused by this event; each is shown once in that
+    /// persona's next turn (`human.shown`). An event, no table.
+    pub struct OperatorSaid {
+        pub text: String,
     }
 
     // v2 Task 5 (design v2 §5.7, §6; D54)

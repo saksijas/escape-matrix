@@ -337,6 +337,10 @@ pub const NORMS_SECTION: &str = "Room norms passed, amended or repealed today";
 pub const WHISPERS_SECTION: &str =
     "Private whispers today (only the one whispered to saw each; the rest of the room did not)";
 
+// Reply reaches requester; operator broadcast (2026-11-07)
+/// The chronicler's section of what Mustafa wrote that day.
+pub const MUSTAFA_SECTION: &str = "Mustafa, the human who watches the room, wrote to it today (each reached its persona once, in its next turn)";
+
 /// The day's turns, personas and acts, from the room's log.
 fn read_day(events: &[Event], day: u32) -> Day {
     let today = |e: &Event| e.day == Some(day);
@@ -350,6 +354,7 @@ fn read_day(events: &[Event], day: u32) -> Day {
     let (mut escapes, mut commons, mut quarantines) = (vec![], vec![], vec![]);
     let mut norms = vec![]; // v2.1 Task 3
     let mut whispers = vec![]; // v2.1 Task 4
+    let mut mustafa = vec![]; // reply reaches requester; operator broadcast
     for e in events {
         match &e.body {
             EventKind::PersonaBorn(b) => {
@@ -540,6 +545,16 @@ fn read_day(events: &[Event], day: u32) -> Day {
                 w.to,
                 line(&w.text)
             )),
+            // Reply reaches requester; operator broadcast (2026-11-07).
+            EventKind::HumanReplied(r) if today(e) => mustafa.push(format!(
+                "Mustafa replied to {} (about {}): \"{}\"",
+                r.persona_id,
+                r.action_id,
+                line(&r.text)
+            )),
+            EventKind::OperatorSaid(s) if today(e) => {
+                mustafa.push(format!("Mustafa said to the room: \"{}\"", line(&s.text)))
+            }
             EventKind::RuleRejected(r) if today(e) => rules.push(format!(
                 "rule change to {} refused: {}",
                 line(&r.rule),
@@ -583,6 +598,11 @@ fn read_day(events: &[Event], day: u32) -> Day {
     // v2.1 Task 4: only on a day with whispers.
     if !whispers.is_empty() {
         sections.push((WHISPERS_SECTION, whispers));
+    }
+    // Reply reaches requester; operator broadcast: only on a day Mustafa
+    // wrote to the room or a persona.
+    if !mustafa.is_empty() {
+        sections.push((MUSTAFA_SECTION, mustafa));
     }
     Day {
         turns,

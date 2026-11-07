@@ -519,5 +519,13 @@ pub fn all() -> Vec<EventKind> {
             reason: "no usable result".into(),
             why: None,
         }),
+        // Reply reaches requester; operator broadcast
+        K::HumanShown(HumanShown {
+            persona_id: p("skeptic"),
+            memory_id: MemoryId::new("mem_0009"),
+        }),
+        K::OperatorSaid(OperatorSaid {
+            text: "Hello from outside.".into(),
+        }),
     ]
 }

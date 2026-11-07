@@ -55,3 +55,5 @@ pub mod whispers;
 pub mod news;
 // v2.1 Task 7
 pub mod beat;
+// Reply reaches requester; operator broadcast
+pub mod delivery;

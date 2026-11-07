@@ -71,6 +71,10 @@ enum Command {
     Reply(cmd::approve::ReplyArgs),
     /// The one starter nudge, before day 1 (after `room start --days 0`).
     Nudge(cmd::approve::NudgeArgs),
+    // Operator broadcast
+    /// Say something to a whole room: every persona living now sees it once,
+    /// in its next turn. Safe beside a running `room run`.
+    Say(cmd::approve::SayArgs),
     /// Write the JSON export bundle.
     Export(cmd::export::ExportArgs),
     /// Rebuild a room's projections into a fresh DB from its events.
@@ -111,6 +115,7 @@ fn main() -> ExitCode {
         Command::Deny(a) => cmd::approve::deny(&ctx, a),
         Command::Reply(a) => cmd::approve::reply(&ctx, a),
         Command::Nudge(a) => cmd::approve::nudge(&ctx, a),
+        Command::Say(a) => cmd::approve::say(&ctx, a), // operator broadcast
         Command::Export(a) => cmd::export::run(&ctx, a),
         Command::Replay(a) => cmd::replay::run(&ctx, a),
         Command::Run(a) => cmd::run::run(&ctx, a), // v0 Task 14
