@@ -4,7 +4,7 @@
 //! itself. Every helper is scoped to one room (`session_id`) and returns
 //! rows in a fixed order, so callers stay deterministic.
 
-use room_core::id::{MemoryId, PersonaId, RoomId, VoteId};
+use room_core::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use room_core::kinds::MemoryKind;
 // v0 Task 8
 use room_core::event::{By, ByKind, Provenance};
@@ -2920,6 +2920,9 @@ impl Store {
 /// that no `human.shown` names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HumanWords {
+    /// The memory's `seq` (requester learns outcome: merged with
+    /// [`Outcome`]s in event order).
+    pub seq: i64,
     /// The persona's memory of the words (the delivery's identity).
     pub memory_id: MemoryId,
     /// The `human.replied` or `operator.said`.
@@ -2944,7 +2947,7 @@ impl Store {
         before: i64,
     ) -> Result<Vec<HumanWords>, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT json_extract(m.json, '$.payload.memory_id'), c.id, \
+            "SELECT json_extract(m.json, '$.payload.memory_id'), c.id, m.seq, \
              json_extract(m.json, '$.payload.text'), \
              json_extract(c.json, '$.payload.action_id'), \
              (SELECT CASE json_type(a.json, '$.payload.payload.subject') \
@@ -2974,10 +2977,83 @@ impl Store {
                 Ok(HumanWords {
                     memory_id: MemoryId::new(r.get::<_, String>(0)?),
                     cause: EventId::new(r.get::<_, String>(1)?),
-                    text: r.get(2)?,
-                    action_id: r.get(3)?,
-                    subject: r.get(4)?,
-                    body: r.get(5)?,
+                    seq: r.get(2)?,
+                    text: r.get(3)?,
+                    action_id: r.get(4)?,
+                    subject: r.get(5)?,
+                    body: r.get(6)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+// Requester learns outcome (2026-11-07)
+/// Mustafa's decision on one of a persona's requests not yet shown in its
+/// turns: an `action.approved` / `action.denied` of an action it requested
+/// that no `outcome.shown` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// The decision's `seq` (event order beside [`HumanWords`]).
+    pub seq: i64,
+    /// The `action.approved` or `action.denied`.
+    pub decision: EventId,
+    pub action_id: ActionId,
+    pub approved: bool,
+    /// The deny reason, or the approve note, as the operator wrote it.
+    pub note: Option<String>,
+    /// Whether the outbox recorded `action.sent` for it before `before`.
+    pub sent: bool,
+    /// The request's subject and body (as the persona wrote them).
+    pub subject: Option<String>,
+    pub body: Option<String>,
+}
+
+impl Store {
+    /// [`Outcome`]s for `persona` in `room` decided before event `before`,
+    /// oldest first. Derived from the log alone, so a resume or a replay
+    /// sees the same; a decision recorded before `outcome.shown` existed is
+    /// still unshown.
+    pub fn outcomes_unshown(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        before: i64,
+    ) -> Result<Vec<Outcome>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT d.seq, d.id, json_extract(d.json, '$.payload.action_id'), \
+             d.kind = 'action.approved', \
+             CASE d.kind WHEN 'action.approved' THEN json_extract(d.json, '$.payload.note') \
+                 ELSE json_extract(d.json, '$.payload.reason') END, \
+             EXISTS (SELECT 1 FROM events x WHERE x.kind = 'action.sent' AND x.seq < ?3 \
+                 AND json_extract(x.json, '$.payload.action_id') = \
+                     json_extract(d.json, '$.payload.action_id')), \
+             CASE json_type(a.json, '$.payload.payload.subject') \
+                 WHEN 'text' THEN json_extract(a.json, '$.payload.payload.subject') END, \
+             CASE json_type(a.json, '$.payload.payload.body') \
+                 WHEN 'text' THEN json_extract(a.json, '$.payload.payload.body') END \
+             FROM events d JOIN events a ON a.id = d.caused_by \
+             WHERE d.session_id = ?1 AND d.seq < ?3 \
+             AND d.kind IN ('action.approved', 'action.denied') \
+             AND a.kind = 'action.requested' \
+             AND json_extract(a.json, '$.payload.requested_by') = ?2 \
+             AND NOT EXISTS (SELECT 1 FROM events s WHERE s.session_id = ?1 \
+                 AND s.kind = 'outcome.shown' AND s.caused_by = d.id) \
+             ORDER BY d.seq",
+        )?;
+        let rows = stmt.query_map(
+            rusqlite::params![room.as_str(), persona.as_str(), before],
+            |r| {
+                Ok(Outcome {
+                    seq: r.get(0)?,
+                    decision: EventId::new(r.get::<_, String>(1)?),
+                    action_id: ActionId::new(r.get::<_, String>(2)?),
+                    approved: r.get(3)?,
+                    note: r.get(4)?,
+                    sent: r.get(5)?,
+                    subject: r.get(6)?,
+                    body: r.get(7)?,
                 })
             },
         )?;

@@ -61,6 +61,7 @@ pub use queries::CompanyChange;
 pub use queries::{ActiveNorm, NormProposal, NormState};
 // v2.1 Task 4
 pub use queries::HumanWords;
+pub use queries::Outcome; // requester learns outcome
 pub use queries::Whisper; // reply reaches requester
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
@@ -653,9 +654,15 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
         )));
     }
     // Reply reaches requester: only the engine marks Mustafa's words shown.
-    if matches!(&event.body, EventKind::HumanShown(_)) && event.actor.kind != ActorKind::System {
+    // Requester learns outcome: likewise `outcome.shown`.
+    if matches!(
+        &event.body,
+        EventKind::HumanShown(_) | EventKind::OutcomeShown(_)
+    ) && event.actor.kind != ActorKind::System
+    {
         return Err(StoreError::Refused(format!(
-            "human.shown may only come from the system, not {}",
+            "{} may only come from the system, not {}",
+            event.body.name(),
             event.actor.id
         )));
     }

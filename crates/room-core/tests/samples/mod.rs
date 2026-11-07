@@ -527,5 +527,10 @@ pub fn all() -> Vec<EventKind> {
         K::OperatorSaid(OperatorSaid {
             text: "Hello from outside.".into(),
         }),
+        // Requester learns outcome
+        K::OutcomeShown(OutcomeShown {
+            persona_id: p("skeptic"),
+            action_id: ActionId::new("act_0001"),
+        }),
     ]
 }
