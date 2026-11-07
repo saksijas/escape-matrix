@@ -25,7 +25,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,7 +35,7 @@ use room_core::event::{Actor, By, ByKind, Event, Provenance};
 use room_core::id::{PersonaId, RoomId, SessionId};
 use room_core::json::Finite;
 use room_core::kinds::{BirthKind, EventKind, RuleApplied, VitalityComputed};
-use room_core::traits::{SourceKind, TraitKind, TraitLibrary};
+use room_core::traits::{TraitKind, TraitLibrary};
 use room_e2e::{Harness, NoSearch};
 use room_engine::birth;
 use room_engine::engine::{Engine, RoomSetup};
@@ -376,98 +375,6 @@ async fn web_shows_traits() {
     assert!(page.contains(&esc(&genes.expressed[&TraitKind::Belief])));
 }
 
-/// G15: in `ev`, no model request carries an atom id, a kind word used as
-/// a label (`belief:`), a strength value, or a historical or archetype
-/// source name. (The word "strength" itself is ordinary English: seed
-/// philosophies use it, so it is not grepped.)
-///
-/// Exclusions from the source-name grep, and why:
-/// - seed source names (`Innovator`, `Moderator`, …): they are the seed
-///   personas' own names, which every turn prompt shows as the speaker,
-///   and a child's compose prompt names its parents on purpose;
-/// - names of the room's personas (a newborn may be named like a source).
-///
-/// Strength values are checked as `0.NN` strings of every atom a persona
-/// carries whose strength left its base (a drifted value is the only one a
-/// prompt could have learned from the fold); bases are the library's own
-/// numbers, so a prompt quoting one would also have to name the atom.
-fn assert_no_trait_in_prompts(h: &Harness, lib: &TraitLibrary) -> usize {
-    let ev = h.store.events(None).unwrap();
-    let mut allowed: Vec<String> = lib
-        .atoms()
-        .iter()
-        .filter(|a| a.source.kind == SourceKind::Seed)
-        .map(|a| a.source.name.clone())
-        .collect();
-    let mut drifted: BTreeMap<String, f64> = BTreeMap::new();
-    for room in h.store.room_ids().unwrap() {
-        let mut stmt = h
-            .store
-            .conn()
-            .prepare("SELECT DISTINCT name FROM personas WHERE session_id = ?1")
-            .unwrap();
-        allowed.extend(
-            stmt.query_map([room.as_str()], |r| r.get::<_, String>(0))
-                .unwrap()
-                .map(Result::unwrap),
-        );
-        for (id, s) in h.store.trait_strengths(&room, lib).unwrap() {
-            let base = lib.get(&id).unwrap().base_strength;
-            if (s - base).abs() > 1e-9 {
-                drifted.insert(id, s);
-            }
-        }
-    }
-    let mut scanned = 0;
-    for e in &ev {
-        let EventKind::ModelRequest(r) = &e.body else {
-            continue;
-        };
-        let text = r.body.to_string();
-        let lower = text.to_lowercase();
-        let at = || format!("{:?} request of {} (seq {})", r.purpose, e.actor.id, e.seq);
-        for a in lib.atoms() {
-            assert!(!text.contains(&a.id), "atom id {} in the {}", a.id, at());
-            if a.source.kind != SourceKind::Seed && !allowed.contains(&a.source.name) {
-                assert!(
-                    !room_core::traits::contains_word(&text, &a.source.name),
-                    "source {:?} in the {}",
-                    a.source.name,
-                    at()
-                );
-            }
-        }
-        for kind in TraitKind::ALL {
-            let label = format!("{}:", kind.as_str());
-            assert!(
-                !labelled(&lower, &label),
-                "kind label {label:?} in the {}",
-                at()
-            );
-        }
-        for (id, s) in &drifted {
-            assert!(
-                !text.contains(&format!("{s:.2}")),
-                "{id}'s strength {s:.2} in the {}",
-                at()
-            );
-        }
-        scanned += 1;
-    }
-    scanned
-}
-
-/// `label` (`belief:`) in `text` as a word of its own: not the tail of a
-/// longer name such as the mutation operator `drop_belief:`.
-fn labelled(text: &str, label: &str) -> bool {
-    text.match_indices(label).any(|(i, _)| {
-        !text[..i]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
-    })
-}
-
 #[tokio::test]
 async fn no_trait_id_in_any_prompt() {
     let lib = library();
@@ -476,23 +383,23 @@ async fn no_trait_id_in_any_prompt() {
     // calls (two generations, mutated, a newcomer) and a whole day.
     let h = Harness::new("traits_prompts_children");
     two_generations(&h, 0.0).await;
-    scanned += assert_no_trait_in_prompts(&h, &lib);
+    scanned += common::assert_no_trait_in_prompts(&h, &lib);
     let h = Harness::new("traits_prompts_mutated");
     two_generations(&h, 1.0).await;
-    scanned += assert_no_trait_in_prompts(&h, &lib);
+    scanned += common::assert_no_trait_in_prompts(&h, &lib);
     let h = Harness::new("traits_prompts_newcomer");
     newcomer(&h).await;
-    scanned += assert_no_trait_in_prompts(&h, &lib);
+    scanned += common::assert_no_trait_in_prompts(&h, &lib);
     let h = Harness::new("traits_prompts_day");
     chosen_day(&h).await;
-    let day = assert_no_trait_in_prompts(&h, &lib);
+    let day = common::assert_no_trait_in_prompts(&h, &lib);
     assert!(day >= 5, "a whole day of turns, reflections and a compose");
     scanned += day;
     // v2.2 Task 5b (G17–G19): the new prompt text (a persona's want line,
     // the speaking allowance and give_floor) is scanned too, and is there.
     let h = Harness::new("traits_prompts_allowance");
     allowance_days(&h).await;
-    let days = assert_no_trait_in_prompts(&h, &lib);
+    let days = common::assert_no_trait_in_prompts(&h, &lib);
     let bodies: Vec<String> = h
         .store
         .events(None)

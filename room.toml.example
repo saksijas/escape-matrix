@@ -160,6 +160,7 @@ cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
 # population_max = 7            # sandbox; v2 Task 5: chosen births only below it (default population + 2, 2..32)
+# speak_beats = 6               # sandbox, v2.2, rooms with paths.traits only: beats a persona may speak in a day (1..rounds_per_day; default 6, capped at rounds_per_day)
 min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
 report_every_days = 1
 pause_every_days = 0             # 0 = never

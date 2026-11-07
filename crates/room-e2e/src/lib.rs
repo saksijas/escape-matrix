@@ -609,7 +609,21 @@ pub fn mock_router_keyed(
     provider: &str,
     secrets: &room_llm::Secrets,
 ) -> Router {
-    let backend = |mock: Arc<MockTransport>, env: Option<&str>| Backend {
+    transport_router_keyed(cfg, mock, kill, prices, provider, secrets)
+}
+
+// v2.2 Task 6
+/// [`mock_router_keyed`] over any transport: a test that wraps the mock
+/// (to answer a call from what its prompt shows) routes through this.
+pub fn transport_router_keyed(
+    cfg: &OuterConfig,
+    mock: Arc<dyn room_llm::HttpTransport>,
+    kill: Arc<KillSwitch>,
+    prices: &str,
+    provider: &str,
+    secrets: &room_llm::Secrets,
+) -> Router {
+    let backend = |mock: Arc<dyn room_llm::HttpTransport>, env: Option<&str>| Backend {
         adapter: Arc::new(OpenAiCompatible),
         transport: mock,
         base_url: "mock://e2e".into(),

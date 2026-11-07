@@ -56,12 +56,16 @@ sudo install -o room -g room -m 0600 room.toml.example /var/lib/room/room.toml  
 sudo install -d -o room -g room -m 0700 /var/lib/room/seeds /var/lib/room/seeds/personas
 sudo install -o room -g room -m 0600 seeds/prices.json /var/lib/room/seeds/prices.json
 sudo install -o room -g room -m 0600 seeds/personas/* /var/lib/room/seeds/personas/
+# v2.2: the trait library
+sudo install -d -o room -g room -m 0700 /var/lib/room/seeds/traits
+sudo install -o room -g room -m 0600 seeds/traits/*.json /var/lib/room/seeds/traits/
 ```
 
 `room.toml` paths are relative to `/var/lib/room` (the unit's
 `WorkingDirectory`): keep `db = "room.db"`, `exports = "exports"`,
-`kill_file = "room.kill"`, `seeds = "seeds/personas"`. `room` reads its
-prices from `seeds/prices.json` there (the default `--prices`).
+`kill_file = "room.kill"`, `seeds = "seeds/personas"`, and (v2.2)
+`traits = "seeds/traits"` under `[paths]`. `room` reads its prices from
+`seeds/prices.json` there (the default `--prices`).
 
 The keys (only on the server, never in git, a ticket or a chat; on a
 laptop the same `NAME=value` lines live in `room.env` at the repo root,
@@ -319,6 +323,42 @@ v2.1 needs no new `room.toml` key, no new key and no new price row.
    `ask_floor`, which never ran live): those kinds no longer exist and the
    log will not load. Mustafa's live `room_1` / `room_2` logs have no
    `floor.*` events (checked); they are safe to resume.
+
+### Genes of character (v2.2)
+
+v2.2 needs one new `room.toml` line and no new key or price row:
+
+```toml
+[paths]
+traits = "seeds/traits"
+```
+
+Copy `seeds/traits/*.json` to `/var/lib/room/seeds/traits/` (§3). Without
+the line the binary behaves as v2.1. An unreadable or invalid library
+refuses the start before anything is written.
+
+1. **Upgrade.** Stop the service and back up first (§7). The v2.2 binary
+   migrates the `room.db` in place when it first opens it (schema 14:
+   table `persona_genes`). There is no way back on the same file.
+2. **Once, at each room's first start or resume with the library** (a
+   paused room: when it is next resumed, before its next beat):
+   - one `persona.genotype_recorded` (actor `system/genes`) per living
+     persona: a seed-born persona gets its seed's atoms plus one random
+     hidden copy; anyone else both copies from its nearest seed ancestor.
+     Philosophies are not touched;
+   - one `rule.applied` of `speak_beats` (`via: "v2_2_default"`): the
+     knob `[world] speak_beats` (default 6) capped at the room's
+     `rounds_per_day`. It takes effect from the next day that starts;
+   - one `persona.tools_granted` (actor `system/floor`) per living
+     persona, granting `give_floor`.
+   A later restart records none of them again.
+3. **Cost.** A persona is called only while it has beats left, so a day
+   costs at most `speak_beats` (plus gifts) × living turn calls, less than
+   v2.1's `rounds_per_day` × living. Each birth makes one `compose` call
+   instead of a `blend`.
+4. **What to look for:** the report's `## Traits` section and `Trades`
+   line, the web lineage page, and `· <Name> has no voice left today` in
+   transcripts.
 
 ## 5. Start and stop
 

@@ -22,6 +22,7 @@ use room_core::event::Event;
 use room_core::id::{RoomId, SessionId};
 use room_core::kinds::{BudgetScope, EventKind};
 use room_core::time::Timestamp;
+use room_core::traits::{SourceKind, TraitKind, TraitLibrary};
 use room_e2e::Harness;
 use room_engine::day::{DayOutcome, Wait};
 use room_engine::rooms::{RoomEnd, Stop, verdict};
@@ -429,4 +430,140 @@ pub fn no_secret_in(outputs: &[(String, String)], secrets: &[&str]) {
             assert!(!text.contains(s), "{name} holds {s}");
         }
     }
+}
+
+// v2.2 Task 6 (moved from `traits_report.rs`, unchanged in what it checks;
+// shared with `acceptance_v2_2`, which scans a whole run with it)
+/// G15: in `ev`, no model request carries an atom id, a kind word used as
+/// a label (`belief:`), a strength value, or a historical or archetype
+/// source name. (The word "strength" itself is ordinary English: seed
+/// philosophies use it, so it is not grepped.)
+///
+/// The kind-label grep skips the seed philosophies' own paragraphs that
+/// use a kind word with a colon (a seed founder's philosophy is its own
+/// words, and five of them say "My failure: …" in prose); any other
+/// `failure:` still fails.
+///
+/// Exclusions from the source-name grep, and why:
+/// - seed source names (`Innovator`, `Moderator`, …): they are the seed
+///   personas' own names, which every turn prompt shows as the speaker,
+///   and a child's compose prompt names its parents on purpose;
+/// - names of the room's personas (a newborn may be named like a source).
+///
+/// Strength values are checked as `0.NN` numbers (v2.2 Task 6: standing
+/// alone, so the supervisor's `0.750` vitality is not one) of every atom a persona
+/// carries whose strength left its base (a drifted value is the only one a
+/// prompt could have learned from the fold); bases are the library's own
+/// numbers, so a prompt quoting one would also have to name the atom.
+pub fn assert_no_trait_in_prompts(h: &Harness, lib: &TraitLibrary) -> usize {
+    let ev = h.store.events(None).unwrap();
+    let mut allowed: Vec<String> = lib
+        .atoms()
+        .iter()
+        .filter(|a| a.source.kind == SourceKind::Seed)
+        .map(|a| a.source.name.clone())
+        .collect();
+    let mut drifted: BTreeMap<String, f64> = BTreeMap::new();
+    for room in h.store.room_ids().unwrap() {
+        let mut stmt = h
+            .store
+            .conn()
+            .prepare("SELECT DISTINCT name FROM personas WHERE session_id = ?1")
+            .unwrap();
+        allowed.extend(
+            stmt.query_map([room.as_str()], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap),
+        );
+        for (id, s) in h.store.trait_strengths(&room, lib).unwrap() {
+            let base = lib.get(&id).unwrap().base_strength;
+            if (s - base).abs() > 1e-9 {
+                drifted.insert(id, s);
+            }
+        }
+    }
+    // Each seed philosophy paragraph that holds a kind word with a colon,
+    // as it reads inside a JSON body, lower-cased (a prompt may quote a
+    // philosophy cut short, so whole paragraphs, not whole texts).
+    let seed_texts: Vec<String> = room_engine::personas::load_seeds(&room_e2e::seeds_dir())
+        .unwrap()
+        .iter()
+        .flat_map(|s| {
+            s.philosophy
+                .split("\n\n")
+                .map(|para| {
+                    let j = serde_json::to_string(para.trim()).unwrap();
+                    j[1..j.len() - 1].to_lowercase()
+                })
+                .filter(|para| {
+                    TraitKind::ALL
+                        .iter()
+                        .any(|k| labelled(para, &format!("{}:", k.as_str())))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut scanned = 0;
+    for e in &ev {
+        let EventKind::ModelRequest(r) = &e.body else {
+            continue;
+        };
+        let text = r.body.to_string();
+        // v2.2 Task 6: a seed's own philosophy is the persona's own words,
+        // shown as before v2.2; some of them say "My failure: …" in prose.
+        // Only what is left once those paragraphs are cut out is grepped.
+        let lower = seed_texts
+            .iter()
+            .fold(text.to_lowercase(), |t, seed| t.replace(seed.as_str(), ""));
+        let at = || format!("{:?} request of {} (seq {})", r.purpose, e.actor.id, e.seq);
+        for a in lib.atoms() {
+            assert!(!text.contains(&a.id), "atom id {} in the {}", a.id, at());
+            if a.source.kind != SourceKind::Seed && !allowed.contains(&a.source.name) {
+                assert!(
+                    !room_core::traits::contains_word(&text, &a.source.name),
+                    "source {:?} in the {}",
+                    a.source.name,
+                    at()
+                );
+            }
+        }
+        for kind in TraitKind::ALL {
+            let label = format!("{}:", kind.as_str());
+            assert!(
+                !labelled(&lower, &label),
+                "kind label {label:?} in the {}",
+                at()
+            );
+        }
+        for (id, s) in &drifted {
+            assert!(
+                !number_in(&text, &format!("{s:.2}")),
+                "{id}'s strength {s:.2} in the {}",
+                at()
+            );
+        }
+        scanned += 1;
+    }
+    scanned
+}
+
+// v2.2 Task 6
+/// `number` (`0.75`) in `text` as a number of its own: not part of a
+/// longer one such as the supervisor's three-decimal vitality `0.750`.
+pub fn number_in(text: &str, number: &str) -> bool {
+    text.match_indices(number).any(|(i, _)| {
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        !digit(text[..i].chars().next_back()) && !digit(text[i + number.len()..].chars().next())
+    })
+}
+
+/// `label` (`belief:`) in `text` as a word of its own: not the tail of a
+/// longer name such as the mutation operator `drop_belief:`.
+pub fn labelled(text: &str, label: &str) -> bool {
+    text.match_indices(label).any(|(i, _)| {
+        !text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
