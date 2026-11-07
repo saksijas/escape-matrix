@@ -835,10 +835,7 @@ fn genes_row(
 fn ledger(e: &Event, lines: Vec<(Account, i64)>) -> Result<Vec<Row>, StoreError> {
     let mut merged: Vec<(String, i64)> = vec![];
     for (account, delta) in lines {
-        let key = match account {
-            Account::Treasury => "treasury".to_owned(),
-            Account::Persona(id) => format!("p:{id}"),
-        };
+        let key = crate::wealth::account_key(&account);
         match merged.iter_mut().find(|(k, _)| *k == key) {
             Some((_, d)) => *d += delta,
             None => merged.push((key, delta)),

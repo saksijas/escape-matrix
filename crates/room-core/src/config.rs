@@ -960,9 +960,12 @@ impl OuterConfig {
         if let (Some(news), Some(m)) = (&self.news, snap.as_object_mut()) {
             m.insert("news".to_owned(), json!(news));
         }
-        // v3 Task 1: only when set, so older snapshots stay byte-identical.
+        // v3 Task 1: only when a flag is on, so older snapshots stay
+        // byte-identical (`[society]` with both flags false is off).
         if let (Some(society), Some(m)) = (&self.society, snap.as_object_mut()) {
-            m.insert("society".to_owned(), json!(society));
+            if society.wealth || society.neighbours {
+                m.insert("society".to_owned(), json!(society));
+            }
         }
         snap
     }

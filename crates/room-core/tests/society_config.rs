@@ -57,6 +57,9 @@ fn society_off_by_default() {
     // Present but both false: still off.
     let cfg = parse("[society]\n").unwrap();
     assert!(!cfg.wealth_on() && !cfg.neighbours_on());
+    assert!(cfg.snapshot().get("society").is_none());
+    let cfg = parse("[society]\nwealth = false\nneighbours = false\n").unwrap();
+    assert!(cfg.snapshot().get("society").is_none());
 }
 
 #[test]
