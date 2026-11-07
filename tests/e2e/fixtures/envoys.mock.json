@@ -404,6 +404,191 @@
   ],
   "room_2": []
  },
+ "agree_open": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "skeptic",
+        "to_room": "room_2"
+       },
+       "why": "Skeptic should look."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "accept_envoy",
+      "arguments": {
+       "vote_id": "vote_0001"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "agree_late": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "send_envoy",
+       "terms": {
+        "persona": "skeptic",
+        "to_room": "room_2"
+       },
+       "why": "Skeptic should look."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "accept_envoy",
+      "arguments": {
+       "vote_id": "vote_0001"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "away_petition": {
+  "room_1": [
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "ask_to_join",
+      "arguments": {
+       "room": "room_2",
+       "letter": "I would like to stay with you."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "admit",
+       "terms": {
+        "petition": "petition_0001"
+       },
+       "why": "Let them in."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
  "per_day": {
   "room_1": [
    {

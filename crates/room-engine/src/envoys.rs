@@ -344,6 +344,30 @@ pub(crate) fn send_check(
     Ok(Ok(()))
 }
 
+/// `envoy.sent` for vote `vote` (fix round 1: built apart, so a late
+/// consent appends it with its `envoy.agreed` in one transaction).
+fn sent_event(engine: &Engine, vote: &VoteId, persona: &PersonaId, to_room: &RoomId) -> NewEvent {
+    let body = EventKind::EnvoySent(EnvoySent {
+        envoy_id: engine.ids().next_id(prefix::ENVOY),
+        vote_id: vote.clone(),
+        persona: persona.clone(),
+        to_room: to_room.clone(),
+    });
+    engine.event_now(Actor::system(ACTOR), body)
+}
+
+// v3 Task 8 fix round 1
+/// Whether a passed `send_envoy` waits for its persona's consent: it did
+/// not propose itself and has not agreed, so passing sends nothing yet.
+pub(crate) fn awaiting_consent(
+    engine: &Engine,
+    vote: &VoteId,
+    proposer: &PersonaId,
+    persona: &PersonaId,
+) -> Result<bool, EngineError> {
+    Ok(proposer != persona && !Envoys::read(&engine.store.lock())?.agreed(&engine.room_id, vote))
+}
+
 /// `envoy.sent` for vote `vote`, unless one is already recorded.
 pub(crate) fn send(
     engine: &mut Engine,
@@ -356,17 +380,8 @@ pub(crate) fn send(
     if all.sent_for(&engine.room_id, vote) || all.lapsed(&engine.room_id, vote) {
         return Ok(());
     }
-    let body = EventKind::EnvoySent(EnvoySent {
-        envoy_id: engine.ids().next_id(prefix::ENVOY),
-        vote_id: vote.clone(),
-        persona: persona.clone(),
-        to_room: to_room.clone(),
-    });
-    engine.append(
-        engine
-            .event_now(Actor::system(ACTOR), body)
-            .caused_by(cause.clone()),
-    )?;
+    let new = sent_event(engine, vote, persona, to_room).caused_by(cause.clone());
+    engine.append(new)?;
     Ok(())
 }
 
@@ -518,19 +533,18 @@ pub(crate) fn accept(
     if !open && let Err(reason) = send_check(engine, &p.persona, &p.to_room)? {
         return failed(format!("{reason}, so {done}."));
     }
-    let agreed = engine.append(
-        engine
-            .event_now(
-                site.actor.clone(),
-                EventKind::EnvoyAgreed(EnvoyAgreed {
-                    vote_id: p.vote.clone(),
-                    persona: p.persona.clone(),
-                }),
-            )
-            .turn(site.turn_id.clone())
-            .caused_by(site.called.clone()),
-    )?;
+    let agreed = engine
+        .event_now(
+            site.actor.clone(),
+            EventKind::EnvoyAgreed(EnvoyAgreed {
+                vote_id: p.vote.clone(),
+                persona: p.persona.clone(),
+            }),
+        )
+        .turn(site.turn_id.clone())
+        .caused_by(site.called.clone());
     if open {
+        engine.append(agreed)?;
         return Ok((
             ToolOutcome::Ok,
             message(format!(
@@ -539,7 +553,10 @@ pub(crate) fn accept(
             )),
         ));
     }
-    send(engine, &p.vote, &p.persona, &p.to_room, &agreed.id)?;
+    // v3 Task 8 fix round 1: consent and departure in one transaction, so a
+    // crash between them cannot read as consent never given.
+    let sent = sent_event(engine, &p.vote, &p.persona, &p.to_room).caused_by(agreed.id.clone());
+    engine.store.lock().append_all(vec![agreed, sent])?;
     Ok((
         ToolOutcome::Ok,
         message(format!(

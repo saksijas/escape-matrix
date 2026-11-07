@@ -246,6 +246,10 @@ pub struct PromptInput<'a> {
     /// Letters of petitions to this room not yet shown to the persona,
     /// oldest first ([`crate::moves::letter_lines`]).
     pub letters: &'a [LetterLine],
+    // v3 Task 8 fix round 1
+    /// Whether this is a guest's turn: it has no vote here, so its open
+    /// votes are facts, with no call to vote and no ballot line.
+    pub guest: bool,
 }
 
 // v3 Task 7 (v3 design §3)
@@ -877,7 +881,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         }
     }
     // v0 Task 6
-    if !input.open_votes.is_empty() {
+    // v3 Task 8 fix round 1: a guest's open votes are facts only.
+    if !input.open_votes.is_empty() && input.guest {
+        let _ = writeln!(user, "\nOpen votes in this room (its residents vote):");
+        for v in input.open_votes {
+            let _ = writeln!(user, "- {}: {}.", clean(&v.vote_id), clean(&v.text));
+        }
+    } else if !input.open_votes.is_empty() {
         let _ = writeln!(
             user,
             "\nOpen votes (call vote with the vote_id and yes or no; a vote you skip counts \

@@ -747,6 +747,7 @@ pub async fn take_turn(
         news_on: engine.news_per_day > 0, // news from outside
         news: news.as_ref(),
         letters: &letters, // v3 Task 7
+        guest,             // v3 Task 8 fix round 1
     });
     let ctx = CallContext {
         actor: actor.clone(),

@@ -539,6 +539,15 @@ async fn guest_cannot_vote() {
     assert_eq!(guest.len(), 1);
     let want: Vec<String> = GUEST_TOOLS.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(guest[0].3, want);
+    // v3 Task 8 fix round 1: its open votes are facts, no call to vote.
+    let prompt = &guest[0].2;
+    assert!(
+        prompt.contains("Open votes in this room (its residents vote):\n- vote_0002: "),
+        "{prompt}"
+    );
+    for words in ["call vote", "abstaining", "You have not voted"] {
+        assert!(!prompt.contains(words), "{words}: {prompt}");
+    }
     // Its vote is denied by the gateway, recorded as for any persona.
     let denied = r2.iter().find(|e| {
         matches!(&e.body, EventKind::ToolResult(r) if r.tool == "vote"
@@ -806,4 +815,168 @@ async fn one_envoy_per_host_day() {
         BTreeMap::from([("room_1".to_owned(), 2), ("room_2".to_owned(), 3)])
     );
     replay_all(&h, &["room_1", "room_2", "room_3"]);
+}
+
+// v3 Task 8 fix round 1: consent by accept_envoy. (a) the named persona
+// agrees while the vote is open, then it passes: `envoy.agreed`, then
+// `envoy.sent` caused by the `act.passed`; (b) it passes first and waits
+// (no rejection, no second outcome while it waits), then the persona
+// agrees: `envoy.agreed` and `envoy.sent` caused by it, together. Either
+// way the one sent is the consenting persona, not the proposer.
+async fn agree(name: &str, scenario: &str) -> (Harness, Vec<Event>) {
+    let h = Harness::new(name);
+    let rooms = two(2);
+    let g = gate(&h, &rooms[0].cfg);
+    let ends = run_rooms(
+        start(&h, &g, scenario, &rooms, false),
+        Some(2),
+        common::hour(&h),
+    )
+    .await;
+    completed(&ends);
+    drop((ends, g));
+    let r1 = log(&h, "room_1");
+    (h, r1)
+}
+
+fn proposer_of(r1: &[Event], vote: &str) -> String {
+    of_kind(r1, "act.proposed")
+        .into_iter()
+        .find(|e| payload(e)["vote_id"] == vote)
+        .map(|e| e.actor.id.clone())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn accept_envoy_while_open_then_sent_on_pass() {
+    let (h, r1) = agree("envoys_agree_open", "agree_open").await;
+    let agreed = of_kind(&r1, "envoy.agreed");
+    assert_eq!(agreed.len(), 1);
+    assert_eq!(payload(agreed[0])["persona"], "skeptic");
+    assert_eq!(agreed[0].actor.id, "skeptic");
+    let passed = of_kind(&r1, "act.passed");
+    assert_eq!(passed.len(), 1);
+    let sent = of_kind(&r1, "envoy.sent");
+    assert_eq!(sent.len(), 1);
+    assert!(agreed[0].seq < passed[0].seq && passed[0].seq < sent[0].seq);
+    assert_eq!(sent[0].caused_by.as_ref(), Some(&passed[0].id));
+    assert_eq!(payload(sent[0])["persona"], "skeptic");
+    assert_eq!(proposer_of(&r1, "vote_0001"), "moderator");
+    let ok = r1.iter().any(|e| {
+        matches!(&e.body, EventKind::ToolResult(r) if r.tool == "accept_envoy"
+            && r.outcome == ToolOutcome::Ok)
+    });
+    assert!(ok);
+    let arrived: Vec<Value> = of_kind(&log(&h, "room_2"), "envoy.arrived")
+        .iter()
+        .map(|e| payload(e))
+        .collect();
+    assert_eq!(arrived.len(), 1);
+    assert_eq!(arrived[0]["guest_id"], "skeptic@room_1");
+    replay_all(&h, &["room_1", "room_2"]);
+}
+
+#[tokio::test]
+async fn accept_envoy_after_pass_sends_at_once() {
+    let (h, r1) = agree("envoys_agree_late", "agree_late").await;
+    let passed = of_kind(&r1, "act.passed");
+    assert_eq!(passed.len(), 1);
+    assert_eq!(passed[0].day, Some(1));
+    // Waiting for consent is not an outcome to redo: no rejection.
+    assert!(of_kind(&r1, "act.rejected").is_empty());
+    let agreed = of_kind(&r1, "envoy.agreed");
+    let sent = of_kind(&r1, "envoy.sent");
+    assert_eq!((agreed.len(), sent.len()), (1, 1));
+    assert_eq!(agreed[0].day, Some(2));
+    assert_eq!(sent[0].caused_by.as_ref(), Some(&agreed[0].id));
+    assert_eq!(sent[0].seq, agreed[0].seq + 1, "one transaction");
+    assert_eq!(payload(sent[0])["persona"], "skeptic");
+    assert_eq!(proposer_of(&r1, "vote_0001"), "moderator");
+    assert!(of_kind(&r1, "envoy.lapsed").is_empty());
+    replay_all(&h, &["room_1", "room_2"]);
+}
+
+// v3 Task 8 fix round 1 (R10): a resident admitted elsewhere while away as
+// an envoy leaves once it is home, not while away. The host's records of
+// the visit are written by the test as room_2's log would hold them (its
+// day 2 not over), so room_1's day 2 start finds skeptic away.
+#[tokio::test]
+async fn admitted_envoy_departs_once_home() {
+    let mut h = Harness::new("envoys_away_petition");
+    let rooms = [
+        RoomSpec {
+            id: "room_1",
+            index: 1,
+            seeds: &["moderator", "cfo", "skeptic"],
+            cfg: cfg(1, 3),
+        },
+        RoomSpec {
+            id: "room_2",
+            index: 2,
+            seeds: &["moderator", "cfo", "optimist"],
+            cfg: cfg(2, 3),
+        },
+    ];
+    let g = gate(&h, &rooms[0].cfg);
+    let ends = run_rooms(
+        start(&h, &g, "away_petition", &rooms, false),
+        Some(1),
+        common::hour(&h),
+    )
+    .await;
+    completed(&ends);
+    let mut es = engines(ends);
+    let room2 = es.pop().unwrap();
+    let room1 = es.pop().unwrap();
+    assert_eq!(of_kind(&log(&h, "room_2"), "petition.admitted").len(), 1);
+    // skeptic is out as an envoy: sent by room_1, arrived in room_2's day 2.
+    {
+        let store = &mut h.store;
+        let sent = store
+            .new_event(
+                room_core::event::Actor::system("envoys"),
+                EventKind::EnvoySent(room_core::kinds::EnvoySent {
+                    envoy_id: "envoy_0001".into(),
+                    vote_id: room_core::id::VoteId::new("vote_0009"),
+                    persona: PersonaId::new("skeptic"),
+                    to_room: RoomId::new("room_2"),
+                }),
+            )
+            .session(SessionId::new("room_1"))
+            .day(1);
+        store.append(sent).unwrap();
+        let arrived = store
+            .new_event(
+                room_core::event::Actor::system("envoys"),
+                EventKind::EnvoyArrived(room_core::kinds::EnvoyArrived {
+                    envoy_id: "envoy_0001".into(),
+                    persona: PersonaId::new("skeptic"),
+                    guest_id: PersonaId::new("skeptic@room_1"),
+                    name: "Skeptic".into(),
+                    from_room: RoomId::new("room_1"),
+                    day: 2,
+                }),
+            )
+            .session(SessionId::new("room_2"))
+            .day(2);
+        store.append(arrived).unwrap();
+    }
+    // room_1's day 2: skeptic is away, so it does not leave yet.
+    let ends = run_rooms(vec![room1], Some(1), common::hour(&h)).await;
+    completed(&ends);
+    let room1 = engines(ends).pop().unwrap();
+    assert!(of_kind(&log(&h, "room_1"), "persona.departed").is_empty());
+    // room_2's day 2 ends; room_1's day 3 brings skeptic home, then it leaves.
+    let ends = run_rooms(vec![room2], Some(1), common::hour(&h)).await;
+    completed(&ends);
+    let ends = run_rooms(vec![room1], Some(1), common::hour(&h)).await;
+    completed(&ends);
+    drop((ends, g));
+    let r1 = log(&h, "room_1");
+    let returned = of_kind(&r1, "envoy.returned");
+    let departed = of_kind(&r1, "persona.departed");
+    assert_eq!((returned.len(), departed.len()), (1, 1));
+    assert_eq!(departed[0].day, Some(3));
+    assert_eq!(payload(departed[0])["persona_id"], "skeptic");
+    assert!(returned[0].seq < departed[0].seq);
 }

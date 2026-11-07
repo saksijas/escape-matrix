@@ -1057,8 +1057,10 @@ pub fn append_only_triggers(table: &str) -> String {
 /// with the foreign keys `commons_embeddings` holds on `commons` deferred
 /// to the commit so they are checked against the restored rows. A trigger
 /// keeps the old guarantee for every id that is not qualified: its author
-/// is a persona of the room. The append-only triggers come back from the
-/// migrate loop.
+/// is a persona of the room. Note: the trigger accepts **any** id
+/// containing `@` (a qualified id) without checking an `envoy.arrived`;
+/// only the engine's guest seats write such notes. The append-only
+/// triggers come back from the migrate loop.
 pub const V16: &str = r#"
 PRAGMA defer_foreign_keys = ON;
 CREATE TABLE commons_v16 AS SELECT * FROM commons;

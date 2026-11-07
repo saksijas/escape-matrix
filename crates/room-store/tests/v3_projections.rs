@@ -832,3 +832,158 @@ fn v14_database_migrates_in_place() {
     drop(s);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// v3 Task 8 fix round 1. Migration 16 runs on the live databases: a v15
+// file with commons rows and their embeddings comes out with the same rows
+// (rowids included), embeddings that still resolve, both append-only
+// triggers back, and the author trigger: an unqualified non-resident is
+// refused, a qualified id (a guest) is accepted. Ways it can fail: rows
+// lost or reordered in the copy, a deferred FK failing the commit, the
+// append-only triggers dropped with the old table, the trigger too loose
+// (any author) or too tight (no guest).
+#[test]
+fn v15_database_migrates_commons() {
+    let dir = std::env::temp_dir().join(format!("room-store-v16-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.db");
+    let _ = std::fs::remove_file(&path);
+    let open = || {
+        let clock: std::sync::Arc<dyn room_core::time::Clock> =
+            std::sync::Arc::new(room_core::time::FakeClock::new(start(), 1));
+        Store::open(
+            &path,
+            clock.clone(),
+            std::sync::Arc::new(room_core::id::UlidGen::new(clock)),
+        )
+        .unwrap()
+    };
+    let rows = |s: &Store, sql: &str| -> Vec<String> {
+        let mut stmt = s.conn().prepare(sql).unwrap();
+        let n = stmt.column_count();
+        stmt.query_map([], |r| {
+            let mut out = vec![];
+            for i in 0..n {
+                let v: rusqlite::types::Value = r.get(i)?;
+                out.push(format!("{v:?}"));
+            }
+            Ok(out.join("|"))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    const COMMONS: &str = "SELECT rowid, * FROM commons ORDER BY rowid";
+    const RESOLVED: &str = "SELECT e.note_id, c.persona_id FROM commons_embeddings e \
+                            JOIN commons c ON c.note_id = e.note_id ORDER BY e.rowid";
+    {
+        let mut s = open();
+        put_system(&mut s, born("skeptic"));
+        put_system(&mut s, versioned("skeptic", 1, None));
+        for id in ["note_0001", "note_0002"] {
+            put(&mut s, persona_actor(), commons_noted("skeptic", id, ROOM));
+            put_system(&mut s, commons_embedded(id, &[1.0, 0.0]));
+        }
+    }
+    // Take the file back to schema 15: `commons` with its foreign key to
+    // `personas`, its append-only triggers, no author trigger.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TRIGGER commons_author;
+             CREATE TABLE commons_v15 AS SELECT * FROM commons;
+             DROP TABLE commons;
+             CREATE TABLE commons (
+                 event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+                 ts TEXT NOT NULL,
+                 note_id TEXT NOT NULL UNIQUE,
+                 session_id TEXT NOT NULL,
+                 persona_id TEXT NOT NULL,
+                 text TEXT NOT NULL,
+                 cites TEXT NOT NULL,
+                 day INTEGER NOT NULL,
+                 round INTEGER NOT NULL,
+                 turn_id TEXT,
+                 FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+             );
+             CREATE INDEX commons_room ON commons(session_id, event_seq);
+             CREATE INDEX commons_round ON commons(session_id, persona_id, day, round);
+             INSERT INTO commons SELECT * FROM commons_v15;
+             DROP TABLE commons_v15;
+             CREATE TRIGGER commons_no_update BEFORE UPDATE ON commons
+             BEGIN SELECT RAISE(ABORT, 'append-only table commons: UPDATE rejected'); END;
+             CREATE TRIGGER commons_no_delete BEFORE DELETE ON commons
+             BEGIN SELECT RAISE(ABORT, 'append-only table commons: DELETE rejected'); END;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+    }
+    assert_eq!(room_store::pending_migration(&path).unwrap(), Some(15));
+    let (before, resolved) = {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let get = |sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let n = stmt.column_count();
+            stmt.query_map([], |r| {
+                let mut out = vec![];
+                for i in 0..n {
+                    let v: rusqlite::types::Value = r.get(i)?;
+                    out.push(format!("{v:?}"));
+                }
+                Ok(out.join("|"))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        (get(COMMONS), get(RESOLVED))
+    };
+    assert_eq!(before.len(), 2);
+    assert_eq!(resolved.len(), 2);
+
+    let mut s = open();
+    let version: i64 = s
+        .conn()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 16);
+    assert_eq!(rows(&s, COMMONS), before, "same rows, same rowids");
+    assert_eq!(rows(&s, RESOLVED), resolved, "embeddings still resolve");
+    let triggers = rows(
+        &s,
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'commons' \
+         ORDER BY name",
+    );
+    for t in ["commons_author", "commons_no_delete", "commons_no_update"] {
+        assert!(
+            triggers.contains(&format!("Text({t:?})")),
+            "{t}: {triggers:?}"
+        );
+    }
+    assert!(
+        s.conn()
+            .execute("UPDATE commons SET text = 'x'", [])
+            .is_err()
+    );
+    assert!(s.conn().execute("DELETE FROM commons", []).is_err());
+    // An unqualified author who is not a persona of the room is refused.
+    let ghost = s
+        .new_event(persona_actor(), commons_noted("ghost", "note_0003", ROOM))
+        .session(SessionId::new(ROOM))
+        .day(1)
+        .round(1);
+    assert!(s.append(ghost).is_err());
+    // A guest (qualified id) is accepted.
+    put(
+        &mut s,
+        persona_actor(),
+        commons_noted("cfo@room_9", "note_0004", ROOM),
+    );
+    let authors = rows(&s, "SELECT persona_id FROM commons ORDER BY rowid");
+    assert_eq!(authors.len(), 3);
+    assert!(authors[2].contains("cfo@room_9"));
+    let rebuilt = rebuild(&s.events(None).unwrap(), None).unwrap();
+    assert_eq!(rebuilt.dump().unwrap(), s.dump().unwrap());
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

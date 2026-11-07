@@ -378,15 +378,17 @@ fn apply(
 }
 
 /// Whether the log already holds `act`'s effect, caused by `passed`.
-fn effected(act: &Act, today: &[Event], passed: &EventId) -> bool {
+fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> bool {
     let by_passed = |e: &&Event| e.caused_by.as_ref() == Some(passed);
     match act {
         Act::Tax {
             from: TaxBase::Income,
             ..
         } => true,
-        // v3 Task 8: sent (by the pass or a later consent), whatever caused it.
-        Act::SendEnvoy { .. } => today.iter().any(|e| {
+        // v3 Task 8: sent (by the pass or a later consent), whatever caused
+        // it; fix round 1: or passed and waiting for consent (nothing to
+        // carry out until `accept_envoy`).
+        Act::SendEnvoy { .. } => awaiting || today.iter().any(|e| {
             matches!(&e.body, EventKind::EnvoySent(s) if Some(&s.vote_id) == vote_of(today, passed).as_ref())
         }),
         // v3 Task 7
@@ -578,7 +580,14 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                         engine.day,
                     )?),
                 };
-                if effected(&p.act, rows, passed_id) {
+                // v3 Task 8 fix round 1
+                let awaiting = match &p.act {
+                    Act::SendEnvoy { persona, .. } => {
+                        crate::envoys::awaiting_consent(engine, &p.vote_id, &who, persona)?
+                    }
+                    _ => false,
+                };
+                if effected(&p.act, rows, passed_id, awaiting) {
                     continue;
                 }
                 let tally = Tally {

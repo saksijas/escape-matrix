@@ -352,6 +352,10 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
         {
             continue;
         }
+        // v3 Task 8 fix round 1 (R10): an envoy away leaves once it is home.
+        if crate::envoys::is_away(engine, &p.filed.persona)? {
+            continue;
+        }
         let coins = crate::wealth::try_balance(engine, &p.filed.persona)?.max(0);
         let body = EventKind::PersonaDeparted(PersonaDeparted {
             persona_id: p.filed.persona.clone(),
