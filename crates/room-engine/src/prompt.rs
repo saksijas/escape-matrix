@@ -182,6 +182,13 @@ pub struct PromptInput<'a> {
     pub version: u32,
     /// The persona's current philosophy, verbatim.
     pub philosophy: &'a str,
+    // v2.2 Task 5b (design v2.2 G17, G19)
+    /// The persona's expressed want, shown as the plain last line of its
+    /// self block, unlabelled ([`crate::genotype::want_line`]).
+    pub want: Option<&'a str>,
+    /// v2.2 Task 5b (G18): the speaking allowance line, if the room has one
+    /// today ([`crate::allowance::prompt_line`]).
+    pub allowance: Option<&'a str>,
     pub day: u32,
     pub round: u32,
     /// The current sandbox rules, one line each (design §5.11).
@@ -612,6 +619,19 @@ pub fn door_lines(tools: &[String]) -> Vec<String> {
     lines
 }
 
+// v2.2 Task 5b (design v2.2 G17, G19)
+/// The self block's text: the philosophy, then (when given) the want as a
+/// plain last line on its own, both neutralised. No label: to the persona
+/// it is part of who it is.
+pub(crate) fn self_text(philosophy: &str, want: Option<&str>) -> String {
+    let mut s = clean(philosophy).trim_end().to_owned();
+    if let Some(w) = want {
+        s.push('\n');
+        s.push_str(&clean(&one_line(w)));
+    }
+    s
+}
+
 pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     let mut system = String::new();
     let _ = write!(
@@ -623,7 +643,7 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         clean(input.name),
         clean(input.persona_id.as_str()),
         input.version,
-        clean(input.philosophy).trim_end(),
+        self_text(input.philosophy, input.want),
     );
     let _ = writeln!(system, "How the room works:");
     for line in [
@@ -677,6 +697,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
 
     let mut user = String::new();
     let _ = writeln!(user, "Day {}, beat {}.", input.day, input.round); // v2.1 Task 7
+    // v2.2 Task 5b (G18): the allowance, stated plainly, as voting is.
+    if let Some(line) = input.allowance {
+        let _ = writeln!(user, "{}", clean(line));
+    }
     // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
     if !input.notices.is_empty() {
         let _ = writeln!(user);

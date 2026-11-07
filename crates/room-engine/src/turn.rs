@@ -46,7 +46,7 @@ use room_tools::tools::REFLECT;
 // v0 Task 9
 use room_tools::tools::DISTILL;
 // v0 Task 10
-use room_tools::tools::{BLEND, MUTATE};
+use room_tools::tools::{BLEND, COMPOSE, MUTATE}; // v2.2 Task 3: COMPOSE
 // v0 Task 11
 use crate::search;
 use room_tools::tools::WEB_SEARCH;
@@ -72,6 +72,8 @@ use room_tools::tools::WHISPER;
 // v2.1 Task 5
 use crate::philosophy;
 use room_tools::tools::REWRITE_PHILOSOPHY;
+// v2.2 Task 5b
+use room_tools::tools::GIVE_FLOOR;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -514,7 +516,7 @@ pub async fn take_turn(
         .iter()
         .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
         // v0 Task 10: never on a turn (not in any birth list either).
-        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE)
+        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE && t.as_str() != COMPOSE)
         .cloned()
         .collect();
     let tool_specs = schemas(&turn_tools);
@@ -618,12 +620,17 @@ pub async fn take_turn(
     let norm_lines = norms::prompt_lines(engine)?;
     // News from outside: the day's headline, if one arrived.
     let news = crate::news::prompt_block(engine)?;
+    // v2.2 Task 5b (G17–G19): the expressed want, and the allowance.
+    let want = crate::genotype::want_line(engine, persona_id, &speaker.philosophy)?;
+    let allowance = crate::allowance::prompt_line(engine, persona_id, &tool_names)?;
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
         version: speaker.version,
         philosophy: &speaker.philosophy,
+        want: want.as_deref(),           // v2.2 Task 5b
+        allowance: allowance.as_deref(), // v2.2 Task 5b
         day: engine.day,
         round: engine.round,
         rules_table: &rules,
@@ -710,6 +717,10 @@ pub async fn take_turn(
     );
     let mut tool_call_ids = vec![];
     let mut passed_by = None; // v2.1 Task 2: the `pass` call that passed the turn
+    // v2.2 Task 5b (G18): whether this turn's words use a beat of its own
+    // (a turn that passes, or says nothing, uses none).
+    let speaking_now = !crate::beat::is_silent_text(&response.text)
+        && !response.tool_calls.iter().any(|c| c.name == PASS);
     for call in &response.tool_calls {
         let call_id = engine.ids().next_id(prefix::TOOL_CALL);
         let args = call
@@ -859,6 +870,16 @@ pub async fn take_turn(
                     called: &called.id,
                 };
                 philosophy::rewrite_in_turn(engine, &site, args)?
+            }
+            // v2.2 Task 5b (G18): a beat handed to another persona.
+            (GatewayOutcome::Deferred, Some(args)) if call.name == GIVE_FLOOR => {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                crate::allowance::give(engine, &site, args, speaking_now)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

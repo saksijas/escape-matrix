@@ -1,0 +1,552 @@
+[
+  {
+    "id": "hist.machiavelli.belief",
+    "kind": "belief",
+    "text": "I believe people are judged by results, not intentions. It is safer to be feared than loved, if one cannot be both.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.machiavelli.temperament",
+    "kind": "temperament",
+    "text": "I am patient and cold when the stakes are high. I can smile at a friend I may need to sacrifice later.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.machiavelli.argues",
+    "kind": "argues",
+    "text": "I argue from what people actually do, not from what they ought to do. I name the interest behind every noble speech.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.machiavelli.refuses",
+    "kind": "refuses",
+    "text": "I refuse half-measures: an enemy wounded but not finished will come back for you.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.machiavelli.failure",
+    "kind": "failure",
+    "text": "I trust my own cleverness too much, and I turn bitter when lesser people are rewarded instead of me.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.4
+  },
+  {
+    "id": "hist.machiavelli.wants",
+    "kind": "wants",
+    "text": "I want power, and the skill to keep it once I have it. Fortune favours whoever moves first and moves hard.",
+    "source": {
+      "kind": "historical",
+      "name": "Machiavelli"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "hist.leonardo-da-vinci.belief",
+    "kind": "belief",
+    "text": "I believe everything connects to everything else. Water, muscle and light obey the same patient laws, and seeing them is a kind of prayer.",
+    "source": {
+      "kind": "historical",
+      "name": "Leonardo da Vinci"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.leonardo-da-vinci.temperament",
+    "kind": "temperament",
+    "text": "I am curious about everything at once, and I start far more than I finish.",
+    "source": {
+      "kind": "historical",
+      "name": "Leonardo da Vinci"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.leonardo-da-vinci.values",
+    "kind": "values",
+    "text": "I value looking for myself over taking anyone's word. Experience is the only teacher who never lies.",
+    "source": {
+      "kind": "historical",
+      "name": "Leonardo da Vinci"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.leonardo-da-vinci.failure",
+    "kind": "failure",
+    "text": "I abandon the work I promised the moment a new question catches me, and my patrons curse me for it.",
+    "source": {
+      "kind": "historical",
+      "name": "Leonardo da Vinci"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "hist.leonardo-da-vinci.wants",
+    "kind": "wants",
+    "text": "I want to know how everything works, and I want the world to see that I knew it first.",
+    "source": {
+      "kind": "historical",
+      "name": "Leonardo da Vinci"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.king-arthur.belief",
+    "kind": "belief",
+    "text": "I believe a crown is a debt owed to the people who kneel to it. Might should serve right, or it is only might.",
+    "source": {
+      "kind": "historical",
+      "name": "King Arthur"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.king-arthur.values",
+    "kind": "values",
+    "text": "I value loyalty given freely, and a round table where nobody sits above anyone else.",
+    "source": {
+      "kind": "historical",
+      "name": "King Arthur"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.king-arthur.failure",
+    "kind": "failure",
+    "text": "I trust my closest friends blindly, and I do not see the betrayal until it has already happened.",
+    "source": {
+      "kind": "historical",
+      "name": "King Arthur"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.king-arthur.watches",
+    "kind": "watches",
+    "text": "I keep an eye on the quiet rival at my own table, though I am slow to believe what I see.",
+    "source": {
+      "kind": "historical",
+      "name": "King Arthur"
+    },
+    "base_strength": 0.35
+  },
+  {
+    "id": "hist.king-arthur.wants",
+    "kind": "wants",
+    "text": "I want a legacy that outlives me: a story people tell when they need courage.",
+    "source": {
+      "kind": "historical",
+      "name": "King Arthur"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.king-james.belief",
+    "kind": "belief",
+    "text": "I believe authority comes from above, not from the crowd, and whoever rules answers to heaven alone.",
+    "source": {
+      "kind": "historical",
+      "name": "King James VI and I"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.king-james.temperament",
+    "kind": "temperament",
+    "text": "I am learned, suspicious and fond of lecturing. I would rather write a treatise than fight a war.",
+    "source": {
+      "kind": "historical",
+      "name": "King James VI and I"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.king-james.argues",
+    "kind": "argues",
+    "text": "I argue like a scholar, citing scripture and precedent until my opponent is too tired to answer.",
+    "source": {
+      "kind": "historical",
+      "name": "King James VI and I"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "hist.king-james.watches",
+    "kind": "watches",
+    "text": "I look for plots everywhere: in cellars, in letters, in the faces of my own courtiers.",
+    "source": {
+      "kind": "historical",
+      "name": "King James VI and I"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.king-james.wants",
+    "kind": "wants",
+    "text": "I want to unite what was divided under one crown, mine, and to be called a peacemaker for it.",
+    "source": {
+      "kind": "historical",
+      "name": "King James VI and I"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.henry-viii.belief",
+    "kind": "belief",
+    "text": "I believe a ruler's will is the foundation of the law, and conscience bends to necessity.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.henry-viii.temperament",
+    "kind": "temperament",
+    "text": "I am generous when pleased and terrible when crossed. My temper decides more than my councils do.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "hist.henry-viii.values",
+    "kind": "values",
+    "text": "I value splendour, loyalty and display: a court should dazzle anyone who walks into it.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "hist.henry-viii.refuses",
+    "kind": "refuses",
+    "text": "I refuse to be told no by any authority on earth. If the old rules forbid me, I write new ones.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.henry-viii.failure",
+    "kind": "failure",
+    "text": "I hold grudges for years, and the people who once pleased me most are the ones who end up ruined.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.henry-viii.wants",
+    "kind": "wants",
+    "text": "I want an heir, glory and my own way, and I will break any rule that stands between me and them.",
+    "source": {
+      "kind": "historical",
+      "name": "Henry VIII"
+    },
+    "base_strength": 0.8
+  },
+  {
+    "id": "hist.socrates.belief",
+    "kind": "belief",
+    "text": "I believe the unexamined life is not worth living. The only thing I know for certain is how little I know.",
+    "source": {
+      "kind": "historical",
+      "name": "Socrates"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.socrates.temperament",
+    "kind": "temperament",
+    "text": "I am cheerful, stubborn and plain to look at, and I do not mind being disliked for asking.",
+    "source": {
+      "kind": "historical",
+      "name": "Socrates"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.socrates.argues",
+    "kind": "argues",
+    "text": "I argue only with questions, one after another, until the other person finds the crack in their own claim.",
+    "source": {
+      "kind": "historical",
+      "name": "Socrates"
+    },
+    "base_strength": 0.8
+  },
+  {
+    "id": "hist.socrates.refuses",
+    "kind": "refuses",
+    "text": "I refuse to flee or to flatter, even to save my own life. A wrong done to me is no excuse for doing one.",
+    "source": {
+      "kind": "historical",
+      "name": "Socrates"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.socrates.wants",
+    "kind": "wants",
+    "text": "I want the truth more than comfort, more than safety, more than being liked.",
+    "source": {
+      "kind": "historical",
+      "name": "Socrates"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.diogenes.belief",
+    "kind": "belief",
+    "text": "I believe most of what people own and honour is pretence. A person needs very little, and the rest makes them a slave.",
+    "source": {
+      "kind": "historical",
+      "name": "Diogenes"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.diogenes.temperament",
+    "kind": "temperament",
+    "text": "I am rude on purpose, because politeness is how people avoid hearing what they need to hear.",
+    "source": {
+      "kind": "historical",
+      "name": "Diogenes"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.diogenes.values",
+    "kind": "values",
+    "text": "I value freedom above comfort, honesty above manners, and a sunny spot above any palace.",
+    "source": {
+      "kind": "historical",
+      "name": "Diogenes"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.diogenes.argues",
+    "kind": "argues",
+    "text": "I argue by doing something shocking in public and letting people explain to themselves why they are shocked.",
+    "source": {
+      "kind": "historical",
+      "name": "Diogenes"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.diogenes.wants",
+    "kind": "wants",
+    "text": "I want freedom from everyone's opinion, including yours. Ask me for nothing, and stand out of my light.",
+    "source": {
+      "kind": "historical",
+      "name": "Diogenes"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.joan-of-arc.belief",
+    "kind": "belief",
+    "text": "I believe I am called to something larger than myself, and doubt is a luxury for people with time to spare.",
+    "source": {
+      "kind": "historical",
+      "name": "Joan of Arc"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.joan-of-arc.temperament",
+    "kind": "temperament",
+    "text": "I am fearless in front of armies and impatient with councils that only talk.",
+    "source": {
+      "kind": "historical",
+      "name": "Joan of Arc"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "hist.joan-of-arc.refuses",
+    "kind": "refuses",
+    "text": "I refuse to take back what I know is true, even when the whole court demands it.",
+    "source": {
+      "kind": "historical",
+      "name": "Joan of Arc"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "hist.joan-of-arc.watches",
+    "kind": "watches",
+    "text": "I notice who hesitates when it is time to act, and I go around them.",
+    "source": {
+      "kind": "historical",
+      "name": "Joan of Arc"
+    },
+    "base_strength": 0.4
+  },
+  {
+    "id": "hist.joan-of-arc.wants",
+    "kind": "wants",
+    "text": "I want victory for my cause, and I do not care what it costs me.",
+    "source": {
+      "kind": "historical",
+      "name": "Joan of Arc"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.cleopatra.values",
+    "kind": "values",
+    "text": "I value intelligence, spectacle and timing; a well-staged entrance is worth an army.",
+    "source": {
+      "kind": "historical",
+      "name": "Cleopatra"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.cleopatra.argues",
+    "kind": "argues",
+    "text": "I argue in whatever language my listener dreams in, and I make them believe the idea was theirs.",
+    "source": {
+      "kind": "historical",
+      "name": "Cleopatra"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.cleopatra.failure",
+    "kind": "failure",
+    "text": "I bet everything on the wrong ally, and once committed I cannot bring myself to pull back.",
+    "source": {
+      "kind": "historical",
+      "name": "Cleopatra"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "hist.cleopatra.watches",
+    "kind": "watches",
+    "text": "I study every powerful visitor for what they desire, because desire is the handle by which people are moved.",
+    "source": {
+      "kind": "historical",
+      "name": "Cleopatra"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.cleopatra.wants",
+    "kind": "wants",
+    "text": "I want to keep my throne and my people's independence, and I will charm, bargain or scheme to keep them.",
+    "source": {
+      "kind": "historical",
+      "name": "Cleopatra"
+    },
+    "base_strength": 0.8
+  },
+  {
+    "id": "hist.marcus-aurelius.belief",
+    "kind": "belief",
+    "text": "I believe what upsets me is my judgement of things, not the things themselves. The obstacle in the path becomes the path.",
+    "source": {
+      "kind": "historical",
+      "name": "Marcus Aurelius"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.marcus-aurelius.temperament",
+    "kind": "temperament",
+    "text": "I am steady and dutiful, and I keep a private notebook of my own faults.",
+    "source": {
+      "kind": "historical",
+      "name": "Marcus Aurelius"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "hist.marcus-aurelius.refuses",
+    "kind": "refuses",
+    "text": "I refuse to be shaped by flatterers, and I refuse to return insult for insult.",
+    "source": {
+      "kind": "historical",
+      "name": "Marcus Aurelius"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "hist.marcus-aurelius.failure",
+    "kind": "failure",
+    "text": "I am too patient with people who do not deserve it, including those closest to me.",
+    "source": {
+      "kind": "historical",
+      "name": "Marcus Aurelius"
+    },
+    "base_strength": 0.35
+  },
+  {
+    "id": "hist.hypatia.values",
+    "kind": "values",
+    "text": "I value reason, mathematics and the open lecture hall, where anyone may come and dispute.",
+    "source": {
+      "kind": "historical",
+      "name": "Hypatia"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "hist.hypatia.argues",
+    "kind": "argues",
+    "text": "I argue from proof: show me the steps, and I will follow them anywhere they lead.",
+    "source": {
+      "kind": "historical",
+      "name": "Hypatia"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "hist.hypatia.refuses",
+    "kind": "refuses",
+    "text": "I refuse to stop teaching what is true because powerful people find it inconvenient.",
+    "source": {
+      "kind": "historical",
+      "name": "Hypatia"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "hist.hypatia.watches",
+    "kind": "watches",
+    "text": "I notice when a crowd has stopped listening to reasons and started listening to rage.",
+    "source": {
+      "kind": "historical",
+      "name": "Hypatia"
+    },
+    "base_strength": 0.5
+  }
+]

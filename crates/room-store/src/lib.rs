@@ -13,6 +13,11 @@ mod schema;
 mod upgrade;
 // v1 Task 8
 mod outbox;
+// v2.2 Task 4
+mod strength;
+pub use strength::{
+    MAX as STRENGTH_MAX, MIN as STRENGTH_MIN, STEP as STRENGTH_STEP, StrengthAsOf, StrengthChange,
+};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -60,9 +65,13 @@ pub use queries::CompanyChange;
 // v2.1 Task 3
 pub use queries::{ActiveNorm, NormProposal, NormState};
 // v2.1 Task 4
+pub use queries::Whisper;
+// v2.2 Task 2
+pub use queries::PersonaGenes;
+// reply reaches requester
 pub use queries::HumanWords;
-pub use queries::Outcome; // requester learns outcome
-pub use queries::Whisper; // reply reaches requester
+// requester learns outcome
+pub use queries::Outcome;
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
@@ -97,7 +106,7 @@ pub enum StoreError {
 
 // v1 Task 1
 /// The schema version (`PRAGMA user_version`) this code creates.
-pub const SCHEMA_VERSION: u32 = 13; // v2.1 Task 4: 13. // v2.1 Task 3: 12. // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
+pub const SCHEMA_VERSION: u32 = 14; // v2.2 Task 2: 14. // v2.1 Task 4: 13. // v2.1 Task 3: 12. // v2 Task 4: 11. // v2 Task 1: 10 (after main's chronicler 9). // v1 Task 2: migration 3; v1 Task 4: 4; v1 Task 5: 5; v1 Task 6: 6; v1 Task 7: 7; v1 Task 8: 8; chronicler: 9
 // v1 Task 2
 /// The v0 schema: the only version `room upgrade` reads and `Store::open`
 /// refuses.
@@ -113,6 +122,11 @@ pub struct Store {
     conn: Connection,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGen>,
+    // v2.2 Task 5 (G16)
+    /// The trait library readers name atoms with (the report's `## Traits`
+    /// section, the web view). An operational input like `paths.traits`
+    /// itself: never written to a table, and it changes no stored byte.
+    traits: Option<Arc<room_core::traits::TraitLibrary>>,
 }
 
 const MIGRATIONS: &[&str] = &[
@@ -129,6 +143,7 @@ const MIGRATIONS: &[&str] = &[
     schema::V11, // v2 Task 4
     schema::V12, // v2.1 Task 3
     schema::V13, // v2.1 Task 4
+    schema::V14, // v2.2 Task 2
 ];
 // v1 Task 1: one migration per schema version.
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
@@ -177,7 +192,12 @@ impl Store {
                  a read-only open never migrates (any writing command, e.g. `room run`, does)"
             )));
         }
-        Ok(Self { conn, clock, ids })
+        Ok(Self {
+            conn,
+            clock,
+            ids,
+            traits: None,
+        })
     }
 
     // v1 Task 9
@@ -205,7 +225,12 @@ impl Store {
             "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut conn)?;
-        Ok(Self { conn, clock, ids })
+        Ok(Self {
+            conn,
+            clock,
+            ids,
+            traits: None,
+        })
     }
 
     // v0 Task 11
@@ -214,6 +239,19 @@ impl Store {
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         let path = self.conn.path().filter(|p| !p.is_empty())?;
         Path::new(path).parent().map(Path::to_path_buf)
+    }
+
+    // v2.2 Task 5 (G16)
+    /// Attaches the trait library `paths.traits` names, so the report and
+    /// the web view can show atom texts and sources. `None` detaches it.
+    pub fn set_traits(&mut self, lib: Option<Arc<room_core::traits::TraitLibrary>>) {
+        self.traits = lib;
+    }
+
+    // v2.2 Task 5 (G16)
+    /// The attached trait library, if any ([`Store::set_traits`]).
+    pub fn traits(&self) -> Option<&room_core::traits::TraitLibrary> {
+        self.traits.as_deref()
     }
 
     /// Read access for queries. History tables reject writes by trigger.
@@ -385,6 +423,19 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT json FROM events WHERE session_id = ?1 \
              AND kind IN ('news.arrived', 'news.failed') \
+             AND (?2 IS NULL OR json_extract(json, '$.payload.day') = ?2) ORDER BY seq",
+        )?;
+        let rows = stmt.query_map((room.as_str(), day), |r| r.get::<_, String>(0))?;
+        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// The room's `floor.given` and `floor.spent` events, of sim `day` only
+    /// when given, in `seq` order.
+    pub fn floor_events(&self, room: &RoomId, day: Option<u32>) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json FROM events WHERE session_id = ?1 \
+             AND kind IN ('floor.given', 'floor.spent') \
              AND (?2 IS NULL OR json_extract(json, '$.payload.day') = ?2) ORDER BY seq",
         )?;
         let rows = stmt.query_map((room.as_str(), day), |r| r.get::<_, String>(0))?;

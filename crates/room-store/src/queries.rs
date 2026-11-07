@@ -762,6 +762,17 @@ impl Store {
             .optional()?)
     }
 
+    // v2.2 Task 5b (design v2.2 G18)
+    /// The `seq` of `day`'s `day.started`, ended or not.
+    pub fn day_started_seq(&self, room: &RoomId, day: u32) -> Result<Option<i64>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MIN(event_seq) FROM days WHERE session_id = ?1 AND day = ?2 \
+             AND phase = 'started'",
+            (room.as_str(), day),
+            |r| r.get(0),
+        )?)
+    }
+
     // v0 Task 8
     /// `(round, slot)` of every turn spoken on `day`.
     pub fn spoken_slots(
@@ -1650,6 +1661,43 @@ impl Store {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    // v2.2 Task 2 (design v2.2 G3, G10, G14)
+    /// `persona`'s genotype and expressed set in `room` (its
+    /// `persona_genes` row), if it has one.
+    pub fn persona_genotype(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+    ) -> Result<Option<PersonaGenes>, StoreError> {
+        let row: Option<(String, String, Option<String>)> = self
+            .conn()
+            .query_row(
+                "SELECT genotype, expressed, basis FROM persona_genes \
+                 WHERE session_id = ?1 AND persona_id = ?2",
+                [room.as_str(), persona.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(genotype, expressed, basis)| {
+            Ok(PersonaGenes {
+                genotype: serde_json::from_str(&genotype)?,
+                expressed: serde_json::from_str(&expressed)?,
+                basis,
+            })
+        })
+        .transpose()
+    }
+}
+
+// v2.2 Task 2
+/// A `persona_genes` row: a persona's genotype, fixed for life.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonaGenes {
+    pub genotype: room_core::traits::Genotype,
+    pub expressed: room_core::traits::Expressed,
+    /// `None`: given at birth; else `persona.genotype_recorded.basis`.
+    pub basis: Option<String>,
 }
 
 // v0 Task 10 fix round 1 (ruling D14)

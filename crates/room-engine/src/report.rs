@@ -19,7 +19,7 @@
 //!
 //! The window is `report_every_days` days ending on N (one day by default).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -27,7 +27,8 @@ use room_core::config::OuterConfig;
 use room_core::event::Event;
 use room_core::id::{RoomId, SessionId};
 use room_core::kinds::{EventKind, SupervisorVerdict, ToolOutcome}; // v2 Task 4: SupervisorVerdict
-use room_store::Store;
+use room_core::traits::{Expressed, Genotype, TraitLibrary}; // v2.2 Task 5
+use room_store::{Store, StrengthAsOf};
 use serde_json::Value;
 
 use crate::engine::{Engine, EngineError};
@@ -402,6 +403,14 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         out.push_str(&section);
     }
 
+    // v2.2 Task 5 (G16): the traits, only in a room with a library whose
+    // personas carry genes, so other reports stay byte-identical.
+    if let Some(lib) = store.traits()
+        && let Some(section) = traits(store, lib, room, events, &window, from, day)?
+    {
+        out.push_str(&section);
+    }
+
     // Rule patches: applied; rejected and failed votes (system/rules,
     // chair); the population shortfall (system/evolution) on its own.
     out.push_str("\n## Rule patches\n\n### Applied\n\n");
@@ -501,6 +510,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
     let whispers = count(|k| matches!(k, EventKind::WhisperSent(_)));
     if whispers > 0 {
         let _ = writeln!(out, "\nWhispers: {whispers}");
+    }
+    // v2.2 Task 5b (G18): who gave the floor to whom, and who ran out of
+    // voice; only in a room with the speaking allowance.
+    if let Some(line) = trades(events, &window, from != day) {
+        let _ = writeln!(out, "\n{line}");
     }
 
     // Reflection failures by reason, always all four. Distillation, blend
@@ -836,6 +850,320 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         }
     }
     Ok(out)
+}
+
+// v2.2 Task 5 (G16)
+/// The longest atom text the `## Traits` section shows, in characters.
+const ATOM_CHARS: usize = 60;
+
+// v2.2 Task 5 (G16)
+/// An atom as the report names it: `"<text, shortened>" (<source>,
+/// <kind>)`; an id the library no longer holds is shown as itself.
+fn atom_name(lib: &TraitLibrary, id: &str) -> String {
+    match lib.get(id) {
+        Some(a) => {
+            let text = one_line(&a.text);
+            let short: String = if text.chars().count() > ATOM_CHARS {
+                let mut t: String = text.chars().take(ATOM_CHARS - 1).collect();
+                t.push('…');
+                t
+            } else {
+                text
+            };
+            format!(
+                "\"{short}\" ({}, {})",
+                flat(&a.source.name),
+                a.kind.as_str()
+            )
+        }
+        None => format!("{} (not in the library)", flat(id)),
+    }
+}
+
+// v2.2 Task 5b (design v2.2 G18)
+/// The `Trades:` line: every `floor.given` of the window (`<from> gave the
+/// floor to <to> (beat B)`), then everyone who ran out of voice
+/// (`floor.spent`). `None` in a room that never had `speak_beats` (older
+/// reports stay byte-identical). With a window longer than a day, each
+/// entry names its day too. Final review: personas by name, as the
+/// transcript names them (the name they were born with); the id follows in
+/// parentheses only when two living personas share that name.
+fn trades(events: &[Event], window: &[&Event], days: bool) -> Option<String> {
+    let has = events
+        .iter()
+        .any(|e| matches!(&e.body, EventKind::RuleApplied(r) if r.rule == crate::allowance::RULE));
+    if !has {
+        return None;
+    }
+    let at = |e: &Event| match (days, e.day, e.round) {
+        (true, Some(d), Some(r)) => format!("day {d}, beat {r}"),
+        (_, _, Some(r)) => format!("beat {r}"),
+        _ => "beat ?".to_owned(),
+    };
+    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut living: BTreeSet<&str> = BTreeSet::new();
+    for e in events {
+        match &e.body {
+            EventKind::PersonaBorn(b) => {
+                names.insert(b.persona_id.as_str(), b.name.as_str());
+                living.insert(b.persona_id.as_str());
+            }
+            EventKind::PersonaRetired(r) => {
+                living.remove(r.persona_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    let shared = |name: &str| {
+        living
+            .iter()
+            .filter(|id| names.get(*id) == Some(&name))
+            .count()
+            > 1
+    };
+    let who = |id: &room_core::id::PersonaId| -> String {
+        match names.get(id.as_str()) {
+            Some(n) if shared(n) => format!("{} ({})", flat(n), flat(id.as_str())),
+            Some(n) => flat(n),
+            None => flat(id.as_str()),
+        }
+    };
+    let mut gave = vec![];
+    let mut spent = vec![];
+    for e in window {
+        match &e.body {
+            EventKind::FloorGiven(g) => gave.push(format!(
+                "{} gave the floor to {} ({})",
+                who(&g.from),
+                who(&g.to),
+                at(e)
+            )),
+            EventKind::FloorSpent(s) => {
+                spent.push(format!("{} ({})", who(&s.persona_id), at(e)));
+            }
+            _ => {}
+        }
+    }
+    let gave = if gave.is_empty() {
+        "nobody gave the floor".to_owned()
+    } else {
+        gave.join("; ")
+    };
+    let spent = if spent.is_empty() {
+        "nobody".to_owned()
+    } else {
+        spent.join(", ")
+    };
+    Some(format!("Trades: {gave}. No voice left: {spent}."))
+}
+
+// v2.2 Task 5 (G16)
+/// `## Traits`, for Mustafa (source names and ids are fine here; prompts
+/// never see them, G15). `None` when no persona of the log up to the cut
+/// carries genes. Everything but the strengths is read from `events` (the
+/// log up to the cut); the strengths from the store's fold of the room's
+/// events through day `day` (one fold for a one-day window, two for a
+/// longer one), so rendering again later gives the same bytes.
+///
+/// - atoms alive: distinct atoms carried by living personas, split into
+///   those some living persona expresses and those only carried hidden;
+/// - strength changes of the window: net changes only (an atom that rose
+///   and fell back is left out), by atom id;
+/// - the five most-spread atoms by living carriers (ties: more expressed,
+///   then id), with expressed and hidden carriers apart;
+/// - sources by their share of the living personas' expressed traits;
+/// - recessives that resurfaced in the window's births
+///   ([`crate::genotype::resurfaced`]);
+/// - the window's mutations.
+fn traits(
+    store: &Store,
+    lib: &TraitLibrary,
+    room: &RoomId,
+    events: &[Event],
+    window: &[&Event],
+    from: u32,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    let mut genes: BTreeMap<String, (Genotype, Expressed)> = BTreeMap::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut living: BTreeSet<String> = BTreeSet::new();
+    for e in events {
+        match &e.body {
+            EventKind::PersonaBorn(b) => {
+                let id = b.persona_id.to_string();
+                names.insert(id.clone(), b.name.clone());
+                living.insert(id.clone());
+                if let (Some(g), Some(x)) = (&b.genotype, &b.expressed) {
+                    genes.insert(id, (g.clone(), x.clone()));
+                }
+            }
+            EventKind::PersonaGenotypeRecorded(r) => {
+                genes.insert(
+                    r.persona_id.to_string(),
+                    (r.genotype.clone(), r.expressed.clone()),
+                );
+            }
+            EventKind::PersonaRetired(r) => {
+                living.remove(r.persona_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    if genes.is_empty() {
+        return Ok(None);
+    }
+    let who = |id: &str| -> String {
+        match names.get(id) {
+            Some(n) => format!("{} ({id})", flat(n)),
+            None => flat(id),
+        }
+    };
+    let mut out = String::from("\n## Traits\n\n");
+
+    // Per atom: (expressed carriers, hidden carriers) among the living.
+    let mut spread: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
+    let mut by_source: BTreeMap<String, u32> = BTreeMap::new();
+    let mut expressed_total = 0u32;
+    let carrying: Vec<&(Genotype, Expressed)> =
+        living.iter().filter_map(|p| genes.get(p)).collect();
+    for (g, x) in &carrying {
+        let shown: BTreeSet<&str> = x.values().map(String::as_str).collect();
+        let carried: BTreeSet<&str> = g.values().flatten().map(String::as_str).collect();
+        for atom in carried.union(&shown) {
+            let e = spread.entry(atom).or_default();
+            if shown.contains(atom) {
+                e.0 += 1;
+            } else {
+                e.1 += 1;
+            }
+        }
+        for atom in x.values() {
+            expressed_total += 1;
+            let source = lib
+                .get(atom)
+                .map_or_else(|| "not in the library".to_owned(), |a| flat(&a.source.name));
+            *by_source.entry(source).or_default() += 1;
+        }
+    }
+    let shown = spread.values().filter(|(x, _)| *x > 0).count();
+    let _ = writeln!(
+        out,
+        "Atoms alive: {} ({shown} expressed, {} only hidden) in {} living persona{} with genes",
+        spread.len(),
+        spread.len() - shown,
+        carrying.len(),
+        if carrying.len() == 1 { "" } else { "s" }
+    );
+
+    // Strength changes: net, over the window.
+    let changes: Vec<(String, f64, f64)> = if from == day {
+        store
+            .trait_strength_changes(room, lib, day)?
+            .into_iter()
+            .map(|c| (c.atom_id, c.from, c.to))
+            .collect()
+    } else {
+        let before = store.trait_strengths_as_of(room, lib, StrengthAsOf::ThroughDay(from - 1))?;
+        let after = store.trait_strengths_as_of(room, lib, StrengthAsOf::ThroughDay(day))?;
+        after
+            .into_iter()
+            .map(|(id, to)| {
+                let f = before.get(&id).copied().unwrap_or(to);
+                (id, f, to)
+            })
+            .collect()
+    };
+    out.push_str("\n### Strength changes\n\n");
+    list(
+        &mut out,
+        &changes
+            .iter()
+            .filter(|(_, f, t)| format!("{f:.2}") != format!("{t:.2}"))
+            .map(|(id, f, t)| format!("{}: {f:.2} → {t:.2}", atom_name(lib, id)))
+            .collect::<Vec<_>>(),
+    );
+
+    let mut top: Vec<(&str, (u32, u32))> = spread.iter().map(|(a, n)| (*a, *n)).collect();
+    top.sort_by(|(a, (ax, ah)), (b, (bx, bh))| {
+        (bx + bh).cmp(&(ax + ah)).then(bx.cmp(ax)).then(a.cmp(b))
+    });
+    out.push_str("\n### Most spread\n\n");
+    list(
+        &mut out,
+        &top.iter()
+            .take(5)
+            .map(|(a, (x, h))| {
+                format!(
+                    "{}: {} carrier{} ({x} expressed, {h} hidden)",
+                    atom_name(lib, a),
+                    x + h,
+                    if x + h == 1 { "" } else { "s" }
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+
+    let mut sources: Vec<(String, u32)> = by_source.into_iter().collect();
+    sources.sort_by(|(a, x), (b, y)| y.cmp(x).then(a.cmp(b)));
+    let _ = writeln!(
+        out,
+        "\n### Sources by living share\n\nShare of the {expressed_total} expressed traits of \
+         the living (hidden alleles not counted).\n"
+    );
+    list(
+        &mut out,
+        &sources
+            .iter()
+            .map(|(s, n)| {
+                let pct = f64::from(*n) * 100.0 / f64::from(expressed_total.max(1));
+                format!("{s}: {n} ({pct:.0}%)")
+            })
+            .collect::<Vec<_>>(),
+    );
+
+    let births: Vec<&room_core::kinds::PersonaBorn> = window
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaBorn(b) => Some(b),
+            _ => None,
+        })
+        .collect();
+    let mut back = vec![];
+    for b in &births {
+        for r in crate::genotype::resurfaced(events, &b.persona_id) {
+            let source = lib
+                .get(&r.atom)
+                .map_or_else(|| flat(&r.atom), |a| flat(&a.source.name));
+            back.push(format!(
+                "{source}'s {} came back in {} from grandparent {}, hidden in parent {}: {}",
+                r.kind.as_str(),
+                who(b.persona_id.as_str()),
+                who(r.grandparent.as_str()),
+                who(r.parent.as_str()),
+                atom_name(lib, &r.atom)
+            ));
+        }
+    }
+    out.push_str("\n### Resurfaced\n\n");
+    list(&mut out, &back);
+
+    out.push_str("\n### Mutations\n\n");
+    list(
+        &mut out,
+        &births
+            .iter()
+            .filter_map(|b| {
+                let m = b.mutation.as_ref()?;
+                Some(format!(
+                    "{}: {} → {}",
+                    who(b.persona_id.as_str()),
+                    atom_name(lib, &m.from),
+                    atom_name(lib, &m.to)
+                ))
+            })
+            .collect::<Vec<_>>(),
+    );
+    Ok(Some(out))
 }
 
 // v2 Task 6 (design v2 §5.5, D46)

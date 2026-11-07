@@ -1,13 +1,106 @@
-# Handover — 2026-11-06 (after v2.1)
+# Handover — 2026-11-07 (after v2.2)
 
-## State
+## State (v2.2)
 
-- **v0, v1, v2 and v2.1 are built.** v2.1 ("open room") Tasks 1–7 are on
-  branch `v2.1-build` (from `main` 96a80be, not pushed). Every task was
-  reviewed. fmt and clippy (`-D warnings`) are clean and `cargo test
-  --workspace` is green. No test calls a paid API.
-- **The live run is on v2** (`main`): Mustafa's `room.db` on the server and
-  locally. v2.1 has not touched it.
+- **v2.2 ("genes of character") is built** on branch `v2.2-build` (from
+  `main` `1ae2e42`, not pushed): Tasks 1–6 with 5b. fmt and clippy (`-D
+  warnings`) are clean and `cargo test --workspace` is green. No test
+  calls a paid API. Design
+  `docs/superpowers/specs/2026-11-06-escape-matrix-v2.2-genes-design.md`
+  (G1–G19); real interfaces in `docs/plans/v2.2-as-built.md`.
+- **The live rooms run on `main` (v2.1 plus the fixes after it)**, restarted
+  on `aa00461` overnight (`docs/decisions/2026-11-07-overnight-build.md`).
+  v2.2 has not touched them.
+- **What v2.2 adds** (all behind `[paths] traits = "seeds/traits"`; a room
+  without it is v2.1 exactly):
+  - **A trait library** (`seeds/traits/*.json`, 356 atoms in 8 kinds: the
+    32 seeds' own paragraphs, 11 historical figures and 11 archetypes).
+    Mustafa's review copy: `docs/traits-library-review.md`.
+  - **Genotypes.** Every birth records two alleles per kind; the one with
+    the higher room strength is expressed. Children take one allele from
+    each parent, so hidden ones resurface in grandchildren; `mutation_rate`
+    can swap one. A birth's philosophy is composed by one forced `compose`
+    call from the expressed atoms. Clones copy the genotype.
+  - **Strength per room**, derived from the log: +0.05 per survival
+    (`evolving`) or parenthood of a carrier, −0.05 per retirement, clamped
+    to 0.05..0.95.
+  - **Wants**: the eighth kind, shown as an unlabelled last line under the
+    persona's philosophy.
+  - **Speaking allowance**: room rule `speak_beats` (default 6); a beat
+    with words uses one; `give_floor {to}` gives one away (3 received a
+    day at most); a persona with none left is not called again that day.
+  - **What Mustafa sees:** the report's `## Traits` section and `Trades`
+    line; traits on the web lineage and persona pages.
+  - **What personas never see (G15):** atom ids, kind labels, source
+    names, strengths, hidden alleles.
+- **Acceptance:** `crates/room-e2e/tests/acceptance_v2_2.rs`, two rooms ×
+  12 sim days on the mock (two `room run`s). It shows a grandchild with a
+  resurfaced recessive, mutated alleles, strength rises and falls, a
+  `give_floor` and a persona out of voice, want lines in prompts, a
+  `## Traits` section in every report; replay equal, caps held,
+  append-only, no secret, no model id, and G15 over every request of the
+  run (judges, chronicles, distils, audits and news days included).
+- **Schema:** 14 (`persona_genes`). Opening a v2.1 `room.db` migrates it
+  in place.
+
+## What to do first: switch the live DB to v2.2 (Mustafa's steps)
+
+No agent calls a paid API or touches the live `room.db`. Review the trait
+library first (`docs/traits-library-review.md`, especially the historical
+atoms): the plan gates any live use on that review.
+
+1. **Merge** `v2.2-build` to `main` after review, build the release binary
+   (`docs/deploy.md` §3) and copy `seeds/traits/*.json` to the server's
+   `seeds/traits/`.
+2. **Add** `traits = "seeds/traits"` under `[paths]` in the live
+   `room.toml`. Optionally set `[world] speak_beats` (default 6, capped at
+   the room's `rounds_per_day`).
+3. **Stop the service and back up the DB** (`docs/deploy.md` §7). The first
+   open migrates it in place (13 → 14); the backup is the rollback.
+4. **Start v2.2.** At each room's first start or resume with the library,
+   and only then, before its next beat:
+   - **a genotype is recorded once per living persona**: one
+     `persona.genotype_recorded` (actor `system/genes`). A seed-born
+     persona gets its seed's atoms, expressed, plus one random hidden copy
+     per kind (the hidden copy is never expressed, even when stronger);
+     a child, clone or newcomer born before v2.2 copies its nearest seed
+     ancestor's genotype and expressed set, so it expresses that
+     ancestor's seed atoms (`basis` names it). Only children, chosen
+     births and mixed newcomers born from now on express by strength. Philosophies are untouched,
+     but from the next beat each persona's prompt carries its expressed
+     want as a plain last line, unless its philosophy already says it;
+   - **`speak_beats` is seeded once**: one `rule.applied` (`via:
+     "v2_2_default"`, actor `system/rules`), the knob capped at the room's
+     current `rounds_per_day`. It applies from the next day that starts,
+     so a day already under way finishes without an allowance;
+   - **`give_floor` is granted** not at resume but at the start of the
+     next day the room runs (`allowance::grant`, once the `speak_beats`
+     rule exists): one `persona.tools_granted` (actor `system/tools`) per
+     living persona that lacks it.
+   A later restart records none of these again. Births from then on carry
+   genes and use `compose`.
+5. **Check** after the first full day: `room read report --day N` has a
+   `## Traits` section and a `Trades` line; the web lineage page shows
+   traits; turn requests carry `You may speak in up to … beats a day`.
+
+## What to watch after the v2.2 switch
+
+- **Who stops talking.** With `speak_beats` 6 of the default 10 beats, quiet personas
+  keep their voice and chatty ones run out (`· <Name> has no voice left
+  today`). Do gifts (`floor.given`, the report's `Trades`) follow
+  alliances, debts or wants?
+- **Wants in speech.** Whether personas act on the want line (power,
+  recognition, belonging…) or ignore it.
+- **Traits that spread.** The report's most-spread atoms and sources by
+  share: does selection favour some sources (a Machiavelli belief, a
+  monk's refusal) across rooms?
+- **Resurfacing.** "came back in … from grandparent …" lines in the
+  `## Traits` section.
+
+## Earlier state (v2.1, now on `main` and live)
+
+- **v2.1 ("open room") is merged and live**; its switch steps are done
+  (see this file in git history, `git show 6c06546:docs/HANDOVER.md`).
 - **What v2.1 adds** (design
   `docs/superpowers/specs/2026-11-06-escape-matrix-v2.1-open-room-design.md`,
   rulings O-R1…O-R8 inline; real interfaces in the v2.1 sections at the end
@@ -97,41 +190,7 @@
   later votes back to 3 keeps it. The live `room.toml` needs no change.
   Tests: `crates/room-e2e/tests/stagnation_five.rs`.
 
-## What to do first: switch the live DB to v2.1 (Mustafa's steps)
-
-No agent calls a paid API or touches the live `room.db`. v2.1 needs no new
-`room.toml` key, env key or price row.
-
-1. **Merge** `v2.1-build` to `main` after review, and build the release
-   binary (`docs/deploy.md` §3).
-2. **Stop the service** (`sudo systemctl stop room`; locally, stop `room
-   run`). v2.1 refuses to migrate a DB another `room` process holds: `room
-   run`, `resume` and the append-only commands say "Stop it first" and
-   leave the DB on schema 11.
-3. **Back up the DB** (`docs/deploy.md` §7). The first open by the v2.1
-   binary migrates it in place (11 → 13) and there is no way back on the
-   same file. Keep the backup as the rollback.
-4. **Start v2.1** (`room run`, or `systemctl start room`). Expect, at each
-   room's first v2.1 start and only then, one `persona.tools_granted`
-   system event per living persona (actor `system/tools`) listing
-   `pass, propose_norm, whisper, rewrite_philosophy`, and one
-   `rule.retired { rule: "chair" }` (actor `system/rules`). A later
-   restart records none. The live `room_1` / `room_2` logs hold no
-   `floor.*` events (checked), so they resume safely. **Never resume a
-   `room.db` made by an earlier `v2.1-build` binary that holds
-   `floor.asked` / `floor.granted`**: those kinds are gone and the log
-   will not load. **The two live rooms are paused:** for each, the
-   first v2.1 event is written by `room resume --room-id <id>` (or by `room
-   run` resuming it), and the grants are recorded at that resume, before
-   the room's next beat. Until then a paused room has no v2.1 events.
-5. **Check** after the first beat: `room read transcript --room-id
-   room_1` shows the beats, and after `room export` the `exports/<room>/events.jsonl`
-   shows the `persona.tools_granted` events; the recorded turn requests
-   (`model.request`) carry a system prompt that contains "Speak as
-   yourself." (it does not end with it: the untrusted-data line comes
-   last) and the five new tool schemas.
-
-## What to watch after the switch
+## What to watch (v2.1 features)
 
 - **Silence** (`turn.passed`; the report's `Silent turns: N` and `The day
   ended quietly after beat B`). A room where nobody is ever silent may
@@ -160,6 +219,14 @@ No agent calls a paid API or touches the live `room.db`. v2.1 needs no new
   sends more than 8).
 
 ## Known limitations (accepted; not bugs to fix now)
+
+v2.2:
+- The acceptance golden `tests/e2e/artifacts/acceptance_v2_2.e2e.jsonl`
+  is about 4 MB.
+- The G15 kind-label grep skips the seed philosophies' own paragraphs
+  that say "My failure: …" in prose; a persona that rewrites such a
+  paragraph slightly would no longer be skipped (a test-only false
+  positive, not a leak).
 
 v2.1 (deferred review minors, from `.superpowers/sdd/v2.1-plan/progress.md`):
 - The personas export omits tools granted after birth; the log
@@ -200,12 +267,13 @@ in `.agents/skills/` for non-Claude agents.
 
 ## Next agent: start here
 
-1. Read `CLAUDE.md`, `AGENTS.md`, the designs (v0, v1, v2, v2.1),
-   `docs/plans/v0-as-built.md` (v2.1 sections last) and the decision log.
+1. Read `CLAUDE.md`, `AGENTS.md`, the designs (v0, v1, v2, v2.1, v2.2),
+   `docs/plans/v0-as-built.md` (v2.1 sections last),
+   `docs/plans/v2.2-as-built.md` and the decision log.
 2. Do not call a paid API, and never read or open the live `room.env`,
    `room.toml` or `room.db`. The switch above is Mustafa's. Help with the
    checklist if asked.
-3. After a few v2.1 days, bring Mustafa what the rooms did with their new
-   freedom: silence and quiet ends, norms written, whisper networks, mid-day
-   rewrites, and whether the old ritual faded. Pick the deferred minors
-   above that the live run shows to matter.
+3. Help Mustafa with the library review and the v2.2 switch above. After
+   a few v2.2 days, bring him what the genes did: which traits spread,
+   what resurfaced, who ran out of voice and who gave beats away, and
+   whether wants show in what personas say.

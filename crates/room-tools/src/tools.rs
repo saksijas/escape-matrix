@@ -20,6 +20,10 @@ pub const DISTILL: &str = "distill";
 // through the gateway.
 pub const BLEND: &str = "blend";
 pub const MUTATE: &str = "mutate";
+// v2.2 Task 3 (design v2.2 G4, G12): offered only by a birth's composition
+// call, which writes a new persona from its expressed trait texts; like
+// `blend`, not in [`REGISTRY`].
+pub const COMPOSE: &str = "compose";
 // v1 Task 7 (design v1 §5.4 D29): offered only to the drift auditor
 // (`system/auditor`); like `blend`, not in [`REGISTRY`].
 pub const AUDIT: &str = "audit";
@@ -62,6 +66,14 @@ pub const WHISPER_KEYS: &[&str] = &["to", "text"];
 // at most once a round; checked and recorded exactly as a night rewrite.
 /// Rewrite one's own philosophy now.
 pub const REWRITE_PHILOSOPHY: &str = "rewrite_philosophy";
+// v2.2 Task 5b (design v2.2 G18): the speaking allowance. Not one of
+// [`ROOM_TOOLS`]: only rooms with a trait library have the allowance, and
+// their living personas are granted it ([`FLOOR_TOOLS`]).
+/// Hand one of today's remaining speaking beats to another persona.
+pub const GIVE_FLOOR: &str = "give_floor";
+/// The tools of the speaking allowance, granted to every living persona of
+/// a room that has it.
+pub const FLOOR_TOOLS: &[&str] = &[GIVE_FLOOR];
 
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
@@ -116,6 +128,8 @@ pub const REGISTRY: &[&str] = &[
     WHISPER,
     // v2.1 Task 5
     REWRITE_PHILOSOPHY,
+    // v2.2 Task 5b
+    GIVE_FLOOR,
 ];
 
 // Chronicler
@@ -324,6 +338,16 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["name", "text"],
             ),
         ),
+        // v2.2 Task 3: offered only in a birth's composition call.
+        COMPOSE => (
+            COMPOSE,
+            "Write the new persona made of the lines given: its name and its philosophy, \
+             first person, in its own words.",
+            object(
+                json!({"name": {"type": "string"}, "text": {"type": "string"}}),
+                &["name", "text"],
+            ),
+        ),
         // v0 Task 10: offered only in a random mutation call.
         MUTATE => (
             MUTATE,
@@ -436,6 +460,14 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              Your next beat speaks from it.",
             rewrite_schema(),
         ),
+        // v2.2 Task 5b (G18)
+        GIVE_FLOOR => (
+            GIVE_FLOOR,
+            "Give one of your remaining speaking beats for today to another persona: `to` \
+             is its id. You lose one, they gain one, today only. Someone can receive at \
+             most 3 a day.",
+            object(json!({"to": {"type": "string"}}), &["to"]),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -462,6 +494,7 @@ pub fn example(name: &str) -> &'static str {
         // v0 Task 10
         BLEND => r#"{"name": "…", "text": "…"}"#,
         MUTATE => r#"{"text": "…"}"#,
+        COMPOSE => r#"{"name": "…", "text": "…"}"#, // v2.2 Task 3
         // v1 Task 7
         AUDIT => r#"{"verdicts": [{"note_id": "mem_…", "verdict": "faithful", "reason": "…"}]}"#,
         // chronicler
@@ -482,6 +515,8 @@ pub fn example(name: &str) -> &'static str {
         WHISPER => r#"{"to": "<persona id>", "text": "…"}"#,
         // v2.1 Task 5
         REWRITE_PHILOSOPHY => r#"{"text": "…", "reason": "…", "evidence": ["evt_…"]}"#,
+        // v2.2 Task 5b
+        GIVE_FLOOR => r#"{"to": "<persona id>"}"#,
         _ => "{}",
     }
 }

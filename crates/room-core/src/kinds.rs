@@ -16,6 +16,7 @@ use crate::config::ModelRef; // v2 Task 1
 use crate::event::Provenance;
 use crate::id::{ActionId, MemoryId, PersonaId, RoomId, VoteId};
 use crate::json::{Finite, Vector}; // v1 Task 5: Vector
+use crate::traits::{Expressed, Genotype, TraitKind}; // v2.2 Task 2 (Task 3: TraitKind)
 
 macro_rules! event_kinds {
     ($($variant:ident($payload:ty) = $name:literal,)*) => {
@@ -138,6 +139,11 @@ event_kinds! {
     // News from outside (Mustafa 2026-11-06)
     NewsArrived(NewsArrived) = "news.arrived",
     NewsFailed(NewsFailed) = "news.failed",
+    // v2.2 Task 2 (design v2.2 G14): a genotype for a persona born without.
+    PersonaGenotypeRecorded(PersonaGenotypeRecorded) = "persona.genotype_recorded",
+    // v2.2 Task 5b (design v2.2 G18): the speaking allowance.
+    FloorGiven(FloorGiven) = "floor.given",
+    FloorSpent(FloorSpent) = "floor.spent",
     // Reply reaches requester (2026-11-07): Mustafa's words shown in a turn.
     HumanShown(HumanShown) = "human.shown",
     // Operator broadcast (2026-11-07): `room say`.
@@ -489,6 +495,35 @@ payloads! {
         /// every other birth and every pre-v2 event.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub origin: Option<BirthOrigin>,
+        // v2.2 Task 2 (design v2.2 G3, G10, G11, G13)
+        /// Two alleles (trait atom ids) per trait kind. Absent (and not
+        /// serialised) without a trait library, and on every pre-v2.2
+        /// event; such a persona gets `persona.genotype_recorded` instead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub genotype: Option<Genotype>,
+        /// The expressed allele of each kind (G10). Present exactly when
+        /// `genotype` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub expressed: Option<Expressed>,
+        // v2.2 Task 3 (design v2.2 G3, G12)
+        /// For a child, chosen child or mixed newcomer: per kind, the
+        /// allele drawn from each parent (`[from parents[0], from
+        /// parents[1]]`; a newcomer's "parents" are `seeds[0]`, `seeds[1]`),
+        /// before any [`AlleleMutation`]. Absent for every other birth.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub inherited: Option<Genotype>,
+        /// The one allele a birth's mutation swapped (`mutation_rate`), if
+        /// any: `genotype` is `inherited` with `from` replaced by `to`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mutation: Option<AlleleMutation>,
+    }
+
+    // v2.2 Task 3 (design v2.2 G12)
+    /// One allele of `kind` replaced by a random library atom of that kind.
+    pub struct AlleleMutation {
+        pub kind: TraitKind,
+        pub from: String,
+        pub to: String,
     }
 
     /// Design §5.4 derived numbers for one persona on the envelope's `day`.
@@ -503,6 +538,43 @@ payloads! {
     /// The gene of a persona born before v2 (no `model` on its
     /// `persona.born`): the route it ran on, recorded once, by the system,
     /// at the first start with a pool. Its `persona.born` is untouched.
+    // v2.2 Task 2 (design v2.2 G14)
+    /// The genotype of a living persona that has none (born before v2.2, or
+    /// by a birth that does not yet make one), recorded once, by
+    /// `system/genes`, at the first start or resume with a trait library.
+    /// Its `persona.born` and its philosophy are untouched. `basis`:
+    /// `seed` (its own seed's atoms plus a drawn recessive),
+    /// `ancestor:<id>` (both alleles of its nearest seed ancestor) or
+    /// `random` (no seed ancestor at all).
+    pub struct PersonaGenotypeRecorded {
+        pub persona_id: PersonaId,
+        pub genotype: Genotype,
+        pub expressed: Expressed,
+        pub basis: String,
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// A `give_floor` call (actor: the giver; `caused_by` = its tool
+    /// call): one of `from`'s remaining speaking beats of sim `day` goes to
+    /// `to`, another living persona, usable that day only. Recorded only
+    /// when the giver had one left and `to` had received fewer than three
+    /// that day. An event, no table: the allowance is derived from the log.
+    pub struct FloorGiven {
+        pub from: PersonaId,
+        pub to: PersonaId,
+        pub day: u32,
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// `persona_id` has no speaking beat left on sim `day` (actor
+    /// `system/floor`): it is not called again that day. Recorded once each
+    /// time its allowance reaches zero; the transcript shows it as
+    /// `· <Name> has no voice left today`. An event, no table.
+    pub struct FloorSpent {
+        pub persona_id: PersonaId,
+        pub day: u32,
+    }
+
     pub struct PersonaGeneRecorded {
         pub persona_id: PersonaId,
         pub model: ModelRef,

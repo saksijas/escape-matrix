@@ -52,7 +52,11 @@ fn store() -> Store {
             model_origin: None,
             seeds: vec![], // v2 Task 2
             mix_fallback: None,
-            origin: None, // v2 Task 5
+            origin: None,   // v2 Task 5
+            genotype: None, // v2.2 Task 2
+            expressed: None,
+            inherited: None, // v2.2 Task 3
+            mutation: None,
         });
         let e = store
             .new_event(Actor::system("seed"), born)

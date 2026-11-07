@@ -97,6 +97,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if collapsed(engine)? {
         return Ok(DayOutcome::Collapsed);
     }
+    // v2.2 Task 5b (G18): a room with the speaking allowance grants
+    // `give_floor` to whoever lacks it (founders, newborns, a live room).
+    crate::allowance::grant(engine)?;
     let day = engine.day;
     engine.round = 1;
     // v0 Task 8: a day that was started and never ended (crash, kill,
@@ -172,14 +175,31 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             .into_iter()
             .map(|p| p.persona_id)
             .collect();
+        // v2.2 Task 5b (G18): whoever ran out is announced (again after a
+        // crash), and a beat with nobody left to call ends the day: it
+        // would be silent, and so would every beat after it.
+        crate::allowance::announce(engine)?;
+        if let Some(ledger) = crate::allowance::ledger(engine)? {
+            let begun = spoken.iter().any(|(b, _)| *b == beat);
+            if !begun && !living.iter().any(|p| ledger.voiced(p)) {
+                engine.round = beat.saturating_sub(1).max(1);
+                break;
+            }
+        }
         for (seat, persona) in living.iter().enumerate() {
             if spoken.contains(&(beat, persona.clone())) {
+                continue;
+            }
+            // v2.2 Task 5b (G18): no voice left, not called (read at its
+            // seat, so a beat given earlier in this beat counts).
+            if crate::allowance::ledger(engine)?.is_some_and(|l| !l.voiced(persona)) {
                 continue;
             }
             let seat = u32::try_from(seat).unwrap_or(u32::MAX);
             if let Err(e) = take_turn(engine, persona, seat).await {
                 return stop(e);
             }
+            crate::allowance::announce(engine)?; // v2.2 Task 5b
         }
         // A15: votes close after the beat, never inside it.
         votes::close_ready(engine)?;

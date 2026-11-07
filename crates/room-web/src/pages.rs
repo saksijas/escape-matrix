@@ -226,6 +226,12 @@ pub(crate) fn turn_html(room: &RoomId, t: &Value) -> Html {
            val(&n["headline"]), " — ", val(&n["source"]), " (", val(&n["url"]), ")</div>");
         return h;
     }
+    // v2.2 Task 5b (G18): a persona that ran out of voice, one quiet line.
+    if t["voiceless"] == true {
+        w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
+           val(&t["name"]), " has no voice left today</div>");
+        return h;
+    }
     // v2.1 Task 7 (A14): a silent turn is one quiet line.
     if t["text"].as_str().is_none_or(|x| x.trim().is_empty()) {
         w!(h; "<div class=\"turn silent\" id=\"seq-", val(&t["seq"]), "\">· ",
@@ -300,7 +306,7 @@ pub fn transcript(s: &Store, p: &Params) -> Result<Html, WebError> {
         // shown, not counted.
         let spoken = ts
             .iter()
-            .filter(|t| t["whisper"] != true && t.get("news").is_none())
+            .filter(|t| t["whisper"] != true && t.get("news").is_none() && t["voiceless"] != true)
             .count();
         day_open(&mut h, day, spoken, i == latest);
         for t in ts {
@@ -335,6 +341,72 @@ fn model_text(r: &Value) -> Option<String> {
         ));
     }
     Some(out)
+}
+
+// v2.2 Task 5 (G16)
+/// A persona's genes as a table: per kind, the expressed allele and the
+/// hidden one (marked hidden; none when both alleles are one atom), each
+/// with its text, source and current strength in this room. Atom texts
+/// and sources come from the store's attached library; without one, or
+/// for an atom it no longer holds, the atom id stands in. `None` when the
+/// persona has no genes. Every value is escaped.
+fn traits_table(
+    s: &Store,
+    room: &RoomId,
+    persona: &PersonaId,
+    strengths: &BTreeMap<String, f64>,
+) -> Result<Option<Html>, WebError> {
+    let Some(g) = s.persona_genotype(room, persona)? else {
+        return Ok(None);
+    };
+    let lib = s.traits();
+    // One allele's cells; a hidden one is marked so ahead of its text.
+    let cells = |h: &mut Html, id: &str, hidden: bool| {
+        let (text, source) = match lib.and_then(|l| l.get(id)) {
+            Some(a) => (a.text.clone(), a.source.name.clone()),
+            None => (id.to_owned(), String::new()),
+        };
+        let strength = strengths
+            .get(id)
+            .map_or_else(String::new, |x| format!("{x:.2}"));
+        if hidden {
+            h.raw("<td class=\"hidden\">(hidden) ");
+        } else {
+            h.raw("<td>");
+        }
+        w!(h; text, "</td><td>", source, "</td><td>", strength, "</td>");
+    };
+    let mut h = Html::new();
+    h.raw(
+        "<table class=\"traits\"><tr><th>kind</th><th>expressed</th><th>source</th>\
+           <th>strength</th><th>hidden</th><th>source</th><th>strength</th></tr>",
+    );
+    for (kind, alleles) in &g.genotype {
+        let Some(shown) = g.expressed.get(kind) else {
+            continue;
+        };
+        w!(h; "<tr><td>", kind.as_str(), "</td>");
+        cells(&mut h, shown, false);
+        match alleles.iter().find(|a| *a != shown) {
+            Some(hidden) => cells(&mut h, hidden, true),
+            None => {
+                h.raw("<td colspan=\"3\"><em>none: both alleles are this one</em></td>");
+            }
+        }
+        h.raw("</tr>");
+    }
+    h.raw("</table>");
+    Ok(Some(h))
+}
+
+// v2.2 Task 5 (G9)
+/// The room's current strengths: one fold of its log per page, and none
+/// without a library.
+fn strengths_of(s: &Store, room: &RoomId) -> Result<BTreeMap<String, f64>, WebError> {
+    Ok(match s.traits() {
+        Some(lib) => s.trait_strengths(room, lib)?,
+        None => BTreeMap::new(),
+    })
 }
 
 /// `/rooms/{room}/lineage`: births, parents, generations, retirements,
@@ -403,6 +475,22 @@ pub fn lineage(s: &Store, p: &Params) -> Result<Html, WebError> {
         walk(&mut h, r, 0, &kids);
     }
     h.raw("</pre>");
+    // v2.2 Task 5 (G16): each persona's traits, in a room with genes.
+    let strengths = strengths_of(s, &room)?;
+    let mut traits = Html::new();
+    let mut any = false;
+    for r in arr(&rows) {
+        let id = PersonaId::new(val(&r["persona_id"]));
+        if let Some(t) = traits_table(s, &room, &id, &strengths)? {
+            any = true;
+            w!(traits; "<h3>", id, " · ", val(&r["name"]), "</h3>");
+            traits.html(t);
+        }
+    }
+    if any {
+        h.raw("<h2>Traits</h2>");
+        h.html(traits);
+    }
     Ok(layout(&format!("Lineage: {room}"), Some(&room), h))
 }
 
@@ -423,7 +511,14 @@ pub fn persona(s: &Store, p: &Params) -> Result<Html, WebError> {
         w!(h; "<p class=\"meta\">Model: ", m, "</p>");
     }
     w!(h; "<h2>Current philosophy (v", val(&current["version"]), ")</h2><pre>",
-       val(&current["philosophy"]), "</pre><h2>Versions</h2>");
+       val(&current["philosophy"]), "</pre>");
+    // v2.2 Task 5 (G16): the genes, for the operator; never in a prompt.
+    let strengths = strengths_of(s, &room)?;
+    if let Some(t) = traits_table(s, &room, &persona, &strengths)? {
+        h.raw("<h2>Traits</h2>");
+        h.html(t);
+    }
+    h.raw("<h2>Versions</h2>");
     for v in versions.iter().rev() {
         w!(h; "<h3>v", val(&v["version"]), "</h3><p class=\"meta\">seq ", val(&v["seq"]),
            " · ", val(&v["ts"]), " · by ", val(&v["by"]["kind"]), " ", val(&v["by"]["id"]),

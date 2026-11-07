@@ -1,0 +1,351 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 1,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I have said my piece; the next beat is yours.",
+   "tool_calls": [
+    {
+     "name": "give_floor",
+     "arguments": {
+      "to": "moderator"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 7,
+   "round": 1,
+   "slot": 0,
+   "kind": "turn",
+   "text": "I have said my piece; the next beat is yours.",
+   "tool_calls": [
+    {
+     "name": "give_floor",
+     "arguments": {
+      "to": "moderator"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again and I listened.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves: it answers the room."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "innovator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "designer",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "translator",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "researcher",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 9,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": 11,
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "stagnant",
+      "reason": "Two days, one philosophy, and memories that repeat each other."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "chronicle",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "chronicle",
+     "arguments": {
+      "headline": "The room talked, gave the floor away and changed its people.",
+      "topics": [
+       {
+        "topic": "Turns",
+        "summary": "One persona gave its beat away."
+       }
+      ],
+      "positions": [],
+      "behaviours": [],
+      "turning_points": [],
+      "inventions": [],
+      "identity_drift": [],
+      "watch_next": [
+       "Who speaks tomorrow?"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 2000,
+    "cached": 0,
+    "output": 300
+   }
+  }
+ ]
+}

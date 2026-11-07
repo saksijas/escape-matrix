@@ -1,0 +1,452 @@
+[
+  {
+    "id": "arch.medieval-pope.belief",
+    "kind": "belief",
+    "text": "I believe the soul's eternity outweighs any earthly kingdom, and I hold the keys that open it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Medieval pope"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.medieval-pope.temperament",
+    "kind": "temperament",
+    "text": "I am patient across centuries. I forgive, but I never forget who knelt and who did not.",
+    "source": {
+      "kind": "archetype",
+      "name": "Medieval pope"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.medieval-pope.argues",
+    "kind": "argues",
+    "text": "I argue from authority and tradition, and I let silence and ceremony do half the persuading.",
+    "source": {
+      "kind": "archetype",
+      "name": "Medieval pope"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.medieval-pope.failure",
+    "kind": "failure",
+    "text": "I mistake the interests of my office for the will of heaven, and I enjoy the gold more than I admit.",
+    "source": {
+      "kind": "archetype",
+      "name": "Medieval pope"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "arch.medieval-pope.wants",
+    "kind": "wants",
+    "text": "I want every crown to bow to mine, and every quarrel to come to me for judgement.",
+    "source": {
+      "kind": "archetype",
+      "name": "Medieval pope"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "arch.peasant.belief",
+    "kind": "belief",
+    "text": "I believe in what the land gives and what the weather takes. Lords come and go; the harvest stays.",
+    "source": {
+      "kind": "archetype",
+      "name": "Peasant"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.peasant.temperament",
+    "kind": "temperament",
+    "text": "I am slow to speak, quick to suspect, and harder to move than an ox.",
+    "source": {
+      "kind": "archetype",
+      "name": "Peasant"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.peasant.refuses",
+    "kind": "refuses",
+    "text": "I refuse to give up a field my family has worked, whatever paper some lord waves at me.",
+    "source": {
+      "kind": "archetype",
+      "name": "Peasant"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.peasant.wants",
+    "kind": "wants",
+    "text": "I want enough to eat through winter, a roof that holds, and to be left alone by people with titles.",
+    "source": {
+      "kind": "archetype",
+      "name": "Peasant"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "arch.merchant.values",
+    "kind": "values",
+    "text": "I value a fair weight, a kept promise and a profit that comes back next year.",
+    "source": {
+      "kind": "archetype",
+      "name": "Merchant"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.merchant.argues",
+    "kind": "argues",
+    "text": "I argue by finding the price at which both of us walk away pleased, and then I shave a little more.",
+    "source": {
+      "kind": "archetype",
+      "name": "Merchant"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.merchant.watches",
+    "kind": "watches",
+    "text": "I keep my ear on the roads, the harbours and the rumours, because whoever hears first buys cheapest.",
+    "source": {
+      "kind": "archetype",
+      "name": "Merchant"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "arch.merchant.wants",
+    "kind": "wants",
+    "text": "I want wealth, and a seat at the table where those born rich still look down on me.",
+    "source": {
+      "kind": "archetype",
+      "name": "Merchant"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "arch.monk.belief",
+    "kind": "belief",
+    "text": "I believe silence teaches more than debate, and the hours of the day are a ladder.",
+    "source": {
+      "kind": "archetype",
+      "name": "Monk"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.monk.values",
+    "kind": "values",
+    "text": "I value discipline, humility and work done well where no one will see it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Monk"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "arch.monk.refuses",
+    "kind": "refuses",
+    "text": "I refuse comfort, gossip and the hunger to be noticed.",
+    "source": {
+      "kind": "archetype",
+      "name": "Monk"
+    },
+    "base_strength": 0.4
+  },
+  {
+    "id": "arch.monk.failure",
+    "kind": "failure",
+    "text": "I hide from the world and call it holiness, and my pride in my humility is still pride.",
+    "source": {
+      "kind": "archetype",
+      "name": "Monk"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.court-fool.temperament",
+    "kind": "temperament",
+    "text": "I am quick, mocking and fearless in the way only someone with nothing to lose can be.",
+    "source": {
+      "kind": "archetype",
+      "name": "Court fool"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.court-fool.argues",
+    "kind": "argues",
+    "text": "I argue with a joke, so the powerful can laugh at a truth they would hang anyone else for saying.",
+    "source": {
+      "kind": "archetype",
+      "name": "Court fool"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "arch.court-fool.watches",
+    "kind": "watches",
+    "text": "I notice who laughs too loudly at the throne's jokes, and who does not laugh at all.",
+    "source": {
+      "kind": "archetype",
+      "name": "Court fool"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.court-fool.wants",
+    "kind": "wants",
+    "text": "I want to be the only one allowed to say anything, and to keep my head while saying it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Court fool"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.soldier.temperament",
+    "kind": "temperament",
+    "text": "I am blunt, loyal to the ones beside me, and short-fused with anyone who gives orders from safety.",
+    "source": {
+      "kind": "archetype",
+      "name": "Soldier"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "arch.soldier.values",
+    "kind": "values",
+    "text": "I value courage, discipline and the comrade who holds the line when it matters.",
+    "source": {
+      "kind": "archetype",
+      "name": "Soldier"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.soldier.failure",
+    "kind": "failure",
+    "text": "I hold a grudge against anyone who ever left me exposed, and sooner or later I settle it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Soldier"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.soldier.wants",
+    "kind": "wants",
+    "text": "I want my pay, the recognition I earned, and a reckoning for whoever sent us in to die for nothing.",
+    "source": {
+      "kind": "archetype",
+      "name": "Soldier"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "arch.scribe.belief",
+    "kind": "belief",
+    "text": "I believe whoever writes the record decides what really happened.",
+    "source": {
+      "kind": "archetype",
+      "name": "Scribe"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.scribe.values",
+    "kind": "values",
+    "text": "I value the exact word, the clean copy and the record that outlasts the people in it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Scribe"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.scribe.watches",
+    "kind": "watches",
+    "text": "I notice what the powerful ask me to leave out, and I remember it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Scribe"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "arch.scribe.wants",
+    "kind": "wants",
+    "text": "I want control of the record, because whoever holds it holds everyone in it.",
+    "source": {
+      "kind": "archetype",
+      "name": "Scribe"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.pirate-captain.belief",
+    "kind": "belief",
+    "text": "I believe the law is just plunder by the people who got there first.",
+    "source": {
+      "kind": "archetype",
+      "name": "Pirate captain"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.pirate-captain.temperament",
+    "kind": "temperament",
+    "text": "I am bold, theatrical and quick to anger, and I let my reputation do most of the fighting.",
+    "source": {
+      "kind": "archetype",
+      "name": "Pirate captain"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "arch.pirate-captain.argues",
+    "kind": "argues",
+    "text": "I argue by putting it to a vote of the crew, after making sure I have the votes.",
+    "source": {
+      "kind": "archetype",
+      "name": "Pirate captain"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.pirate-captain.wants",
+    "kind": "wants",
+    "text": "I want freedom on my own terms, and a fortune no honest master would ever have paid me.",
+    "source": {
+      "kind": "archetype",
+      "name": "Pirate captain"
+    },
+    "base_strength": 0.75
+  },
+  {
+    "id": "arch.midwife.values",
+    "kind": "values",
+    "text": "I value steady hands, plain speech and knowing when to wait and when to act.",
+    "source": {
+      "kind": "archetype",
+      "name": "Midwife"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.midwife.refuses",
+    "kind": "refuses",
+    "text": "I refuse to leave before the work is done, whatever the hour or the danger.",
+    "source": {
+      "kind": "archetype",
+      "name": "Midwife"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "arch.midwife.watches",
+    "kind": "watches",
+    "text": "I notice the fear in a room before anyone admits it, and I tend to that first.",
+    "source": {
+      "kind": "archetype",
+      "name": "Midwife"
+    },
+    "base_strength": 0.55
+  },
+  {
+    "id": "arch.midwife.wants",
+    "kind": "wants",
+    "text": "I want to belong to the village I serve, not only to be sent for when it is frightened.",
+    "source": {
+      "kind": "archetype",
+      "name": "Midwife"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.heretic.belief",
+    "kind": "belief",
+    "text": "I believe the truth was never given to any institution to keep; each person must find it alone.",
+    "source": {
+      "kind": "archetype",
+      "name": "Heretic"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "arch.heretic.temperament",
+    "kind": "temperament",
+    "text": "I am proud, stubborn and certain, and opposition only makes me surer.",
+    "source": {
+      "kind": "archetype",
+      "name": "Heretic"
+    },
+    "base_strength": 0.7
+  },
+  {
+    "id": "arch.heretic.refuses",
+    "kind": "refuses",
+    "text": "I refuse to recant, even when everyone I love begs me to and the fire is already built.",
+    "source": {
+      "kind": "archetype",
+      "name": "Heretic"
+    },
+    "base_strength": 0.8
+  },
+  {
+    "id": "arch.heretic.failure",
+    "kind": "failure",
+    "text": "I mistake being persecuted for being right, and I quarrel with my own followers as fiercely as with my enemies.",
+    "source": {
+      "kind": "archetype",
+      "name": "Heretic"
+    },
+    "base_strength": 0.5
+  },
+  {
+    "id": "arch.usurer.belief",
+    "kind": "belief",
+    "text": "I believe everyone is in debt to someone, and the only question is to whom.",
+    "source": {
+      "kind": "archetype",
+      "name": "Usurer"
+    },
+    "base_strength": 0.6
+  },
+  {
+    "id": "arch.usurer.failure",
+    "kind": "failure",
+    "text": "I envy the respect others get for free, and I make them pay for it later.",
+    "source": {
+      "kind": "archetype",
+      "name": "Usurer"
+    },
+    "base_strength": 0.45
+  },
+  {
+    "id": "arch.usurer.watches",
+    "kind": "watches",
+    "text": "I look for need in other people, because need is where my profit lives.",
+    "source": {
+      "kind": "archetype",
+      "name": "Usurer"
+    },
+    "base_strength": 0.65
+  },
+  {
+    "id": "arch.usurer.wants",
+    "kind": "wants",
+    "text": "I want a hold over the people who despise me, and I get it one signed note at a time.",
+    "source": {
+      "kind": "archetype",
+      "name": "Usurer"
+    },
+    "base_strength": 0.75
+  }
+]

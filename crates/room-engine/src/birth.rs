@@ -52,13 +52,15 @@ use room_core::kinds::{
 };
 use room_core::kinds::{BirthOrigin, ChildWishLapsed}; // v2 Task 5
 use room_core::seed::Seed;
+use room_core::traits::TraitKind; // final review I2
 use room_llm::{CallContext, CallKind, ChatRequest, Message, Role};
 use room_store::{LivingPersona, Memory};
-use room_tools::tools::BLEND;
+use room_tools::tools::{BLEND, COMPOSE}; // v2.2 Task 3: COMPOSE
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::engine::{Engine, EngineError, SEED_MEMORY_IMPORTANCE};
+use crate::genotype::{self, Inheritance}; // v2.2 Task 3
 use crate::memory::{IMPORTANCE_MAX, IMPORTANCE_MIN};
 use crate::mutation::{self, STRUCTURED_MAX_TOKENS, Structured, forced_call, text_fields};
 use crate::personas::{STANDARD_TOOLS, seed_evidence};
@@ -424,6 +426,17 @@ async fn child(
             )?;
             Ok(None)
         }
+        // Final review I2: the same failure, with no call behind it.
+        Made::Uncomposable(why) => {
+            engine.append(engine.event_now(
+                actor(),
+                EventKind::ReflectionFailed(ReflectionFailed {
+                    persona_id: a.persona_id.clone(),
+                    reason: format!("{BLEND_FAILED}: {why}"),
+                }),
+            ))?;
+            Ok(None)
+        }
     }
 }
 
@@ -432,6 +445,9 @@ async fn child(
 enum Made {
     Born(PersonaId),
     Failed(EventId),
+    // Final review I2: an expressed atom the library no longer holds; no
+    // compose call was made.
+    Uncomposable(String),
 }
 
 // v2 Task 5 (D54)
@@ -454,28 +470,64 @@ async fn child_of(
     b: &LivingPersona,
     chosen: Option<Chosen>,
 ) -> Result<Made, EngineError> {
-    let system = if chosen.is_some() {
-        // v2 Task 5
-        "A new persona is born in the room from two parents who chose to have a child \
-         together. Write it: one philosophy, first person, 150 to 300 words, that blends both \
-         parents' beliefs into something that is neither of them, and a short name for it. \
-         Call blend once."
-    } else {
-        "A new persona is born in the room from two parents. Write it: one \
-         philosophy, first person, 150 to 300 words, that blends both parents' beliefs into \
-         something that is neither of them, and a short name for it. Call blend once."
-    }
-    .to_owned();
-    let user = format!(
-        "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
-        clean(&a.name),
-        clean(a.persona_id.as_str()),
-        clean(&a.philosophy).trim_end(),
-        clean(&b.name),
-        clean(b.persona_id.as_str()),
-        clean(&b.philosophy).trim_end(),
-    );
-    let accepted = match blend(engine, cause.clone(), index, system, user).await? {
+    // v2.2 Task 3 (G4, G12): with a library, the child inherits genes
+    // (never the parents' rewritten text) and is composed from its
+    // expressed atoms; without one, today's blend, unchanged.
+    let inheritance = match engine.traits {
+        Some(_) => Some(inherit_from(engine, index, &a.persona_id, &b.persona_id)?),
+        None => None,
+    };
+    let (system, user, tool) = match &inheritance {
+        Some(inh) => {
+            // Final review I2: never a prompt short of a line.
+            let lines = match compose_user(engine, inh) {
+                Ok(lines) => lines,
+                Err(why) => return Ok(Made::Uncomposable(why)),
+            };
+            let made = if chosen.is_some() {
+                "A new persona is born in the room from two parents who chose to have a child \
+                 together."
+            } else {
+                "A new persona is born in the room from two parents."
+            };
+            (
+                compose_system(made),
+                format!(
+                    "Its parents: {} and {}.\n\n{}",
+                    clean(&a.name),
+                    clean(&b.name),
+                    lines
+                ),
+                COMPOSE,
+            )
+        }
+        None => (
+            if chosen.is_some() {
+                // v2 Task 5
+                "A new persona is born in the room from two parents who chose to have a child \
+                 together. Write it: one philosophy, first person, 150 to 300 words, that blends \
+                 both parents' beliefs into something that is neither of them, and a short name \
+                 for it. Call blend once."
+            } else {
+                "A new persona is born in the room from two parents. Write it: one \
+                 philosophy, first person, 150 to 300 words, that blends both parents' beliefs \
+                 into something that is neither of them, and a short name for it. Call blend \
+                 once."
+            }
+            .to_owned(),
+            format!(
+                "Parent A, {} (id: {}):\n{}\n\nParent B, {} (id: {}):\n{}\n\nBlend now.\n",
+                clean(&a.name),
+                clean(a.persona_id.as_str()),
+                clean(&a.philosophy).trim_end(),
+                clean(&b.name),
+                clean(b.persona_id.as_str()),
+                clean(&b.philosophy).trim_end(),
+            ),
+            BLEND,
+        ),
+    };
+    let accepted = match blend(engine, cause.clone(), index, system, user, tool).await? {
         Structured::Accepted(acc) => acc,
         Structured::Failed { response, .. } => return Ok(Made::Failed(response)),
     };
@@ -557,6 +609,12 @@ async fn child_of(
             seeds: vec![],
             mix_fallback: None,
             origin: chosen.as_ref().map(|_| BirthOrigin::Chosen), // v2 Task 5
+            // v2.2 Task 3 (G12): the inherited genes, when the room has a
+            // library.
+            genotype: inheritance.as_ref().map(|i| i.genes.genotype.clone()),
+            expressed: inheritance.as_ref().map(|i| i.genes.expressed.clone()),
+            inherited: inheritance.as_ref().map(|i| i.inherited.clone()),
+            mutation: inheritance.and_then(|i| i.mutation),
         },
         text,
         birth_provenance(pair, via, reason, evidence),
@@ -607,12 +665,15 @@ fn model_mutation_rate(engine: &Engine) -> Result<f64, EngineError> {
 
 /// One forced `blend {name, text}` call (ruling D12) on the `persona` role
 /// (ruling V-R5), shared by a child and a mixed newcomer (v2 Task 2).
+/// v2.2 Task 3: `tool` is `blend`, or `compose` for a birth composed from
+/// its expressed atoms (same call kind, role and budget path).
 async fn blend(
     engine: &mut Engine,
     cause: Option<EventId>,
     index: u32,
     system: String,
     user: String,
+    tool: &str,
 ) -> Result<Structured<(String, String)>, EngineError> {
     engine.check_walls()?;
     let ctx = CallContext {
@@ -633,11 +694,11 @@ async fn blend(
             role: Role::User,
             content: user,
         }],
-        tools: schemas(&[BLEND.to_owned()]),
+        tools: schemas(&[tool.to_owned()]),
         max_tokens: STRUCTURED_MAX_TOKENS,
         temperature: None,
-        // Ruling D12: the model must call blend.
-        tool_choice: Some(BLEND.to_owned()),
+        // Ruling D12: the model must call blend (or compose).
+        tool_choice: Some(tool.to_owned()),
     };
     let check = |args: &Value| {
         let f = text_fields(args, &["name", "text"])?;
@@ -647,7 +708,97 @@ async fn blend(
         }
         Ok((name, f[1].clone()))
     };
-    forced_call(engine, ctx, req, BLEND, &actor(), check).await
+    forced_call(engine, ctx, req, tool, &actor(), check).await
+}
+
+// v2.2 Task 3 (design v2.2 G3, G10, G12)
+/// The genes of a birth from parents `a` and `b` (personas of the room; a
+/// parent without a recorded genotype counts with what the upgrade would
+/// record, [`genotype::genes_of`]).
+fn inherit_from(
+    engine: &Engine,
+    index: u32,
+    a: &PersonaId,
+    b: &PersonaId,
+) -> Result<Inheritance, EngineError> {
+    let mut parents = vec![];
+    for p in [a, b] {
+        let Some((g, _)) = genotype::genes_of(engine, p)? else {
+            return Err(EngineError::UnknownPersona(p.clone()));
+        };
+        parents.push(g.genotype);
+    }
+    inherit_genotypes(engine, index, &parents[0], &parents[1])
+}
+
+// v2.2 Task 3
+/// [`genotype::inherit`] with the room's library, seed, day, current
+/// `mutation_rate` rule and [`genotype::strengths`]. Only called with a
+/// library.
+fn inherit_genotypes(
+    engine: &Engine,
+    index: u32,
+    a: &room_core::traits::Genotype,
+    b: &room_core::traits::Genotype,
+) -> Result<Inheritance, EngineError> {
+    let lib = engine
+        .traits
+        .clone()
+        .expect("inheritance needs the trait library");
+    let rate: f64 = rules::get(&engine.store.lock(), &engine.room_id, "mutation_rate")?;
+    let strengths = genotype::strengths(engine)?; // v2.2 Task 4
+    Ok(genotype::inherit(
+        &lib,
+        engine.rng_seed,
+        engine.day,
+        index,
+        a,
+        b,
+        rate,
+        &|id| strengths.of(id),
+    ))
+}
+
+// v2.2 Task 3 (G4, G15, G19)
+/// The compose call's system prompt, after `made` (how the persona came
+/// to be). It names no trait, kind, source or strength.
+fn compose_system(made: &str) -> String {
+    format!(
+        "{made} It is made of the lines below; each is something it is. Write it: one \
+         philosophy, first person, 150 to 300 words, that lives every line as one whole person \
+         in its own words, woven together with no list and no headings. Keep every line's \
+         meaning and leave none out. Give it a short name. Call compose once."
+    )
+}
+
+// v2.2 Task 3 (G4, G15, G19)
+/// The compose call's lines: the expressed atoms' texts, one per line in
+/// kind order, unlabelled. Hidden alleles stay silent (G19).
+///
+/// Final review I2: an expressed atom the library does not hold is an
+/// error (the birth fails as a failed compose would), never a prompt with
+/// a line left out.
+fn compose_user(engine: &Engine, inh: &Inheritance) -> Result<String, String> {
+    let lib = engine
+        .traits
+        .clone()
+        .expect("composition needs the trait library");
+    let mut out = String::from("The lines it is made of:\n");
+    for kind in TraitKind::ALL {
+        let Some(id) = inh.genes.expressed.get(&kind) else {
+            return Err(format!("no expressed {} atom", kind.as_str()));
+        };
+        let Some(atom) = lib.get(id) else {
+            return Err(format!(
+                "expressed {} atom {id} is not in the trait library",
+                kind.as_str()
+            ));
+        };
+        out.push_str(clean(atom.text.trim()).trim_end());
+        out.push('\n');
+    }
+    out.push_str("\nCompose now.\n");
+    Ok(out)
 }
 
 // v2 Task 5 (design v2 §5.7, D54): chosen parenthood.
@@ -778,6 +929,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Ok(Made::Failed(response)) => {
                 format!("{LAPSE_BLEND_FAILED}: no valid blend call after one retry ({response})")
             }
+            Ok(Made::Uncomposable(why)) => format!("{LAPSE_BLEND_FAILED}: {why}"), // final review I2
             // The child was committed and its random mutation stopped (a
             // clamp, a kill): the birth stands; evolution step 4a finishes
             // the mutation on the resumed tick. Never a lapse.
@@ -965,6 +1117,9 @@ fn clone(
         None => None,
     };
     let model_origin = model.as_ref().map(|_| ModelOrigin::Cloned);
+    // v2.2 Task 2 (G13): with a library, the original's genotype and
+    // expressed set, exactly.
+    let genes = crate::genotype::genes_of(engine, &orig.persona_id)?.map(|(g, _)| g);
     let id = PersonaId::new(engine.ids().next_id(prefix::PERSONA));
     let mut batch = BirthBatch::new(
         engine,
@@ -983,7 +1138,11 @@ fn clone(
             model_origin,
             seeds: vec![],
             mix_fallback: None,
-            origin: None, // v2 Task 5
+            origin: None,                                         // v2 Task 5
+            genotype: genes.as_ref().map(|g| g.genotype.clone()), // v2.2 Task 2
+            expressed: genes.map(|g| g.expressed),
+            inherited: None, // v2.2 Task 3
+            mutation: None,
         },
         version.philosophy,
         birth_provenance(
@@ -1046,24 +1205,67 @@ async fn immigrant(
     rest.remove(i);
     let j = usize::try_from(rng.below(rest.len() as u64)).expect("index fits usize");
     let b = rest[j].clone();
-    let system = "A newcomer arrives in the room, made from two philosophies that have never \
-         been in it. Write it: one philosophy, first person, 150 to 300 words, that blends both \
-         into something that is neither of them, and a short name for it. Call blend once."
-        .to_owned();
-    let user = format!(
-        "Philosophy A, {}:\n{}\n\nPhilosophy B, {}:\n{}\n\nBlend now.\n",
-        clean(&a.name),
-        clean(&a.philosophy).trim_end(),
-        clean(&b.name),
-        clean(&b.philosophy).trim_end(),
-    );
+    // v2.2 Task 3 (G12): with a library, the newcomer inherits from its two
+    // seeds as from two parents and is composed from its expressed atoms;
+    // the seeds are not its parents, so the call names neither.
+    let inheritance = match engine.traits.clone() {
+        Some(lib) => {
+            // Only the seeds' alleles are inherited; the newborn is
+            // expressed by strength in `inherit_genotypes` (G10).
+            let ga = genotype::seed_genes(&lib, engine.rng_seed, a.id.as_str());
+            let gb = genotype::seed_genes(&lib, engine.rng_seed, b.id.as_str());
+            Some(inherit_genotypes(
+                engine,
+                index,
+                &ga.genotype,
+                &gb.genotype,
+            )?)
+        }
+        None => None,
+    };
+    let (system, user, tool) = match &inheritance {
+        Some(inh) => (
+            compose_system(
+                "A newcomer arrives in the room, made of lines that have never been in it \
+                 together.",
+            ),
+            // Final review I2: never a prompt short of a line; the mix
+            // fails as a failed blend would, to a single-seed newcomer.
+            match compose_user(engine, inh) {
+                Ok(lines) => lines,
+                Err(why) => {
+                    engine.check_walls()?;
+                    let why = format!("{MIX_BLEND_FAILED}: {why}");
+                    return single_seed(engine, cause, &a, gene, why).map(Some);
+                }
+            },
+            COMPOSE,
+        ),
+        None => (
+            "A newcomer arrives in the room, made from two philosophies that have never \
+             been in it. Write it: one philosophy, first person, 150 to 300 words, that blends \
+             both into something that is neither of them, and a short name for it. Call blend \
+             once."
+                .to_owned(),
+            format!(
+                "Philosophy A, {}:\n{}\n\nPhilosophy B, {}:\n{}\n\nBlend now.\n",
+                clean(&a.name),
+                clean(&a.philosophy).trim_end(),
+                clean(&b.name),
+                clean(&b.philosophy).trim_end(),
+            ),
+            BLEND,
+        ),
+    };
     // Fix round 1: a pause, halt or kill that already holds propagates
     // here, before any mix is tried; only a clamp raised by the blend
     // call itself falls back below.
     engine.check_walls()?;
-    let why = match blend(engine, cause.clone(), index, system, user).await {
+    let why = match blend(engine, cause.clone(), index, system, user, tool).await {
         Ok(Structured::Accepted(acc)) => {
-            return mixed(engine, cause, &a, &b, gene, acc).await.map(Some);
+            return mixed(engine, cause, &a, &b, gene, acc, inheritance)
+                .await
+                .map(Some);
         }
         Ok(Structured::Failed { response }) => {
             format!("{MIX_BLEND_FAILED}: no valid blend call after one retry ({response})")
@@ -1096,6 +1298,7 @@ fn single_seed(
     gene: Option<ModelRef>,
     why: String,
 ) -> Result<PersonaId, EngineError> {
+    let genes = genotype::founder(engine, seed.id.as_str())?; // v2.2 Task 3
     let mut batch = BirthBatch::new(
         engine,
         cause,
@@ -1112,6 +1315,12 @@ fn single_seed(
             seeds: vec![seed.id.clone()],
             mix_fallback: Some(why),
             origin: None, // v2 Task 5
+            // v2.2 Task 3: with a library, the seed's own genes, as a
+            // founder of it would carry (G11); nothing to inherit.
+            genotype: genes.as_ref().map(|g| g.genotype.clone()),
+            expressed: genes.map(|g| g.expressed),
+            inherited: None,
+            mutation: None,
         },
         seed.philosophy.clone(),
         birth_provenance(
@@ -1136,6 +1345,7 @@ async fn mixed(
     b: &Seed,
     gene: Option<ModelRef>,
     acc: crate::mutation::Accepted<(String, String)>,
+    inheritance: Option<Inheritance>, // v2.2 Task 3
 ) -> Result<PersonaId, EngineError> {
     let (name, text) = acc.value;
     let mut tools = a.tools_allowed.clone();
@@ -1162,6 +1372,11 @@ async fn mixed(
             seeds: vec![a.id.clone(), b.id.clone()],
             mix_fallback: None,
             origin: None, // v2 Task 5
+            // v2.2 Task 3 (G12): inherited from its two seeds.
+            genotype: inheritance.as_ref().map(|i| i.genes.genotype.clone()),
+            expressed: inheritance.as_ref().map(|i| i.genes.expressed.clone()),
+            inherited: inheritance.as_ref().map(|i| i.inherited.clone()),
+            mutation: inheritance.and_then(|i| i.mutation),
         },
         text,
         birth_provenance(

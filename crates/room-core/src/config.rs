@@ -296,6 +296,14 @@ pub struct World {
     /// stay byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub population_max: Option<u32>,
+    // v2.2 Task 5b (design v2.2 G18)
+    /// *sandbox*, rooms with a trait library only. The beats a persona may
+    /// speak in per day (the `speak_beats` rule's day-1 value). Unset =
+    /// [`DEFAULT_SPEAK_BEATS`], at most `rounds_per_day`; when set, 1 to
+    /// `rounds_per_day`. Left out of the snapshot when unset, so older
+    /// snapshots stay byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speak_beats: Option<u32>,
     /// Clock floor for one sim day: ≈ one real minute (README clock line,
     /// PR #5). A floor, not faster thinking.
     pub min_day_seconds: u64,
@@ -313,6 +321,7 @@ impl Default for World {
             population: 5,
             rounds_per_day: 10,
             population_max: None, // v2 Task 5
+            speak_beats: None,    // v2.2 Task 5b
             min_day_seconds: 60,
             report_every_days: 1,
             pause_every_days: 0,
@@ -555,6 +564,10 @@ pub const V0_STAGNATION_NOVELTY_LT: f64 = 0.2;
 /// The population wall every population rule stays inside.
 pub const POPULATION_WALL: (u32, u32) = (2, 32);
 
+// v2.2 Task 5b (design v2.2 G18)
+/// The `speak_beats` knob's default: beats a persona may speak in per day.
+pub const DEFAULT_SPEAK_BEATS: u32 = 6;
+
 impl RoomKnobs {
     // v2 Task 5 (design v2 §5.7, D54)
     /// The effective `population_max` knob: as set, or `population + 2`,
@@ -564,6 +577,15 @@ impl RoomKnobs {
         w.population_max
             .unwrap_or_else(|| w.population.saturating_add(2))
             .clamp(POPULATION_WALL.0, POPULATION_WALL.1)
+    }
+
+    // v2.2 Task 5b (design v2.2 G18)
+    /// The effective `speak_beats` knob: as set, or
+    /// [`DEFAULT_SPEAK_BEATS`] capped at `rounds_per_day`.
+    pub fn speak_beats(&self) -> u32 {
+        let w = &self.world;
+        w.speak_beats
+            .unwrap_or_else(|| DEFAULT_SPEAK_BEATS.min(w.rounds_per_day))
     }
 
     /// Day-1 bodies of the sandbox rules (design §5.4, §5.11): the four
@@ -622,6 +644,14 @@ impl RoomKnobs {
         }
         nonzero("world.population", u64::from(w.population))?;
         nonzero("world.rounds_per_day", u64::from(w.rounds_per_day))?;
+        // v2.2 Task 5b (G18)
+        if let Some(n) = w.speak_beats {
+            if n == 0 || n > w.rounds_per_day {
+                return invalid(
+                    "world.speak_beats must be a whole number from 1 to world.rounds_per_day",
+                );
+            }
+        }
         // v2 Task 5 (D54): D8's wall.
         if let Some(m) = w.population_max {
             if !(POPULATION_WALL.0..=POPULATION_WALL.1).contains(&m) {
@@ -861,6 +891,14 @@ pub struct PathsConfig {
     /// config file's directory ([`OuterConfig::seeds_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seeds: Option<String>,
+    // v2.2 Task 2 (design v2.2 G7, G11, G14)
+    /// The trait library dir (`seeds/traits`, as in room.toml.example).
+    /// With it, every birth the engine knows how to make records a
+    /// genotype; without it (and in every older snapshot, which stays
+    /// byte-identical) no genotype is recorded. Resolved like `seeds`
+    /// ([`OuterConfig::traits_dir`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traits: Option<String>,
 }
 
 impl OuterConfig {
@@ -912,6 +950,17 @@ impl OuterConfig {
         Some(match &self.config_dir {
             Some(dir) if seeds.is_relative() => dir.join(seeds),
             _ => seeds.to_path_buf(),
+        })
+    }
+
+    // v2.2 Task 2
+    /// `paths.traits` resolved as [`OuterConfig::seeds_dir`] resolves
+    /// `paths.seeds`; `None` when unset.
+    pub fn traits_dir(&self) -> Option<std::path::PathBuf> {
+        let traits = std::path::Path::new(self.paths.traits.as_deref()?);
+        Some(match &self.config_dir {
+            Some(dir) if traits.is_relative() => dir.join(traits),
+            _ => traits.to_path_buf(),
         })
     }
 

@@ -1,0 +1,41 @@
+{
+ "chat": [
+  {
+   "key": "*",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one. I start things and doubt them out loud. I keep what is true over what is loud, and I want to be known for what I built, not for what I said about it."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  }
+ ]
+}

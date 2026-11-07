@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use clap::Args;
 
-use super::{CmdResult, Ctx, Exit, db_path, load_config};
+use super::{CmdResult, Ctx, Exit, db_path, load_config, load_traits};
 
 #[derive(Debug, Args)]
 pub struct ServeArgs {
@@ -20,7 +20,9 @@ pub struct ServeArgs {
 
 pub fn run(ctx: &Ctx, a: ServeArgs) -> CmdResult {
     let cfg = load_config(&ctx.config)?;
-    let web = room_web::Web::open(&db_path(&cfg), room_web::POLL)?;
+    // v2.2 Task 5: the library names atoms on the lineage, persona and
+    // report pages.
+    let web = room_web::Web::open(&db_path(&cfg), room_web::POLL)?.with_traits(load_traits(&cfg)?);
     if let Some(w) = room_web::bind_warning(&a.bind) {
         eprintln!("room serve: {w}");
     }

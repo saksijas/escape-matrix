@@ -21,6 +21,7 @@ use room_core::kinds::{
 use room_core::search::WebSearch;
 use room_core::seed::Seed;
 use room_core::time::Clock;
+use room_core::traits::TraitLibrary; // v2.2 Task 2
 use room_llm::{BudgetGate, GateCaps, Router, RouterError};
 use room_store::{SharedStore, Store, StoreError};
 use room_tools::KillSwitch;
@@ -130,6 +131,11 @@ pub enum EngineError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Seed(#[from] SeedError),
+    // v2.2 Task 2
+    /// `paths.traits` is set but its library cannot be read or is invalid;
+    /// nothing was written.
+    #[error(transparent)]
+    Traits(#[from] room_core::traits::TraitError),
 }
 
 /// What a new room is seeded with; the rest comes from `room.toml`.
@@ -177,6 +183,10 @@ pub struct Engine {
     /// `paths.seeds` from `room.toml`: where an immigrant birth reads the
     /// library when `library` is empty. `resume` always loads it.
     pub seeds_dir: Option<std::path::PathBuf>,
+    // v2.2 Task 2 (design v2.2 G7, G11, G14)
+    /// The trait library from the live room.toml's `paths.traits` (an
+    /// operational path, like `seeds_dir`). `None`: no genotype is recorded.
+    pub traits: Option<Arc<TraitLibrary>>,
     // v0 Task 11
     /// `search.kind` from `room.toml` (`brave`): the search price row.
     pub search_provider: String,
@@ -443,6 +453,25 @@ fn cast_refusal(
     Ok(None)
 }
 
+// v2.2 Task 2
+/// The trait library `paths.traits` names, if set.
+fn load_traits(cfg: &OuterConfig) -> Result<Option<Arc<TraitLibrary>>, EngineError> {
+    match cfg.traits_dir() {
+        Some(dir) => Ok(Some(Arc::new(TraitLibrary::load(&dir)?))),
+        None => Ok(None),
+    }
+}
+
+// v2.2 Task 5 (G16)
+/// Attaches a room's library to its store for the report and the web view.
+/// Only ever attaches: a store shared by several rooms keeps the library
+/// one of them loaded (they share one room.toml).
+fn attach_traits(store: &mut Store, traits: &Option<Arc<TraitLibrary>>) {
+    if traits.is_some() {
+        store.set_traits(traits.clone());
+    }
+}
+
 fn seed_provenance(seed: &Seed) -> Provenance {
     Provenance {
         by: By {
@@ -491,6 +520,7 @@ impl Engine {
         cfg: &OuterConfig,
         setup: &RoomSetup,
     ) -> Result<(), EngineError> {
+        load_traits(cfg)?; // v2.2 Task 2
         prepare_start(
             store,
             &cfg.knobs,
@@ -523,8 +553,10 @@ impl Engine {
             nudge,
         } = setup;
         let store = gate.store().clone(); // v1 Task 2
+        let traits = load_traits(cfg)?; // v2.2 Task 2: refused before any write
         let (library, cast) = {
-            let s = store.lock();
+            let mut s = store.lock();
+            attach_traits(&mut s, &traits); // v2.2 Task 5
             prepare_start(&s, &knobs, &room_id, rng_seed, seeds)?
         };
         let (ids, clock) = shared_parts(&gate);
@@ -546,6 +578,7 @@ impl Engine {
             cast,
             library,
             seeds_dir: cfg.seeds_dir(), // v0 Task 10; ruling D41: resolved
+            traits,                     // v2.2 Task 2
             search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),        // chronicler
@@ -591,6 +624,8 @@ impl Engine {
         if let Some(text) = nudge {
             engine.record_nudge(text)?;
         }
+        // v2.2 Task 2 (G14): founders already carry theirs; a no-op today.
+        crate::genotype::upgrade(&mut engine)?;
         Ok(engine)
     }
 
@@ -672,6 +707,9 @@ impl Engine {
             return Err(EngineError::NoSeedsDir);
         };
         let library = crate::personas::load_seeds(&seeds_dir)?;
+        let traits = load_traits(cfg)?; // v2.2 Task 2: refused before any write
+        let mut store = store;
+        attach_traits(&mut store, &traits); // v2.2 Task 5
         let snapshot: OuterConfig = serde_json::from_value(room.config.clone())
             .map_err(|e| EngineError::Snapshot(e.to_string()))?;
         let (day, round, reason) = match store.last_day(&room_id)? {
@@ -751,6 +789,7 @@ impl Engine {
             // `adopt_foreign_value` read it; no living persona does (D5).
             library,
             seeds_dir: Some(seeds_dir),
+            traits, // v2.2 Task 2
             // v0 Task 11: operational, like the seeds dir.
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
@@ -791,6 +830,8 @@ impl Engine {
             crate::rules::stagnation_5_days(&mut engine)?; // stagnation 5 days (2026-11-07)
             crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
             crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
+            crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
+            crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -808,6 +849,8 @@ impl Engine {
         crate::rules::stagnation_5_days(&mut engine)?; // stagnation 5 days (2026-11-07)
         crate::grants::reconcile(&mut engine)?; // v2.1 Task 2 (O-R4)
         crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
+        crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
+        crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
         Ok(engine)
     }
 
@@ -852,6 +895,7 @@ impl Engine {
             cast: vec![],
             library: vec![],
             seeds_dir: None,
+            traits: None, // v2.2 Task 2: attach never births
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
             chronicler: cfg.chronicler_on(),
@@ -1075,6 +1119,8 @@ impl Engine {
             .router
             .pool()
             .map(|p| crate::personas::draw_gene(p, self.rng_seed, &seed.id));
+        // v2.2 Task 2 (G11): a founder's genotype, with a library.
+        let genes = crate::genotype::founder(self, seed.id.as_str())?;
         let born = self.append(self.event(
             actor(),
             EventKind::PersonaBorn(PersonaBorn {
@@ -1089,8 +1135,12 @@ impl Engine {
                 model_origin: gene.as_ref().map(|_| room_core::kinds::ModelOrigin::Drawn),
                 seeds: vec![], // v2 Task 2
                 mix_fallback: None,
-                origin: None, // v2 Task 5
-                model: gene,  // v2 Task 1
+                origin: None,                                         // v2 Task 5
+                model: gene,                                          // v2 Task 1
+                genotype: genes.as_ref().map(|g| g.genotype.clone()), // v2.2 Task 2
+                expressed: genes.map(|g| g.expressed),
+                inherited: None, // v2.2 Task 3
+                mutation: None,
             }),
         ))?;
         let versioned = self.append(

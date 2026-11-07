@@ -363,6 +363,23 @@ pub fn with_seeds(mut cfg: OuterConfig) -> OuterConfig {
     cfg
 }
 
+// v2.2 Task 2
+/// `seeds/traits` at the workspace root.
+pub fn traits_dir() -> PathBuf {
+    workspace_root().join("seeds/traits")
+}
+
+// v2.2 Task 2
+/// `cfg` with `paths.traits` = the repo's trait library, written relative
+/// (`seeds/traits`, as in room.toml.example) with the config dir at the
+/// workspace root, as [`with_seeds`] does. Not in [`mock_config`]: a room
+/// without it records no genotype, so older goldens stay unchanged.
+pub fn with_traits(mut cfg: OuterConfig) -> OuterConfig {
+    cfg.paths.traits = Some("seeds/traits".to_owned());
+    cfg.config_dir = Some(workspace_root());
+    cfg
+}
+
 // Ruling D41
 /// The workspace root (where `room.toml.example` and `seeds/` live).
 pub fn workspace_root() -> PathBuf {
@@ -592,7 +609,21 @@ pub fn mock_router_keyed(
     provider: &str,
     secrets: &room_llm::Secrets,
 ) -> Router {
-    let backend = |mock: Arc<MockTransport>, env: Option<&str>| Backend {
+    transport_router_keyed(cfg, mock, kill, prices, provider, secrets)
+}
+
+// v2.2 Task 6
+/// [`mock_router_keyed`] over any transport: a test that wraps the mock
+/// (to answer a call from what its prompt shows) routes through this.
+pub fn transport_router_keyed(
+    cfg: &OuterConfig,
+    mock: Arc<dyn room_llm::HttpTransport>,
+    kill: Arc<KillSwitch>,
+    prices: &str,
+    provider: &str,
+    secrets: &room_llm::Secrets,
+) -> Router {
+    let backend = |mock: Arc<dyn room_llm::HttpTransport>, env: Option<&str>| Backend {
         adapter: Arc::new(OpenAiCompatible),
         transport: mock,
         base_url: "mock://e2e".into(),

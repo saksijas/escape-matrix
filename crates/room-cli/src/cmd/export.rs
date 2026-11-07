@@ -9,7 +9,7 @@
 use clap::Args;
 use room_engine::export;
 
-use super::{CmdResult, Ctx, Exit, data_dir, load_config, open_store, resolve_room};
+use super::{CmdResult, Ctx, Exit, data_dir, load_config, load_traits, open_store, resolve_room};
 
 #[derive(Debug, Args)]
 pub struct ExportArgs {
@@ -23,7 +23,8 @@ pub struct ExportArgs {
 
 pub fn run(ctx: &Ctx, a: ExportArgs) -> CmdResult {
     let cfg = load_config(&ctx.config)?;
-    let store = open_store(&cfg, true)?;
+    let mut store = open_store(&cfg, true)?;
+    store.set_traits(load_traits(&cfg)?); // v2.2 Task 5: the reports' `## Traits`
     let root = data_dir(&cfg).join(&cfg.paths.exports);
     if a.all {
         let dirs = export::write_all(&store, &root).map_err(|e| e.to_string())?;

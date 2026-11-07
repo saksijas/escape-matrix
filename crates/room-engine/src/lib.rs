@@ -25,6 +25,7 @@ pub mod distill;
 pub mod birth;
 pub mod evolution;
 pub mod genes; // v2 Task 3
+pub mod genotype; // v2.2 Task 2
 pub mod mutation;
 pub mod supervisor; // v2 Task 4
 pub mod vitality;
@@ -55,5 +56,7 @@ pub mod whispers;
 pub mod news;
 // v2.1 Task 7
 pub mod beat;
+// v2.2 Task 5b
+pub mod allowance;
 // Reply reaches requester; operator broadcast
 pub mod delivery;
