@@ -547,7 +547,7 @@ pub fn validate_room_patch(
     // merged over the current value before it is checked.
     let merged;
     let patch = if name == ECONOMY_RULE {
-        match merge_economy(store, room, patch) {
+        match merge_economy(store, room, patch).map_err(|e| e.to_string())? {
             Some(m) => {
                 merged = m;
                 &merged
@@ -579,15 +579,29 @@ pub fn validate_room_patch(
 // v3 Task 2 (R4)
 /// `patch` with its `value` object laid over the room's current `economy`;
 /// `None` when it is not `{"value": {…}}` (the checks then refuse it).
-fn merge_economy(store: &Store, room: &RoomId, patch: &Value) -> Option<Value> {
-    let o = patch.as_object().filter(|o| o.len() == 1)?;
-    let part = o.get("value")?.as_object()?;
-    let (_, current) = store.current_rule(room, ECONOMY_RULE).ok()??;
-    let mut whole = current.as_object()?.clone();
+fn merge_economy(
+    store: &Store,
+    room: &RoomId,
+    patch: &Value,
+) -> Result<Option<Value>, room_store::StoreError> {
+    let Some(part) = patch
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get("value"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(None);
+    };
+    let Some((_, current)) = store.current_rule(room, ECONOMY_RULE)? else {
+        return Ok(None);
+    };
+    let Some(mut whole) = current.as_object().cloned() else {
+        return Ok(None);
+    };
     for (k, v) in part {
         whole.insert(k.clone(), v.clone());
     }
-    Some(serde_json::json!({ "value": whole }))
+    Ok(Some(serde_json::json!({ "value": whole })))
 }
 
 // v3 Task 2 (R4)

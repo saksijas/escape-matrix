@@ -255,24 +255,25 @@ async fn pay_and_refusals() {
         .filter(|e| e.body.name() == "wealth.paid")
         .map(payload)
         .collect();
-    assert_eq!(paid.len(), 1, "only the first payment records");
+    // The first payment and the moderator's exact-balance payment (17 of
+    // 17: the `n > have` boundary); every refusal in between records nothing.
+    assert_eq!(paid.len(), 2, "only the two accepted payments record");
     assert_eq!(paid[0]["amount"], 5);
     assert_eq!(paid[0]["memo"], "for the chair");
     assert_eq!(paid[0]["from"], json!({"persona": "innovator"}));
     assert_eq!(paid[0]["to"], json!({"persona": "moderator"}));
-    assert_eq!(balance(&h, "innovator"), 7);
-    assert_eq!(balance(&h, "moderator"), 17);
-    assert_eq!(balance(&h, "video-desk"), 12);
+    assert_eq!(paid[1]["amount"], 17);
+    assert_eq!(paid[1]["from"], json!({"persona": "moderator"}));
+    // Innovator: 12 - 5 paid - 7 lent (its whole balance) + 17 received.
+    assert_eq!(balance(&h, "innovator"), 17);
+    assert_eq!(balance(&h, "moderator"), 0);
+    assert_eq!(balance(&h, "video-desk"), 19);
     let r = results(&ev, "pay");
     let outcomes: Vec<_> = r.iter().map(|(o, _)| *o).collect();
+    use ToolOutcome::{Failed, Ok as Fine};
     assert_eq!(
         outcomes,
-        [
-            ToolOutcome::Ok,
-            ToolOutcome::Failed,
-            ToolOutcome::Failed,
-            ToolOutcome::Failed
-        ]
+        [Fine, Failed, Failed, Failed, Failed, Failed, Fine]
     );
     let msg = |i: usize| r[i].1["message"].as_str().unwrap().to_owned();
     assert!(msg(1).contains("you have 7 coins"), "{}", msg(1));
@@ -281,10 +282,38 @@ async fn pay_and_refusals() {
     for i in 1..4 {
         assert!(msg(i).contains("pay {"), "the call shape: {}", msg(i));
     }
-    // Nothing else recorded: no loan, no ledger line beyond the one payment.
-    assert_eq!(count(&ev, "loan.made"), 0);
+    assert!(msg(4).contains("201 characters"), "memo limit: {}", msg(4));
+    assert!(
+        msg(5).contains("you have 0 coins"),
+        "spent to zero: {}",
+        msg(5)
+    );
+    // `lend`: over balance, due on or before today, more than 30 days on,
+    // terms too long, then exactly the whole balance due exactly 30 days on.
+    let l = results(&ev, "lend");
+    let outcomes: Vec<_> = l.iter().map(|(o, _)| *o).collect();
+    assert_eq!(outcomes, [Failed, Failed, Failed, Failed, Fine]);
+    let lmsg = |i: usize| l[i].1["message"].as_str().unwrap().to_owned();
+    assert!(lmsg(0).contains("you have 7 coins"), "{}", lmsg(0));
+    assert!(lmsg(1).contains("due_day"), "{}", lmsg(1));
+    assert!(lmsg(2).contains("due_day"), "{}", lmsg(2));
+    assert!(lmsg(3).contains("301 characters"), "{}", lmsg(3));
+    for i in 0..3 {
+        assert!(lmsg(i).contains("lend {"), "the call shape: {}", lmsg(i));
+    }
+    let made: Vec<Value> = ev
+        .iter()
+        .filter(|e| e.body.name() == "loan.made")
+        .map(payload)
+        .collect();
+    assert_eq!(made.len(), 1, "only the accepted lend records");
+    assert_eq!(made[0]["amount"], 7);
+    assert_eq!(made[0]["due_day"], 31);
+    // Nothing else recorded: four ledger lines for the two payments and
+    // two for the loan.
     let rows = h.store.ledger_rows(&room(), Some(1)).unwrap();
-    assert_eq!(rows.iter().filter(|r| r.kind == "wealth.paid").count(), 2);
+    assert_eq!(rows.iter().filter(|r| r.kind == "wealth.paid").count(), 4);
+    assert_eq!(rows.iter().filter(|r| r.kind == "loan.made").count(), 2);
     finish(&h);
     h.assert_artifact(&room());
 }
@@ -347,6 +376,42 @@ async fn loan_due_and_repaid() {
 }
 
 #[tokio::test]
+async fn repayment_allocates_oldest_loan_first() {
+    let h = Harness::new("wealth_core_alloc");
+    let cfg = cfg(1, true);
+    let mut engine = start(&h, &cfg, "wealth_core_alloc");
+    assert_eq!(engine.run(Some(3)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    assert_eq!(count(&ev, "loan.made"), 2);
+    // Two 4-coin loans from innovator to video-desk; a 4-coin payment on
+    // day 2 repays only the older, a second on day 3 repays the newer.
+    let repaid: Vec<(String, Option<u32>)> = ev
+        .iter()
+        .filter(|e| e.body.name() == "loan.repaid")
+        .map(|e| (payload(e)["loan_id"].as_str().unwrap().to_owned(), e.day))
+        .collect();
+    assert_eq!(
+        repaid,
+        [
+            ("loan_0001".to_owned(), Some(2)),
+            ("loan_0002".to_owned(), Some(3))
+        ]
+    );
+    // Only the unpaid one falls due on day 3.
+    let due: Vec<(String, Option<u32>)> = ev
+        .iter()
+        .filter(|e| e.body.name() == "loan.due")
+        .map(|e| (payload(e)["loan_id"].as_str().unwrap().to_owned(), e.day))
+        .collect();
+    assert_eq!(due, [("loan_0002".to_owned(), Some(3))]);
+    assert_eq!(balance(&h, "innovator"), 16);
+    assert_eq!(balance(&h, "video-desk"), 16);
+    finish(&h);
+    h.assert_artifact(&room());
+}
+
+#[tokio::test]
 async fn pact_proposed_and_accepted() {
     let h = Harness::new("wealth_core_pact");
     let cfg = cfg(3, true);
@@ -359,7 +424,10 @@ async fn pact_proposed_and_accepted() {
         .filter(|e| e.body.name() == "pact.proposed")
         .map(payload)
         .collect();
-    assert_eq!(proposed.len(), 1);
+    // Three a day; the fifth call is clamped and the 501-character one
+    // refused, so neither records.
+    assert_eq!(proposed.len(), 3);
+    assert_eq!(proposed[2]["pact_id"], "pact_0003");
     assert_eq!(proposed[0]["pact_id"], "pact_0001");
     assert_eq!(proposed[0]["by"], "innovator");
     assert_eq!(proposed[0]["with"], "moderator");
@@ -372,6 +440,46 @@ async fn pact_proposed_and_accepted() {
         accepted,
         [json!({"pact_id": "pact_0001", "by": "moderator"})]
     );
+    let pr = results(&ev, "pact");
+    let outcomes: Vec<_> = pr.iter().map(|(o, _)| *o).collect();
+    assert_eq!(
+        outcomes,
+        [
+            ToolOutcome::Ok,
+            ToolOutcome::Failed,
+            ToolOutcome::Ok,
+            ToolOutcome::Ok,
+            ToolOutcome::Clamped
+        ]
+    );
+    let m = pr[1].1["message"].as_str().unwrap();
+    assert!(m.contains("501") && m.contains("pact {"), "{m}");
+    // accept_pact: the first accepts; the same pact again, an unknown id
+    // and someone else's pact are refusals that record nothing.
+    let ar = results(&ev, "accept_pact");
+    let outcomes: Vec<_> = ar.iter().map(|(o, _)| *o).collect();
+    assert_eq!(
+        outcomes,
+        [
+            ToolOutcome::Ok,
+            ToolOutcome::Failed,
+            ToolOutcome::Failed,
+            ToolOutcome::Failed
+        ]
+    );
+    for (_, r) in &ar[1..] {
+        assert!(
+            r["message"].as_str().unwrap().contains("accept_pact {"),
+            "{r}"
+        );
+    }
+    assert!(
+        ar[3].1["message"]
+            .as_str()
+            .unwrap()
+            .contains("No pact is waiting for you")
+    );
+    assert_eq!(count(&ev, "pact.accepted"), 1);
     let terms = "we answer each other first";
     let prompts = turn_prompts(&ev);
     let of = |p: &str, beat: u32| {
@@ -628,6 +736,47 @@ async fn income_tax_standing() {
     assert_eq!(h.store.balance(&room(), &Account::Treasury).unwrap(), 3);
     finish(&h);
     h.assert_artifact(&room());
+}
+
+#[tokio::test]
+async fn economy_patch_merges_and_is_checked() {
+    use room_engine::rules::validate_room_patch;
+    let h = Harness::new("wealth_core_rules");
+    let on = start(&h, &cfg(1, true), "wealth_core_seed");
+    let check = |patch: Value| validate_room_patch(&on.store.lock(), &room(), "economy", &patch);
+    // A partial value is laid over the current one.
+    let merged = check(json!({"value": {"income": 3}})).unwrap();
+    assert_eq!(merged["income"], 3);
+    assert_eq!(merged["start"], 10);
+    assert_eq!(merged["child_start"], 10);
+    assert!(
+        check(json!({"value": {"nope": 1}}))
+            .unwrap_err()
+            .contains("no field")
+    );
+    assert!(check(json!({"value": {"income": 1001}})).is_err());
+    assert!(check(json!({"value": {"cite_cap": 11}})).is_err());
+    assert!(check(json!({"value": {"income": -1}})).is_err());
+    assert!(
+        check(json!({"value": {"birth": 5}}))
+            .unwrap_err()
+            .contains("child_start")
+    );
+    assert!(check(json!({"value": 3})).is_err());
+    assert!(check(json!({"income": 3})).is_err());
+    drop(on);
+    // A room without a society has no such rule to patch.
+    let h2 = Harness::new("wealth_core_rules_off");
+    let off = start(&h2, &cfg(1, false), "wealth_core_seed");
+    let err = validate_room_patch(
+        &off.store.lock(),
+        &room(),
+        "economy",
+        &json!({"value": {"income": 3}}),
+    )
+    .unwrap_err();
+    assert!(err.contains("not a rule the room can change"), "{err}");
+    assert!(!err.contains("economy,"), "not listed: {err}");
 }
 
 #[tokio::test]

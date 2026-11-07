@@ -120,10 +120,11 @@ pub fn try_balance(engine: &Engine, p: &PersonaId) -> Result<i64, EngineError> {
     Ok(engine.store.lock().balance(&engine.room_id, &account(p))?)
 }
 
-/// `p`'s balance in coins. A store error reads as 0 here (the callers that
-/// can fail use [`try_balance`]).
+/// `p`'s balance in coins, with the plan's signature. A store read that
+/// fails is unrecoverable corruption, not "no coins", so this panics rather
+/// than answer 0; code that can propagate an error uses [`try_balance`].
 pub fn balance(engine: &Engine, p: &PersonaId) -> i64 {
-    try_balance(engine, p).unwrap_or(0)
+    try_balance(engine, p).expect("the ledger could not be read")
 }
 
 fn message(text: String) -> Value {
@@ -607,40 +608,53 @@ pub(crate) fn pay(
 }
 
 /// `loan.repaid` for each open loan from `payer` to `payee` that the
-/// payments since it was made now cover.
+/// payments now cover. The payer→payee payments are allocated to the
+/// pair's loans oldest first (a payment counts for a loan only if it was
+/// made after the loan, and what an earlier loan took is not available to a
+/// later one), so one payment repays one loan's worth, not every open loan.
 fn repay_covered(
     engine: &mut Engine,
     payer: &PersonaId,
     payee: &PersonaId,
     cause: &EventId,
 ) -> Result<(), EngineError> {
-    let open: Vec<Loan> = loans(engine)?
+    let pair: Vec<Loan> = loans(engine)?
         .into_iter()
-        .filter(|l| !l.repaid && l.made.lender == *payee && l.made.borrower == *payer)
+        .filter(|l| l.made.lender == *payee && l.made.borrower == *payer)
         .collect();
-    if open.is_empty() {
+    if pair.iter().all(|l| l.repaid) {
         return Ok(());
     }
-    let payments = engine
+    // (seq, coins not yet allocated), in log order.
+    let mut pool: Vec<(u64, u64)> = engine
         .store
         .lock()
-        .society_events(&["wealth.paid"], Some(&engine.room_id))?;
-    for l in open {
-        let paid: u64 = payments
-            .iter()
-            .filter(|e| e.seq > l.made_seq)
-            .filter_map(|e| match &e.body {
-                EventKind::WealthPaid(p)
-                    if p.side != PaySide::Credit
-                        && p.from == account(payer)
-                        && p.to == account(payee) =>
-                {
-                    Some(u64::from(p.amount))
-                }
-                _ => None,
-            })
-            .sum();
-        if paid >= u64::from(l.made.amount) {
+        .society_events(&["wealth.paid"], Some(&engine.room_id))?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p)
+                if p.side != PaySide::Credit
+                    && p.from == account(payer)
+                    && p.to == account(payee) =>
+            {
+                Some((e.seq, u64::from(p.amount)))
+            }
+            _ => None,
+        })
+        .collect();
+    for l in pair {
+        let mut need = u64::from(l.made.amount);
+        for (seq, left) in &mut pool {
+            if need == 0 {
+                break;
+            }
+            if *seq > l.made_seq {
+                let take = need.min(*left);
+                *left -= take;
+                need -= take;
+            }
+        }
+        if need == 0 && !l.repaid {
             let body = EventKind::LoanRepaid(LoanRepaid {
                 loan_id: l.made.loan_id.clone(),
             });
