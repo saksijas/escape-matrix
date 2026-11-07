@@ -81,6 +81,7 @@ pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// builder (the budget gate reads spend through it).
 pub use rusqlite::Connection;
 pub use shared::{SharedStore, StoreGuard};
+pub use society::budget_share; // v3 Task 6
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

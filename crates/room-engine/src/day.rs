@@ -134,7 +134,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             )?;
             // v3 Task 2: seed, income, tax and loans due, right after
             // `day.started`.
-            crate::wealth::day_start(engine, &started.id)?;
+            crate::society::day_start(engine, &started.id)?;
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -153,7 +153,7 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     {
         let cause = engine.store.lock().event_id_at(seq)?;
         if let Some(cause) = cause {
-            crate::wealth::day_start(engine, &cause)?;
+            crate::society::day_start(engine, &cause)?;
         }
     }
     // News from outside: a day that stopped between `day.started` and its

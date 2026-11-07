@@ -866,6 +866,19 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             let _ = writeln!(out, "- caps: not recorded");
         }
     }
+    // v3 Task 6 (R15): the share in force that day.
+    let share = window.iter().rev().find_map(|e| match &e.body {
+        EventKind::BudgetShare(b) => Some(b),
+        _ => None,
+    });
+    if let Some(b) = share {
+        let _ = writeln!(
+            out,
+            "- Soft cap {} (split over {} rooms)",
+            cap_usd(b.share_usd.get()),
+            b.living_rooms
+        );
+    }
     Ok(out)
 }
 

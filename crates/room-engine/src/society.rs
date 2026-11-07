@@ -4,7 +4,8 @@
 
 use room_core::event::Actor;
 use room_core::id::{PersonaId, RoomId};
-use room_core::kinds::{EventKind, PersonaToolsGranted};
+use room_core::json::Finite;
+use room_core::kinds::{BudgetShare, EventKind, Neighbour, NeighboursShown, PersonaToolsGranted};
 use room_tools::tools::{WEALTH_TOOLS, with_wealth_tools};
 
 use crate::engine::{Engine, EngineError};
@@ -49,4 +50,142 @@ pub fn born_tools(engine: &Engine, tools: Vec<String>) -> Vec<String> {
     } else {
         tools
     }
+}
+
+// v3 Task 6
+/// What the day start settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayStart {
+    Go,
+    /// The room ended at its day start (nothing left to run).
+    Emptied,
+}
+
+// v3 Task 6
+/// The one ordered entry point `run_day` calls after `day.started` (and on
+/// a resumed day while nobody has spoken): wealth's day start, then the
+/// neighbours block, then the budget share. Each step skips what the day
+/// already recorded. (Task 7+ put `moves::settle` first.)
+pub fn day_start(
+    engine: &mut Engine,
+    cause: &room_core::id::EventId,
+) -> Result<DayStart, EngineError> {
+    crate::wealth::day_start(engine, cause)?;
+    show_neighbours(engine, cause)?;
+    record_share(engine, cause)?;
+    Ok(DayStart::Go)
+}
+
+// v3 Task 6
+/// Whether `kind` was already recorded in this room for today.
+fn recorded_today(engine: &Engine, kind: &str) -> Result<bool, EngineError> {
+    Ok(!engine
+        .store
+        .lock()
+        .events_on_day(&engine.room_id, &[kind], engine.day)?
+        .is_empty())
+}
+
+// v3 Task 6
+/// One `neighbours.shown` per room per day: every other living room in
+/// start order with its living residents, last started day and latest
+/// chronicle headline (one line, at most 160 characters).
+pub fn show_neighbours(
+    engine: &mut Engine,
+    cause: &room_core::id::EventId,
+) -> Result<(), EngineError> {
+    if !engine.society.neighbours || recorded_today(engine, "neighbours.shown")? {
+        return Ok(());
+    }
+    let rooms = {
+        let store = engine.store.lock();
+        let mut rooms = vec![];
+        for room in store.living_room_ids()? {
+            if room == engine.room_id {
+                continue;
+            }
+            let headline = store.latest_headline(&room)?.map(|h| {
+                let flat = h.split_whitespace().collect::<Vec<_>>().join(" ");
+                flat.chars().take(160).collect::<String>()
+            });
+            rooms.push(Neighbour {
+                name: store.room_name(&room)?,
+                living: u32::try_from(store.living_personas(&room)?.len()).unwrap_or(u32::MAX),
+                day: store.last_started_day(&room)?,
+                headline: headline.filter(|h| !h.is_empty()),
+                room,
+            });
+        }
+        rooms
+    };
+    let body = EventKind::NeighboursShown(NeighboursShown {
+        day: engine.day,
+        rooms,
+    });
+    let mut new = engine.event_now(Actor::system("engine"), body);
+    new.caused_by = Some(cause.clone());
+    engine.append(new)?;
+    Ok(())
+}
+
+// v3 Task 6 (R15)
+/// One `budget.share` per room per day: `min(soft cap, usd_per_day / living
+/// rooms)`, `living_rooms` counting this room.
+pub fn record_share(
+    engine: &mut Engine,
+    cause: &room_core::id::EventId,
+) -> Result<(), EngineError> {
+    if !engine.society.neighbours || recorded_today(engine, "budget.share")? {
+        return Ok(());
+    }
+    let mut living = engine.store.lock().living_room_ids()?;
+    if !living.contains(&engine.room_id) {
+        living.push(engine.room_id.clone());
+    }
+    let n = u32::try_from(living.len()).unwrap_or(u32::MAX).max(1);
+    let share = engine.soft_usd.min(engine.usd_per_day / f64::from(n));
+    let fin = |x: f64| Finite::new(x).map_err(|e| EngineError::Cast(format!("share {x}: {e}")));
+    let body = EventKind::BudgetShare(BudgetShare {
+        day: engine.day,
+        living_rooms: n,
+        configured_usd: fin(engine.soft_usd)?,
+        usd_per_day: fin(engine.usd_per_day)?,
+        share_usd: fin(share)?,
+    });
+    let mut new = engine.event_now(Actor::system("engine"), body);
+    new.caused_by = Some(cause.clone());
+    engine.append(new)?;
+    Ok(())
+}
+
+// v3 Task 6
+/// The neighbours block a persona's prompt shows: the room's latest
+/// `neighbours.shown` of today, as plain facts. `None` with neighbours off
+/// or no other living room.
+pub fn neighbours_block(engine: &Engine) -> Result<Option<String>, EngineError> {
+    if !engine.society.neighbours {
+        return Ok(None);
+    }
+    let Some(shown) = engine.store.lock().latest_neighbours(&engine.room_id)? else {
+        return Ok(None);
+    };
+    if shown.rooms.is_empty() {
+        return Ok(None);
+    }
+    let mut out = String::from("Other rooms (all you know of them):");
+    for r in &shown.rooms {
+        let name = r
+            .name
+            .as_ref()
+            .map(|n| format!(" \"{n}\""))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "\n- {}{name}: {} living, day {}.",
+            r.room, r.living, r.day
+        ));
+        if let Some(h) = &r.headline {
+            out.push_str(&format!(" Latest: {h}"));
+        }
+    }
+    Ok(Some(out))
 }

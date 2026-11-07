@@ -216,6 +216,13 @@ pub struct Engine {
     /// `[society]` of the live room.toml, read at every start and resume
     /// (an operational switch, like `traits`): what is on for this room.
     pub society: room_core::config::SocietyConfig,
+    // v3 Task 6 (R15)
+    /// `world.room_cap`, `caps.usd_per_day` and
+    /// `world.cost_pressure_usd_per_day` of the live room.toml (a founded
+    /// room: the factory's), read at every start and resume.
+    pub room_cap: u32,
+    pub usd_per_day: f64,
+    pub soft_usd: f64,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -300,11 +307,10 @@ pub fn start_refusal(
     if rooms.contains(room) {
         return Ok(Some(EngineError::RoomExists(room.clone())));
     }
-    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
-        return Ok(Some(EngineError::RoomCap {
-            cap,
-            held: rooms.len(),
-        }));
+    // v3 Task 6: a room that ended empty frees its slot.
+    let used = store.slot_rooms()?;
+    if used >= usize::try_from(cap).unwrap_or(usize::MAX) {
+        return Ok(Some(EngineError::RoomCap { cap, held: used }));
     }
     Ok(None)
 }
@@ -590,6 +596,9 @@ impl Engine {
             news_per_day: news,                       // news from outside
             news_cadence: cfg.news_cadence(),         // Brave budget
             society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -805,6 +814,9 @@ impl Engine {
             news_per_day: news,                       // news from outside
             news_cadence: cfg.news_cadence(),         // Brave budget
             society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
@@ -913,6 +925,9 @@ impl Engine {
             news_per_day: news,
             news_cadence: cfg.news_cadence(),         // Brave budget
             society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None,

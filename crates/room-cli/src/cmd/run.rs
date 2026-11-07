@@ -35,7 +35,7 @@ use room_core::id::RoomId;
 use room_core::time::{Clock, SystemClock};
 use room_engine::engine::{Engine, Resumer, RoomSetup};
 use room_engine::personas::room_rng_seed;
-use room_engine::rooms::{Plan, Stop, plan_rooms};
+use room_engine::rooms::{Plan, Stop, plan_rooms_for};
 use room_llm::{BudgetGate, GateCaps};
 use room_store::SharedStore;
 
@@ -104,7 +104,13 @@ pub fn run(ctx: &Ctx, a: RunArgs) -> CmdResult {
     if kill.is_pulled() {
         return refuse_killed(&kill);
     }
-    let plan = plan_rooms(&store, cfg.knobs.world.room_cap, &named).map_err(|e| e.to_string())?;
+    let plan = plan_rooms_for(
+        &store,
+        cfg.knobs.world.room_cap,
+        &named,
+        cfg.neighbours_on(), // v3 Task 6 (R14)
+    )
+    .map_err(|e| e.to_string())?;
     let mut stops = vec![];
     for p in &plan {
         if let Plan::Ended { room } = p {

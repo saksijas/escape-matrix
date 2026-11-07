@@ -90,3 +90,80 @@ impl Store {
         )?)
     }
 }
+
+// v3 Task 6
+/// The share of the daily budget in force for `room`: its latest
+/// `budget.share` (`None` before the first). A free function over the
+/// connection so the budget gate reads it inside its transaction.
+pub fn budget_share(conn: &rusqlite::Connection, room: &RoomId) -> Result<Option<f64>, StoreError> {
+    let share: Option<f64> = conn
+        .query_row(
+            "SELECT share_usd FROM budget_shares WHERE session_id = ?1 \
+             ORDER BY event_seq DESC LIMIT 1",
+            [room.as_str()],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        })?;
+    Ok(share)
+}
+
+impl Store {
+    /// The latest day `room` started (0 before its first).
+    pub fn last_started_day(&self, room: &RoomId) -> Result<u32, StoreError> {
+        let day: Option<u32> = self.conn().query_row(
+            "SELECT MAX(day) FROM days WHERE session_id = ?1 AND phase = 'started'",
+            [room.as_str()],
+            |r| r.get(0),
+        )?;
+        Ok(day.unwrap_or(0))
+    }
+
+    /// `chronicle.headline` of the room's latest `chronicle.written`.
+    pub fn latest_headline(&self, room: &RoomId) -> Result<Option<String>, StoreError> {
+        let h: Option<Option<String>> = self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.payload.chronicle.headline') FROM events \
+                 WHERE kind = 'chronicle.written' AND session_id = ?1 \
+                 ORDER BY seq DESC LIMIT 1",
+                [room.as_str()],
+                |r| r.get(0),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })?;
+        Ok(h.flatten())
+    }
+
+    /// The latest `neighbours.shown` of `room` (`None` before the first).
+    pub fn latest_neighbours(
+        &self,
+        room: &RoomId,
+    ) -> Result<Option<room_core::kinds::NeighboursShown>, StoreError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json FROM events WHERE kind = 'neighbours.shown' AND session_id = ?1 \
+                 ORDER BY seq DESC LIMIT 1",
+                [room.as_str()],
+                |r| r.get(0),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })?;
+        let Some(json) = json else { return Ok(None) };
+        let e: Event = serde_json::from_str(&json)?;
+        Ok(match e.body {
+            room_core::kinds::EventKind::NeighboursShown(n) => Some(n),
+            _ => None,
+        })
+    }
+}

@@ -629,6 +629,7 @@ pub async fn take_turn(
     // v3 Task 2: the coins block and the "How the room works" line.
     let wealth = crate::wealth::prompt_block(engine, persona_id)?;
     let wealth_how = crate::wealth::how_line(engine)?;
+    let neighbours = crate::society::neighbours_block(engine)?; // v3 Task 6
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
@@ -639,6 +640,7 @@ pub async fn take_turn(
         allowance: allowance.as_deref(),   // v2.2 Task 5b
         wealth: wealth.as_deref(),         // v3 Task 2
         wealth_how: wealth_how.as_deref(), // v3 Task 2
+        neighbours: neighbours.as_deref(), // v3 Task 6
         day: engine.day,
         round: engine.round,
         rules_table: &rules,

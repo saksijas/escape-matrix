@@ -381,12 +381,14 @@ fn checks(
         ),
         check(BudgetScope::RoomDay, caps.usd_per_room_day, room_day),
     ];
-    if caps.room_soft_usd_per_day < caps.usd_per_room_day {
-        out.push(check(
-            BudgetScope::DaySoft,
-            caps.room_soft_usd_per_day,
-            room_day,
-        ));
+    // v3 Task 6 (R15): the room's share of the shared day, when it has
+    // one, caps its soft limit.
+    let soft = match room_store::budget_share(conn, room)? {
+        Some(share) => caps.room_soft_usd_per_day.min(share),
+        None => caps.room_soft_usd_per_day,
+    };
+    if soft < caps.usd_per_room_day {
+        out.push(check(BudgetScope::DaySoft, soft, room_day));
     }
     Ok(out)
 }

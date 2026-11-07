@@ -195,6 +195,8 @@ pub struct PromptInput<'a> {
     /// v3 Task 2: the line "How the room works" gains while wealth is on
     /// ([`crate::wealth::how_line`]).
     pub wealth_how: Option<&'a str>,
+    /// v3 Task 6: the neighbours block ([`crate::society::neighbours_block`]).
+    pub neighbours: Option<&'a str>,
     pub day: u32,
     pub round: u32,
     /// The current sandbox rules, one line each (design §5.11).
@@ -713,6 +715,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     }
     // v3 Task 2: coins, stated plainly, as the allowance is.
     if let Some(block) = input.wealth {
+        let _ = writeln!(user, "{}", clean(block));
+    }
+    // v3 Task 6: the other rooms, stated plainly.
+    if let Some(block) = input.neighbours {
         let _ = writeln!(user, "{}", clean(block));
     }
     // v2.1 Task 1 (A2): who joined or left since the persona's last turn.

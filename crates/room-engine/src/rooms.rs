@@ -69,6 +69,18 @@ impl Plan {
 ///   [`EngineError::TooManyRooms`] when the new ones would take the store
 ///   past `cap`.
 pub fn plan_rooms(store: &Store, cap: u32, named: &[RoomId]) -> Result<Vec<Plan>, EngineError> {
+    plan_rooms_for(store, cap, named, false)
+}
+
+// v3 Task 6 (R14)
+/// [`plan_rooms`], with `no_fill` (`[society] neighbours`): unnamed, a
+/// store that already holds a room only continues it.
+pub fn plan_rooms_for(
+    store: &Store,
+    cap: u32,
+    named: &[RoomId],
+    no_fill: bool,
+) -> Result<Vec<Plan>, EngineError> {
     let held = store.room_ids()?;
     let cap_n = usize::try_from(cap).unwrap_or(usize::MAX);
     let existing = |room: &RoomId| -> Result<Plan, EngineError> {
@@ -96,16 +108,24 @@ pub fn plan_rooms(store: &Store, cap: u32, named: &[RoomId]) -> Result<Vec<Plan>
                 });
             }
         }
-        if slot > cap_n.max(held.len()) {
+        // v3 Task 6: a room that ended empty frees its slot.
+        let used = store.slot_rooms()?;
+        let new = slot - held.len();
+        if used + new > cap_n.max(used) {
             return Err(EngineError::TooManyRooms {
                 cap,
-                held: held.len(),
-                new: slot - held.len(),
+                held: used,
+                new,
             });
         }
         return Ok(plan);
     }
     let mut plan = held.iter().map(existing).collect::<Result<Vec<_>, _>>()?;
+    // v3 Task 6 (R14): a held store is only continued; the free slots are
+    // for founding.
+    if no_fill && !held.is_empty() {
+        return Ok(plan);
+    }
     let mut taken: BTreeSet<String> = held.iter().map(|r| r.as_str().to_owned()).collect();
     while plan.len() < cap_n {
         let slot = plan.len() + 1;
