@@ -159,3 +159,9 @@ with v0 actuals.
 ## v2.2
 
 **Estimate (2026-11-07, `docs/plans/v2.2-plan.md`):** 7 tasks (1–5, 5b, 6). Task 1 (the trait library, about 300 atoms) takes about 1 h, Tasks 2–6 about 35 min each, and the final review and fix wave about 1 h. **About 5–6 h in total.** Started at about 01:00 CET. Mustafa reviews the trait library before it reaches a live room.
+
+**Actual (from git, 2026-11-07 03:28 CET).** The first v2.2 commit landed at 00:48 and the last at 03:28, an overnight session. That covers Tasks 1–6 including 5b, two main merges (#33, #34), the final review with a live-DB smoke test, and one fix wave.
+- **Fix rounds:** none per task (every task review was Approved). One final fix wave covered I1, founders expressing the drawn copy (ruling N3), and I2, the compose prompt's want hint.
+- **In parallel:** PRs #32 (stagnation 5 days), #33 (reply reaches the requester, `room say`) and #34 (outcome delivery) were built and shipped.
+- **Tests:** 473 → 549.
+- **Lesson:** the smoke test on a copy of the live DB caught I1, which every task-level test had missed, because only real long-lived personas made the visible change obvious.
