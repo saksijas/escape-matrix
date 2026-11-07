@@ -2913,3 +2913,74 @@ impl Store {
         self.commons_latest_upto(room, n, before)
     }
 }
+
+// Reply reaches requester; operator broadcast (2026-11-07)
+/// Mustafa's words to one persona not yet shown in its turns: its
+/// `from_human` memory written with a `human.replied` or `operator.said`
+/// that no `human.shown` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanWords {
+    /// The persona's memory of the words (the delivery's identity).
+    pub memory_id: MemoryId,
+    /// The `human.replied` or `operator.said`.
+    pub cause: EventId,
+    pub text: String,
+    /// For a reply: the action it answers and the request's subject and
+    /// body (as the persona wrote them). `None` for `operator.said`.
+    pub action_id: Option<String>,
+    pub subject: Option<String>,
+    pub body: Option<String>,
+}
+
+impl Store {
+    /// [`HumanWords`] for `persona` in `room` written before event
+    /// `before`, oldest first. Derived from the log alone, so a resume or a
+    /// replay sees the same; a reply recorded before `human.shown` existed
+    /// is still unshown.
+    pub fn human_words_unshown(
+        &self,
+        room: &RoomId,
+        persona: &PersonaId,
+        before: i64,
+    ) -> Result<Vec<HumanWords>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(m.json, '$.payload.memory_id'), c.id, \
+             json_extract(m.json, '$.payload.text'), \
+             json_extract(c.json, '$.payload.action_id'), \
+             (SELECT CASE json_type(a.json, '$.payload.payload.subject') \
+              WHEN 'text' THEN json_extract(a.json, '$.payload.payload.subject') END FROM events a \
+              WHERE a.session_id = ?1 AND a.kind = 'action.requested' \
+              AND json_extract(a.json, '$.payload.action_id') = \
+                  json_extract(c.json, '$.payload.action_id') ORDER BY a.seq LIMIT 1), \
+             (SELECT CASE json_type(a.json, '$.payload.payload.body') \
+              WHEN 'text' THEN json_extract(a.json, '$.payload.payload.body') END FROM events a \
+              WHERE a.session_id = ?1 AND a.kind = 'action.requested' \
+              AND json_extract(a.json, '$.payload.action_id') = \
+                  json_extract(c.json, '$.payload.action_id') ORDER BY a.seq LIMIT 1) \
+             FROM events m JOIN events c ON c.id = m.caused_by \
+             WHERE m.session_id = ?1 AND m.kind = 'memory.written' AND m.seq < ?3 \
+             AND c.kind IN ('human.replied', 'operator.said') \
+             AND json_extract(m.json, '$.payload.kind') = 'from_human' \
+             AND json_extract(m.json, '$.payload.persona_id') = ?2 \
+             AND NOT EXISTS (SELECT 1 FROM events s WHERE s.session_id = ?1 \
+                 AND s.kind = 'human.shown' \
+                 AND json_extract(s.json, '$.payload.memory_id') = \
+                     json_extract(m.json, '$.payload.memory_id')) \
+             ORDER BY m.seq",
+        )?;
+        let rows = stmt.query_map(
+            rusqlite::params![room.as_str(), persona.as_str(), before],
+            |r| {
+                Ok(HumanWords {
+                    memory_id: MemoryId::new(r.get::<_, String>(0)?),
+                    cause: EventId::new(r.get::<_, String>(1)?),
+                    text: r.get(2)?,
+                    action_id: r.get(3)?,
+                    subject: r.get(4)?,
+                    body: r.get(5)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}

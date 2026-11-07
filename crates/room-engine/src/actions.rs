@@ -16,10 +16,19 @@
 //! sent over the action's own channel, v1 email). A reply does not change
 //! the action's state; an action may be answered at any state, more than
 //! once, but not for a retired requester (nobody would read it).
+//!
+//! Reply reaches requester (2026-11-07): the memory alone was not enough
+//! (retrieval could rank it out), so the reply is also shown once in the
+//! requester's next called turn ([`crate::turn`], `human.shown`).
+//!
+//! Operator broadcast (2026-11-07): `say` records `operator.said { text }`
+//! and one `from_human` memory per persona living then, caused by it, in
+//! one transaction; each is shown once in that persona's next turn, like a
+//! reply. A persona born later has no such memory, so never sees it.
 
 use room_core::event::{Actor, Event};
 use room_core::id::{ActionId, MemoryId, RoomId, SessionId, prefix};
-use room_core::kinds::{EventKind, HumanReplied, MemoryKind, MemoryWritten};
+use room_core::kinds::{EventKind, HumanReplied, MemoryKind, MemoryWritten, OperatorSaid};
 use room_store::{Decision, Store};
 
 use crate::engine::EngineError;
@@ -118,6 +127,77 @@ pub fn reply(store: &mut Store, action_id: &ActionId, text: &str) -> Result<Memo
         .caused_by(replied.id.clone());
     store.append_all(vec![replied, memory])?;
     Ok(memory_id)
+}
+
+// Operator broadcast (2026-11-07)
+/// `room say --room-id <id> "<text>"`: `operator.said` then a `from_human`
+/// memory (importance [`REPLY_IMPORTANCE`], the room's current day) for
+/// every persona living now, all from the operator, in one transaction.
+/// Safe beside a running `room run` (one append, like `reply`). Returns
+/// the memory ids in seating order. Refused, writing nothing: blank text,
+/// no such room, an ended room, or nobody living.
+pub fn say(store: &mut Store, room: &RoomId, text: &str) -> Result<Vec<MemoryId>, EngineError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(EngineError::Action("a message needs text".into()));
+    }
+    if store.room_row(room)?.is_none() {
+        return Err(EngineError::NoRoom(room.clone()));
+    }
+    if store.room_ended(room)? {
+        return Err(EngineError::Action(format!(
+            "{room} has ended; a message would reach no one"
+        )));
+    }
+    let living = store.living_personas(room)?;
+    if living.is_empty() {
+        return Err(EngineError::Action(format!(
+            "nobody lives in {room}; a message would reach no one"
+        )));
+    }
+    let day = room_day(store, room)?;
+    let session = SessionId::new(room.as_str());
+    let said = store
+        .new_event(
+            Actor::operator(),
+            EventKind::OperatorSaid(OperatorSaid {
+                text: text.to_owned(),
+            }),
+        )
+        .session(session.clone())
+        .day(day);
+    let mut batch = vec![];
+    let mut ids = vec![];
+    for p in living {
+        let memory_id = MemoryId::new(store.ids().next_id(prefix::MEMORY));
+        ids.push(memory_id.clone());
+        batch.push(
+            store
+                .new_event(
+                    Actor::operator(),
+                    EventKind::MemoryWritten(MemoryWritten {
+                        memory_id,
+                        persona_id: p.persona_id,
+                        kind: MemoryKind::FromHuman,
+                        text: text.to_owned(),
+                        importance: REPLY_IMPORTANCE,
+                        day,
+                        links: vec![said.id.to_string()],
+                        source_ids: vec![],
+                        evidence: vec![],
+                        about_persona_id: None,
+                        respect: None,
+                        warmth: None,
+                    }),
+                )
+                .session(session.clone())
+                .day(day)
+                .caused_by(said.id.clone()),
+        );
+    }
+    batch.insert(0, said);
+    store.append_all(batch)?;
+    Ok(ids)
 }
 
 // v0 Task 12

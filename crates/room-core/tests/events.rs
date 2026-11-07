@@ -103,9 +103,11 @@ const DESIGN_KINDS: &[&str] = &[
     "norm.passed",
     "norm.repealed",
     "norm.rejected",
-    "whisper.sent", // v2.1 Task 4
-    "news.arrived", // news from outside
-    "news.failed",  // news from outside
+    "whisper.sent",  // v2.1 Task 4
+    "news.arrived",  // news from outside
+    "news.failed",   // news from outside
+    "human.shown",   // reply reaches requester
+    "operator.said", // operator broadcast
 ];
 
 fn clock() -> FakeClock {

@@ -60,7 +60,8 @@ pub use queries::CompanyChange;
 // v2.1 Task 3
 pub use queries::{ActiveNorm, NormProposal, NormState};
 // v2.1 Task 4
-pub use queries::Whisper;
+pub use queries::HumanWords;
+pub use queries::Whisper; // reply reaches requester
 // v1 Task 8
 pub use outbox::{EmailToSend, SendStatus, digest_started, emails_to_send};
 /// v1 Task 2: the connection type [`Store::append_computed`] hands its
@@ -639,12 +640,22 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
     // only: a reply or nudge, and any `from_human` memory.
     let human_write = matches!(
         &event.body,
-        EventKind::HumanNudged(_) | EventKind::HumanReplied(_) | EventKind::ActionReplied(_)
+        EventKind::HumanNudged(_)
+            | EventKind::HumanReplied(_)
+            | EventKind::ActionReplied(_)
+            | EventKind::OperatorSaid(_) // operator broadcast
     ) || matches!(&event.body, EventKind::MemoryWritten(m) if m.kind == MemoryKind::FromHuman);
     if human_write && event.actor.kind != ActorKind::Operator {
         return Err(StoreError::Refused(format!(
             "{} from a human may only come from the operator, not {}",
             event.body.name(),
+            event.actor.id
+        )));
+    }
+    // Reply reaches requester: only the engine marks Mustafa's words shown.
+    if matches!(&event.body, EventKind::HumanShown(_)) && event.actor.kind != ActorKind::System {
+        return Err(StoreError::Refused(format!(
+            "human.shown may only come from the system, not {}",
             event.actor.id
         )));
     }
