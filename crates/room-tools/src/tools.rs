@@ -403,7 +403,9 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         CONTACT_USER => (
             CONTACT_USER,
             "Write to Mustafa, the human who watches the room. The message waits for his \
-             approval; nothing leaves the room until he approves it.",
+             approval; nothing leaves the room until he approves it. The limit on letters is \
+             per real-world day (Europe/Sarajevo, midnight to midnight), not per day of the \
+             room.",
             object(
                 json!({"subject": {"type": "string"}, "body": {"type": "string"}}),
                 &["subject", "body"],

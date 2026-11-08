@@ -192,6 +192,17 @@ pub struct Dispatch {
     pub record: Option<GatewayRecord>,
 }
 
+// v3.1 Task 4
+/// When the letter limit resets: whole hours until the next midnight in
+/// Europe/Sarajevo (rounded up, from the engine's clock), and roughly how
+/// many of the room's days that is at its recent pace (`None` when the
+/// room has not ended a day yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmailReset {
+    pub hours: u32,
+    pub room_days: Option<u32>,
+}
+
 /// One tool call as the gateway sees it.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolRequest<'a> {
@@ -203,6 +214,9 @@ pub struct ToolRequest<'a> {
     /// (D35): "today" is the real Europe/Sarajevo day of the call, not the
     /// sim day; the engine counts it from the log.
     pub emails_today: u32,
+    /// v3.1 Task 4: when the real-world letter limit resets, for the
+    /// refusal's wording (only read when `emails_today` is at the limit).
+    pub email_reset: EmailReset,
     /// v1 Task 4: commons notes this persona already wrote this round.
     pub notes_this_round: u32,
     /// v3 Task 3 (R8): notes a persona may write in a beat; 1 (the free
@@ -366,15 +380,8 @@ impl Gateway {
                 } else {
                     Dispatch {
                         outcome: ToolOutcome::Clamped {
-                            message: format!(
-                                "You can write to Mustafa {} a day and have already done \
-                                 so today, so this message was not queued. You can write \
-                                 again tomorrow, or say it in the room now.",
-                                match self.email_frequency {
-                                    1 => "once".to_owned(),
-                                    n => format!("{n} times"),
-                                }
-                            ),
+                            // v3.1 Task 4: the real-world day, not "tomorrow".
+                            message: letter_limit(self.email_frequency, req.email_reset),
                         },
                         record: Some(GatewayRecord::ActionClamped(ActionClamped {
                             action_kind: EMAIL_USER.to_owned(),
@@ -862,4 +869,32 @@ fn malformed(message: String) -> Dispatch {
         outcome: ToolOutcome::Malformed { message },
         record: None,
     }
+}
+
+// v3.1 Task 4
+/// The refusal of a letter past the real-world daily limit.
+pub fn letter_limit(frequency: u32, reset: EmailReset) -> String {
+    let (times, written) = match frequency {
+        1 => ("once".to_owned(), "have already written today".to_owned()),
+        n => (
+            format!("{n} times"),
+            format!("have already written {n} times today"),
+        ),
+    };
+    let when = match reset.hours {
+        0 => "in less than an hour".to_owned(),
+        1 => "in about 1 hour".to_owned(),
+        h => format!("in about {h} hours"),
+    };
+    let pace = match reset.room_days {
+        None => String::new(),
+        Some(0) => " (at this room's recent pace, less than one of your days)".to_owned(),
+        Some(1) => " (at this room's recent pace, roughly 1 of your days)".to_owned(),
+        Some(d) => format!(" (at this room's recent pace, roughly {d} of your days)"),
+    };
+    format!(
+        "You can write to Mustafa {times} per real-world day (Europe/Sarajevo) and {written}, \
+         so this message was not queued. Your next letter can go after midnight there, \
+         {when}{pace}."
+    )
 }

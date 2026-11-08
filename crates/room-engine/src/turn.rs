@@ -886,6 +886,12 @@ pub async fn take_turn(
         }
         // v1 Task 8 (D35): per persona per real Europe/Sarajevo day (the
         // day this call is made in), not per sim day.
+        // v3.1 Task 4: when the limit resets, for the refusal's wording.
+        let email_reset = if call.name == CONTACT_USER {
+            email_reset(engine, called.ts)?
+        } else {
+            room_tools::gateway::EmailReset::default()
+        };
         let emails = if call.name == CONTACT_USER {
             match room_core::time::sarajevo_day_bounds(&room_core::time::sarajevo_day(called.ts)) {
                 Some((from, to)) => engine.store.lock().actions_requested_between(
@@ -950,6 +956,7 @@ pub async fn take_turn(
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: emails,
+                email_reset,             // v3.1 Task 4
                 notes_this_round: notes, // v1 Task 4
                 note_limit,              // v3 Task 3
             },
@@ -1313,4 +1320,39 @@ pub(crate) fn enum_name<T: serde::Serialize>(v: &T) -> String {
 /// An event's `seq` as the store's `i64`.
 fn seq_of(e: &room_core::event::Event) -> i64 {
     i64::try_from(e.seq).unwrap_or(i64::MAX)
+}
+
+// v3.1 Task 4
+/// The days a room's recent pace is read over.
+const PACE_DAYS: usize = 3;
+
+// v3.1 Task 4
+/// Hours until the next Europe/Sarajevo midnight after `now` (rounded
+/// up), and that span in the room's days at its recent pace: the time
+/// from the start of the first to the end of the last of its latest
+/// [`PACE_DAYS`] ended days, per day (`None` before any day ended). Both
+/// read only the engine's clock and the log, so they replay.
+fn email_reset(
+    engine: &Engine,
+    now: room_core::time::Timestamp,
+) -> Result<room_tools::gateway::EmailReset, EngineError> {
+    let today = room_core::time::sarajevo_day(now);
+    let Some((_, next)) = room_core::time::sarajevo_day_bounds(&today) else {
+        return Ok(room_tools::gateway::EmailReset::default());
+    };
+    let left = (next.unix_millis() - now.unix_millis()).max(0);
+    let hours = u32::try_from((left + 3_599_999) / 3_600_000).unwrap_or(u32::MAX);
+    let days = engine
+        .store
+        .lock()
+        .recent_day_spans(&engine.room_id, PACE_DAYS)?;
+    let room_days = match (days.first(), days.last()) {
+        (Some((first, _)), Some((_, last))) => {
+            let span = last.unix_millis() - first.unix_millis();
+            let per_day = span / i64::try_from(days.len()).unwrap_or(1);
+            (per_day > 0).then(|| u32::try_from((left + per_day / 2) / per_day).unwrap_or(u32::MAX))
+        }
+        _ => None,
+    };
+    Ok(room_tools::gateway::EmailReset { hours, room_days })
 }

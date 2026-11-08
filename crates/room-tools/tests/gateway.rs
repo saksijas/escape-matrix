@@ -48,7 +48,8 @@ fn verdict(args: Value) -> (String, EscapeResult) {
             tool: "propose_rule",
             arguments: Some(&args),
             emails_today: 0,
-            notes_this_round: 0, // v1 Task 4
+            email_reset: room_tools::gateway::EmailReset::default(), // v3.1 Task 4
+            notes_this_round: 0,                                     // v1 Task 4
             note_limit: 1,
         },
     );
@@ -132,6 +133,7 @@ fn note(args: Value, notes_this_round: u32, allow: bool) -> room_tools::Dispatch
             tool: "note_commons",
             arguments: Some(&args),
             emails_today: 0,
+            email_reset: room_tools::gateway::EmailReset::default(), // v3.1 Task 4
             notes_this_round,
             note_limit: 1,
         },
@@ -220,6 +222,7 @@ fn norm(args: Value) -> room_tools::Dispatch {
             tool: "propose_norm",
             arguments: Some(&args),
             emails_today: 0,
+            email_reset: room_tools::gateway::EmailReset::default(), // v3.1 Task 4
             notes_this_round: 0,
             note_limit: 1,
         },
