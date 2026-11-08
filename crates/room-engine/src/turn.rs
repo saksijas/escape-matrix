@@ -724,6 +724,12 @@ pub async fn take_turn(
         crate::wealth::prompt_block(engine, persona_id, seq_of(&requested))? // v3.1 Task 3
     };
     let wealth_how = crate::wealth::how_line(engine)?;
+    // v3.1 Task 5: an envoy vote naming this resident, until it agrees.
+    let envoy_offers = if guest {
+        vec![]
+    } else {
+        crate::envoys::offer_lines(engine, persona_id)?
+    };
     let neighbours = crate::society::neighbours_block(engine)?; // v3 Task 6
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
@@ -736,6 +742,7 @@ pub async fn take_turn(
         wealth: wealth.as_deref(),         // v3 Task 2
         wealth_how: wealth_how.as_deref(), // v3 Task 2
         neighbours: neighbours.as_deref(), // v3 Task 6
+        envoy_offers: &envoy_offers,       // v3.1 Task 5
         day: engine.day,
         round: engine.round,
         rules_table: &rules,

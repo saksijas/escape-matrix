@@ -710,6 +710,16 @@ async fn envoy_needs_consent() {
     assert_eq!(l["vote_id"], "vote_0001");
     assert_eq!(l["persona"], "skeptic");
     assert_eq!(lapsed[0].day, Some(3), "two days after it passed");
+    // v3.1 Task 5: skeptic read the offer in every turn of day 2, and not
+    // once it lapsed.
+    let day2 = turn_prompts_on(&r1, "skeptic", 2);
+    assert!(!day2.is_empty());
+    for p in &day2 {
+        assert!(p.contains(OFFER), "{p}");
+    }
+    for p in turn_prompts_on(&r1, "skeptic", 3) {
+        assert!(!p.contains("vote vote_0001)"), "{p}");
+    }
     // Day 3: skeptic sends itself after all (its own proposal is its
     // consent); cfo's proposal that beat is refused (another envoy vote is
     // open), and so is its next once skeptic is out.
@@ -843,6 +853,25 @@ async fn agree(name: &str, scenario: &str) -> (Harness, Vec<Event>) {
     (h, r1)
 }
 
+// v3.1 Task 5
+/// The user messages of `who`'s turn calls on `day`, in order.
+fn turn_prompts_on(log: &[Event], who: &str, day: u32) -> Vec<String> {
+    log.iter()
+        .filter(|e| e.actor.id == who && e.day == Some(day) && e.turn_id.is_some())
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) if r.purpose == room_core::kinds::ModelPurpose::Chat => {
+                r.body["messages"][1]["content"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// v3.1 Task 5
+const OFFER: &str = "The room voted to send you as an envoy to room_2 (vote vote_0001). It \
+                     happens only if you call accept_envoy with that vote by the end of day 2; \
+                     otherwise it lapses.";
+
 fn proposer_of(r1: &[Event], vote: &str) -> String {
     of_kind(r1, "act.proposed")
         .into_iter()
@@ -857,6 +886,15 @@ async fn accept_envoy_while_open_then_sent_on_pass() {
     let agreed = of_kind(&r1, "envoy.agreed");
     assert_eq!(agreed.len(), 1);
     assert_eq!(payload(agreed[0])["persona"], "skeptic");
+    // v3.1 Task 5: while the vote is open, skeptic reads what it names.
+    let named = turn_prompts_on(&r1, "skeptic", 1).into_iter().any(|p| {
+        p.contains(
+            "A vote is open on sending you as an envoy to room_2 (vote vote_0001). If it \
+                 passes, it happens only if you call accept_envoy with that vote, before it \
+                 passes or by the end of the day after; otherwise it lapses.",
+        )
+    });
+    assert!(named, "{:?}", turn_prompts_on(&r1, "skeptic", 1));
     assert_eq!(agreed[0].actor.id, "skeptic");
     let passed = of_kind(&r1, "act.passed");
     assert_eq!(passed.len(), 1);
@@ -897,6 +935,16 @@ async fn accept_envoy_after_pass_sends_at_once() {
     assert_eq!(payload(sent[0])["persona"], "skeptic");
     assert_eq!(proposer_of(&r1, "vote_0001"), "moderator");
     assert!(of_kind(&r1, "envoy.lapsed").is_empty());
+    // v3.1 Task 5: until it accepts, skeptic reads the offer every turn;
+    // nobody else does.
+    let day2 = turn_prompts_on(&r1, "skeptic", 2);
+    assert!(!day2.is_empty());
+    assert!(day2[0].contains(OFFER), "{}", day2[0]);
+    for other in ["moderator", "cfo"] {
+        for p in turn_prompts_on(&r1, other, 2) {
+            assert!(!p.contains("send you as an envoy"), "{other}: {p}");
+        }
+    }
     replay_all(&h, &["room_1", "room_2"]);
 }
 

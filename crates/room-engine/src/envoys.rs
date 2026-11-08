@@ -407,6 +407,7 @@ pub(crate) fn on_passed(
 /// it was rejected.
 struct Proposal {
     vote: VoteId,
+    proposer: PersonaId, // v3.1 Task 5
     persona: PersonaId,
     to_room: RoomId,
     passed_day: Option<u32>,
@@ -425,6 +426,7 @@ fn proposals(engine: &Engine) -> Result<Vec<Proposal>, EngineError> {
                 if let Act::SendEnvoy { persona, to_room } = p.act {
                     out.push(Proposal {
                         vote: p.vote_id,
+                        proposer: PersonaId::new(e.actor.id.clone()), // v3.1 Task 5
                         persona,
                         to_room,
                         passed_day: None,
@@ -665,4 +667,56 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
         break;
     }
     Ok(())
+}
+
+// v3.1 Task 5
+/// What a resident named by another's `send_envoy` reads every turn until
+/// it agrees or the offer ends: one line per such vote that is open, or
+/// passed and still waiting for its consent (not sent, not lapsed). The
+/// deadline is the day the lapse check would end it the day after.
+pub(crate) fn offer_lines(
+    engine: &Engine,
+    persona: &PersonaId,
+) -> Result<Vec<String>, EngineError> {
+    if !engine.society.neighbours {
+        return Ok(vec![]);
+    }
+    let me = engine.room_id.clone();
+    let all = Envoys::read(&engine.store.lock())?;
+    let open: BTreeSet<VoteId> = engine
+        .store
+        .lock()
+        .open_votes(&me)?
+        .into_iter()
+        .map(|v| v.vote_id)
+        .collect();
+    let mut out = vec![];
+    for p in proposals(engine)? {
+        if p.persona != *persona
+            || p.proposer == *persona
+            || p.rejected
+            || all.agreed(&me, &p.vote)
+            || all.sent_for(&me, &p.vote)
+            || all.lapsed(&me, &p.vote)
+        {
+            continue;
+        }
+        let to = one_line(&cap(p.to_room.as_str()));
+        match p.passed_day {
+            Some(day) => out.push(format!(
+                "The room voted to send you as an envoy to {to} (vote {}). It happens only if \
+                 you call accept_envoy with that vote by the end of day {}; otherwise it lapses.",
+                p.vote,
+                day + ENVOY_ACCEPT_DAYS - 1
+            )),
+            None if open.contains(&p.vote) => out.push(format!(
+                "A vote is open on sending you as an envoy to {to} (vote {}). If it passes, it \
+                 happens only if you call accept_envoy with that vote, before it passes or by \
+                 the end of the day after; otherwise it lapses.",
+                p.vote
+            )),
+            None => {}
+        }
+    }
+    Ok(out)
 }

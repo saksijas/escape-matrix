@@ -21,6 +21,13 @@ Plan `docs/plans/v3.1-plan.md`. Two changes:
   can pay its 10 starting coins (the treasury pays them), else
   `newcomer.lapsed`. One a day. The report's `## Born` names it.
 
+- **Prompts (Tasks 3–5).** Each turn shows the persona's own coin trail
+  and the treasury's since its last turn; the letter refusal names the
+  real-world (Sarajevo) day and hours to reset; a resident named by a
+  `send_envoy` reads, every turn, that it must call `accept_envoy` by a
+  given day. Prompts get longer (the trail is two lines), so per-call
+  token estimates rise slightly.
+
 No migration (schema stays 16).
 
 ## Before v3.1
