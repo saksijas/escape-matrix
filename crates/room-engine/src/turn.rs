@@ -1335,9 +1335,9 @@ const PACE_DAYS: usize = 3;
 
 // v3.1 Task 4
 /// Hours until the next Europe/Sarajevo midnight after `now` (rounded
-/// up), and that span in the room's days at its recent pace: the time
-/// from the start of the first to the end of the last of its latest
-/// [`PACE_DAYS`] ended days, per day (`None` before any day ended). Both
+/// up), and that span in the room's days at its recent pace: the mean
+/// length (`day.ended` − `day.started`) of its latest [`PACE_DAYS`] ended
+/// days (`None` before any day ended). Both
 /// read only the engine's clock and the log, so they replay.
 fn email_reset(
     engine: &Engine,
@@ -1353,13 +1353,17 @@ fn email_reset(
         .store
         .lock()
         .recent_day_spans(&engine.room_id, PACE_DAYS)?;
-    let room_days = match (days.first(), days.last()) {
-        (Some((first, _)), Some((_, last))) => {
-            let span = last.unix_millis() - first.unix_millis();
-            let per_day = span / i64::try_from(days.len()).unwrap_or(1);
-            (per_day > 0).then(|| u32::try_from((left + per_day / 2) / per_day).unwrap_or(u32::MAX))
-        }
-        _ => None,
+    // v3.1 review fix (item 4): each ended day's own length, averaged, so
+    // a stop between days is not counted as day time.
+    let room_days = if days.is_empty() {
+        None
+    } else {
+        let span: i64 = days
+            .iter()
+            .map(|(start, end)| end.unix_millis() - start.unix_millis())
+            .sum();
+        let per_day = span / i64::try_from(days.len()).unwrap_or(1);
+        (per_day > 0).then(|| u32::try_from((left + per_day / 2) / per_day).unwrap_or(u32::MAX))
     };
     Ok(room_tools::gateway::EmailReset { hours, room_days })
 }

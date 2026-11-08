@@ -679,6 +679,52 @@ async fn email_frequency_is_per_real_day() {
     h.assert_artifact(&RoomId::new(ROOM));
 }
 
+// v3.1 review fix (item 4): the room's pace is its days' own lengths; a
+// stop between days (a pause, a night) does not count as day time.
+#[tokio::test]
+async fn letter_pace_ignores_pauses_between_days() {
+    let h = Harness::new("outbox_pace");
+    let cfg = room_e2e::mock_config(KNOBS);
+    let mut engine = start(&h, &cfg, "outbox_pace");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    // Two hours stopped between days 1 and 2; still the same Sarajevo day.
+    h.clock.advance_millis(2 * 3_600_000);
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let (clamp_ts, msg) = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ToolResult(r)
+                if r.tool == "contact_user" && r.outcome == ToolOutcome::Clamped =>
+            {
+                Some((e.ts, r.result["message"].as_str().unwrap().to_owned()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut spans = vec![];
+    for day in [1, 2] {
+        let at = |kind: &str| {
+            ev.iter()
+                .find(|e| e.body.name() == kind && e.day == Some(day))
+                .unwrap()
+                .ts
+                .unix_millis()
+        };
+        spans.push(at("day.ended") - at("day.started"));
+    }
+    let per_day = spans.iter().sum::<i64>() / 2;
+    let midnight = room_core::time::Timestamp::parse_rfc3339("2026-11-05T23:00:00.000Z").unwrap();
+    let left = midnight.unix_millis() - clamp_ts.unix_millis();
+    let days = (left + per_day / 2) / per_day;
+    assert!(
+        msg.contains(&format!("roughly {days} of your days")),
+        "want {days}: {msg}"
+    );
+    h.assert_replay_equal();
+}
+
 #[tokio::test]
 async fn daily_digest_once_per_real_day_when_enabled() {
     let h = Harness::new("outbox_digest");

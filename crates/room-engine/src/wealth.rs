@@ -1327,10 +1327,18 @@ fn block(
     }
     let room = &engine.room_id;
     let living = engine.store.lock().living_personas(room)?;
-    let names: BTreeMap<PersonaId, String> = living
-        .iter()
-        .map(|p| (p.persona_id.clone(), short_name(&p.name)))
-        .collect();
+    // v3.1 review fix (item 3): everyone the purse's room and this room
+    // ever held, so a retired or departed persona is named too; the
+    // living's current names win.
+    let mut names: BTreeMap<PersonaId, String> = BTreeMap::new();
+    for r in [&trail.purse_room, room] {
+        for (id, name) in engine.store.lock().persona_names(r)? {
+            names.insert(id, short_name(&name));
+        }
+    }
+    for p in &living {
+        names.insert(p.persona_id.clone(), short_name(&p.name));
+    }
     let name_of = |p: &PersonaId| {
         names
             .get(p)
@@ -1867,6 +1875,23 @@ fn trail_lines(
         Some(seq) => (seq, "since your last turn"),
         None => (0, "since you arrived"),
     };
+    // v3.1 review fix (item 1): with no earlier turn the treasury window
+    // starts at the persona's own birth or arrival in this room, not at
+    // the room's first coin (the purse holds no rows before it anyway).
+    let t_after = match prev {
+        Some(seq) => seq,
+        None => {
+            let me = trail.seats.first().map(|(_, p)| p.clone());
+            match me {
+                Some(p) => engine
+                    .store
+                    .lock()
+                    .persona_row_seq(&engine.room_id, &p)?
+                    .unwrap_or(trail.requested),
+                None => trail.requested,
+            }
+        }
+    };
     let purse = account(&trail.purse);
     let mine = groups(
         engine,
@@ -1888,14 +1913,14 @@ fn trail_lines(
         engine,
         room,
         &Account::Treasury,
-        after,
+        t_after,
         &treasury_cause,
         name_of,
     )?;
     let (t_before, t_now) = {
         let s = engine.store.lock();
         (
-            s.balance_upto(room, &Account::Treasury, after)?,
+            s.balance_upto(room, &Account::Treasury, t_after)?,
             s.balance(room, &Account::Treasury)?,
         )
     };

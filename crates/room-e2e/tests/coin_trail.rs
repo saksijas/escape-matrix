@@ -171,3 +171,90 @@ async fn coin_trail_in_the_prompt() {
     common::coins_conserved(&h, &room());
     h.assert_artifact(&room());
 }
+
+// v3.1 review fix (item 2): a turn that never completed (a stop between
+// its request and its words) does not start the next window.
+#[tokio::test]
+async fn unfinished_turn_does_not_start_the_window() {
+    let all = room_core::event::read_jsonl(
+        &std::fs::read(room_e2e::artifact_file("coin_trail.e2e.jsonl")).unwrap(),
+    )
+    .unwrap();
+    // Cut right after the innovator's day-1 beat-2 request.
+    let cut = all
+        .iter()
+        .position(|e| {
+            matches!(&e.body, EventKind::TurnRequested(t) if t.persona_id.as_str() == "innovator")
+                && e.day == Some(1)
+                && e.round == Some(2)
+        })
+        .unwrap();
+    let h = Harness::crashed("coin_trail_crash", &all[..=cut]);
+    let cfg = cfg();
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("coin_trail")), kill.clone(), None);
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &room_e2e::with_seeds(cfg.clone()),
+        router,
+        Arc::new(NoSearch),
+        kill,
+        room(),
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    // The innovator is asked again in beat 2; its window starts at its
+    // beat-1 turn, so the moderator's citation is shown.
+    let asked: Vec<String> = ev[cut + 1..]
+        .iter()
+        .filter(|e| e.actor.id == "innovator" && e.day == Some(1) && e.round == Some(2))
+        .filter_map(|e| match &e.body {
+            EventKind::ModelRequest(r) if r.purpose == room_core::kinds::ModelPurpose::Chat => {
+                Some(r.body.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!asked.is_empty());
+    assert!(
+        asked[0].contains(
+            "Your coins since your last turn: +1 citation of note_0001 by Moderator. 12 → 13."
+        ),
+        "{}",
+        asked[0]
+    );
+    h.assert_replay_equal();
+}
+
+// v3.1 review fix (item 3): a persona no longer living is named, not shown
+// as an id.
+#[tokio::test]
+async fn retired_persona_named_in_trail() {
+    let h = Harness::new("coin_trail_retired");
+    let cfg = cfg();
+    let mut engine = start(&h, &cfg);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    for body in [
+        EventKind::PersonaRetired(room_core::kinds::PersonaRetired {
+            persona_id: PersonaId::new("video-desk"),
+            reason: "test".into(),
+            day: 1,
+        }),
+        EventKind::WealthInherited(room_core::kinds::WealthInherited {
+            from: PersonaId::new("video-desk"),
+            amount: 4,
+            children: [(PersonaId::new("innovator"), 4)].into(),
+            treasury: 0,
+        }),
+    ] {
+        let new = engine.event(Actor::system("test"), body);
+        engine.store.lock().append(new).unwrap();
+    }
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let p = prompt(&events(&h), "innovator", 2, 1);
+    assert!(p.contains("+4 inheritance from Video Desk"), "{p}");
+    h.assert_replay_equal();
+}

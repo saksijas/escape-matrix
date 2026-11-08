@@ -196,8 +196,11 @@ impl Store {
 
 // v3.1 Task 3
 impl Store {
-    /// The `seq` of the latest `turn.requested` before `before` of any of
-    /// `seats` (`(room, persona)`: a guest's turns here and at home).
+    /// The `seq` of the latest completed `turn.requested` before `before`
+    /// of any of `seats` (`(room, persona)`: a guest's turns here and at
+    /// home). Completed: its turn has a `turn.spoken` (a pass records one
+    /// too); a turn cut off by a stop or a failed call does not count.
+    /// (v3.1 review fix, item 2.)
     pub fn prev_turn_requested(
         &self,
         seats: &[(&RoomId, &room_core::id::PersonaId)],
@@ -205,15 +208,70 @@ impl Store {
     ) -> Result<Option<i64>, StoreError> {
         let mut best: Option<i64> = None;
         for (room, persona) in seats {
-            let seq: Option<i64> = self.conn().query_row(
-                "SELECT MAX(event_seq) FROM turns WHERE session_id = ?1 AND persona_id = ?2 \
-                 AND phase = 'requested' AND event_seq < ?3",
-                (room.as_str(), persona.as_str(), before),
-                |r| r.get(0),
+            let mut stmt = self.conn().prepare(
+                "SELECT event_seq, turn_id, phase FROM turns WHERE session_id = ?1 \
+                 AND persona_id = ?2 AND event_seq < ?3 ORDER BY event_seq",
             )?;
-            best = best.max(seq);
+            let rows = stmt.query_map((room.as_str(), persona.as_str(), before), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut requested: Vec<(i64, Option<String>)> = vec![];
+            let mut spoken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            for row in rows {
+                let (seq, turn, phase) = row?;
+                if phase == "spoken" {
+                    if let Some(t) = turn {
+                        spoken.insert(t);
+                    }
+                } else if phase == "requested" {
+                    requested.push((seq, turn));
+                }
+            }
+            let done = requested
+                .iter()
+                .rev()
+                .find(|(_, t)| t.as_ref().is_some_and(|t| spoken.contains(t)))
+                .map(|(seq, _)| *seq);
+            best = best.max(done);
         }
         Ok(best)
+    }
+
+    // v3.1 review fix (item 1)
+    /// The `seq` of `persona`'s row in `room` (its birth or arrival there).
+    pub fn persona_row_seq(
+        &self,
+        room: &RoomId,
+        persona: &room_core::id::PersonaId,
+    ) -> Result<Option<i64>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(event_seq) FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+            (room.as_str(), persona.as_str()),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v3.1 review fix (item 3)
+    /// Every persona the room ever held (living, retired, departed), by
+    /// id, with the name it was born or arrived with.
+    pub fn persona_names(
+        &self,
+        room: &RoomId,
+    ) -> Result<BTreeMap<room_core::id::PersonaId, String>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT persona_id, name FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((
+                room_core::id::PersonaId::new(r.get::<_, String>(0)?),
+                r.get::<_, String>(1)?,
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// `account`'s ledger rows in `room` after event `after`, with the

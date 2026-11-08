@@ -241,6 +241,23 @@ async fn invite_passes_newcomer_arrives() {
         _ => None,
     });
     assert_eq!(floor_day, Some(Some(3)), "give_floor on the arrival day");
+    // v3.1 review fix (item 1): its first trail starts at its arrival,
+    // not at the room's first coin.
+    let first = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ModelRequest(r)
+                if e.actor.id == newcomer.as_str() && e.turn_id.is_some() =>
+            {
+                r.body["messages"][1]["content"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        first.contains("Treasury since you arrived: -10 paid to Wren (vote vote_0001). 10 → 0."),
+        "{first}"
+    );
     // The day-3 report says it.
     let report = room_engine::report::render(&h.store, &room(), 3).unwrap();
     assert!(report.contains("invited by the room's vote"), "{report}");
