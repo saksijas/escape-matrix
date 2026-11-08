@@ -230,6 +230,17 @@ async fn invite_passes_newcomer_arrives() {
     );
     assert_eq!(treasury(&h), 0);
     assert!(of(&ev, "newcomer.lapsed").is_empty());
+    // v3.1 review fix (item 2): its tools on its arrival day, give_floor
+    // included, before the day's first beat.
+    let floor_day = ev.iter().find_map(|e| match &e.body {
+        EventKind::PersonaToolsGranted(g)
+            if g.persona_id == *newcomer && g.tools.iter().any(|t| t == "give_floor") =>
+        {
+            Some(e.day)
+        }
+        _ => None,
+    });
+    assert_eq!(floor_day, Some(Some(3)), "give_floor on the arrival day");
     // The day-3 report says it.
     let report = room_engine::report::render(&h.store, &room(), 3).unwrap();
     assert!(report.contains("invited by the room's vote"), "{report}");

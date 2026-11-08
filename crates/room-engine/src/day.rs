@@ -164,6 +164,11 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             if let Err(e) = crate::newcomer::arrive(engine).await {
                 return stop(e);
             }
+            // v3.1 review fix (item 2): whoever the day start brought (a
+            // refill, a founding immigrant, an invited newcomer) holds its
+            // tools today, as the residents granted above do.
+            crate::allowance::grant(engine)?;
+            crate::society::grant(engine)?;
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -201,6 +206,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         if let Err(e) = crate::newcomer::arrive(engine).await {
             return stop(e);
         }
+        // v3.1 review fix (item 2)
+        crate::allowance::grant(engine)?;
+        crate::society::grant(engine)?;
     }
     // News from outside: a day that stopped between `day.started` and its
     // news (crash, kill) asks again before its first turn, never later.
