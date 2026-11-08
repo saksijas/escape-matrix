@@ -198,8 +198,14 @@ fn input<'a>(
         name: "Skeptic",
         version: 3,
         philosophy,
-        want: None,      // v2.2 Task 5b
-        allowance: None, // v2.2 Task 5b
+        want: None,       // v2.2 Task 5b
+        allowance: None,  // v2.2 Task 5b
+        wealth: None,     // v3 Task 2
+        wealth_how: None, // v3 Task 2
+        neighbours: None, // v3 Task 6
+        letters: &[],     // v3 Task 7
+        invites: &[],     // v3 Task 10
+        guest: false,     // v3 Task 8
         day: 2,
         round: 4,
         rules_table: "- rounds_per_day (v1): 10",
@@ -501,6 +507,7 @@ async fn prompt_text_is_what_model_request_records() {
             usd_per_day: 5.0,
             usd_per_room_day: 5.0,
             room_soft_usd_per_day: 5.0,
+            split: false,
         },
     );
     let kill_dir = tempfile::tempdir().unwrap();

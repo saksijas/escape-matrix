@@ -1104,3 +1104,64 @@ pool, append-only, no secrets or model ids in prompts) is unchanged.
   fixture that sees births needs a `"kind": "blend"` entry answering the
   `compose` tool (`{name, text}`). The acceptance test is `cargo test -p
   room-e2e --test acceptance_v2_2`.
+
+### How to run v3
+
+v3 ("rooms meet + wealth", designs
+[`docs/superpowers/specs/2026-11-07-escape-matrix-v3-design.md`](docs/superpowers/specs/2026-11-07-escape-matrix-v3-design.md)
+and [`docs/superpowers/specs/2026-11-07-wealth-design.md`](docs/superpowers/specs/2026-11-07-wealth-design.md),
+plan [`docs/plans/v3-plan.md`](docs/plans/v3-plan.md), as built
+[`docs/plans/v3-as-built.md`](docs/plans/v3-as-built.md)) gives personas
+coins and lets the rooms of one `room.db` see each other, send envoys,
+take in movers, found new rooms and end when empty. Every wall (caps, kill
+switch, approvals, `room.toml`, append-only, no secrets or model ids in
+prompts) is unchanged; prompts state balances, prices, rules and facts,
+never advice.
+
+- **Turn it on with `[society]`** in `room.toml` (read at every start and
+  resume; not a room knob):
+
+  ```toml
+  [society]
+  wealth = true       # coins, prices, pay/lend/pact, money votes, broke retirement
+  neighbours = true   # neighbours, envoys, moving, founding, budget split; needs wealth
+  ```
+
+  Without it nothing changes, and every pre-v3 golden stays
+  byte-identical.
+- **Coins.** Room rule `economy` (votable): 10 to start, 2 income a day,
+  1 to a note's author per citation by another resident (3 a note a day).
+  Prices go to the room's treasury: a beat beyond one's free beats 2, a
+  second or third note in a beat 1, `web_search` 3, `contact_user` 5, a
+  chosen child 20 (paid by both parents; the child starts with 10 from the
+  treasury). Tools `pay`, `lend` (due on a day; nothing enforces it),
+  `pact`, `accept_pact`, and `propose_act` for `tax` (income, standing; or
+  wealth, one-off; to the treasury or shared equally), `fine`,
+  `spend_treasury`. A resident at 0 coins or less three days running
+  leaves with nothing, unless that would leave fewer than three.
+- **Neighbours.** Each prompt lists the other living rooms (id, name,
+  living, day, latest headline). `send_envoy` (an act) makes a persona a
+  guest in another room for one of its days (`<id>@<home>`, with `pass`,
+  `whisper`, `note_commons`, `pay`, `pact`, `accept_pact`); `ask_to_join`
+  sends a letter the target admits by an `admit` act (a mover keeps its id
+  unless the target ever held it: `cfo.2`); `found_room` / `join_founding`
+  pledge 30 coins between named founders (destroyed when the room opens,
+  up to `room_cap` living rooms; a room of two gets an immigrant on its
+  day 1). Departures are refilled by births; a room nobody lives in ends
+  (`room.ended {reason: empty}`) and frees its slot.
+- **Budget split.** With neighbours on, each room's soft cap is
+  `min(world.cost_pressure_usd_per_day, caps.usd_per_day / living rooms)`,
+  recorded as `budget.share` at each day start; `room_cap` × soft may then
+  exceed the day. Unnamed `room run` on a store that holds rooms only
+  continues them (and starts founded ones): free slots are for founding.
+- **What you see.** The daily report's `## Wealth` and `## Neighbours`
+  sections, the `## Spend` share line, and the web `/world` page (rooms,
+  moves, envoys, coins).
+- **Upgrading.** Opening a v2.2 `room.db` migrates it in place (schemas 15
+  and 16). Stop the service and back up first. At each room's first
+  resume with wealth on, once: the `economy` rule and 10 coins per living
+  persona, then income from that day. See
+  [`docs/HANDOVER.md`](docs/HANDOVER.md) and `docs/deploy.md`.
+- **Mock run.** `room.toml.example` sets `[society]` both on and
+  `room_cap = 4`. The acceptance test is `cargo test -p room-e2e --test
+  acceptance_v3`.

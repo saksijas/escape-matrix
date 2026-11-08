@@ -1,0 +1,1159 @@
+{
+ "common": [
+  {
+   "key": "*",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again and I listened.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  }
+ ],
+ "room_1": [
+  {
+   "persona": "futurist",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I write down what we promised each other.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "A shared ledger of what we promised each other."
+     }
+    },
+    {
+     "name": "lend",
+     "arguments": {
+      "to": "moderator",
+      "amount": 4,
+      "due_day": 7,
+      "terms": "Back by day 7."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "A small payment for the map.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 3,
+      "memo": "for the map"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "skeptic",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "A pact, in plain words.",
+   "tool_calls": [
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "futurist",
+      "terms": "we check each other's sums"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "futurist",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I accept.",
+   "tool_calls": [
+    {
+     "name": "accept_pact",
+     "arguments": {
+      "id": "pact_0001"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Two notes on the ledger.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "The ledger keeps us honest.",
+      "cites": [
+       "note_0001"
+      ]
+     }
+    },
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "The ledger also keeps us patient.",
+      "cites": [
+       "note_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I note it too.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "The ledger is the room's memory of money.",
+      "cites": [
+       "note_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "skeptic",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "And I.",
+   "tool_calls": [
+    {
+     "name": "note_commons",
+     "arguments": {
+      "text": "The ledger only works if we read it.",
+      "cites": [
+       "note_0001"
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I have said my piece; the next beat is yours.",
+   "tool_calls": [
+    {
+     "name": "give_floor",
+     "arguments": {
+      "to": "moderator"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Here is a loan for you, due on day 7.",
+   "tool_calls": [
+    {
+     "name": "lend",
+     "arguments": {
+      "to": "cfo",
+      "amount": 3,
+      "due_day": 7,
+      "terms": "Back by day 7."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "optimist@room_2",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Thank you for the welcome.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "moderator",
+      "amount": 3,
+      "memo": "for the welcome"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 6,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I paid for this beat to say one more thing.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 7,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "The loan, repaid.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "futurist",
+      "amount": 4,
+      "memo": "the loan, repaid"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 7,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I will found a room.",
+   "tool_calls": [
+    {
+     "name": "found_room",
+     "arguments": {
+      "name": "The Quiet Ledger",
+      "pitch": "A room that counts before it speaks.",
+      "with": [
+       "skeptic"
+      ],
+      "coins": 14
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "skeptic",
+   "day": 7,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I join.",
+   "tool_calls": [
+    {
+     "name": "join_founding",
+     "arguments": {
+      "id": "found_0001",
+      "coins": 16
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 7,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Futurist and I settled our loan.",
+        "importance": 5
+       },
+       {
+        "kind": "relationship",
+        "text": "Futurist and I get on.",
+        "importance": 7,
+        "about_persona_id": "futurist",
+        "respect": 0.93,
+        "warmth": 0.93
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "futurist",
+       "reason": "A child of us both.",
+       "coins": 10
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "futurist",
+   "day": 7,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "Moderator repaid me.",
+        "importance": 5
+       },
+       {
+        "kind": "relationship",
+        "text": "Moderator keeps its word.",
+        "importance": 7,
+        "about_persona_id": "moderator",
+        "respect": 0.93,
+        "warmth": 0.93
+       }
+      ],
+      "want_child_with": {
+       "persona_id": "moderator",
+       "reason": "Yes.",
+       "coins": 10
+      }
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "optimist@room_2",
+   "day": 6,
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "In room_1 I paid their moderator for the welcome.",
+        "importance": 9
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "futurist",
+   "day": 9,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let them in.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "admit",
+      "terms": {
+       "petition": "petition_0001"
+      },
+      "why": "They asked plainly."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 9,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0006",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 12,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let them in.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "admit",
+      "terms": {
+       "petition": "petition_0003"
+      },
+      "why": "They asked plainly."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "futurist",
+   "day": 12,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let them in.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "admit",
+      "terms": {
+       "petition": "petition_0004"
+      },
+      "why": "They asked plainly."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator.2",
+   "day": 12,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let them in.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "admit",
+      "terms": {
+       "petition": "petition_0005"
+      },
+      "why": "They asked plainly."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 12,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0007",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0008",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0009",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  }
+ ],
+ "room_2": [
+  {
+   "persona": "moderator",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I put it to a vote.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "tax",
+      "terms": {
+       "rate": 0.5,
+       "from": "wealth",
+       "to": "equal_shares"
+      },
+      "why": "Half of what we hold, shared."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "optimist",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I will go and see room_1.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "send_envoy",
+      "terms": {
+       "persona": "optimist",
+       "to_room": "room_1"
+      },
+      "why": "I will go and see room_1."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0002",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I put it to a vote.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "fine",
+      "terms": {
+       "persona": "translator",
+       "amount": 100,
+       "reason": "kept the chair all day"
+      },
+      "why": "A fine."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "contrarian",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I put it to a vote.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "tax",
+      "terms": {
+       "rate": 1.0,
+       "from": "income",
+       "to": "treasury"
+      },
+      "why": "All income to the treasury."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 6,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "translator",
+   "day": 7,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let me look this up.",
+   "tool_calls": [
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "evolution room"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "contrarian",
+   "day": 7,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I put it to a vote.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "spend_treasury",
+      "terms": {
+       "to": "optimist",
+       "amount": 5,
+       "reason": "for the journey"
+      },
+      "why": "A payment."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 7,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0005",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 8,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I write to room_1.",
+   "tool_calls": [
+    {
+     "name": "ask_to_join",
+     "arguments": {
+      "room": "room_1",
+      "letter": "I would like to live with you."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "contrarian",
+   "day": 9,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I write to room_1.",
+   "tool_calls": [
+    {
+     "name": "ask_to_join",
+     "arguments": {
+      "room": "room_1",
+      "letter": "I would like to argue with you."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  }
+ ],
+ "room_3": [
+  {
+   "persona": "cfo",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 3,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I give what I have.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "skeptic",
+      "amount": 2,
+      "memo": "all of it"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 7,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I write to room_1.",
+   "tool_calls": [
+    {
+     "name": "ask_to_join",
+     "arguments": {
+      "room": "room_1",
+      "letter": "Our room is small; we would like to come back."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  }
+ ]
+}

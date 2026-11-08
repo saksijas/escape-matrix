@@ -89,7 +89,14 @@ pub(crate) fn send(
     }
     let target = PersonaId::new(to.clone());
     let living = engine.store.lock().living_personas(&engine.room_id)?;
-    let Some(recipient) = living.iter().find(|p| p.persona_id == target) else {
+    // v3 Task 8 (R9): a guest of today can be whispered to, and whispers.
+    let guest_to = crate::envoys::guest_named(engine, &target)?;
+    let recipient_name = match (living.iter().find(|p| p.persona_id == target), &guest_to) {
+        (Some(p), _) => Some(p.name.clone()),
+        (None, Some((_, name))) => Some(name.clone()),
+        (None, None) => None,
+    };
+    let Some(recipient_name) = recipient_name else {
         let others: Vec<String> = living
             .iter()
             .filter(|p| p.persona_id != *site.persona)
@@ -109,12 +116,14 @@ pub(crate) fn send(
             )),
         ));
     };
-    let recipient_name = recipient.name.clone();
-    let sender_name = engine
-        .store
-        .lock()
-        .living_persona(&engine.room_id, site.persona)?
-        .map_or_else(|| site.persona.to_string(), |p| p.name);
+    let sender_name = match crate::envoys::guest_named(engine, site.persona)? {
+        Some((_, name)) => name, // v3 Task 8
+        None => engine
+            .store
+            .lock()
+            .living_persona(&engine.room_id, site.persona)?
+            .map_or_else(|| site.persona.to_string(), |p| p.name),
+    };
     let whispered = engine.append(
         engine
             .event_now(
@@ -129,23 +138,36 @@ pub(crate) fn send(
             .turn(site.turn_id.clone())
             .caused_by(site.called.clone()),
     )?;
-    memory::write(
-        engine,
-        Actor::system(WHISPERS_ACTOR),
-        Some(whispered.id.clone()),
-        NewMemory {
-            persona_id: target.clone(),
-            kind: MemoryKind::Episodic,
-            text: memory_text(&sender_name, site.persona, &text),
-            importance: WHISPER_IMPORTANCE,
-            about: None,
-            source_ids: vec![],
-            evidence: vec![],
-            links: vec![whispered.id.to_string()],
-            respect: None,
-            warmth: None,
-        },
-    )?;
+    // v3 Task 8: a guest's memory of it is its self's: in its home log,
+    // naming the sender as its home names it.
+    let (owner, from) = match &guest_to {
+        Some((seat, _)) => (
+            seat.home_id.clone(),
+            crate::society::qualified(&engine.room_id, site.persona),
+        ),
+        None => (target.clone(), site.persona.clone()),
+    };
+    let m = NewMemory {
+        persona_id: owner,
+        kind: MemoryKind::Episodic,
+        text: memory_text(&sender_name, &from, &text),
+        importance: WHISPER_IMPORTANCE,
+        about: None,
+        source_ids: vec![],
+        evidence: vec![],
+        links: vec![whispered.id.to_string()],
+        respect: None,
+        warmth: None,
+    };
+    let actor = Actor::system(WHISPERS_ACTOR);
+    match &guest_to {
+        Some((seat, _)) => {
+            memory::write_home(engine, &seat.home, actor, Some(whispered.id.clone()), m)?;
+        }
+        None => {
+            memory::write(engine, actor, Some(whispered.id.clone()), m)?;
+        }
+    }
     Ok((
         ToolOutcome::Ok,
         message(format!(

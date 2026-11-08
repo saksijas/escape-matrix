@@ -567,3 +567,48 @@ pub fn labelled(text: &str, label: &str) -> bool {
             .is_some_and(|c| c.is_alphanumeric() || c == '_')
     })
 }
+
+// v3 Task 2 (Review Focus 4)
+/// Coins are conserved in `room`: Σ ledger deltas (every account, the
+/// treasury included) = minted − destroyed + arrived − departed + credit
+/// halves − debit halves, and no persona account ever dips below 0 at any
+/// point of the log. Returns the room's total, so a scenario can name it.
+pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
+    use room_core::kinds::{PaySide, SpendOn};
+    let events = room_events(h, room);
+    let mut expected: i64 = 0;
+    for e in &events {
+        match &e.body {
+            EventKind::WealthMinted(m) => expected += i64::from(m.amount),
+            EventKind::WealthSpent(s) if s.on == SpendOn::Founding => {
+                expected -= i64::from(s.amount);
+            }
+            EventKind::PersonaArrived(a) => expected += i64::from(a.coins),
+            EventKind::PersonaDeparted(d) => expected -= i64::from(d.coins),
+            EventKind::WealthPaid(p) => match p.side {
+                PaySide::Credit => expected += i64::from(p.amount),
+                PaySide::Debit => expected -= i64::from(p.amount),
+                PaySide::Both => {}
+            },
+            _ => {}
+        }
+    }
+    let rows = h.store.ledger_rows(room, None).unwrap();
+    let total: i64 = rows.iter().map(|r| r.delta).sum();
+    assert_eq!(
+        total, expected,
+        "{room}: ledger total vs minted/moved coins"
+    );
+    let mut running: BTreeMap<String, i64> = BTreeMap::new();
+    for r in &rows {
+        let b = running.entry(r.account.clone()).or_insert(0);
+        *b += r.delta;
+        assert!(
+            *b >= 0,
+            "{room}: {} went to {b} at event {}",
+            r.account,
+            r.event_seq
+        );
+    }
+    total
+}

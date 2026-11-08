@@ -282,7 +282,7 @@ async fn run(h: &Harness, cfg: &OuterConfig, days: u32, first: bool) {
             (p, _) => panic!("{p:?} on run first={first}"),
         })
         .collect();
-    let ends = run_rooms(engines, Some(days), hour(h)).await;
+    let ends = run_rooms(engines, Some(days), hour(h), None).await;
     completed(&ends);
     drop(ends);
     // The sentinel key reached the provider (so "never recorded" below is

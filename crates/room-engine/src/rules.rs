@@ -50,6 +50,16 @@ pub const POOL_RULES: &[&str] = &["model_mutation_rate"];
 /// unchanged.
 pub const GENE_RULES: &[&str] = &[crate::allowance::RULE];
 
+// v3 Task 2 (R4)
+/// The wealth rule: prices and income ([`crate::wealth::Economy`]).
+pub const ECONOMY_RULE: &str = "economy";
+
+// v3 Task 2 (R4)
+/// Rules a room has only when `[society] wealth` is on (seeded once by
+/// [`v3_economy`]). Like a pool rule, a room without one cannot patch it
+/// ([`validate_room_patch`]), so rooms without a society are unchanged.
+pub const SOCIETY_RULES: &[&str] = &[ECONOMY_RULE];
+
 /// Bounds on the scalar rules. The design leaves them open; these keep a
 /// vote from making the room unrunnable or unbounded (the money walls
 /// still apply on top).
@@ -71,6 +81,19 @@ fn seed_by() -> By {
 /// One `rule.applied` v1 per `knobs.sandbox_rule_seeds()`, from
 /// `system/rules`, caused by `room.started`.
 pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), EngineError> {
+    for new in seed_rule_events(engine, caused_by) {
+        engine.append(new)?;
+    }
+    Ok(())
+}
+
+// v3 Task 9 fix round 1: split from `seed_rules`, so a founded room's start
+// is one transaction.
+/// The `rule.applied` v1 events [`seed_rules`] appends, unappended.
+pub(crate) fn seed_rule_events(
+    engine: &Engine,
+    caused_by: &EventId,
+) -> Vec<room_core::event::NewEvent> {
     let mut seeds = engine.knobs.sandbox_rule_seeds();
     // v2 Task 2 (D49): the gene knob, only when there are genes.
     if engine.router.pool().is_some() {
@@ -86,25 +109,25 @@ pub fn seed_rules(engine: &mut Engine, caused_by: &EventId) -> Result<(), Engine
             Value::from(engine.knobs.speak_beats()),
         ));
     }
-    for (rule, value) in seeds {
-        let body = EventKind::RuleApplied(RuleApplied {
-            rule,
-            from_version: None,
-            to_version: 1,
-            value,
-            provenance: Provenance {
-                by: seed_by(),
-                reason: "day-1 seed from the room.toml knobs".into(),
-                evidence: vec!["room.toml".into()],
-            },
-        });
-        engine.append(
+    seeds
+        .into_iter()
+        .map(|(rule, value)| {
+            let body = EventKind::RuleApplied(RuleApplied {
+                rule,
+                from_version: None,
+                to_version: 1,
+                value,
+                provenance: Provenance {
+                    by: seed_by(),
+                    reason: "day-1 seed from the room.toml knobs".into(),
+                    evidence: vec!["room.toml".into()],
+                },
+            });
             engine
                 .event(Actor::system("rules"), body)
-                .caused_by(caused_by.clone()),
-        )?;
-    }
-    Ok(())
+                .caused_by(caused_by.clone())
+        })
+        .collect()
 }
 
 // v2.1 Task 7 (design v2.1 A12)
@@ -179,6 +202,56 @@ pub fn v2_2_speak_beats(engine: &mut Engine) -> Result<(), EngineError> {
     });
     engine.append(engine.event_now(Actor::system("rules"), body))?;
     Ok(())
+}
+
+// v3 Task 2 (R4)
+/// The reason recorded on the one-time `economy` seed.
+pub const V3_ECONOMY_REASON: &str = "v3 default: wealth (design 2026-11-07)";
+
+// v3 Task 2 (R4)
+/// At a room's start or resume with `[society] wealth`: a room that has
+/// never had an `economy` rule gets one system `rule.applied` v1
+/// (`via: "v3_default"`, [`crate::wealth::Economy::DEFAULT`]). Exactly once:
+/// once applied, the rule exists. Takes effect from the next day that
+/// starts (the seeds and income come with `day.started`).
+pub fn v3_economy(engine: &mut Engine) -> Result<(), EngineError> {
+    if let Some(new) = v3_economy_event(engine)? {
+        engine.append(new)?;
+    }
+    Ok(())
+}
+
+// v3 Task 9 fix round 1: split from `v3_economy` (one-transaction start).
+/// The `rule.applied` [`v3_economy`] appends, unappended (`None`: wealth
+/// off, or the room has the rule).
+pub(crate) fn v3_economy_event(
+    engine: &Engine,
+) -> Result<Option<room_core::event::NewEvent>, EngineError> {
+    if !engine.society.wealth
+        || engine
+            .store
+            .lock()
+            .current_rule(&engine.room_id, ECONOMY_RULE)?
+            .is_some()
+    {
+        return Ok(None);
+    }
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: ECONOMY_RULE.into(),
+        from_version: None,
+        to_version: 1,
+        value: crate::wealth::Economy::DEFAULT.to_value(),
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "rules".into(),
+                via: "v3_default".into(),
+            },
+            reason: V3_ECONOMY_REASON.into(),
+            evidence: vec!["design 2026-11-07-wealth".into()],
+        },
+    });
+    Ok(Some(engine.event_now(Actor::system("rules"), body)))
 }
 
 // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06)
@@ -425,7 +498,11 @@ pub fn prompt_table(store: &Store, room: &RoomId) -> Result<String, EngineError>
 /// it cannot be applied. (v2.1 Task 7 fix round 1: no rule reads the
 /// living set any more since the chair is retired, so it is not taken.)
 pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
-    if !RULES.contains(&name) && !POOL_RULES.contains(&name) && !GENE_RULES.contains(&name) {
+    if !RULES.contains(&name)
+        && !POOL_RULES.contains(&name)
+        && !GENE_RULES.contains(&name)
+        && !SOCIETY_RULES.contains(&name)
+    {
         return Err(format!(
             "`{name}` is not a rule the room can change. The rules are: {}.",
             RULES.join(", ")
@@ -451,6 +528,9 @@ pub fn validate_patch(name: &str, patch: &Value) -> Result<Value, String> {
         // v2.2 Task 5b (G18): at most the rounds a day can have; the room's
         // own `rounds_per_day` is checked in [`validate_room_patch`].
         "speak_beats" => whole(name, value, (1, ROUNDS_PER_DAY_RANGE.1)),
+        // v3 Task 2 (R4): a partial object is merged over the current value
+        // in [`validate_room_patch`]; here the whole value must fit.
+        ECONOMY_RULE => economy(value),
         "stagnation" => stagnation(value),
         "birth" => birth(value),
         "mutation_operators" => operators(value),
@@ -472,7 +552,7 @@ pub fn validate_room_patch(
     // Fix round 1: the rules this room has, pool rules included when
     // seeded, so a pooled room's personas learn `model_mutation_rate`.
     let mut listed: Vec<&str> = RULES.to_vec();
-    for rule in POOL_RULES.iter().chain(GENE_RULES) {
+    for rule in POOL_RULES.iter().chain(GENE_RULES).chain(SOCIETY_RULES) {
         if store
             .current_rule(room, rule)
             .map_err(|e| e.to_string())?
@@ -487,6 +567,20 @@ pub fn validate_room_patch(
             listed.join(", ")
         ));
     }
+    // v3 Task 2 (R4): an `economy` patch's value may be partial; it is
+    // merged over the current value before it is checked.
+    let merged;
+    let patch = if name == ECONOMY_RULE {
+        match merge_economy(store, room, patch).map_err(|e| e.to_string())? {
+            Some(m) => {
+                merged = m;
+                &merged
+            }
+            None => patch,
+        }
+    } else {
+        patch
+    };
     let value = validate_patch(name, patch)?;
     // v2.2 Task 5b (G18): `speak_beats` is 1..=`rounds_per_day`.
     if name == crate::allowance::RULE {
@@ -504,6 +598,82 @@ pub fn validate_room_patch(
         }
     }
     Ok(value)
+}
+
+// v3 Task 2 (R4)
+/// `patch` with its `value` object laid over the room's current `economy`;
+/// `None` when it is not `{"value": {…}}` (the checks then refuse it).
+fn merge_economy(
+    store: &Store,
+    room: &RoomId,
+    patch: &Value,
+) -> Result<Option<Value>, room_store::StoreError> {
+    let Some(part) = patch
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get("value"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(None);
+    };
+    let Some((_, current)) = store.current_rule(room, ECONOMY_RULE)? else {
+        return Ok(None);
+    };
+    let Some(mut whole) = current.as_object().cloned() else {
+        return Ok(None);
+    };
+    for (k, v) in part {
+        whole.insert(k.clone(), v.clone());
+    }
+    Ok(Some(serde_json::json!({ "value": whole })))
+}
+
+// v3 Task 2 (R4)
+/// An `economy` value: exactly the ten numbers, each a whole number
+/// `0..=1000` (`cite_cap` `0..=10`), `child_start` at most `birth`.
+fn economy(v: &Value) -> Result<(), String> {
+    const KEYS: [&str; 10] = [
+        "start",
+        "income",
+        "cite",
+        "cite_cap",
+        "beat",
+        "note",
+        "web_search",
+        "email",
+        "birth",
+        "child_start",
+    ];
+    let o = v.as_object().ok_or_else(|| {
+        format!(
+            "`economy` must be an object with whole numbers for {}; got {}.",
+            KEYS.join(", "),
+            short(v)
+        )
+    })?;
+    if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "`economy` has no field `{k}`; its fields are {}.",
+            KEYS.join(", ")
+        ));
+    }
+    let get = |k: &str| -> Result<u64, String> {
+        let hi = if k == "cite_cap" { 10 } else { 1000 };
+        match o.get(k).and_then(Value::as_u64) {
+            Some(n) if n <= hi => Ok(n),
+            _ => Err(format!(
+                "In `economy`, `{k}` must be a whole number from 0 to {hi}; got {}.",
+                o.get(k).map_or("nothing".to_owned(), short)
+            )),
+        }
+    };
+    for k in KEYS {
+        get(k)?;
+    }
+    if get("child_start")? > get("birth")? {
+        return Err("In `economy`, `child_start` cannot be more than `birth`.".to_owned());
+    }
+    Ok(())
 }
 
 /// A JSON value shortened for an error message.

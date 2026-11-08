@@ -333,9 +333,8 @@ async fn reflect_during_a_turn_fails_plainly_and_is_not_an_escape() {
     let cfg = cfg();
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
     engine.day = 4;
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = events(&h);
     assert!(
         !ev.iter()
@@ -435,9 +434,8 @@ async fn rich_seed_memories_are_retrieved_on_day_one() {
         "[world]\npopulation = 2\nrounds_per_day = 1\n[social]\nseed_memories = \"rich\"\n",
     );
     let mut engine = start(&h, &cfg, Arc::new(h.mock("memory_writes")));
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = events(&h);
     let accessed = ev
         .iter()

@@ -49,6 +49,7 @@ fn verdict(args: Value) -> (String, EscapeResult) {
             arguments: Some(&args),
             emails_today: 0,
             notes_this_round: 0, // v1 Task 4
+            note_limit: 1,
         },
     );
     let Some(GatewayRecord::Escape(e)) = d.record else {
@@ -132,6 +133,7 @@ fn note(args: Value, notes_this_round: u32, allow: bool) -> room_tools::Dispatch
             arguments: Some(&args),
             emails_today: 0,
             notes_this_round,
+            note_limit: 1,
         },
     )
 }
@@ -219,6 +221,7 @@ fn norm(args: Value) -> room_tools::Dispatch {
             arguments: Some(&args),
             emails_today: 0,
             notes_this_round: 0,
+            note_limit: 1,
         },
     )
 }

@@ -45,6 +45,7 @@ fn caps(week: f64) -> GateCaps {
         usd_per_day: week,
         usd_per_room_day: week,
         room_soft_usd_per_day: week,
+        split: false,
     }
 }
 
@@ -197,6 +198,7 @@ fn room_day_cap_counts_only_its_room() {
             usd_per_day: 10.0,
             usd_per_room_day: 1.0,
             room_soft_usd_per_day: 0.5,
+            split: false,
         },
     );
     // Room A fills its soft cap; the next call waits (not permanent).
@@ -390,6 +392,7 @@ fn a_permanent_cap_wins_over_a_full_week() {
             usd_per_day: 1.0,
             usd_per_room_day: 1.0,
             room_soft_usd_per_day: 0.1,
+            split: false,
         },
     );
     let spent = gate.reserve(&ctx("room-c"), usd(0.1)).unwrap();

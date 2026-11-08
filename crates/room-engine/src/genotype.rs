@@ -281,14 +281,21 @@ pub fn want_line(
     persona: &PersonaId,
     philosophy: &str,
 ) -> Result<Option<String>, EngineError> {
+    want_line_in(engine, &engine.room_id, persona, philosophy)
+}
+
+// v3 Task 8
+/// [`want_line`] of a persona whose self lives in `room` (a guest's home).
+pub fn want_line_in(
+    engine: &Engine,
+    room: &room_core::id::RoomId,
+    persona: &PersonaId,
+    philosophy: &str,
+) -> Result<Option<String>, EngineError> {
     let Some(lib) = engine.traits.as_ref() else {
         return Ok(None);
     };
-    let Some(genes) = engine
-        .store
-        .lock()
-        .persona_genotype(&engine.room_id, persona)?
-    else {
+    let Some(genes) = engine.store.lock().persona_genotype(room, persona)? else {
         return Ok(None);
     };
     let text = genes

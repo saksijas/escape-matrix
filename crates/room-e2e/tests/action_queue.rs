@@ -318,7 +318,8 @@ async fn search_rate_cap_clamps_21st_call() {
     let r = router(&h, &cfg, "search_cap");
     let mut engine = start(&h, &cfg, r, fake("search_cap.search.json"));
     let innovator = PersonaId::new("innovator");
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let outcomes: Vec<ToolOutcome> = events(&h)
         .iter()
         .filter_map(|e| match &e.body {
@@ -354,7 +355,8 @@ async fn search_rate_cap_clamps_21st_call() {
     )
     .unwrap();
     engine.day = 2;
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let last = |h: &Harness| {
         events(h)
             .into_iter()
@@ -370,7 +372,8 @@ async fn search_rate_cap_clamps_21st_call() {
     // An hour later the window has room again.
     h.clock.advance_millis(3_600_000);
     engine.day = 3;
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     assert_eq!(last(&h), ToolOutcome::Ok);
     drop(engine);
     h.assert_replay_equal();
@@ -390,7 +393,8 @@ async fn search_spend_goes_through_the_caps() {
     // NoSearch fails loudly if reached: a clamp must stop it first.
     let mut engine = start(&h, &cfg, r, Arc::new(NoSearch));
     let innovator = PersonaId::new("innovator");
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let evs = events(&h);
     let clamp = evs
         .iter()
@@ -419,7 +423,8 @@ async fn search_spend_goes_through_the_caps() {
             .any(|e| matches!(&e.body, EventKind::TurnSpoken(_))),
         "the turn is still recorded"
     );
-    let next = take_turn(&mut engine, &PersonaId::new("moderator"), 1).await;
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("moderator")); // v3 Task 8
+    let next = take_turn(&mut engine, &tt_seat, 1).await;
     assert!(matches!(next, Err(EngineError::Paused { .. })), "{next:?}");
     drop(engine);
     h.assert_replay_equal();
@@ -440,9 +445,8 @@ async fn searches_after_a_clamp_in_the_same_turn_are_clamped_at_once() {
     let mock: Arc<MockTransport> = Arc::new(h.mock("search_cap"));
     let r = room_e2e::mock_router_priced(&cfg, mock, h.kill_switch(), None, prices);
     let mut engine = start(&h, &cfg, r, Arc::new(NoSearch));
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     drop(engine);
     let evs = events(&h);
     let count = |f: &dyn Fn(&EventKind) -> bool| evs.iter().filter(|e| f(&e.body)).count();

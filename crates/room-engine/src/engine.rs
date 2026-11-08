@@ -212,6 +212,17 @@ pub struct Engine {
     /// When this room's news arrives ([`OuterConfig::news_cadence`] of the
     /// live `room.toml`).
     pub news_cadence: room_core::config::NewsCadence,
+    // v3 Task 2 (R1)
+    /// `[society]` of the live room.toml, read at every start and resume
+    /// (an operational switch, like `traits`): what is on for this room.
+    pub society: room_core::config::SocietyConfig,
+    // v3 Task 6 (R15)
+    /// `world.room_cap`, `caps.usd_per_day` and
+    /// `world.cost_pressure_usd_per_day` of the live room.toml (a founded
+    /// room: the factory's), read at every start and resume.
+    pub room_cap: u32,
+    pub usd_per_day: f64,
+    pub soft_usd: f64,
     killed: bool,
     // v0 Task 6
     /// Set by the first budget clamp; `room resume` (plan Task 12) clears it.
@@ -224,6 +235,13 @@ pub struct Engine {
     halt: Option<Halt>,
     /// This engine stopped at `halt` (`room.paused "halted: …"`).
     halted: bool,
+    // v3 Task 9
+    /// Where [`Engine::notify_founded`] tells `run_rooms` of a room this
+    /// engine founded (`None`: nobody listens; the next `room run` starts it).
+    founded: Option<tokio::sync::mpsc::UnboundedSender<RoomId>>,
+    /// Called at step 3 of the day start's settlement
+    /// ([`crate::founding::settle`]).
+    founding_hook: Option<crate::founding::FoundingHook>,
 }
 
 // v1 Task 3 fix round 1 (R12: fail fast)
@@ -296,11 +314,10 @@ pub fn start_refusal(
     if rooms.contains(room) {
         return Ok(Some(EngineError::RoomExists(room.clone())));
     }
-    if rooms.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
-        return Ok(Some(EngineError::RoomCap {
-            cap,
-            held: rooms.len(),
-        }));
+    // v3 Task 6: a room that ended empty frees its slot.
+    let used = store.slot_rooms()?;
+    if used >= usize::try_from(cap).unwrap_or(usize::MAX) {
+        return Ok(Some(EngineError::RoomCap { cap, held: used }));
     }
     Ok(None)
 }
@@ -581,15 +598,21 @@ impl Engine {
             traits,                     // v2.2 Task 2
             search_provider: search_provider(cfg), // v0 Task 11
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(),        // chronicler
-            chronicler_role: cfg.chronicler_role(), // chronicler role
-            news_per_day: news,                     // news from outside
-            news_cadence: cfg.news_cadence(),       // Brave budget
+            chronicler: cfg.chronicler_on(),          // chronicler
+            chronicler_role: cfg.chronicler_role(),   // chronicler role
+            news_per_day: news,                       // news from outside
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
             halt: None,        // v1 Task 3 fix round 1
             halted: false,
+            founded: None,       // v3 Task 9
+            founding_hook: None, // v3 Task 9
         };
         let started = RoomStarted {
             rng_seed,
@@ -612,11 +635,13 @@ impl Engine {
                 })
                 .collect(),
             config: cfg.snapshot(),
+            founding: None, // v3 Task 1: a founded room sets this (Task 9)
         };
         let started =
             engine.append(engine.event(Actor::system("room"), EventKind::RoomStarted(started)))?;
         // v0 Task 6: the sandbox rules as rule.applied v1.
         crate::rules::seed_rules(&mut engine, &started.id)?;
+        crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
 
         for seed in engine.cast.clone() {
             engine.seat_seed(&seed)?;
@@ -793,15 +818,21 @@ impl Engine {
             // v0 Task 11: operational, like the seeds dir.
             search_provider: search_provider(cfg),
             exports: cfg.paths.exports.clone(),
-            chronicler: cfg.chronicler_on(),        // chronicler
-            chronicler_role: cfg.chronicler_role(), // chronicler role
-            news_per_day: news,                     // news from outside
-            news_cadence: cfg.news_cadence(),       // Brave budget
+            chronicler: cfg.chronicler_on(),          // chronicler
+            chronicler_role: cfg.chronicler_role(),   // chronicler role
+            news_per_day: news,                       // news from outside
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None, // v0 Task 14
             halt: None,        // v1 Task 3 fix round 1
             halted: false,
+            founded: None,       // v3 Task 9
+            founding_hook: None, // v3 Task 9
         };
         // v1 Task 2 (Review Focus 2): a call this room had in flight when
         // its process died is settled at its estimate (flagged), so it stays
@@ -832,6 +863,7 @@ impl Engine {
             crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
             crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
             crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
+            crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -851,6 +883,164 @@ impl Engine {
         crate::rules::retire_chair(&mut engine)?; // v2.1 Task 7 (A12)
         crate::genotype::upgrade(&mut engine)?; // v2.2 Task 2 (G14)
         crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
+        crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
+        Ok(engine)
+    }
+
+    // v3 Task 9 (plan Architecture, R18, R19; Review Focus 2)
+    /// Starts the room a `room.founded` (in its home room's log) names:
+    /// what `run_rooms`' [`crate::rooms::RoomFactory`] runs for a room
+    /// founded in the running process, and `room run` for one founded
+    /// before a stop ([`crate::rooms::Plan::Found`]). Appends, in the new
+    /// room's log: `room.started {rng_seed (the founding's, R19), seating
+    /// (the founders, v1), rules (the live room.toml's defaults with
+    /// `population` per R18: founders + 1 for two founders, else the
+    /// founders' count, never below [`crate::day::MIN_LIVING`]), config,
+    /// founding}`, the rules as `rule.applied` v1, the economy, then each
+    /// founder's arrival ([`crate::moves::arrive`], in departure order,
+    /// caused by the `room.started`). Returns an engine on day 1.
+    ///
+    /// Refuses, writing nothing: a room that has a `rooms` row
+    /// ([`EngineError::RoomExists`]: started already, so a restart starts
+    /// it exactly once), no `room.founded` naming it
+    /// ([`EngineError::NoRoom`]), no `paths.seeds`
+    /// ([`EngineError::NoSeedsDir`], as [`Engine::resume`]), a pulled kill
+    /// switch ([`EngineError::Killed`]; fix round 1). Everything it writes
+    /// is one transaction (fix round 1): a failure writes nothing.
+    pub fn found_with_gate(
+        gate: BudgetGate,
+        cfg: &OuterConfig,
+        router: impl Into<Arc<Router>>,
+        search: Arc<dyn WebSearch>,
+        kill: Arc<KillSwitch>,
+        room: RoomId,
+    ) -> Result<Engine, EngineError> {
+        let router = router.into();
+        let store = gate.store().clone();
+        let (founded, departures) = {
+            let s = store.lock();
+            if s.room_row(&room)?.is_some() {
+                return Err(EngineError::RoomExists(room));
+            }
+            let Some(f) = crate::founding::founded_record(&s, &room)? else {
+                return Err(EngineError::NoRoom(room));
+            };
+            let deps = crate::founding::departures_to(&s, &f.home, &room)?;
+            (f, deps)
+        };
+        let Some(seeds_dir) = cfg.seeds_dir() else {
+            return Err(EngineError::NoSeedsDir);
+        };
+        // v3 Task 9 fix round 1: stop-all holds a founded room down too;
+        // the next permitted run plans it as `Found`.
+        if kill.is_pulled() {
+            return Err(EngineError::Killed);
+        }
+        let library = crate::personas::load_seeds(&seeds_dir)?;
+        let traits = load_traits(cfg)?;
+        attach_traits(&mut store.lock(), &traits);
+        let mut knobs = cfg.knobs.clone();
+        let n = u32::try_from(founded.body.founders.len()).unwrap_or(u32::MAX);
+        let population = if n == 2 { n + 1 } else { n };
+        knobs.world.population = population.max(u32::try_from(crate::day::MIN_LIVING).unwrap_or(2));
+        let (ids, clock) = shared_parts(&gate);
+        let news = news_per_day(cfg, &*search);
+        let mut engine = Engine {
+            store,
+            gate,
+            ids,
+            clock,
+            knobs,
+            router,
+            search,
+            kill,
+            room_id: room,
+            rng_seed: founded.body.rng_seed,
+            day: 1,
+            round: 1,
+            cast: vec![],
+            library,
+            seeds_dir: Some(seeds_dir),
+            traits,
+            search_provider: search_provider(cfg),
+            exports: cfg.paths.exports.clone(),
+            chronicler: cfg.chronicler_on(),
+            chronicler_role: cfg.chronicler_role(),
+            news_per_day: news,
+            news_cadence: cfg.news_cadence(),
+            society: cfg.society.unwrap_or_default(),
+            room_cap: cfg.knobs.world.room_cap,
+            usd_per_day: cfg.caps.usd_per_day,
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day,
+            killed: false,
+            paused: None,
+            budget_hold: None,
+            halt: None,
+            halted: false,
+            founded: None,
+            founding_hook: None,
+        };
+        let seating: Vec<Seat> = departures
+            .iter()
+            .filter_map(|e| match &e.body {
+                EventKind::PersonaDeparted(d) => Some(Seat {
+                    // A new room never held anyone: each keeps its id (R11).
+                    persona_id: d.persona_id.clone(),
+                    version: 1,
+                }),
+                _ => None,
+            })
+            .collect();
+        let started = RoomStarted {
+            rng_seed: engine.rng_seed,
+            seating: seating.clone(),
+            rules: engine
+                .knobs
+                .sandbox_rule_seeds()
+                .into_iter()
+                .map(|(rule, value)| RuleSnapshot {
+                    rule,
+                    version: 1,
+                    value,
+                })
+                .collect(),
+            config: cfg.snapshot(),
+            founding: Some(room_core::kinds::FoundingRef {
+                founding_id: founded.body.founding_id.clone(),
+                from_room: founded.home.clone(),
+                name: founded.body.name.clone(),
+                pitch: founded.body.pitch.clone(),
+            }),
+        };
+        // v3 Task 9 fix round 1 (Review Focus 2): the whole start is one
+        // transaction, so a crash or a store error leaves either nothing
+        // (the next `room run` plans `Found` again) or a complete room.
+        let started = engine.event(Actor::system("room"), EventKind::RoomStarted(started));
+        let cause = started.id.clone();
+        let mut batch = vec![started];
+        batch.extend(crate::rules::seed_rule_events(&engine, &cause));
+        batch.extend(crate::rules::v3_economy_event(&engine)?);
+        for d in &departures {
+            batch.extend(crate::moves::arrival_events(&engine, d, &cause)?.1);
+        }
+        engine.store.lock().append_all(batch)?;
+        let mut cast = vec![];
+        {
+            let s = engine.store.lock();
+            for seat in &seating {
+                if let Some(born) = s.born_persona(&engine.room_id, &seat.persona_id)? {
+                    cast.push(Seed {
+                        id: born.persona_id,
+                        name: born.name,
+                        philosophy: born.philosophy,
+                        seed_memories: vec![],
+                        tools_allowed: born.tools_allowed,
+                        fixed: false,
+                    });
+                }
+            }
+        }
+        engine.cast = cast;
         Ok(engine)
     }
 
@@ -901,12 +1091,18 @@ impl Engine {
             chronicler: cfg.chronicler_on(),
             chronicler_role: cfg.chronicler_role(),
             news_per_day: news,
-            news_cadence: cfg.news_cadence(), // Brave budget
+            news_cadence: cfg.news_cadence(),         // Brave budget
+            society: cfg.society.unwrap_or_default(), // v3 Task 2
+            room_cap: cfg.knobs.world.room_cap,       // v3 Task 6
+            usd_per_day: cfg.caps.usd_per_day,        // v3 Task 6
+            soft_usd: cfg.knobs.world.cost_pressure_usd_per_day, // v3 Task 6
             killed: false,
             paused: None,
             budget_hold: None,
             halt: None,
             halted: false,
+            founded: None,       // v3 Task 9
+            founding_hook: None, // v3 Task 9
         })
     }
 
@@ -1009,6 +1205,36 @@ impl Engine {
     /// Joins this engine to its process's halt signal.
     pub fn set_halt(&mut self, halt: Halt) {
         self.halt = Some(halt);
+    }
+
+    // v3 Task 9
+    /// Joins this engine to its process's founded-room channel
+    /// (`run_rooms` sets it on every engine it runs).
+    pub fn set_founded(&mut self, tx: tokio::sync::mpsc::UnboundedSender<RoomId>) {
+        self.founded = Some(tx);
+    }
+
+    // v3 Task 9
+    /// Tells `run_rooms` that this engine founded `room`, so it starts it
+    /// on the same `LocalSet`. A no-op without a sender (or once the
+    /// receiver is gone): the room stays founded and the next `room run`
+    /// starts it ([`crate::rooms::Plan::Found`]).
+    pub fn notify_founded(&self, room: RoomId) {
+        if let Some(tx) = &self.founded {
+            let _ = tx.send(room);
+        }
+    }
+
+    // v3 Task 9
+    /// The hook called at step 3 of every day start's settlement
+    /// ([`crate::founding::settle`]).
+    pub fn set_founding_hook(&mut self, hook: crate::founding::FoundingHook) {
+        self.founding_hook = Some(hook);
+    }
+
+    // v3 Task 9
+    pub(crate) fn founding_hook(&self) -> Option<crate::founding::FoundingHook> {
+        self.founding_hook.clone()
     }
 
     /// Whether this engine stopped because another room failed.

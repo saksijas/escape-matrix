@@ -1,0 +1,169 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "A pact, if you will.",
+   "tool_calls": [
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "moderator",
+      "terms": "we answer each other first"
+     }
+    },
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "moderator",
+      "terms": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+     }
+    },
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "moderator",
+      "terms": "we share what we find"
+     }
+    },
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "moderator",
+      "terms": "we disagree out loud"
+     }
+    },
+    {
+     "name": "pact",
+     "arguments": {
+      "with": "moderator",
+      "terms": "one too many"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Agreed.",
+   "tool_calls": [
+    {
+     "name": "accept_pact",
+     "arguments": {
+      "id": "pact_0001"
+     }
+    },
+    {
+     "name": "accept_pact",
+     "arguments": {
+      "id": "pact_0001"
+     }
+    },
+    {
+     "name": "accept_pact",
+     "arguments": {
+      "id": "pact_9999"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Let me try.",
+   "tool_calls": [
+    {
+     "name": "accept_pact",
+     "arguments": {
+      "id": "pact_0002"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

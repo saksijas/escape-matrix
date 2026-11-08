@@ -169,6 +169,7 @@ fn engines(p: &Process, cfg: &OuterConfig, plan: &[Plan]) -> Vec<Engine> {
             )
             .unwrap(),
             Plan::Ended { room } => panic!("{room} ended"),
+            Plan::Found { room } => panic!("{room} was founded"), // v3 Task 9
         })
         .collect()
 }
@@ -229,7 +230,7 @@ async fn acceptance_v1() {
     let plan = plan_rooms(&h.store, cfg.knobs.world.room_cap, &[]).unwrap();
     assert_eq!(plan.len(), 3);
     assert!(plan.iter().all(|p| matches!(p, Plan::Start { .. })));
-    let ends = run_rooms(engines(&p, &cfg, &plan), Some(3), hour(&h)).await;
+    let ends = run_rooms(engines(&p, &cfg, &plan), Some(3), hour(&h), None).await;
     completed(&ends);
     drop(ends);
     // The sentinel keys reached the provider (so "never recorded" below
@@ -276,7 +277,7 @@ async fn acceptance_v1() {
     let outbox = Outbox::new(TO, mailer.clone(), p.kill.clone()).scrubbing(smtp.secrets());
     let store: SharedStore = h.shared_store();
     let ends = room_engine::outbox::beside(
-        run_rooms(engines(&p, &cfg, &plan), Some(4), hour(&h)),
+        run_rooms(engines(&p, &cfg, &plan), Some(4), hour(&h), None),
         &outbox,
         &store,
         std::future::pending::<()>,

@@ -1,0 +1,133 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I hand most of it over.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "moderator",
+      "amount": 8,
+      "memo": "most of it"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I look it up, then speak.",
+   "tool_calls": [
+    {
+     "name": "web_search",
+     "arguments": {
+      "query": "evolution room"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe the opposite of what I used to: that waiting is a kind of courage. I value the pause before the move. I argue slowly, with questions. I refuse to be hurried by a room that mistakes noise for life."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       },
+       {
+        "kind": "episodic",
+        "text": "Nobody decided anything.",
+        "importance": 4
+       },
+       {
+        "kind": "reflection",
+        "text": "Waiting is also a choice.",
+        "importance": 6
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I am here.",
+   "tool_calls": []
+  }
+ ]
+}

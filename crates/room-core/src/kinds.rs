@@ -150,6 +150,37 @@ event_kinds! {
     OperatorSaid(OperatorSaid) = "operator.said",
     // Requester learns outcome (2026-11-07): an approve/deny shown in a turn.
     OutcomeShown(OutcomeShown) = "outcome.shown",
+    // v3 Task 1 (design v3 + wealth): every kind the milestone records.
+    WealthMinted(WealthMinted) = "wealth.minted",
+    WealthSpent(WealthSpent) = "wealth.spent",
+    WealthPaid(WealthPaid) = "wealth.paid",
+    WealthTaxed(WealthTaxed) = "wealth.taxed",
+    WealthFined(WealthFined) = "wealth.fined",
+    WealthInherited(WealthInherited) = "wealth.inherited",
+    LoanMade(LoanMade) = "loan.made",
+    LoanDue(LoanDue) = "loan.due",
+    LoanRepaid(LoanRepaid) = "loan.repaid",
+    PactProposed(PactProposed) = "pact.proposed",
+    PactAccepted(PactAccepted) = "pact.accepted",
+    ActProposed(ActProposed) = "act.proposed",
+    ActPassed(ActPassed) = "act.passed",
+    ActRejected(ActRejected) = "act.rejected",
+    NeighboursShown(NeighboursShown) = "neighbours.shown",
+    BudgetShare(BudgetShare) = "budget.share",
+    EnvoyAgreed(EnvoyAgreed) = "envoy.agreed",
+    EnvoySent(EnvoySent) = "envoy.sent",
+    EnvoyArrived(EnvoyArrived) = "envoy.arrived",
+    EnvoyReturned(EnvoyReturned) = "envoy.returned",
+    EnvoyLapsed(EnvoyLapsed) = "envoy.lapsed",
+    PetitionFiled(PetitionFiled) = "petition.filed",
+    PetitionAdmitted(PetitionAdmitted) = "petition.admitted",
+    PetitionLapsed(PetitionLapsed) = "petition.lapsed",
+    PersonaDeparted(PersonaDeparted) = "persona.departed",
+    PersonaArrived(PersonaArrived) = "persona.arrived",
+    FoundingProposed(FoundingProposed) = "founding.proposed",
+    FoundingJoined(FoundingJoined) = "founding.joined",
+    FoundingLapsed(FoundingLapsed) = "founding.lapsed",
+    RoomFounded(RoomFounded) = "room.founded",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -173,7 +204,7 @@ macro_rules! snake_enums {
 
 snake_enums! {
     /// Design §5.2 stop conditions; `MaxDays` ends a bounded (test) run.
-    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, }
+    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, Empty, } // v3 Task 1: Empty (R13)
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
     /// v0 Task 5: the gateway's verdicts. `Deferred`: an in-sandbox tool
@@ -214,6 +245,72 @@ snake_enums! {
     /// Why a day had news: `schedule` (`[news] every_days`) or `loop` (the
     /// room was circling the day before).
     pub enum NewsWhy { Schedule, Loop, }
+    // v3 Task 1
+    /// Where minted coins come from.
+    pub enum MintWhy { Seed, Income, Citation, }
+    /// What a persona's spent coins bought. `Founding` coins are destroyed.
+    pub enum SpendOn { Beat, Note, WebSearch, Email, Birth, Founding, }
+    /// Which halves of a transfer this room's log holds.
+    pub enum PaySide { Both, Debit, Credit, }
+    pub enum TaxBase { Income, Wealth, }
+    pub enum TaxTo { Treasury, EqualShares, }
+    /// v3 final fix wave (I3): `Returned` only on a `persona.arrived` in
+    /// the mover's own home, when the target ended before the arrival.
+    pub enum DepartReason { Moved, Founded, Returned, }
+}
+
+// (`snake_enums!` cannot mark a `#[default]` variant.)
+#[allow(clippy::derivable_impls)]
+impl Default for PaySide {
+    fn default() -> Self {
+        Self::Both
+    }
+}
+
+impl PaySide {
+    /// For `skip_serializing_if`: `both` is not written.
+    pub fn is_both(&self) -> bool {
+        *self == Self::Both
+    }
+}
+
+// v3 Task 1
+/// A ledger account: the room treasury or one persona. Serialised as
+/// `"treasury"` or `{"persona": "<id>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Account {
+    Treasury,
+    Persona(PersonaId),
+}
+
+// v3 Task 1 (R16)
+/// A typed proposal (`propose_act`): what a passed vote does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Act {
+    SendEnvoy {
+        persona: PersonaId,
+        to_room: RoomId,
+    },
+    Admit {
+        petition: String,
+    },
+    Tax {
+        rate: Finite,
+        from: TaxBase,
+        to: TaxTo,
+    },
+    Fine {
+        persona: PersonaId,
+        amount: u32,
+        reason: String,
+    },
+    SpendTreasury {
+        to: PersonaId,
+        amount: u32,
+        reason: String,
+    },
 }
 
 /// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
@@ -277,6 +374,10 @@ payloads! {
         pub seating: Vec<Seat>,
         pub rules: Vec<RuleSnapshot>,
         pub config: Value,
+        // v3 Task 1: the founding that made this room; absent on every
+        // other start and never serialised then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub founding: Option<FoundingRef>,
     }
 
     pub struct RoomPaused {
@@ -854,6 +955,9 @@ payloads! {
         pub persona_id: PersonaId,
         pub with: PersonaId,
         pub reason: String,
+        // v3 Task 3 (R7): the wisher's offer toward the birth price.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub coins: Option<u32>,
     }
 
     // v2 Task 5 (D54)
@@ -1212,6 +1316,289 @@ payloads! {
     /// `caused_by` this event. Operator only; an event, no table.
     pub struct ChronicleRequested {
         pub day: u32,
+    }
+
+    // v3 Task 1 (wealth design; ledger folds: see room-store `wealth_ledger`)
+    /// Coins created: `seed` (a persona's start), `income`, or `citation`
+    /// (`cited_by` cited note `note_id`). Ledger: +`to`.
+    pub struct WealthMinted {
+        pub to: Account,
+        pub amount: u32,
+        pub why: MintWhy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub note_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cited_by: Option<PersonaId>,
+    }
+
+    /// A price paid. Ledger: -`by`, +treasury unless `on = founding`
+    /// (those coins are destroyed).
+    pub struct WealthSpent {
+        pub by: PersonaId,
+        pub amount: u32,
+        pub on: SpendOn,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ref_id: Option<String>,
+    }
+
+    /// A transfer. `both`: -from +to; `debit`: -from only; `credit`: +to
+    /// only (the two halves of a cross-room payment, one `transfer_id`).
+    pub struct WealthPaid {
+        pub transfer_id: String,
+        pub from: Account,
+        pub to: Account,
+        pub amount: u32,
+        pub memo: String,
+        #[serde(default, skip_serializing_if = "PaySide::is_both")]
+        pub side: PaySide,
+    }
+
+    /// A passed tax: -each `taken`, +each `shares`, +`treasury`.
+    pub struct WealthTaxed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub vote_id: Option<VoteId>,
+        pub from: TaxBase,
+        pub rate: Finite,
+        pub to: TaxTo,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub taken: BTreeMap<PersonaId, u32>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub shares: BTreeMap<PersonaId, u32>,
+        pub treasury: u32,
+    }
+
+    /// A passed fine: -`persona` +treasury by `taken` (at most `asked`).
+    pub struct WealthFined {
+        pub vote_id: VoteId,
+        pub persona: PersonaId,
+        pub asked: u32,
+        pub taken: u32,
+        pub reason: String,
+    }
+
+    /// A retired persona's coins: -`from`, +each child, +treasury.
+    pub struct WealthInherited {
+        pub from: PersonaId,
+        pub amount: u32,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub children: BTreeMap<PersonaId, u32>,
+        pub treasury: u32,
+    }
+
+    /// Ledger: -`lender` +`borrower`.
+    pub struct LoanMade {
+        pub loan_id: String,
+        pub lender: PersonaId,
+        pub borrower: PersonaId,
+        pub amount: u32,
+        pub due_day: u32,
+        pub terms: String,
+    }
+
+    /// A loan reached its due day, `owed` coins. An event, no table.
+    pub struct LoanDue {
+        pub loan_id: String,
+        pub lender: PersonaId,
+        pub borrower: PersonaId,
+        pub owed: u32,
+    }
+
+    pub struct LoanRepaid {
+        pub loan_id: String,
+    }
+
+    pub struct PactProposed {
+        pub pact_id: String,
+        pub by: PersonaId,
+        pub with: PersonaId,
+        pub terms: String,
+    }
+
+    pub struct PactAccepted {
+        pub pact_id: String,
+        pub by: PersonaId,
+    }
+
+    /// A `propose_act` call, followed by the `vote.called` `vote_id` names.
+    pub struct ActProposed {
+        pub vote_id: VoteId,
+        pub act: Act,
+        pub why: String,
+    }
+
+    pub struct ActPassed {
+        pub vote_id: VoteId,
+    }
+
+    pub struct ActRejected {
+        pub vote_id: VoteId,
+        pub reason: String,
+    }
+
+    /// One neighbouring room as a room saw it at a day start.
+    pub struct Neighbour {
+        pub room: RoomId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
+        pub living: u32,
+        pub day: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub headline: Option<String>,
+    }
+
+    /// The neighbours block shown on `day`. An event, no table.
+    pub struct NeighboursShown {
+        pub day: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub rooms: Vec<Neighbour>,
+    }
+
+    /// The room's share of the daily budget on `day` (projection
+    /// `budget_shares`).
+    pub struct BudgetShare {
+        pub day: u32,
+        pub living_rooms: u32,
+        pub configured_usd: Finite,
+        pub usd_per_day: Finite,
+        pub share_usd: Finite,
+    }
+
+    pub struct EnvoyAgreed {
+        pub vote_id: VoteId,
+        pub persona: PersonaId,
+    }
+
+    pub struct EnvoySent {
+        pub envoy_id: String,
+        pub vote_id: VoteId,
+        pub persona: PersonaId,
+        pub to_room: RoomId,
+    }
+
+    pub struct EnvoyArrived {
+        pub envoy_id: String,
+        pub persona: PersonaId,
+        pub guest_id: PersonaId,
+        pub name: String,
+        pub from_room: RoomId,
+        pub day: u32,
+    }
+
+    pub struct EnvoyReturned {
+        pub envoy_id: String,
+        pub persona: PersonaId,
+        pub host: RoomId,
+        pub host_day: u32,
+    }
+
+    pub struct EnvoyLapsed {
+        pub vote_id: VoteId,
+        pub persona: PersonaId,
+        pub reason: String,
+    }
+
+    pub struct PetitionFiled {
+        pub petition_id: String,
+        pub persona: PersonaId,
+        pub name: String,
+        pub from_room: RoomId,
+        pub letter: String,
+        pub day: u32,
+    }
+
+    pub struct PetitionAdmitted {
+        pub petition_id: String,
+        pub vote_id: VoteId,
+        pub move_id: String,
+    }
+
+    pub struct PetitionLapsed {
+        pub petition_id: String,
+        pub reason: String,
+    }
+
+    /// The home half of a move or founding (projection
+    /// `persona_departures`). Ledger: -`coins`.
+    pub struct PersonaDeparted {
+        pub persona_id: PersonaId,
+        pub to: RoomId,
+        pub reason: DepartReason,
+        pub move_id: String,
+        pub coins: u32,
+        pub day: u32,
+    }
+
+    /// The target half of a move or founding: seats `persona_id` as a
+    /// persona of this room (as a `persona.born` would), with its coins.
+    /// v3 final fix wave (I3): with `reason: returned`, the home's own
+    /// arrival of a mover whose target ended first (`from_room` is the home;
+    /// the same `move_id` as the departure).
+    pub struct PersonaArrived {
+        pub move_id: String,
+        pub persona_id: PersonaId,
+        pub from_room: RoomId,
+        pub from_persona_id: PersonaId,
+        pub name: String,
+        pub birth_kind: BirthKind,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub parents: Vec<PersonaId>,
+        pub generation: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub tools_allowed: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<ModelRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model_origin: Option<ModelOrigin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub genotype: Option<Genotype>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub expressed: Option<Expressed>,
+        pub coins: u32,
+        pub reason: DepartReason,
+    }
+
+    pub struct FoundingProposed {
+        pub founding_id: String,
+        pub name: String,
+        pub pitch: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub with: Vec<PersonaId>,
+        pub pledge: u32,
+        pub day: u32,
+    }
+
+    pub struct FoundingJoined {
+        pub founding_id: String,
+        pub persona: PersonaId,
+        pub pledge: u32,
+    }
+
+    pub struct FoundingLapsed {
+        pub founding_id: String,
+        pub reason: String,
+    }
+
+    /// The home log's record of a new room; the new room's own
+    /// `room.started.founding` mirrors it.
+    pub struct RoomFounded {
+        pub founding_id: String,
+        pub room: RoomId,
+        pub name: String,
+        pub pitch: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub founders: Vec<PersonaId>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub paid: BTreeMap<PersonaId, u32>,
+        pub rng_seed: u64,
+    }
+
+    // v3 Task 1
+    /// Which founding created a room, on its `room.started`.
+    pub struct FoundingRef {
+        pub founding_id: String,
+        pub from_room: RoomId,
+        pub name: String,
+        pub pitch: String,
     }
 }
 

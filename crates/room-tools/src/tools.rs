@@ -75,6 +75,92 @@ pub const GIVE_FLOOR: &str = "give_floor";
 /// a room that has it.
 pub const FLOOR_TOOLS: &[&str] = &[GIVE_FLOOR];
 
+// v3 Task 2 (wealth design): coins between personas.
+/// Pay coins to another persona of the room.
+pub const PAY: &str = "pay";
+/// Lend coins to another persona, due on a day.
+pub const LEND: &str = "lend";
+/// Propose a pact (words, not enforced) to another persona.
+pub const PACT: &str = "pact";
+/// Accept a pact proposed to you.
+pub const ACCEPT_PACT: &str = "accept_pact";
+/// The only argument names each wealth tool takes.
+pub const PAY_KEYS: &[&str] = &["to", "amount", "memo"];
+pub const LEND_KEYS: &[&str] = &["to", "amount", "due_day", "terms"];
+pub const PACT_KEYS: &[&str] = &["with", "terms"];
+pub const ACCEPT_PACT_KEYS: &[&str] = &["id"];
+/// The tools of the wealth core, granted once to every living resident of a
+/// room with `[society] wealth` and appended to its new births.
+pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT, PROPOSE_ACT]; // v3 Task 4
+
+// v3 Task 4 (plan R16): typed proposals.
+/// Put a typed act to the room's vote: a tax, a fine, a payment from the
+/// treasury (and, in rooms with neighbours, an envoy or an admission).
+pub const PROPOSE_ACT: &str = "propose_act";
+/// The only argument names `propose_act` takes.
+pub const ACT_KEYS: &[&str] = &["act", "terms", "why"];
+/// The acts `propose_act` names.
+pub const ACTS: &[&str] = &["send_envoy", "admit", "tax", "fine", "spend_treasury"];
+
+// v3 Task 7 (v3 design §3): moving between rooms.
+/// Ask another room to take you in: a letter the target room's residents
+/// read, which that room admits by a vote.
+pub const ASK_TO_JOIN: &str = "ask_to_join";
+/// The only argument names `ask_to_join` takes.
+pub const ASK_TO_JOIN_KEYS: &[&str] = &["room", "letter"];
+/// The most characters of a letter.
+pub const LETTER_MAX_CHARS: usize = 1000;
+/// The tools of a room with `[society] neighbours`, granted once to every
+/// living resident and appended to its new births.
+pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN, ACCEPT_ENVOY, FOUND_ROOM, JOIN_FOUNDING]; // v3 Task 8: accept_envoy; Task 10: founding
+
+// v3 Task 10 (v3 design §4; plan R17): founding a room.
+/// Found a new room with named residents, pledging coins.
+pub const FOUND_ROOM: &str = "found_room";
+/// The only argument names `found_room` takes.
+pub const FOUND_ROOM_KEYS: &[&str] = &["name", "pitch", "with", "coins"];
+/// The most characters of a founded room's name.
+pub const FOUND_NAME_MAX: usize = 60;
+/// The most characters of a founding's pitch.
+pub const FOUND_PITCH_MAX: usize = 500;
+/// The most residents a founder can name.
+pub const FOUND_WITH_MAX: usize = 5;
+/// Join a founding you were named in, pledging coins.
+pub const JOIN_FOUNDING: &str = "join_founding";
+/// The only argument names `join_founding` takes.
+pub const JOIN_FOUNDING_KEYS: &[&str] = &["id", "coins"];
+
+// v3 Task 8 (v3 design §2; plan R9): envoys and guests.
+/// Agree to go as the envoy a `send_envoy` vote names you for.
+pub const ACCEPT_ENVOY: &str = "accept_envoy";
+/// The only argument names `accept_envoy` takes.
+pub const ACCEPT_ENVOY_KEYS: &[&str] = &["vote_id"];
+/// Exactly the tools a guest (an envoy in its host room) is offered: no
+/// vote, propose_*, rewrite, search, contact, lend or give_floor.
+pub const GUEST_TOOLS: &[&str] = &[PASS, WHISPER, NOTE_COMMONS, PAY, PACT, ACCEPT_PACT];
+
+/// `tools` with every name of `add` it lacks appended, in order.
+pub fn with_tools(tools: &[String], add: &[&str]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in add {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
+/// `tools` with every [`WEALTH_TOOLS`] name it lacks appended, in order.
+pub fn with_wealth_tools(tools: &[String]) -> Vec<String> {
+    let mut out = tools.to_vec();
+    for t in WEALTH_TOOLS {
+        if !out.iter().any(|o| o == t) {
+            out.push((*t).to_owned());
+        }
+    }
+    out
+}
+
 // v2.1 Task 2 (ruling O-R4)
 /// The room's basic mechanics as tools: every persona has them, whenever
 /// it was born. A new birth gets them in its `tools_allowed`
@@ -130,6 +216,20 @@ pub const REGISTRY: &[&str] = &[
     REWRITE_PHILOSOPHY,
     // v2.2 Task 5b
     GIVE_FLOOR,
+    // v3 Task 2
+    PAY,
+    LEND,
+    PACT,
+    ACCEPT_PACT,
+    // v3 Task 4
+    PROPOSE_ACT,
+    // v3 Task 7
+    ASK_TO_JOIN,
+    // v3 Task 8
+    ACCEPT_ENVOY,
+    // v3 Task 10
+    FOUND_ROOM,
+    JOIN_FOUNDING,
 ];
 
 // Chronicler
@@ -468,6 +568,128 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              most 3 a day.",
             object(json!({"to": {"type": "string"}}), &["to"]),
         ),
+        // v3 Task 2
+        PAY => (
+            PAY,
+            "Pay coins to another persona of the room: `to` is its id, `amount` a whole \
+             number of coins you have, `memo` at most 200 characters on what it is for.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "amount": {"type": "integer", "minimum": 1},
+                    "memo": {"type": "string", "maxLength": 200},
+                }),
+                &["to", "amount"],
+            ),
+        ),
+        LEND => (
+            LEND,
+            "Lend coins to another persona of the room: `to` is its id, `amount` a whole \
+             number of coins you have, `due_day` the day it is due (after today, at most \
+             30 days on), `terms` at most 300 characters. Nothing enforces a loan.",
+            object(
+                json!({
+                    "to": {"type": "string"},
+                    "amount": {"type": "integer", "minimum": 1},
+                    "due_day": {"type": "integer", "minimum": 1},
+                    "terms": {"type": "string", "maxLength": 300},
+                }),
+                &["to", "amount", "due_day"],
+            ),
+        ),
+        PACT => (
+            PACT,
+            "Propose a pact to another persona of the room: `with` is its id, `terms` what \
+             you would each do, in your own words (1 to 500 characters). It binds only by \
+             agreement; at most 3 proposals a day.",
+            object(
+                json!({
+                    "with": {"type": "string"},
+                    "terms": {"type": "string", "maxLength": 500},
+                }),
+                &["with", "terms"],
+            ),
+        ),
+        ACCEPT_PACT => (
+            ACCEPT_PACT,
+            "Accept a pact proposed to you: `id` is its id from your prompt.",
+            object(json!({"id": {"type": "string"}}), &["id"]),
+        ),
+        // v3 Task 4 (R16)
+        PROPOSE_ACT => (
+            PROPOSE_ACT,
+            "Put an act to the room's vote: `act` is one of tax, fine, spend_treasury (and \
+             send_envoy or admit, in rooms with neighbours); `terms` are the act's details; \
+             `why` at most 500 characters. A tax has `rate` (0 to 1, two decimals at most), \
+             `from` (income or wealth) and `to` (treasury or equal_shares); a fine has \
+             `persona`, `amount` (1 to 1000) and `reason`; spend_treasury has `to`, `amount` \
+             and `reason`. It passes if more than half of the living vote yes and is then \
+             carried out. At most one open act vote each.",
+            object(
+                json!({
+                    "act": {"type": "string", "enum": ACTS},
+                    "terms": {"type": "object"},
+                    "why": {"type": "string", "maxLength": 500},
+                }),
+                &["act", "terms"],
+            ),
+        ),
+        // v3 Task 7 (v3 design §3)
+        ASK_TO_JOIN => (
+            ASK_TO_JOIN,
+            "Ask another room to take you in: `room` is its id, `letter` 1 to 1000 \
+             characters that its residents read. That room votes on it (the act admit); if it \
+             passes within 3 of its days, you leave this room at its next day start with your \
+             philosophy, memories and coins. One open petition at a time.",
+            object(
+                json!({
+                    "room": {"type": "string"},
+                    "letter": {"type": "string", "maxLength": LETTER_MAX_CHARS},
+                }),
+                &["room", "letter"],
+            ),
+        ),
+        // v3 Task 8 (v3 design §2)
+        ACCEPT_ENVOY => (
+            ACCEPT_ENVOY,
+            "Agree to go as the envoy that send_envoy vote `vote_id` names you for. If the vote \
+             passes (or has passed), you are a guest in that room for one of its days, then \
+             come home.",
+            object(json!({"vote_id": {"type": "string"}}), &["vote_id"]),
+        ),
+        // v3 Task 10 (v3 design §4)
+        FOUND_ROOM => (
+            FOUND_ROOM,
+            "Found a new room. `name` 1 to 60 characters, `pitch` at most 500 characters that \
+             the residents in `with` read, `with` 1 to 5 other residents of this room, `coins` \
+             what you pledge (0 up to your balance). A room costs 30 coins in all, destroyed; \
+             nothing is charged until it is founded. It is founded at the next day start if \
+             everyone named has joined and the pledges cover 30 coins; otherwise it lapses after \
+             2 days. The founders leave for the new room.",
+            object(
+                json!({
+                    "name": {"type": "string", "maxLength": FOUND_NAME_MAX},
+                    "pitch": {"type": "string", "maxLength": FOUND_PITCH_MAX},
+                    "with": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": FOUND_WITH_MAX,
+                        "items": {"type": "string"},
+                    },
+                    "coins": {"type": "integer", "minimum": 0},
+                }),
+                &["name", "pitch", "with", "coins"],
+            ),
+        ),
+        JOIN_FOUNDING => (
+            JOIN_FOUNDING,
+            "Join the founding `id` that names you, pledging `coins` (0 up to your balance). \
+             Nothing is charged until the room is founded.",
+            object(
+                json!({"id": {"type": "string"}, "coins": {"type": "integer", "minimum": 0}}),
+                &["id", "coins"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -517,6 +739,21 @@ pub fn example(name: &str) -> &'static str {
         REWRITE_PHILOSOPHY => r#"{"text": "…", "reason": "…", "evidence": ["evt_…"]}"#,
         // v2.2 Task 5b
         GIVE_FLOOR => r#"{"to": "<persona id>"}"#,
+        // v3 Task 2
+        PAY => r#"{"to": "<persona id>", "amount": 3, "memo": "…"}"#,
+        LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…"}"#,
+        PACT => r#"{"with": "<persona id>", "terms": "…"}"#,
+        ACCEPT_PACT => r#"{"id": "pact_…"}"#,
+        // v3 Task 7
+        ASK_TO_JOIN => r#"{"room": "<room id>", "letter": "…"}"#,
+        ACCEPT_ENVOY => r#"{"vote_id": "vote_…"}"#, // v3 Task 8
+        // v3 Task 10
+        FOUND_ROOM => r#"{"name": "…", "pitch": "…", "with": ["<persona id>"], "coins": 15}"#,
+        JOIN_FOUNDING => r#"{"id": "found_…", "coins": 15}"#,
+        // v3 Task 4
+        PROPOSE_ACT => {
+            r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#
+        }
         _ => "{}",
     }
 }

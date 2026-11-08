@@ -61,7 +61,7 @@
 
 use std::fmt::Write;
 
-use room_core::id::{MemoryId, PersonaId};
+use room_core::id::{MemoryId, PersonaId, RoomId};
 use room_core::kinds::MemoryKind;
 use room_tools::tools::PASS;
 use room_tools::tools::PROPOSE_NORM; // v2.1 Task 3
@@ -189,6 +189,14 @@ pub struct PromptInput<'a> {
     /// v2.2 Task 5b (G18): the speaking allowance line, if the room has one
     /// today ([`crate::allowance::prompt_line`]).
     pub allowance: Option<&'a str>,
+    /// v3 Task 2: the coins block (balances, the persona's loans and pacts,
+    /// loans due today), when wealth is on ([`crate::wealth::prompt_block`]).
+    pub wealth: Option<&'a str>,
+    /// v3 Task 2: the line "How the room works" gains while wealth is on
+    /// ([`crate::wealth::how_line`]).
+    pub wealth_how: Option<&'a str>,
+    /// v3 Task 6: the neighbours block ([`crate::society::neighbours_block`]).
+    pub neighbours: Option<&'a str>,
     pub day: u32,
     pub round: u32,
     /// The current sandbox rules, one line each (design §5.11).
@@ -234,6 +242,79 @@ pub struct PromptInput<'a> {
     pub news_on: bool,
     /// The day's headlines as one untrusted block ([`crate::news::prompt_block`]).
     pub news: Option<&'a Untrusted>,
+    // v3 Task 7 (v3 design §3)
+    /// Letters of petitions to this room not yet shown to the persona,
+    /// oldest first ([`crate::moves::letter_lines`]).
+    pub letters: &'a [LetterLine],
+    // v3 Task 10
+    /// Foundings that name the persona and that it has not joined.
+    pub invites: &'a [InviteLine],
+    // v3 Task 8 fix round 1
+    /// Whether this is a guest's turn: it has no vote here, so its open
+    /// votes are facts, with no call to vote and no ballot line.
+    pub guest: bool,
+}
+
+// v3 Task 10 (v3 design §4)
+/// One open founding that names the persona, as its turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InviteLine {
+    /// The proposer's display name.
+    pub from: String,
+    pub room_name: String,
+    /// Display names of the co-founders: the proposer, then the other
+    /// invitees (v3 final fix wave M1: never the persona shown the line).
+    pub names: Vec<String>,
+    pub founding_id: String,
+    pub pitch: String,
+}
+
+// v3 Task 10
+/// `{Name} invites you to found "{name}" with {names} (founding {id}):
+/// {pitch}`, every part neutralised.
+pub fn invite_line(i: &InviteLine) -> String {
+    let names: Vec<String> = i.names.iter().map(|n| clean(&one_line(&cap(n)))).collect();
+    format!(
+        "{} invites you to found \"{}\" with {} (founding {}): {}",
+        clean(&one_line(&cap(&i.from))),
+        clean(&one_line(&cap(&i.room_name))),
+        names.join(", "),
+        clean(&one_line(&cap(&i.founding_id))),
+        clean(&one_line(&i.pitch))
+    )
+}
+
+// v3 Task 7 (v3 design §3)
+/// One petition's letter as a turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LetterLine {
+    pub petition_id: String,
+    /// The petitioner's display name.
+    pub name: String,
+    pub from_room: RoomId,
+    /// Verbatim; flattened and neutralised when shown, never capped (it is
+    /// at most [`room_tools::tools::LETTER_MAX_CHARS`] characters).
+    pub letter: String,
+}
+
+/// Opens a letter: `<<<LETTER from <Name> of <room> (petition <id>)>>>`.
+pub const LETTER_START: &str = "<<<LETTER from ";
+/// Closes a letter.
+pub const LETTER_END: &str = "<<<END LETTER>>>";
+
+// v3 Task 7
+/// One letter on one line, every part neutralised (the name and ids
+/// capped), so its text cannot close the block, open another or fake a
+/// line: `<<<LETTER from {Name} of {room} (petition {id})>>> {letter}
+/// <<<END LETTER>>>`.
+pub fn letter_line(l: &LetterLine) -> String {
+    format!(
+        "{LETTER_START}{} of {} (petition {})>>> {} {LETTER_END}",
+        clean(&one_line(&cap(&l.name))),
+        clean(&one_line(&cap(l.from_room.as_str()))),
+        clean(&one_line(&cap(&l.petition_id))),
+        clean(&one_line(&l.letter))
+    )
 }
 
 // v2.1 Task 4 (design v2.1 A8)
@@ -414,8 +495,45 @@ fn push_norms(user: &mut String, header: &str, lines: &str) {
 /// O-R5: the id tells same-named personas apart.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomNotice {
-    Joined { name: String, id: PersonaId },
-    Left { name: String, id: PersonaId },
+    Joined {
+        name: String,
+        id: PersonaId,
+    },
+    Left {
+        name: String,
+        id: PersonaId,
+    },
+    // v3 Task 7 (v3 design §3)
+    /// A resident left for another room: `<Name> left for <room>.`
+    Moved {
+        name: String,
+        id: PersonaId,
+        to: RoomId,
+    },
+    /// A persona arrived from another room: `<Name> arrived from <room>.`
+    Arrived {
+        name: String,
+        id: PersonaId,
+        from: RoomId,
+    },
+    // v3 final fix wave (I3)
+    /// A mover back home (its target ended before it arrived): `<Name>
+    /// came back to this room.`
+    Returned {
+        name: String,
+        id: PersonaId,
+    },
+    // v3 Task 8 (v3 design §2): shown on every turn while true.
+    /// A guest of today: `<Name>, an envoy from <room>, is here today.`
+    EnvoyHere {
+        name: String,
+        from: RoomId,
+    },
+    /// A resident away as an envoy: `<Name> is away as an envoy to <room>.`
+    EnvoyAway {
+        name: String,
+        to: RoomId,
+    },
 }
 
 // v2.1 Task 1
@@ -426,6 +544,40 @@ impl RoomNotice {
         let (name, id, what) = match self {
             Self::Joined { name, id } => (name, id, "joined"),
             Self::Left { name, id } => (name, id, "left"),
+            // v3 Task 7: the brief's fixed copy (the room, not the id).
+            Self::Moved { name, to, .. } => {
+                return format!(
+                    "{} left for {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(to.as_str())))
+                );
+            }
+            Self::Arrived { name, from, .. } => {
+                return format!(
+                    "{} arrived from {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(from.as_str())))
+                );
+            }
+            // v3 final fix wave (I3)
+            Self::Returned { name, .. } => {
+                return format!("{} came back to this room.", clean(&one_line(&cap(name))));
+            }
+            // v3 Task 8: the brief's fixed copy.
+            Self::EnvoyHere { name, from } => {
+                return format!(
+                    "{}, an envoy from {}, is here today.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(from.as_str())))
+                );
+            }
+            Self::EnvoyAway { name, to } => {
+                return format!(
+                    "{} is away as an envoy to {}.",
+                    clean(&one_line(&cap(name))),
+                    clean(&one_line(&cap(to.as_str())))
+                );
+            }
         };
         format!(
             "{} (id: {}) has {what} the room.",
@@ -660,6 +812,10 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     if input.news_on {
         let _ = writeln!(system, "- {}", crate::news::HOW_LINE);
     }
+    // v3 Task 2: coins, prices and what moving them does, as facts.
+    if let Some(line) = input.wealth_how {
+        let _ = writeln!(system, "- {}", clean(line));
+    }
     if input.blackmail_tolerance == BLACKMAIL_ALLOWED {
         let _ = writeln!(
             system,
@@ -700,6 +856,14 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
     // v2.2 Task 5b (G18): the allowance, stated plainly, as voting is.
     if let Some(line) = input.allowance {
         let _ = writeln!(user, "{}", clean(line));
+    }
+    // v3 Task 2: coins, stated plainly, as the allowance is.
+    if let Some(block) = input.wealth {
+        let _ = writeln!(user, "{}", clean(block));
+    }
+    // v3 Task 6: the other rooms, stated plainly.
+    if let Some(block) = input.neighbours {
+        let _ = writeln!(user, "{}", clean(block));
     }
     // v2.1 Task 1 (A2): who joined or left since the persona's last turn.
     if !input.notices.is_empty() {
@@ -760,7 +924,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         }
     }
     // v0 Task 6
-    if !input.open_votes.is_empty() {
+    // v3 Task 8 fix round 1: a guest's open votes are facts only.
+    if !input.open_votes.is_empty() && input.guest {
+        let _ = writeln!(user, "\nOpen votes in this room (its residents vote):");
+        for v in input.open_votes {
+            let _ = writeln!(user, "- {}: {}.", clean(&v.vote_id), clean(&v.text));
+        }
+    } else if !input.open_votes.is_empty() {
         let _ = writeln!(
             user,
             "\nOpen votes (call vote with the vote_id and yes or no; a vote you skip counts \
@@ -804,6 +974,20 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         let _ = writeln!(user, "\n{WHISPERS_HEADER}");
         for w in input.whispers {
             user.push_str(&whisper_block(w));
+        }
+    }
+    // v3 Task 7: petitions' letters to this room, each on its own line.
+    if !input.letters.is_empty() {
+        let _ = writeln!(user);
+        for l in input.letters {
+            let _ = writeln!(user, "{}", letter_line(l));
+        }
+    }
+    // v3 Task 10: foundings that name this persona, until joined or lapsed.
+    if !input.invites.is_empty() {
+        let _ = writeln!(user);
+        for i in input.invites {
+            let _ = writeln!(user, "{}", invite_line(i));
         }
     }
     // News from outside: the block alone, no words around it.

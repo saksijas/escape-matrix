@@ -29,6 +29,14 @@ pub mod prefix {
     pub const NOTE: &str = "note";
     // v2.1 Task 3: room norms.
     pub const NORM: &str = "norm";
+    // v3 Task 1: cross-room moves, envoys, petitions, foundings, loans, pacts.
+    pub const MOVE: &str = "move";
+    pub const ENVOY: &str = "envoy";
+    pub const PETITION: &str = "petition";
+    pub const FOUNDING: &str = "found";
+    pub const LOAN: &str = "loan";
+    pub const PACT: &str = "pact";
+    pub const TRANSFER: &str = "xfer";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].

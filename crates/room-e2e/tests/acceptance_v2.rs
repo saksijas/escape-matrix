@@ -250,6 +250,7 @@ fn engines(p: &Process, cfg: &OuterConfig, plan: &[Plan]) -> Vec<Engine> {
             )
             .unwrap(),
             Plan::Ended { room } => panic!("{room} ended"),
+            Plan::Found { room } => panic!("{room} was founded"), // v3 Task 9
         })
         .collect()
 }
@@ -270,7 +271,7 @@ async fn run(h: &Harness, cfg: &OuterConfig, days: u32, first: bool) {
             rooms().into_iter().map(Plan::Continue).collect::<Vec<_>>()
         );
     }
-    let ends = run_rooms(engines(&p, cfg, &plan), Some(days), hour(h)).await;
+    let ends = run_rooms(engines(&p, cfg, &plan), Some(days), hour(h), None).await;
     completed(&ends);
     drop(ends);
     // The sentinel keys reached the provider (so "never recorded" below is

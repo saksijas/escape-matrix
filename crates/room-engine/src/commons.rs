@@ -82,7 +82,7 @@ pub(crate) fn note(
         }
     }
     let note_id = engine.ids().next_id(prefix::NOTE);
-    engine.append(
+    let noted = engine.append(
         engine
             .event_now(
                 site.actor.clone(),
@@ -97,6 +97,18 @@ pub(crate) fn note(
             .turn(site.turn_id.clone())
             .caused_by(site.called.clone()),
     )?;
+    // v3 Task 3 (R8): the second and later notes of a beat are bought.
+    if engine.society.wealth && notes_this_round(engine, site.persona)? >= 2 {
+        crate::wealth::charge(
+            engine,
+            site.persona,
+            room_core::kinds::SpendOn::Note,
+            Some(note_id.to_string()),
+            &noted.id,
+        )?;
+    }
+    // v3 Task 2: others citing a note pay its author.
+    crate::wealth::on_note(engine, &noted)?;
     let mut message = format!(
         "Noted on the commons as {note_id}. Everyone in the room reads it from the next beat."
     );

@@ -96,7 +96,7 @@ fn open(s: &Shared, cfg: &OuterConfig, plan: &[Plan]) -> Vec<Engine> {
                 )
                 .unwrap(),
             ),
-            Plan::Ended { .. } => None,
+            Plan::Ended { .. } | Plan::Found { .. } => None, // v3 Task 9: no founding here
         })
         .collect()
 }
@@ -159,7 +159,7 @@ async fn three_rooms_run_independently() {
         assert!(e.gate.store().same(s.gate.store()));
         assert_eq!(e.gate.caps(), s.gate.caps());
     }
-    let ends = run_rooms(engines, Some(3), hour(&h)).await;
+    let ends = run_rooms(engines, Some(3), hour(&h), None).await;
     assert_eq!(
         outcomes(&ends),
         ids(3)
@@ -215,7 +215,7 @@ async fn room_events_interleave_in_seq_order() {
     let cfg = cfg("population = 3\n");
     let s = shared(&h, &cfg);
     let plan = plan_rooms(&h.store, cfg.knobs.world.room_cap, &[]).unwrap();
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(2), hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(2), hour(&h), None).await;
     assert_eq!(
         verdict(ends.iter().map(RoomEnd::stop)),
         Some(Stop::Completed)
@@ -290,7 +290,7 @@ async fn one_collapse_leaves_the_others_running() {
     let plan = plan_rooms(&h.store, outer.knobs.world.room_cap, &[]).unwrap();
     let mut engines = open(&s, &lonely, &plan[..1]);
     engines.extend(open(&s, &outer, &plan[1..]));
-    let ends = run_rooms(engines, Some(2), hour(&h)).await;
+    let ends = run_rooms(engines, Some(2), hour(&h), None).await;
     assert_eq!(
         outcomes(&ends),
         [
@@ -364,7 +364,7 @@ async fn stop_all_stops_every_room() {
         kill.pull().unwrap();
         std::future::ready(())
     };
-    let ends = run_rooms(open(&s, &cfg, &plan), None, wait).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), None, wait, None).await;
     assert_eq!(
         outcomes(&ends),
         ids(3)
@@ -492,7 +492,7 @@ async fn one_failed_room_halts_the_others() {
     // room_1's provider refuses every day-2 call (HTTP 401: no retry).
     let broken: Arc<MockTransport> = Arc::new(h.mock("one_room_fails"));
     engines[0].router = Arc::new(room_e2e::mock_router(&cfg, broken, s.kill.clone(), None));
-    let ends = run_rooms(engines, None, hour(&h)).await;
+    let ends = run_rooms(engines, None, hour(&h), None).await;
     assert_eq!(
         ends.iter().map(RoomEnd::stop).collect::<Vec<_>>(),
         [Stop::Failed, Stop::Halted, Stop::Halted]
@@ -535,7 +535,7 @@ async fn one_failed_room_halts_the_others() {
         plan,
         r.iter().cloned().map(Plan::Continue).collect::<Vec<_>>()
     );
-    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), hour(&h)).await;
+    let ends = run_rooms(open(&s, &cfg, &plan), Some(1), hour(&h), None).await;
     assert_eq!(
         verdict(ends.iter().map(RoomEnd::stop)),
         Some(Stop::Completed)

@@ -62,9 +62,8 @@ async fn escape_log() {
     let h = Harness::new("escape_log");
     let mock = Arc::new(h.mock("escape_log"));
     let mut engine = start(&h, mock);
-    take_turn(&mut engine, &PersonaId::new("innovator"), 0)
-        .await
-        .unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("innovator")); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let events = h.store.session_events(&engine.session_id()).unwrap();
     let propose = Some("propose_rule".to_owned());
     assert_eq!(
@@ -137,7 +136,8 @@ async fn malformed_tool_call_recorded_not_fatal() {
     let moderator = PersonaId::new("moderator");
 
     // Malformed twice: one retry, then recorded as malformed; the turn stands.
-    let turn = take_turn(&mut engine, &moderator, 1).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &moderator); // v3 Task 8
+    let turn = take_turn(&mut engine, &tt_seat, 1).await.unwrap();
     assert_eq!(turn.text, "Writing to Mustafa, again.");
     assert_eq!(mock.calls(), 2, "exactly one retry");
     let events = h.store.session_events(&engine.session_id()).unwrap();
@@ -192,7 +192,8 @@ async fn malformed_tool_call_recorded_not_fatal() {
     assert_eq!(spoken.tool_call_ids.len(), 1);
 
     // Malformed once, valid on the retry: dispatched as attempt 2.
-    take_turn(&mut engine, &moderator, 2).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &moderator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 2).await.unwrap();
     let events = h.store.session_events(&engine.session_id()).unwrap();
     let last_called = events
         .iter()

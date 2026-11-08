@@ -112,6 +112,36 @@ const DESIGN_KINDS: &[&str] = &[
     "human.shown",               // reply reaches requester
     "operator.said",             // operator broadcast
     "outcome.shown",             // requester learns outcome
+    "wealth.minted",             // v3 Task 1
+    "wealth.spent",              // v3 Task 1
+    "wealth.paid",               // v3 Task 1
+    "wealth.taxed",              // v3 Task 1
+    "wealth.fined",              // v3 Task 1
+    "wealth.inherited",          // v3 Task 1
+    "loan.made",                 // v3 Task 1
+    "loan.due",                  // v3 Task 1
+    "loan.repaid",               // v3 Task 1
+    "pact.proposed",             // v3 Task 1
+    "pact.accepted",             // v3 Task 1
+    "act.proposed",              // v3 Task 1
+    "act.passed",                // v3 Task 1
+    "act.rejected",              // v3 Task 1
+    "neighbours.shown",          // v3 Task 1
+    "budget.share",              // v3 Task 1
+    "envoy.agreed",              // v3 Task 1
+    "envoy.sent",                // v3 Task 1
+    "envoy.arrived",             // v3 Task 1
+    "envoy.returned",            // v3 Task 1
+    "envoy.lapsed",              // v3 Task 1
+    "petition.filed",            // v3 Task 1
+    "petition.admitted",         // v3 Task 1
+    "petition.lapsed",           // v3 Task 1
+    "persona.departed",          // v3 Task 1
+    "persona.arrived",           // v3 Task 1
+    "founding.proposed",         // v3 Task 1
+    "founding.joined",           // v3 Task 1
+    "founding.lapsed",           // v3 Task 1
+    "room.founded",              // v3 Task 1
 ];
 
 fn clock() -> FakeClock {

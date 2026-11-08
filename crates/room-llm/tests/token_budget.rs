@@ -116,6 +116,7 @@ fn rig_at(
             usd_per_day: 5.0,
             usd_per_room_day: room_day_usd,
             room_soft_usd_per_day: room_day_usd,
+            split: false,
         },
     );
     let mock = Arc::new(MockTransport::from_fixture_json(fixture).unwrap());

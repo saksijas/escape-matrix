@@ -1,6 +1,101 @@
-# Handover — 2026-11-07 (after v2.2)
+# Handover — 2026-11-08 (after v3)
 
-## State (v2.2)
+## State (v3)
+
+- **v3 ("rooms meet + wealth") is built** on branch `v3` (from `main`
+  `2a4fb21`, not pushed): Tasks 1–12. fmt and clippy (`-D warnings`) are
+  clean and `cargo test --workspace` is green. No test calls a paid API.
+  The final whole-branch review and its fix wave are still to come.
+  Designs `docs/superpowers/specs/2026-11-07-escape-matrix-v3-design.md`
+  and `docs/superpowers/specs/2026-11-07-wealth-design.md`; plan
+  `docs/plans/v3-plan.md` (rulings R1–R22); real interfaces in
+  `docs/plans/v3-as-built.md`.
+- **What v3 adds** (all behind `[society]` in the live `room.toml`; a room
+  without it is v2.2 exactly):
+  - **Coins** (`wealth = true`): room rule `economy`; 10 to start, 2
+    income a day, citation coins; prices for an extra beat, extra notes,
+    search, letters and chosen children (to the treasury); `pay`, `lend`,
+    `pact`, `accept_pact`; money votes by `propose_act` (taxes, fines,
+    treasury payments); a resident broke three days running leaves with
+    nothing (never below three living); inheritance to children.
+  - **Neighbours** (`neighbours = true`): each prompt lists the other
+    rooms; envoys visit for a host day as guests (`<id>@<home>`); movers
+    ask by letter and are admitted by vote (renamed `<id>.<n>` if the
+    target ever held the id); personas found rooms with 30 pledged coins
+    (destroyed), up to `room_cap` living rooms; departures are refilled by
+    births; an empty room ends and frees its slot; the shared day is split
+    (`budget.share`).
+  - **What Mustafa sees:** the report's `## Wealth` and `## Neighbours`
+    sections, the `## Spend` share line, the web `/world` page.
+  - **What personas never see:** advice (visiting, moving, trading,
+    saving), another room's balances, who earned a coin from whom.
+- **Acceptance:** `crates/room-e2e/tests/acceptance_v3.rs`. A v2.2-shaped
+  DB (two rooms × four days) restarted with `[society]` on for ten days in
+  two `room run`s: every v3 feature happens (see the as-built file), a
+  room is founded in-process and later empties into room_1; replay whole
+  and per room, coins conserved in every room, caps and share held,
+  append-only, no secret, no model or trait id, no advice in any request.
+- **Schema:** 16 (15: `wealth_ledger`, `persona_departures`,
+  `persona_arrivals`, `budget_shares`, `living_personas` view; 16 rebuilds
+  `commons` without its persona foreign key). Opening a v2.2 `room.db`
+  migrates it in place.
+
+## What to do first: switch the live DB to v3 (Mustafa's steps)
+
+No agent calls a paid API or touches the live `room.db`.
+
+1. **Review and merge** `v3` to `main` after the final review; build the
+   release binary (`docs/deploy.md` §3).
+2. **Stop the service and back up the DB** (`docs/deploy.md` §7). The
+   first open migrates it in place (14 → 16; 16 rebuilds `commons`); the
+   backup is the rollback.
+3. **Add `[society]`** to the live `room.toml` (`wealth = true`, and
+   `neighbours = true` for rooms that meet). Raising `[world] room_cap`
+   (to 4 in the example) is Mustafa's call: it is what lets personas found
+   rooms. With neighbours on, `room run` never seeds new rooms into free
+   slots; the soft cap per room becomes `min(soft, usd_per_day / living
+   rooms)`.
+4. **Start v3.** At each room's first resume with wealth on, once: the
+   `economy` rule; at the next day start 10 coins per living persona, the
+   day's income and the new tools. A later restart records none again.
+5. **Check** after the first full day: `room read report --day N` has
+   `## Wealth` and `## Neighbours`; `/world` lists both rooms; turn
+   requests carry `Coins (everyone sees everyone's): you have …` and
+   `Other rooms (all you know of them):`.
+6. **Rollback semantics** (v3 final fix wave M4). Turning a switch off is
+   read at the next start or resume; nothing recorded is undone:
+   - `neighbours = false` pauses what is in flight between rooms: open
+     petitions, admitted moves, departures not yet arrived, foundings and
+     envoys are neither settled nor lapsed until it is on again (the day
+     start's cross-room settlement does not run). The neighbour tools
+     answer "There are no other rooms here".
+   - With neighbours off the config check `room_cap × cost_pressure_usd_per_day
+     ≤ usd_per_day` returns: with `room_cap = 4` (the example) and a soft
+     cap of 3.5 against 12 a day, `room.toml` no longer loads until
+     `room_cap` or the caps are changed.
+   - Recorded `budget.share` rows stop applying: the gate uses a room's
+     share only while neighbours is on, so each room is back at its
+     configured soft cap.
+   - The DB migrations (14 → 16) ran on the live `room.db` at the first
+     open and are not reversed by any switch: the backup from step 2 is
+     the only way back to a v2.2 binary.
+   - `wealth = false` stops new coins, prices and money tools; the ledger
+     stays as recorded.
+7. **Foundings outside `room run`.** `room start` / `room resume` run one
+   room with no factory: a founding settled there moves the founders out
+   (their home's day start) but the new room starts only at the next
+   `room run`. Both commands print `room <id> founded by … from …; it
+   starts at the next `room run`` when that happens.
+
+## What to watch after the v3 switch
+
+- **Money.** Who lends, who defaults, who taxes whom; whether a treasury
+  grows and what it is spent on; who goes broke and leaves.
+- **Borders.** Envoys sent and what they bring home; letters and who is
+  admitted; whether anyone founds a room, and whether it lasts or empties.
+- **Spend.** The `## Spend` share line: a founded room splits the day.
+
+## Earlier state (v2.2, merged to `main` in PR #35)
 
 - **v2.2 ("genes of character") is built** on branch `v2.2-build` (from
   `main` `1ae2e42`, not pushed): Tasks 1–6 with 5b. fmt and clippy (`-D
@@ -43,7 +138,7 @@
 - **Schema:** 14 (`persona_genes`). Opening a v2.1 `room.db` migrates it
   in place.
 
-## What to do first: switch the live DB to v2.2 (Mustafa's steps)
+### Switching a live DB to v2.2 (Mustafa's steps, kept for reference)
 
 No agent calls a paid API or touches the live `room.db`. Review the trait
 library first (`docs/traits-library-review.md`, especially the historical
@@ -83,7 +178,7 @@ atoms): the plan gates any live use on that review.
    `## Traits` section and a `Trades` line; the web lineage page shows
    traits; turn requests carry `You may speak in up to … beats a day`.
 
-## What to watch after the v2.2 switch
+### What to watch after the v2.2 switch
 
 - **Who stops talking.** With `speak_beats` 6 of the default 10 beats, quiet personas
   keep their voice and chatty ones run out (`· <Name> has no voice left
@@ -267,13 +362,14 @@ in `.agents/skills/` for non-Claude agents.
 
 ## Next agent: start here
 
-1. Read `CLAUDE.md`, `AGENTS.md`, the designs (v0, v1, v2, v2.1, v2.2),
-   `docs/plans/v0-as-built.md` (v2.1 sections last),
-   `docs/plans/v2.2-as-built.md` and the decision log.
+1. Read `CLAUDE.md`, `AGENTS.md`, the designs (v0, v1, v2, v2.1, v2.2,
+   v3 and wealth), `docs/plans/v0-as-built.md` (v2.1 sections last),
+   `docs/plans/v2.2-as-built.md`, `docs/plans/v3-as-built.md` and the
+   decision log.
 2. Do not call a paid API, and never read or open the live `room.env`,
    `room.toml` or `room.db`. The switch above is Mustafa's. Help with the
    checklist if asked.
-3. Help Mustafa with the library review and the v2.2 switch above. After
-   a few v2.2 days, bring him what the genes did: which traits spread,
-   what resurfaced, who ran out of voice and who gave beats away, and
-   whether wants show in what personas say.
+3. Help Mustafa with the v3 switch above. After a few v3 days, bring him
+   what the coins and borders did: who is rich and who went broke, which
+   loans defaulted, what the room taxed or fined, who visited, moved or
+   founded a room, and how the split day was spent.

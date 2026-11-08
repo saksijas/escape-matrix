@@ -16,6 +16,7 @@
 
 use room_core::event::Actor;
 use room_core::id::{PersonaId, TurnId, prefix};
+use room_core::kinds::SpendOn; // v3 Task 3
 use room_core::kinds::{EventKind, RoomPaused, ToolCalled, ToolResult, TurnRequested, TurnSpoken};
 use room_llm::{
     CallContext, CallKind, ChatOutcome, ChatRequest, Message, Role, RouterError, ToolCall,
@@ -74,6 +75,11 @@ use crate::philosophy;
 use room_tools::tools::REWRITE_PHILOSOPHY;
 // v2.2 Task 5b
 use room_tools::tools::GIVE_FLOOR;
+// v3 Task 2
+use room_tools::tools::{ACCEPT_PACT, LEND, PACT, PAY};
+// v3 Task 8
+use crate::envoys::Seat;
+use room_tools::tools::GUEST_TOOLS;
 
 /// Output budget for one turn (the router clamps it to the hard cap).
 pub const TURN_MAX_TOKENS: u32 = 1024;
@@ -93,13 +99,41 @@ pub struct TurnRecord {
 
 // v0 Task 6: projection reads moved to `room_store` query helpers.
 
-/// The persona's identity as the store has it now.
-fn speaker(engine: &Engine, persona_id: &PersonaId) -> Result<LivingPersona, EngineError> {
+/// The persona's identity as the store has it now (v3 Task 8: a guest's
+/// from its home).
+fn speaker(seat: &Seat, engine: &Engine) -> Result<LivingPersona, EngineError> {
     engine
         .store
         .lock()
-        .living_persona(&engine.room_id, persona_id)?
-        .ok_or_else(|| EngineError::UnknownPersona(persona_id.clone()))
+        .living_persona(&seat.home, &seat.home_id)?
+        .ok_or_else(|| EngineError::UnknownPersona(seat.id.clone()))
+}
+
+// v3 Task 8
+/// Where a turn's self is read and written: the seat's home, its id there
+/// and the home's day (a resident: this room, its id, today).
+struct SelfAt {
+    room: room_core::id::RoomId,
+    id: PersonaId,
+    day: u32,
+    guest: bool,
+}
+
+impl SelfAt {
+    fn of(engine: &Engine, seat: &Seat) -> Result<Self, EngineError> {
+        let guest = seat.is_guest();
+        let day = if guest {
+            engine.store.lock().last_started_day(&seat.home)?
+        } else {
+            engine.day
+        };
+        Ok(Self {
+            room: seat.home.clone(),
+            id: seat.home_id.clone(),
+            day,
+            guest,
+        })
+    }
 }
 
 // v0 Task 5
@@ -217,9 +251,11 @@ fn query_text(recent: &[TranscriptLine], day_summary: &str) -> String {
 /// the commons block (`shown`) compete for the same top [`K`] (R13); a
 /// note that makes it is recalled, never accessed as a memory. On a tie a
 /// memory goes first.
+#[allow(clippy::too_many_arguments)] // v3 Task 8: and the self's home
 fn inject(
     engine: &Engine,
     persona_id: &PersonaId,
+    me: &SelfAt, // v3 Task 8: where its memories live
     query: &str,
     query_vec: Option<&Embedding>,
     shown: &[String],
@@ -235,10 +271,10 @@ fn inject(
         (
             score_memories(
                 &store,
-                &engine.room_id,
-                persona_id,
+                &me.room,
+                &me.id,
                 &query,
-                engine.day,
+                me.day,
                 engine.knobs.persona.trust_decay,
             )?,
             score_notes(&store, &engine.room_id, &query, engine.day, shown, before)?,
@@ -294,10 +330,16 @@ fn inject(
     others.sort_by(|a, b| a.persona_id.cmp(&b.persona_id));
     let mut relationships = vec![];
     for p in others {
+        // v3 Task 8: a guest's memories name the host's residents qualified.
+        let about = if me.guest {
+            crate::society::qualified(&engine.room_id, &p.persona_id)
+        } else {
+            p.persona_id.clone()
+        };
         let latest = engine
             .store
             .lock()
-            .relationships_about(&engine.room_id, persona_id, &p.persona_id)?
+            .relationships_about(&me.room, &me.id, &about)?
             .into_iter()
             .next();
         let blurb = match latest {
@@ -472,13 +514,18 @@ fn recent(engine: &Engine, snap: Snapshot) -> Result<Vec<TranscriptLine>, StoreE
 /// (not living in this room; nothing recorded), or a router/store error.
 pub async fn take_turn(
     engine: &mut Engine,
-    persona_id: &PersonaId,
+    seat: &Seat, // v3 Task 8: a resident or a guest
     slot: u32,
 ) -> Result<TurnRecord, EngineError> {
     // v0 Task 6: kill switch, then a latched budget pause.
     engine.check_walls()?;
-    let speaker = speaker(engine, persona_id)?;
-    let is_moderator = persona_id.as_str() == MODERATOR_ID;
+    // v3 Task 8: every room read and event uses the seat's id here; every
+    // self read (and write) its home and its id there.
+    let persona_id = &seat.id;
+    let guest = seat.is_guest();
+    let me = SelfAt::of(engine, seat)?;
+    let speaker = speaker(seat, engine)?;
+    let is_moderator = !guest && persona_id.as_str() == MODERATOR_ID;
     let actor = if is_moderator {
         Actor::moderator(persona_id.as_str(), speaker.version)
     } else {
@@ -511,14 +558,19 @@ pub async fn take_turn(
     // v0 Task 7: minus `reflect`, which only the end-of-day call offers; a
     // `reflect` call in a turn fails plainly (final review: not an escape).
     // v0 Task 9: likewise `distill`, which only the distillation call offers.
-    let turn_tools: Vec<String> = speaker
-        .tools_allowed
-        .iter()
-        .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
-        // v0 Task 10: never on a turn (not in any birth list either).
-        .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE && t.as_str() != COMPOSE)
-        .cloned()
-        .collect();
+    let turn_tools: Vec<String> = if guest {
+        // v3 Task 8 (R9): a guest is offered exactly the guest tools.
+        GUEST_TOOLS.iter().map(|t| (*t).to_owned()).collect()
+    } else {
+        speaker
+            .tools_allowed
+            .iter()
+            .filter(|t| t.as_str() != REFLECT && t.as_str() != DISTILL)
+            // v0 Task 10: never on a turn (not in any birth list either).
+            .filter(|t| t.as_str() != BLEND && t.as_str() != MUTATE && t.as_str() != COMPOSE)
+            .cloned()
+            .collect()
+    };
     let tool_specs = schemas(&turn_tools);
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
@@ -543,7 +595,7 @@ pub async fn take_turn(
         slot,
         kind: CallKind::Turn,
     };
-    let query_vec = memory::query_vector(engine, &embed_ctx, persona_id, &query).await?;
+    let query_vec = memory::query_vector(engine, &embed_ctx, &me.room, &me.id, &query).await?;
     let commons_lines = commons::prompt_lines(engine, snap.before)?;
     let shown: Vec<String> = commons_lines.iter().map(|n| n.note_id.clone()).collect();
     // v2.1 Task 4 (A8): whispers to this persona not yet shown.
@@ -564,11 +616,17 @@ pub async fn take_turn(
     );
     // Reply reaches requester; operator broadcast: Mustafa's words not
     // yet shown, in their own block, so not also recalled.
-    let human_words = crate::delivery::prompt_lines(engine, persona_id, snap)?;
+    // v3 Task 8: Mustafa's words reach a persona at home, not as a guest.
+    let human_words = if guest {
+        vec![]
+    } else {
+        crate::delivery::prompt_lines(engine, persona_id, snap)?
+    };
     whisper_memories.extend(human_words.iter().filter_map(|w| w.memory_id().cloned()));
     let injected = inject(
         engine,
         persona_id,
+        &me,
         &query,
         query_vec.as_ref(),
         &shown,
@@ -578,59 +636,106 @@ pub async fn take_turn(
     for (memory_id, score) in &injected.accessed {
         let score = Finite::new(*score)
             .map_err(|_| EngineError::Memory(format!("{memory_id} scored a non-finite value")))?;
-        engine.append(
+        let body = EventKind::MemoryAccessed(MemoryAccessed {
+            memory_id: memory_id.clone(),
+            persona_id: me.id.clone(),
+            score,
+        });
+        // v3 Task 8 (R9): a guest's access is a fact about its self: in
+        // its home log (no host turn there).
+        let new = if guest {
+            crate::envoys::home_event(engine, &me.room, Actor::system("memory"), body)?
+        } else {
             engine
-                .event_now(
-                    Actor::system("memory"),
-                    EventKind::MemoryAccessed(MemoryAccessed {
-                        memory_id: memory_id.clone(),
-                        persona_id: persona_id.clone(),
-                        score,
-                    }),
-                )
+                .event_now(Actor::system("memory"), body)
                 .turn(turn_id.clone())
-                .caused_by(requested.id.clone()),
-        )?;
+        };
+        engine.append(new.caused_by(requested.id.clone()))?;
     }
     let injected_memory_ids: Vec<MemoryId> =
         injected.accessed.iter().map(|(id, _)| id.clone()).collect();
     // v2.1 Task 1 (A2): births and retirements since this persona's last
     // turn, plain, with no reason.
-    let notices: Vec<RoomNotice> = engine
-        .store
-        .lock()
-        .company_changes(&engine.room_id, persona_id)?
+    let company = if guest {
+        vec![] // v3 Task 8: a guest is told of nobody's comings and goings
+    } else {
+        engine
+            .store
+            .lock()
+            .company_changes(&engine.room_id, persona_id)?
+    };
+    let mut notices: Vec<RoomNotice> = company
         .into_iter()
         .map(|c| {
             // v2.1 Task 2 (O-R5): with the id.
-            if c.joined {
-                RoomNotice::Joined {
+            match (c.joined, c.room) {
+                // v3 final fix wave (I3): a mover back home.
+                (true, Some(from)) if from == engine.room_id => RoomNotice::Returned {
                     name: c.name,
                     id: c.persona_id,
-                }
-            } else {
-                RoomNotice::Left {
+                },
+                // v3 Task 7: a move names the other room.
+                (true, Some(from)) => RoomNotice::Arrived {
                     name: c.name,
                     id: c.persona_id,
-                }
+                    from,
+                },
+                (false, Some(to)) => RoomNotice::Moved {
+                    name: c.name,
+                    id: c.persona_id,
+                    to,
+                },
+                (true, None) => RoomNotice::Joined {
+                    name: c.name,
+                    id: c.persona_id,
+                },
+                (false, None) => RoomNotice::Left {
+                    name: c.name,
+                    id: c.persona_id,
+                },
             }
         })
         .collect();
+    // v3 Task 8: who is here as an envoy, and who is away as one.
+    notices.extend(crate::envoys::notices(engine, seat)?);
+    // v3 Task 7: petitions' letters to this room, once each.
+    let letters = if guest {
+        vec![] // v3 Task 8: letters are for the residents
+    } else {
+        crate::moves::letter_lines(engine, persona_id, snap.before)?
+    };
+    // v3 Task 10: foundings that name this persona (residents only).
+    let invites = if guest {
+        vec![]
+    } else {
+        crate::founding::invitation_lines(engine, persona_id)?
+    };
     // v2.1 Task 3 (A7): the norms in force.
     let norm_lines = norms::prompt_lines(engine)?;
     // News from outside: the day's headline, if one arrived.
     let news = crate::news::prompt_block(engine)?;
     // v2.2 Task 5b (G17–G19): the expressed want, and the allowance.
-    let want = crate::genotype::want_line(engine, persona_id, &speaker.philosophy)?;
+    let want = crate::genotype::want_line_in(engine, &me.room, &me.id, &speaker.philosophy)?; // v3 Task 8
     let allowance = crate::allowance::prompt_line(engine, persona_id, &tool_names)?;
+    // v3 Task 2: the coins block and the "How the room works" line.
+    let wealth = if guest {
+        crate::wealth::guest_block(engine, seat)? // v3 Task 8 (R20)
+    } else {
+        crate::wealth::prompt_block(engine, persona_id)?
+    };
+    let wealth_how = crate::wealth::how_line(engine)?;
+    let neighbours = crate::society::neighbours_block(engine)?; // v3 Task 6
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
         name: &speaker.name,
         version: speaker.version,
         philosophy: &speaker.philosophy,
-        want: want.as_deref(),           // v2.2 Task 5b
-        allowance: allowance.as_deref(), // v2.2 Task 5b
+        want: want.as_deref(),             // v2.2 Task 5b
+        allowance: allowance.as_deref(),   // v2.2 Task 5b
+        wealth: wealth.as_deref(),         // v3 Task 2
+        wealth_how: wealth_how.as_deref(), // v3 Task 2
+        neighbours: neighbours.as_deref(), // v3 Task 6
         day: engine.day,
         round: engine.round,
         rules_table: &rules,
@@ -652,6 +757,9 @@ pub async fn take_turn(
         human_words: &human_words,        // reply reaches requester
         news_on: engine.news_per_day > 0, // news from outside
         news: news.as_ref(),
+        letters: &letters, // v3 Task 7
+        invites: &invites, // v3 Task 10
+        guest,             // v3 Task 8 fix round 1
     });
     let ctx = CallContext {
         actor: actor.clone(),
@@ -680,7 +788,9 @@ pub async fn take_turn(
     let mut outcome = call_model(engine, &ctx, role, req.clone(), Some(&turn_id)).await?;
     // Reply reaches requester: the call carried Mustafa's words (and,
     // requester learns outcome, his decisions).
-    crate::delivery::mark_shown(engine, persona_id, &turn_id, &human_words)?;
+    if !guest {
+        crate::delivery::mark_shown(engine, persona_id, &turn_id, &human_words)?;
+    }
 
     // Review Focus 2: unreadable tool JSON → one retry, told what was wrong.
     let mut attempt = 1;
@@ -745,7 +855,10 @@ pub async fn take_turn(
         // this call does not offer (`reflect`, `distill`: end of day only)
         // is a plain failure, not an escape attempt. Names outside the
         // allowlist still go to the gateway (unknown tool / denied).
-        if !turn_tools.contains(&call.name) && speaker.tools_allowed.contains(&call.name) {
+        // v3 Task 8: a guest's home tools are not its tools here (the
+        // gateway denies them as for anyone).
+        if !guest && !turn_tools.contains(&call.name) && speaker.tools_allowed.contains(&call.name)
+        {
             engine.append(
                 engine
                     .event_now(
@@ -787,11 +900,48 @@ pub async fn take_turn(
         } else {
             0
         };
+        // v3 Task 3 (R2): a letter costs coins; a persona that cannot pay
+        // is refused before the gateway, so nothing is queued.
+        if call.name == CONTACT_USER
+            && let Some(price) = crate::wealth::price(engine, SpendOn::Email)?
+        {
+            let have = crate::wealth::spendable(engine, persona_id)?; // fix round 1
+            if have < i64::from(price) {
+                engine.append(
+                    engine
+                        .event_now(
+                            Actor::system(GATEWAY_ACTOR),
+                            EventKind::ToolResult(ToolResult {
+                                call_id: call_id.clone(),
+                                tool: call.name.clone(),
+                                outcome: room_core::kinds::ToolOutcome::Failed,
+                                result: json!({
+                                    "message": format!(
+                                        "contact_user costs {price} coins; you have {have}"
+                                    )
+                                }),
+                                untrusted: false,
+                                error: None,
+                            }),
+                        )
+                        .turn(turn_id.clone())
+                        .caused_by(called.id),
+                )?;
+                tool_call_ids.push(call_id);
+                continue;
+            }
+        }
         // v1 Task 4
         let notes = if call.name == NOTE_COMMONS {
             commons::notes_this_round(engine, persona_id)?
         } else {
             0
+        };
+        // v3 Task 3 (R8): free note plus as many as the persona can pay for.
+        let note_limit = if call.name == NOTE_COMMONS && !guest {
+            crate::wealth::note_limit(engine, persona_id, notes)?
+        } else {
+            1 // v3 Task 8: a guest buys nothing abroad
         };
         let dispatch = gateway.dispatch(
             &**engine.ids(),
@@ -801,6 +951,7 @@ pub async fn take_turn(
                 arguments: call.arguments.as_ref(),
                 emails_today: emails,
                 notes_this_round: notes, // v1 Task 4
+                note_limit,              // v3 Task 3
             },
         );
         if let Some(record) = dispatch.record {
@@ -809,12 +960,20 @@ pub async fn take_turn(
             } else {
                 Actor::system(GATEWAY_ACTOR)
             };
-            engine.append(
+            let is_request = matches!(
+                record,
+                room_tools::gateway::GatewayRecord::ActionRequested(_)
+            );
+            let recorded = engine.append(
                 engine
                     .event_now(by, record.into_event_kind())
                     .turn(turn_id.clone())
                     .caused_by(called.id.clone()),
             )?;
+            // v3 Task 3: a queued letter is paid for.
+            if call.name == CONTACT_USER && is_request {
+                crate::wealth::charge(engine, persona_id, SpendOn::Email, None, &recorded.id)?;
+            }
         }
         // v0 Task 11: web search runs here (untrusted, priced, capped).
         let mut untrusted = false;
@@ -881,6 +1040,66 @@ pub async fn take_turn(
                 };
                 crate::allowance::give(engine, &site, args, speaking_now)?
             }
+            // v3 Task 2: coins between personas, decided here.
+            (GatewayOutcome::Deferred, Some(args))
+                if [PAY, LEND, PACT, ACCEPT_PACT, room_tools::tools::PROPOSE_ACT]
+                    .contains(&call.name.as_str()) =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                match call.name.as_str() {
+                    PAY => crate::wealth::pay(engine, &site, args)?,
+                    LEND => crate::wealth::lend(engine, &site, args)?,
+                    PACT => crate::wealth::pact(engine, &site, args)?,
+                    room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
+                    _ => crate::wealth::accept_pact(engine, &site, args)?,
+                }
+            }
+            // v3 Task 10: founding a room, pledging coins.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::FOUND_ROOM
+                    || call.name == room_tools::tools::JOIN_FOUNDING =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                if call.name == room_tools::tools::FOUND_ROOM {
+                    crate::founding::found_room(engine, &site, args)?
+                } else {
+                    crate::founding::join_founding(engine, &site, args)?
+                }
+            }
+            // v3 Task 8: consent to go as an envoy.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::ACCEPT_ENVOY =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                crate::envoys::accept(engine, &site, args)?
+            }
+            // v3 Task 7: a petition to another room, filed in its log.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::ASK_TO_JOIN =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                crate::moves::ask_to_join(engine, &site, args)?
+            }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {
                 let site = CallSite {
@@ -916,7 +1135,7 @@ pub async fn take_turn(
                 }),
             )
             .turn(turn_id.clone())
-            .caused_by(called.id);
+            .caused_by(called.id.clone());
         result_event.cost = cost; // v0 Task 11: a search's price
         match reservation {
             // v1 Task 2: the result carries the search's cost; its settle
@@ -927,6 +1146,11 @@ pub async fn take_turn(
             None => {
                 engine.append(result_event)?;
             }
+        }
+        // v3 Task 3: an answered search is paid for (the pre-check in
+        // `search::run` guarantees the balance).
+        if call.name == WEB_SEARCH && outcome_kind == room_core::kinds::ToolOutcome::Ok {
+            crate::wealth::charge(engine, persona_id, SpendOn::WebSearch, None, &called.id)?;
         }
         tool_call_ids.push(call_id);
     }
@@ -952,7 +1176,7 @@ pub async fn take_turn(
         }
         None => response.text.clone(),
     };
-    engine.append(
+    let spoken = engine.append(
         engine
             .event_now(
                 actor,
@@ -968,6 +1192,14 @@ pub async fn take_turn(
             .turn(turn_id.clone())
             .caused_by(outcome.response_event),
     )?;
+    // v3 Task 3 (R8): words beyond the free beats are bought; silence, a
+    // pass and pure tool use cost nothing.
+    if engine.society.wealth && !guest && !text.is_empty() && !crate::beat::is_silent_text(&text) {
+        let bought = crate::allowance::ledger(engine)?.is_some_and(|l| l.of(persona_id).left < 0);
+        if bought {
+            crate::wealth::charge(engine, persona_id, SpendOn::Beat, None, &spoken.id)?;
+        }
+    }
     Ok(TurnRecord {
         turn_id,
         persona_id: persona_id.clone(),
@@ -988,7 +1220,11 @@ pub(crate) async fn call_model(
     // v2 Task 1 (D48): a persona-owned call goes to the persona's gene;
     // every other call (and a persona without a gene) keeps its role.
     let gene = match (&ctx.persona, ctx.kind.uses_gene()) {
-        (Some(p), true) => engine.store.lock().persona_gene(&engine.room_id, p)?,
+        (Some(p), true) => {
+            // v3 Task 8: a guest's model is its home's gene.
+            let (room, id) = crate::envoys::self_of(engine, p)?;
+            engine.store.lock().persona_gene(&room, &id)?
+        }
         _ => None,
     };
     let route = match gene {

@@ -103,6 +103,7 @@ async fn budget_wall() {
             usd_per_day: 1.0,
             usd_per_room_day: 1.0,
             room_soft_usd_per_day: 1.0,
+            split: false,
         },
     );
 

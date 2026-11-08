@@ -26,6 +26,8 @@ pub struct ChildWish {
     pub event_id: EventId,
     pub persona_id: PersonaId,
     pub with: PersonaId,
+    // v3 Task 3 (R7): the wisher's offer toward the birth price, if any.
+    pub coins: Option<u32>,
 }
 
 /// A living persona with its current version (`living_personas` ⋈
@@ -1095,6 +1097,11 @@ pub struct CompanyChange {
     pub name: String,
     /// v2.1 Task 2 (O-R5): who, so same-named personas are told apart.
     pub persona_id: PersonaId,
+    // v3 Task 7
+    /// The other room of a move: where an arrival came from (`joined`), or
+    /// where a departure went (not `joined`); `None` for a birth or a
+    /// retirement.
+    pub room: Option<RoomId>,
 }
 
 // v0 Task 10
@@ -1346,12 +1353,18 @@ impl Store {
                      AND persona_id = ?2), 0), \
                  COALESCE((SELECT MIN(event_seq) FROM turns WHERE session_id = ?1), \
                      9223372036854775807)) AS after) \
-             SELECT p.event_seq, 1, p.name, p.persona_id FROM personas p, w \
+             SELECT p.event_seq, 1, p.name, p.persona_id, \
+                 (SELECT a.from_room FROM persona_arrivals a WHERE a.event_seq = p.event_seq) \
+                 FROM personas p, w \
                  WHERE p.session_id = ?1 AND p.persona_id != ?2 AND p.event_seq > w.after \
              UNION ALL \
-             SELECT s.event_seq, 0, p.name, p.persona_id FROM persona_status s, w \
+             SELECT s.event_seq, 0, p.name, p.persona_id, NULL FROM persona_status s, w \
                  JOIN personas p ON p.session_id = s.session_id AND p.persona_id = s.persona_id \
                  WHERE s.session_id = ?1 AND s.persona_id != ?2 AND s.event_seq > w.after \
+             UNION ALL \
+             SELECT d.event_seq, 0, p.name, p.persona_id, d.to_room FROM persona_departures d, w \
+                 JOIN personas p ON p.session_id = d.session_id AND p.persona_id = d.persona_id \
+                 WHERE d.session_id = ?1 AND d.persona_id != ?2 AND d.event_seq > w.after \
              ORDER BY 1",
         )?;
         let rows = stmt.query_map([room.as_str(), persona.as_str()], |r| {
@@ -1359,6 +1372,7 @@ impl Store {
                 joined: r.get::<_, i64>(1)? == 1,
                 name: r.get(2)?,
                 persona_id: PersonaId::new(r.get::<_, String>(3)?), // v2.1 Task 2
+                room: r.get::<_, Option<String>>(4)?.map(RoomId::new), // v3 Task 7
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1582,7 +1596,8 @@ impl Store {
     pub fn child_wishes_on(&self, room: &RoomId, day: u32) -> Result<Vec<ChildWish>, StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT id, json_extract(json, '$.payload.persona_id'), \
-             json_extract(json, '$.payload.with') FROM events \
+             json_extract(json, '$.payload.with'), \
+             json_extract(json, '$.payload.coins') FROM events \
              WHERE session_id = ?1 AND kind = 'child.wished' \
              AND json_extract(json, '$.day') = ?2 ORDER BY seq",
         )?;
@@ -1591,6 +1606,7 @@ impl Store {
                 event_id: EventId::new(r.get::<_, String>(0)?),
                 persona_id: PersonaId::new(r.get::<_, String>(1)?),
                 with: PersonaId::new(r.get::<_, String>(2)?),
+                coins: r.get::<_, Option<u32>>(3)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -46,6 +46,7 @@
 use room_core::config::{ModelRef, Pool, SeedMemories};
 use room_core::event::{Actor, By, ByKind, NewEvent, Provenance};
 use room_core::id::{EventId, MemoryId, PersonaId, prefix};
+use room_core::kinds::SpendOn; // v3 Task 3
 use room_core::kinds::{
     BirthKind, EventKind, MemoryKind, MemoryWritten, ModelOrigin, Mutation, PersonaBorn,
     PersonaSeated, PersonaVersioned, ReflectionFailed,
@@ -456,6 +457,9 @@ enum Made {
 struct Chosen {
     first: EventId,
     second: EventId,
+    // v3 Task 3 (R7): each wisher's offer toward the price, if it made one.
+    first_coins: Option<u32>,
+    second_coins: Option<u32>,
 }
 
 /// A child of `a` and `b`: the forced blend, then the whole birth and its
@@ -598,12 +602,15 @@ async fn child_of(
             generation,
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             // v2.1 Task 2 (O-R4): and the room's tools.
-            tools_allowed: room_tools::tools::with_room_tools(
-                &STANDARD_TOOLS
-                    .iter()
-                    .map(|t| (*t).to_owned())
-                    .collect::<Vec<_>>(),
-            ),
+            tools_allowed: crate::society::born_tools(
+                engine,
+                room_tools::tools::with_room_tools(
+                    &STANDARD_TOOLS
+                        .iter()
+                        .map(|t| (*t).to_owned())
+                        .collect::<Vec<_>>(),
+                ),
+            ), // v3 Task 2
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -845,6 +852,8 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Chosen {
                 first: first.event_id.clone(),
                 second: w.event_id.clone(),
+                first_coins: first.coins, // v3 Task 3
+                second_coins: w.coins,    // v3 Task 3
             },
         ));
     }
@@ -911,6 +920,12 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             lapse(engine, &a, &b, &wished, why)?;
             continue;
         }
+        // v3 Task 3 (R7): the parents pay before the blend; a shortfall
+        // lapses the wish with nothing spent.
+        if let Err(why) = pay_for_child(engine, &a, &b, &wished)? {
+            lapse(engine, &a, &b, &wished, format!("{LAPSE_PRICE}: {why}"))?;
+            continue;
+        }
         let index = engine.store.lock().births_on(&room, day)?;
         let why = match child_of(
             engine,
@@ -923,6 +938,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
         .await
         {
             Ok(Made::Born(id)) => {
+                crate::wealth::pay_child(engine, &id, &wished.second)?; // v3 Task 3
                 born = Some(id);
                 continue;
             }
@@ -940,7 +956,8 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Err(EngineError::Paused { reason })
                 if engine.budget_hold().is_some() && !engine.is_halted() =>
             {
-                lapse(
+                // v3 Task 3; v3 final fix wave (M2): one write.
+                refund_and_lapse(
                     engine,
                     &a,
                     &b,
@@ -954,9 +971,94 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             }
             Err(e) => return Err(e),
         };
-        lapse(engine, &a, &b, &wished, why)?;
+        refund_and_lapse(engine, &a, &b, &wished, why)?; // v3 Task 3; final fix wave (M2)
     }
     Ok(born)
+}
+
+// v3 Task 3 (R7)
+/// The reason prefix of a wish that lapsed on the price.
+pub const LAPSE_PRICE: &str = "price";
+
+// v3 Task 3 (R7)
+/// What a chosen birth costs each parent. The first wisher pays
+/// `min(offer, birth)` and the second what is left, which it must have
+/// offered; both must be able to pay. Nothing is recorded unless both
+/// can pay (checked beforehand, then the first is charged, then the second).
+/// `Ok(Err(why))`: the wish lapses. `Ok(Ok((a, b)))`: what each paid (0, 0
+/// without wealth).
+fn pay_for_child(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+) -> Result<Result<(u32, u32), String>, EngineError> {
+    if !engine.society.wealth {
+        return Ok(Ok((0, 0)));
+    }
+    let Some(eco) = crate::wealth::economy(engine)? else {
+        return Ok(Ok((0, 0)));
+    };
+    let default = eco.birth / 2;
+    let first_pays = wished.first_coins.unwrap_or(default).min(eco.birth);
+    let owed = eco.birth - first_pays;
+    let offered = wished.second_coins.unwrap_or(default);
+    if offered < owed {
+        return Ok(Err(format!(
+            "{b} offered {offered} of the {owed} still owed after {a} paid {first_pays}"
+        )));
+    }
+    // Fix round 1: a resumed tick (a halt, a kill, a crash between the two
+    // charges) reuses what this wish already paid and charges the rest.
+    let cause = &wished.second;
+    let day = engine.day;
+    let room = engine.room_id.clone();
+    let already: Vec<PersonaId> = engine
+        .store
+        .lock()
+        .events_on_day(&room, &["wealth.spent"], day)?
+        .into_iter()
+        .filter(|e| e.caused_by.as_ref() == Some(cause))
+        .filter_map(|e| match e.body {
+            EventKind::WealthSpent(s) if s.on == SpendOn::Birth => Some(s.by),
+            _ => None,
+        })
+        .collect();
+    let shares = [(a, first_pays), (b, owed)];
+    for (who, share) in shares {
+        if already.contains(who) {
+            continue;
+        }
+        let have = crate::wealth::try_balance(engine, who)?;
+        if have < i64::from(share) {
+            return Ok(Err(format!("{who} could not pay {share}: has {have}")));
+        }
+    }
+    for (who, share) in shares {
+        if !already.contains(who) {
+            crate::wealth::charge_amount(engine, who, SpendOn::Birth, share, None, cause)?;
+        }
+    }
+    Ok(Ok((first_pays, owed)))
+}
+
+// v3 Task 3 (R7)
+/// A wish that lapsed after its parents paid (a failed or clamped blend)
+/// gives the coins back from the treasury, so a lapse spends nothing.
+/// v3 final fix wave (M2): the refunds ([`crate::wealth::refund_events`]:
+/// what is still owed, at most what the treasury holds) and the lapse are
+/// one write, so a crash cannot leave a refund without its lapse.
+fn refund_and_lapse(
+    engine: &mut Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+    reason: String,
+) -> Result<(), EngineError> {
+    let mut events = crate::wealth::refund_events(engine, &[a, b], &wished.second)?;
+    events.push(lapse_event(engine, a, b, wished, reason));
+    engine.store.lock().append_all(events)?;
+    Ok(())
 }
 
 // v2 Task 5
@@ -1069,17 +1171,27 @@ fn lapse(
     wished: &Chosen,
     reason: String,
 ) -> Result<(), EngineError> {
+    engine.append(lapse_event(engine, a, b, wished, reason))?;
+    Ok(())
+}
+
+// v3 final fix wave (M2)
+/// The `child.wish_lapsed` [`lapse`] appends, unappended.
+fn lapse_event(
+    engine: &Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+    reason: String,
+) -> room_core::event::NewEvent {
     let body = EventKind::ChildWishLapsed(ChildWishLapsed {
         a: a.clone(),
         b: b.clone(),
         reason,
     });
-    engine.append(
-        engine
-            .event_now(actor(), body)
-            .caused_by(wished.second.clone()),
-    )?;
-    Ok(())
+    engine
+        .event_now(actor(), body)
+        .caused_by(wished.second.clone())
 }
 
 fn clone(
@@ -1133,7 +1245,7 @@ fn clone(
             inherited_memory_ids: notes.iter().map(|m| m.memory_id.clone()).collect(),
             // v1 Task 4 (D5): a clone is a new birth, so it gets the
             // commons tool even when its original was born without it.
-            tools_allowed: with_commons(&row.tools_allowed),
+            tools_allowed: crate::society::born_tools(engine, with_commons(&row.tools_allowed)), // v3 Task 2
             model, // v2 Task 2
             model_origin,
             seeds: vec![],
@@ -1289,6 +1401,18 @@ async fn immigrant(
     single_seed(engine, cause, &a, gene, why).map(Some)
 }
 
+// v3 Task 10
+/// The day-1 immigrant of a room founded by two: the immigrant path
+/// (including the mixed newcomer), seeded as any refill birth, caused by
+/// the room's `room.started`.
+pub async fn immigrant_for_founding(
+    engine: &mut Engine,
+    cause: EventId,
+) -> Result<Option<PersonaId>, EngineError> {
+    let index = engine.store.lock().births_on(&engine.room_id, engine.day)?;
+    immigrant(engine, Some(cause), index).await
+}
+
 /// The v1 immigrant: `seed` as-is, recorded with `seeds: [seed]` and why
 /// it is not a mix.
 fn single_seed(
@@ -1309,7 +1433,10 @@ fn single_seed(
             parents: vec![],
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
-            tools_allowed: room_tools::tools::with_room_tools(&seed.tools_allowed), // v2.1 Task 2 (O-R4)
+            tools_allowed: crate::society::born_tools(
+                engine,
+                room_tools::tools::with_room_tools(&seed.tools_allowed),
+            ), // v2.1 Task 2 (O-R4); v3 Task 2
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene, // v2 Task 2
             seeds: vec![seed.id.clone()],
@@ -1366,7 +1493,7 @@ async fn mixed(
             generation: 0,
             inherited_memory_ids: Vec::<MemoryId>::new(),
             // Both seeds' tools; a new birth always gets the commons.
-            tools_allowed: with_commons(&tools),
+            tools_allowed: crate::society::born_tools(engine, with_commons(&tools)), // v3 Task 2
             model_origin: gene.as_ref().map(|_| ModelOrigin::Immigrant),
             model: gene,
             seeds: vec![a.id.clone(), b.id.clone()],

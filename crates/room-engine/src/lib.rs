@@ -10,7 +10,11 @@ pub mod turn;
 // v0 Task 5
 pub mod tools;
 // v0 Task 6 (v2.1 Task 7: the chair is retired)
+pub mod acts; // v3 Task 4
 pub mod day;
+pub mod envoys; // v3 Task 8
+pub mod founding; // v3 Task 9
+pub mod moves; // v3 Task 7
 pub mod rules;
 pub mod votes;
 // v0 Task 7
@@ -60,3 +64,6 @@ pub mod beat;
 pub mod allowance;
 // Reply reaches requester; operator broadcast
 pub mod delivery;
+// v3 Task 2
+pub mod society;
+pub mod wealth;

@@ -478,7 +478,7 @@ pub fn ended_reason(store: &Store, room: &RoomId) -> Result<Option<(String, u32)
 /// it does. Reaching `--days` is a run limit (ruling D19): the room stays
 /// alive for `room resume`; so do a kill and a park.
 pub fn run_rooms(engines: Vec<Engine>, days: Option<u32>) -> Result<Vec<RoomEnd>, String> {
-    run_rooms_mailing(engines, days, None)
+    run_rooms_mailing(engines, days, None, None)
 }
 
 // v1 Task 8 (D36)
@@ -492,10 +492,12 @@ pub struct ServiceOutbox {
 /// [`run_rooms`] with the outbox polled beside the rooms every
 /// `outbox::POLL_SECONDS`, and once more when they end. Prints one line
 /// per send and per poll error; never the recipient or a credential.
+/// v3 Task 9: `factory` starts rooms founded during the run (`room run`).
 pub fn run_rooms_mailing(
     engines: Vec<Engine>,
     days: Option<u32>,
     outbox: Option<ServiceOutbox>,
+    factory: Option<room_engine::rooms::RoomFactory>,
 ) -> Result<Vec<RoomEnd>, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -511,7 +513,7 @@ pub fn run_rooms_mailing(
             Wait::Budget => budget_poll,
         })
     };
-    let rooms = room_engine::rooms::run_rooms(engines, days, wait);
+    let rooms = room_engine::rooms::run_rooms(engines, days, wait, factory); // v3 Task 9
     // v1 Task 8
     let ends = match &outbox {
         None => rt.block_on(rooms),
@@ -575,6 +577,10 @@ fn print_end(end: &RoomEnd) -> Result<(), String> {
         Ok(DayOutcome::Collapsed) => {
             println!("room {room} ended: collapsed after day {}", days()?);
         }
+        // v3 Task 7 (R13)
+        Ok(DayOutcome::Emptied) => {
+            println!("room {room} ended: empty after day {}", days()?);
+        }
         Ok(DayOutcome::Killed) => eprintln!(
             "room {room} stopped: the kill switch is pulled ({}); \
              `room resume` releases it (recorded) and continues",
@@ -611,8 +617,17 @@ pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
     let Some(end) = ends.into_iter().next() else {
         return Err("no room ran".into());
     };
+    // v3 final fix wave (M5): a founding settled here (no factory) starts
+    // only at the next `room run`; say so.
+    if let Some(engine) = &end.engine {
+        let lines = room_engine::founding::waiting_lines(&engine.store.lock())
+            .map_err(|e| e.to_string())?;
+        for line in lines {
+            println!("{line}");
+        }
+    }
     match end.stop() {
-        Stop::Completed | Stop::Collapsed => Ok(Exit::Ok),
+        Stop::Completed | Stop::Collapsed | Stop::Emptied => Ok(Exit::Ok), // v3 Task 7
         Stop::Killed => Ok(Exit::Killed),
         Stop::Parked => Ok(Exit::Paused),
         Stop::Failed | Stop::Halted => Err(format!("room {} stopped", end.room_id)),
@@ -630,7 +645,7 @@ pub fn run_exit(stops: Vec<Stop>) -> CmdResult {
     match room_engine::rooms::verdict(stops) {
         None => Err("no room to run".into()),
         Some(Stop::Completed) => Ok(Exit::Ok),
-        Some(Stop::Collapsed) => Ok(Exit::Ended),
+        Some(Stop::Collapsed | Stop::Emptied) => Ok(Exit::Ended), // v3 Task 7
         Some(Stop::Killed) => Ok(Exit::Killed),
         Some(Stop::Parked) => Ok(Exit::Paused),
         Some(Stop::Failed | Stop::Halted) => Err(format!(

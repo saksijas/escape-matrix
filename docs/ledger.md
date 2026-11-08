@@ -11,6 +11,7 @@ line under it. Actuals come from git timestamps, not memory.
 | v1 — rooms and contact | 10 | 10 | built + reviewed on `v1-build`; final review fixes done |
 | v2 — varied minds (model gene, supervisor, mixed newcomers, chosen parenthood) | 7 | 7 | built + reviewed on `v2-build`; final review fixes done; PR open |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
+| v3 — rooms meet + wealth (`docs/plans/v3-plan.md`; the milestone the roadmap now calls v3) | 12 | 12 | built, task-reviewed and final-reviewed on `v3`; PR open, not merged |
 
 Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
 
@@ -165,3 +166,17 @@ with v0 actuals.
 - **In parallel:** PRs #32 (stagnation 5 days), #33 (reply reaches the requester, `room say`) and #34 (outcome delivery) were built and shipped.
 - **Tests:** 473 → 549.
 - **Lesson:** the smoke test on a copy of the live DB caught I1, which every task-level test had missed, because only real long-lived personas made the visible change obvious.
+
+## v3 (rooms meet + wealth)
+
+**Estimate (2026-11-07, `docs/plans/v3-plan.md`, copied here unchanged):** 12 tasks (1 kinds/migration/switch 45 min, 2 wealth core 60, 3 prices 45, 4 money votes 40, 5 survival 40, 6 neighbours/split 45, 7 moving 60, 8 envoys 90, 9 founded runtime 60, 10 founding 45, 11 report/`/world` 35, 12 acceptance/docs 75). **About 11 h including reviews, plus about 1.5 h for the final whole-branch review and fix wave.** Order 1 → 2 → {3, 4, 5, 6} → 7 → {8, 9} → 10 → 11 → 12.
+
+**Actual (from git, 2026-11-08 01:55 CET; Tasks 1–12, final review not yet run).** The first build commit `93f7621` landed at 2026-11-07 21:10 and Task 12's commit at about 01:55, a span of about 4 h 45 min in one session (the design and plan commits, 20:12–20:48, came before). Tasks ran sequentially, one implementer and one review each.
+- **Fix rounds:** 6 of 12 tasks needed one (1, 2, 3, 8, 9, 11); none needed a second.
+- **Tests:** 549 → 636 test cases passing (`cargo test --workspace`, 111 test binaries).
+- **Against the estimate:** about 4 h 45 min against about 11 h for Tasks 1–12; the final review and fix wave are still to be added.
+- **Lessons:**
+  - Mock keys cannot tell two rooms or two scenarios apart: one list per room (and one fixture per scenario) in every multi-room fixture.
+  - A 14-day three-room acceptance on the mock runs in under a minute and produces a 7 MB golden; probing the run's event dump to fix ids (global vote, petition, note counters) was faster than predicting them.
+- **Final review (added 2026-11-08 02:40 CET):** whole-branch review on the most capable model → "with fixes": I1 a founded room's name could inject a line into other rooms' prompts, I2 a stale `budget.share` kept capping rooms after `neighbours` was turned off, I3 a mover whose target collapsed before the arrival was lost with its coins. One fix wave (`83c25b4`) fixed all three plus five minors; the scoped re-review was clean. Tests 636 → 642. A dry run on a copy of the live `room.db` (no model calls) migrated 14 → 16 with every row kept and both rooms replaying equal.
+- **Total:** about 6 h 20 min from the first design commit (20:12) to the fix wave (02:33), against about 12.5 h estimated.

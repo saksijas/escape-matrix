@@ -71,6 +71,7 @@ fn gate_caps() -> GateCaps {
         usd_per_day: 5.0,
         usd_per_room_day: 2.0,
         room_soft_usd_per_day: 2.0,
+        split: false,
     }
 }
 
@@ -1048,6 +1049,7 @@ async fn failed_call_counts_estimated_cost() {
         usd_per_day: 75.0,
         usd_per_room_day: 75.0,
         room_soft_usd_per_day: 75.0,
+        split: false,
     });
     w.router
         .chat(&w.gate, &ctx(5), "persona", request())

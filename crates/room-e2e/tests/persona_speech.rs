@@ -65,7 +65,8 @@ async fn persona_speech() {
     let mut engine = start(&h, &cfg, mock.clone(), None);
 
     let innovator = PersonaId::new("innovator");
-    let turn = take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    let turn = take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     assert_eq!(turn.text, "I am here.");
     assert_eq!(turn.persona_id, innovator);
     assert!(turn.tool_calls.is_empty());
@@ -240,7 +241,8 @@ async fn kill_before_turn_stops() {
     engine.kill.pull().unwrap();
 
     let innovator = PersonaId::new("innovator");
-    let err = take_turn(&mut engine, &innovator, 0).await.unwrap_err();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    let err = take_turn(&mut engine, &tt_seat, 0).await.unwrap_err();
     assert!(matches!(err, EngineError::Killed), "{err:?}");
     let events = h.store.events(None).unwrap();
     let last = events.last().unwrap();
@@ -249,7 +251,8 @@ async fn kill_before_turn_stops() {
     assert!(!events.iter().any(|e| e.body.name() == "turn.requested"));
     assert_eq!(mock.calls(), 0, "the mock was called after the kill");
 
-    let again = take_turn(&mut engine, &innovator, 1).await.unwrap_err();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    let again = take_turn(&mut engine, &tt_seat, 1).await.unwrap_err();
     assert!(matches!(again, EngineError::Killed), "{again:?}");
     assert_eq!(
         h.store.events(None).unwrap().len(),
@@ -271,9 +274,8 @@ async fn clamped_turn_pauses_room() {
     let mock = Arc::new(h.mock("persona_speech"));
     let mut engine = start(&h, &cfg, mock.clone(), None);
 
-    let err = take_turn(&mut engine, &PersonaId::new("moderator"), 0)
-        .await
-        .unwrap_err();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &PersonaId::new("moderator")); // v3 Task 8
+    let err = take_turn(&mut engine, &tt_seat, 0).await.unwrap_err();
     let EngineError::Paused { reason } = &err else {
         panic!("{err:?}")
     };

@@ -395,6 +395,16 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         );
     }
 
+    // v3 Task 5: the wealth section, only in a room with an `economy`.
+    if let Some(section) = wealth_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
+    // v3 Task 11: the neighbours, right after the wealth.
+    if let Some(section) = neighbours_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
     // v2 Task 6 (design v2 §5.5, D46): the minds, after the count
     // sections. Only in a room with a pool or a gene, so reports of rooms
     // without either stay byte-identical.
@@ -433,6 +443,14 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             && e.actor.id == EVOLUTION_ACTOR
     };
     let mut vote_rule: BTreeMap<String, String> = BTreeMap::new();
+    // v3 Task 5: a typed act's vote is named by its act, not "?".
+    let acts: BTreeMap<String, String> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ActProposed(a) => Some((a.vote_id.to_string(), act_label(&a.act))),
+            _ => None,
+        })
+        .collect();
     for e in events {
         // v2.1 Task 3 (A7): a norm proposal's vote is on the norm.
         if let EventKind::NormProposed(n) = &e.body {
@@ -449,6 +467,10 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             }
             let what = match (&v.rule, &v.question) {
                 (Some(rule), _) => rule.clone(),
+                // v3 Task 5: an act proposal's vote is on its act.
+                (None, None) if acts.contains_key(v.vote_id.as_str()) => {
+                    acts[v.vote_id.as_str()].clone()
+                }
                 (None, Some(q)) => format!("question \"{}\"", flat(q)),
                 _ => "?".to_owned(),
             };
@@ -848,6 +870,19 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         _ => {
             let _ = writeln!(out, "- caps: not recorded");
         }
+    }
+    // v3 Task 6 (R15): the share in force that day.
+    let share = window.iter().rev().find_map(|e| match &e.body {
+        EventKind::BudgetShare(b) => Some(b),
+        _ => None,
+    });
+    if let Some(b) = share {
+        let _ = writeln!(
+            out,
+            "- Soft cap {} (split over {} rooms)",
+            cap_usd(b.share_usd.get()),
+            b.living_rooms
+        );
     }
     Ok(out)
 }
@@ -1609,4 +1644,499 @@ fn cut_off(raw: &str) -> bool {
         .and_then(Value::as_str)
         == Some("length")
         || v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens")
+}
+
+// v3 Task 5
+/// A short label for an act proposal, for the report's vote lines.
+fn act_label(act: &room_core::kinds::Act) -> String {
+    use room_core::kinds::Act;
+    match act {
+        Act::SendEnvoy { persona, to_room } => format!("act: send {persona} to {to_room}"),
+        Act::Admit { petition } => format!("act: admit petition {}", flat(petition)),
+        Act::Tax { rate, from, to } => {
+            format!("act: tax {} of {} to {}", rate.get(), name(from), name(to))
+        }
+        Act::Fine {
+            persona, amount, ..
+        } => format!("act: fine {persona} {amount}"),
+        Act::SpendTreasury { to, amount, .. } => {
+            format!("act: pay {to} {amount} from the treasury")
+        }
+    }
+}
+
+// v3 Task 5
+/// The Gini coefficient of `xs` (negatives as 0), 0 for none or all zero.
+pub fn gini(xs: &[i64]) -> f64 {
+    let mut v: Vec<f64> = xs.iter().map(|x| (*x).max(0) as f64).collect();
+    let n = v.len() as f64;
+    let sum: f64 = v.iter().sum();
+    if v.is_empty() || sum <= 0.0 {
+        return 0.0;
+    }
+    v.sort_by(f64::total_cmp);
+    let weighted: f64 = v
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (i as f64 + 1.0) * x)
+        .sum();
+    (2.0 * weighted) / (n * sum) - (n + 1.0) / n
+}
+
+// v3 Task 5
+/// `## Wealth` for `day`, from the log and the ledger only; `None` in a
+/// room without an `economy` rule (so older reports stay byte-identical).
+pub fn wealth_section(
+    store: &Store,
+    room: &RoomId,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    if store
+        .current_rule(room, crate::wealth::ECONOMY_RULE)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let end_seq = store.day_ended_seq(room, day)?.unwrap_or(i64::MAX);
+    // The day's rows and events are those recorded after the previous
+    // `day.ended` and before this one's.
+    let lo_seq = if day > 1 {
+        store.day_ended_seq(room, day - 1)?.unwrap_or(0)
+    } else {
+        0
+    };
+    let balances = store.balances_before(room, end_seq)?;
+    let retired = store.retired_personas(room)?;
+    let gone: BTreeSet<String> = retired
+        .iter()
+        .filter(|r| r.day < day)
+        .map(|r| r.persona_id.to_string())
+        .collect();
+    let change: BTreeMap<String, i64> = store
+        .ledger_rows(room, None)?
+        .into_iter()
+        .filter(|r| r.event_seq > lo_seq && r.event_seq < end_seq) // v3 Task 11
+        .fold(BTreeMap::new(), |mut m, r| {
+            *m.entry(r.account).or_default() += r.delta;
+            m
+        });
+    // v3 Task 11: nothing recorded at or after the day's `day.ended` (a
+    // guest's payment can land in this log late, under this day), so the
+    // section renders the same later.
+    let before_end = |e: &Event| i64::try_from(e.seq).is_ok_and(|s| s < end_seq);
+    let on_day = |kinds: &[&str]| -> Result<Vec<Event>, room_store::StoreError> {
+        Ok(store
+            .society_events(kinds, Some(room))?
+            .into_iter()
+            .filter(|e| before_end(e) && i64::try_from(e.seq).is_ok_and(|s| s > lo_seq))
+            .collect())
+    };
+    let pname = |id: &str| {
+        store
+            .persona_row(room, &room_core::id::PersonaId::new(id))
+            .ok()
+            .flatten()
+            .map_or_else(String::new, |r| flat(&r.name))
+    };
+    let mut out = String::from("\n## Wealth\n\n");
+    out.push_str("| Persona | Id | Coins | Change today |\n|---|---|---|---|\n");
+    let mut residents: Vec<(String, i64)> = vec![];
+    for (account, coins) in &balances {
+        let Some(id) = account.strip_prefix("p:") else {
+            continue;
+        };
+        if gone.contains(id) {
+            continue;
+        }
+        residents.push((id.to_owned(), *coins));
+        let _ = writeln!(
+            out,
+            "| {} | {id} | {coins} | {:+} |",
+            pname(id),
+            change.get(account).copied().unwrap_or(0)
+        );
+    }
+    let treasury = balances.get("treasury").copied().unwrap_or(0);
+    let _ = writeln!(out, "\nTreasury: {treasury}.");
+    let coins: Vec<i64> = residents.iter().map(|(_, c)| *c).collect();
+    let _ = writeln!(out, "\nGini of residents' balances: {:.3}", gini(&coins));
+
+    out.push_str("\n### Biggest transfers\n\n");
+    let mut paid: Vec<(u32, String)> = on_day(&["wealth.paid"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p) => Some((
+                p.amount,
+                format!(
+                    "{} → {}: {} coins ({})",
+                    acct(&p.from),
+                    acct(&p.to),
+                    p.amount,
+                    flat(&p.memo)
+                ),
+            )),
+            _ => None,
+        })
+        .collect();
+    paid.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let top: Vec<String> = paid.into_iter().take(3).map(|(_, l)| l).collect();
+    list(&mut out, &top);
+
+    // Loans: made up to the end of the day, not repaid by then.
+    let loans: Vec<_> = store
+        .events_up_to_day(room, &["loan.made", "loan.repaid"], day)?
+        .into_iter()
+        .filter(&before_end) // v3 Task 11
+        .collect();
+    let repaid: BTreeSet<String> = loans
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::LoanRepaid(r) => Some(r.loan_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let (mut open, mut defaulted) = (vec![], vec![]);
+    for e in &loans {
+        if let EventKind::LoanMade(l) = &e.body
+            && !repaid.contains(&l.loan_id)
+        {
+            let line = format!(
+                "{} lent {} {} coins, due day {}",
+                l.lender, l.borrower, l.amount, l.due_day
+            );
+            if l.due_day < day {
+                defaulted.push(line)
+            } else {
+                open.push(line)
+            }
+        }
+    }
+    out.push_str("\n### Loans open\n\n");
+    list(&mut out, &open);
+    out.push_str("\n### Loans defaulted\n\n");
+    list(&mut out, &defaulted);
+
+    out.push_str("\n### Pacts\n\n");
+    let pacts: Vec<String> = on_day(&["pact.proposed", "pact.accepted"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PactProposed(p) => Some(format!("{} proposed to {}", p.by, p.with)),
+            EventKind::PactAccepted(p) => Some(format!("{} accepted {}", p.by, p.pact_id)),
+            _ => None,
+        })
+        .collect();
+    list(&mut out, &pacts);
+
+    out.push_str("\n### Taxes, fines and treasury spending\n\n");
+    let all_day = store.session_events(&SessionId::new(room.as_str()))?;
+    let acts: BTreeMap<String, String> = all_day
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ActProposed(a) => Some((a.vote_id.to_string(), act_label(&a.act))),
+            _ => None,
+        })
+        .collect();
+    let mut money: Vec<String> =
+        on_day(&["act.passed", "wealth.taxed", "wealth.fined", "wealth.spent"])?
+            .iter()
+            .filter_map(|e| match &e.body {
+                EventKind::ActPassed(p) => {
+                    acts.get(p.vote_id.as_str()).map(|a| format!("passed {a}"))
+                }
+                EventKind::WealthTaxed(t) => Some(format!(
+                    "tax on {} levied: {} to the treasury",
+                    name(&t.from),
+                    t.treasury
+                )),
+                EventKind::WealthFined(f) => Some(format!(
+                    "{} fined {} of {} asked",
+                    f.persona, f.taken, f.asked
+                )),
+                _ => None,
+            })
+            .collect();
+    money.dedup();
+    list(&mut out, &money);
+
+    out.push_str("\n### Ended the day broke\n\n");
+    let mut broke = vec![];
+    for (id, coins) in &residents {
+        if *coins <= 0 {
+            let n = crate::wealth::streak_in(
+                store,
+                room,
+                &room_core::id::PersonaId::new(id.as_str()),
+                day,
+            )?;
+            broke.push(format!("{id}: {coins} coins, {n} day(s) running"));
+        }
+    }
+    for r in retired.iter().filter(|r| r.day == day) {
+        let id = r.persona_id.as_str();
+        if r.reason.starts_with("broke") && !residents.iter().any(|(p, _)| p == id) {
+            let n = crate::wealth::streak_in(store, room, &r.persona_id, day)?;
+            broke.push(format!("{id}: 0 coins, {n} day(s) running"));
+        }
+    }
+    list(&mut out, &broke);
+
+    out.push_str("\n### Broke retirements and inheritances\n\n");
+    let leavers: Vec<String> = on_day(&["persona.retired", "wealth.inherited"])?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaRetired(r) if r.reason.starts_with("broke") => {
+                Some(format!("{} left the room with nothing", r.persona_id))
+            }
+            EventKind::WealthInherited(i) => Some(format!(
+                "{}'s {} coins: children {}, treasury {}",
+                i.from,
+                i.amount,
+                if i.children.is_empty() {
+                    "none".to_owned()
+                } else {
+                    i.children
+                        .iter()
+                        .map(|(k, v)| format!("{k} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+                i.treasury
+            )),
+            _ => None,
+        })
+        .collect();
+    list(&mut out, &leavers);
+
+    out.push_str("\n### Citation income\n\n");
+    let mut cites: BTreeMap<String, u32> = BTreeMap::new();
+    for e in on_day(&["wealth.minted"])? {
+        if let EventKind::WealthMinted(m) = &e.body
+            && m.why == room_core::kinds::MintWhy::Citation
+            && let room_core::kinds::Account::Persona(p) = &m.to
+        {
+            *cites.entry(p.to_string()).or_default() += m.amount;
+        }
+    }
+    let cites: Vec<String> = cites
+        .into_iter()
+        .map(|(p, n)| format!("{p}: {n}"))
+        .collect();
+    list(&mut out, &cites);
+    Ok(Some(out))
+}
+
+// v3 Task 5
+/// An account as the report names it: `treasury` or the persona's id.
+fn acct(a: &room_core::kinds::Account) -> String {
+    match a {
+        room_core::kinds::Account::Treasury => "treasury".to_owned(),
+        room_core::kinds::Account::Persona(p) => p.to_string(),
+    }
+}
+
+// v3 Task 11
+/// Letters in the report are cut to this many characters.
+const LETTER_REPORT_CHARS: usize = 200;
+
+// v3 Task 11
+/// `## Neighbours` for `day`: what crossed the room's border (envoys,
+/// moves, letters, foundings) and the budget share in force. Read from the
+/// room's own log only, up to the day's cut, so it renders the same later.
+/// `None` in a room whose log shows no neighbours (no `budget.share` and no
+/// `neighbours.shown`), so older reports stay byte-identical.
+pub fn neighbours_section(
+    store: &Store,
+    room: &RoomId,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    let all = store.session_events(&SessionId::new(room.as_str()))?;
+    let cut = all
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == day))
+        .unwrap_or(all.len());
+    let events = &all[..cut];
+    if !events.iter().any(|e| {
+        matches!(
+            &e.body,
+            EventKind::BudgetShare(_) | EventKind::NeighboursShown(_)
+        )
+    }) {
+        return Ok(None);
+    }
+    let config: Option<OuterConfig> = store
+        .room_row(room)?
+        .and_then(|r| serde_json::from_value(r.config).ok());
+    let every = config
+        .as_ref()
+        .map_or(1, |c| c.knobs.world.report_every_days.max(1));
+    let from = day.saturating_sub(every - 1).max(1);
+    // Every event belongs to exactly one report: the first whose
+    // `day.ended` comes after it (so one that lands in the log after day
+    // N ended, from another room, shows in day N+1's report).
+    let lo = events
+        .iter()
+        .rev()
+        .find(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day + 1 == from))
+        .map_or(0, |e| e.seq);
+    let window: Vec<&Event> = events.iter().filter(|e| e.seq > lo).collect();
+    let pname = |id: &str| {
+        store
+            .persona_row(room, &room_core::id::PersonaId::new(id))
+            .ok()
+            .flatten()
+            .map_or_else(|| flat(id), |r| flat(&r.name))
+    };
+    let who = |id: &str| format!("{} ({})", pname(id), flat(id));
+    let letter = |t: &str| {
+        let cut: String = t.chars().take(LETTER_REPORT_CHARS).collect();
+        flat(&cut)
+    };
+    let (mut sent, mut back, mut received, mut lapsed) = (vec![], vec![], vec![], vec![]);
+    let (mut left, mut arrived) = (vec![], vec![]);
+    let (mut letters_out, mut letters_in) = (vec![], vec![]);
+    let (mut admitted, mut petitions_lapsed) = (vec![], vec![]);
+    let mut foundings = vec![];
+    for e in &window {
+        match &e.body {
+            EventKind::EnvoySent(s) => sent.push(format!(
+                "{} to {}, day {}",
+                who(s.persona.as_str()),
+                s.to_room,
+                e.day.unwrap_or(day)
+            )),
+            EventKind::EnvoyReturned(r) => back.push(format!(
+                "{} from {}, host day {}",
+                who(r.persona.as_str()),
+                r.host,
+                r.host_day
+            )),
+            EventKind::EnvoyArrived(a) => received.push(format!(
+                "{} ({}) from {}, host day {}",
+                flat(&a.name),
+                flat(a.guest_id.as_str()),
+                a.from_room,
+                a.day
+            )),
+            EventKind::EnvoyLapsed(l) => {
+                lapsed.push(format!("{}: {}", who(l.persona.as_str()), flat(&l.reason)))
+            }
+            EventKind::PersonaDeparted(d) => left.push(format!(
+                "{} for {} ({}), {} coins, {}",
+                who(d.persona_id.as_str()),
+                d.to,
+                name(&d.reason),
+                d.coins,
+                d.move_id
+            )),
+            EventKind::PersonaArrived(a) => {
+                let renamed = if a.persona_id == a.from_persona_id {
+                    String::new()
+                } else {
+                    format!(" as {}", flat(a.persona_id.as_str()))
+                };
+                let was = if renamed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (was {})", flat(a.from_persona_id.as_str()))
+                };
+                arrived.push(format!(
+                    "{}{renamed} from {}{was}, {} coins",
+                    flat(&a.name),
+                    a.from_room,
+                    a.coins
+                ));
+            }
+            EventKind::PetitionFiled(p) => letters_in.push(format!(
+                "{} of {} (petition {}): {}",
+                who(p.persona.as_str()),
+                p.from_room,
+                flat(&p.petition_id),
+                letter(&p.letter)
+            )),
+            EventKind::PetitionAdmitted(a) => {
+                admitted.push(format!("{} ({})", flat(&a.petition_id), flat(&a.move_id)));
+            }
+            EventKind::PetitionLapsed(l) => {
+                petitions_lapsed.push(format!("{}: {}", flat(&l.petition_id), flat(&l.reason)));
+            }
+            EventKind::ToolCalled(c) if c.tool == "ask_to_join" => {
+                let ok = events.iter().any(|r| {
+                    matches!(&r.body, EventKind::ToolResult(t)
+                        if t.call_id == c.call_id && t.outcome == ToolOutcome::Ok)
+                });
+                if ok {
+                    letters_out.push(format!(
+                        "{} to {}: {}",
+                        who(&e.actor.id),
+                        flat(c.args["room"].as_str().unwrap_or("?")),
+                        letter(c.args["letter"].as_str().unwrap_or(""))
+                    ));
+                }
+            }
+            EventKind::FoundingProposed(f) => foundings.push(format!(
+                "proposed {} \"{}\" ({}), pledge {}",
+                flat(&f.founding_id),
+                flat(&f.name),
+                f.with.len() + 1,
+                f.pledge
+            )),
+            EventKind::FoundingJoined(j) => foundings.push(format!(
+                "joined {}: {} pledged {}",
+                flat(&j.founding_id),
+                who(j.persona.as_str()),
+                j.pledge
+            )),
+            EventKind::FoundingLapsed(l) => foundings.push(format!(
+                "lapsed {}: {}",
+                flat(&l.founding_id),
+                flat(&l.reason)
+            )),
+            EventKind::RoomFounded(f) => foundings.push(format!(
+                "founded {} \"{}\" with {} founders",
+                f.room,
+                flat(&f.name),
+                f.founders.len()
+            )),
+            EventKind::RoomStarted(s) => {
+                if let Some(f) = &s.founding {
+                    foundings.push(format!(
+                        "this room was founded from {} as \"{}\"",
+                        f.from_room,
+                        flat(&f.name)
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::from("\n## Neighbours\n");
+    let share = events.iter().rev().find_map(|e| match &e.body {
+        EventKind::BudgetShare(b) => Some(b),
+        _ => None,
+    });
+    if let Some(b) = share {
+        let _ = writeln!(
+            out,
+            "\nBudget share in force: {} a day (split over {} rooms).",
+            cap_usd(b.share_usd.get()),
+            b.living_rooms
+        );
+    }
+    for (title, lines) in [
+        ("Envoys sent out", sent),
+        ("Envoys back", back),
+        ("Envoys received", received),
+        ("Envoys lapsed", lapsed),
+        ("Left", left),
+        ("Arrived", arrived),
+        ("Letters sent", letters_out),
+        ("Letters received", letters_in),
+        ("Petitions admitted", admitted),
+        ("Petitions lapsed", petitions_lapsed),
+        ("Foundings", foundings),
+    ] {
+        let _ = writeln!(out, "\n### {title}\n");
+        list(&mut out, &lines);
+    }
+    Ok(Some(out))
 }

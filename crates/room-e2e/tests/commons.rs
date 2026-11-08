@@ -140,14 +140,17 @@ async fn commons_note_reaches_every_persona_next_turn() {
         .collect();
     assert_eq!(others.len(), 2);
 
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     // v2.1 Task 7 (A13): a note reaches the room in the next beat.
     engine.round = 2;
     for (slot, p) in (1..).zip(&others) {
-        take_turn(&mut engine, p, slot).await.unwrap();
+        let tt_seat = room_engine::envoys::Seat::resident(&engine, p); // v3 Task 8
+        take_turn(&mut engine, &tt_seat, slot).await.unwrap();
     }
     engine.round = 3;
-    take_turn(&mut engine, &innovator, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 0).await.unwrap();
     let ev = events(&h, ROOM);
 
     // One note, by the innovator, in this room; only in-room cites kept.
@@ -240,13 +243,17 @@ async fn commons_is_per_room() {
     let innovator = PersonaId::new("innovator");
     let moderator = PersonaId::new("moderator");
     // Room 1's innovator notes at slot 0, room 2's at slot 2 (other text).
-    take_turn(&mut engines[0], &innovator, 0).await.unwrap();
-    take_turn(&mut engines[1], &innovator, 2).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engines[0], &innovator); // v3 Task 8
+    take_turn(&mut engines[0], &tt_seat, 0).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engines[1], &innovator); // v3 Task 8
+    take_turn(&mut engines[1], &tt_seat, 2).await.unwrap();
     // v2.1 Task 7 (A13): heard in the next beat.
     engines[0].round = 2;
     engines[1].round = 2;
-    take_turn(&mut engines[0], &moderator, 1).await.unwrap();
-    take_turn(&mut engines[1], &moderator, 1).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engines[0], &moderator); // v3 Task 8
+    take_turn(&mut engines[0], &tt_seat, 1).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engines[1], &moderator); // v3 Task 8
+    take_turn(&mut engines[1], &tt_seat, 1).await.unwrap();
     drop(engines);
     drop(router);
     drop(gate);
@@ -295,9 +302,11 @@ async fn commons_text_cannot_forge_prompt() {
     let mut engine = start(&h, &cfg, mock);
     let innovator = PersonaId::new("innovator");
     let moderator = PersonaId::new("moderator");
-    take_turn(&mut engine, &innovator, 3).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 3).await.unwrap();
     engine.round = 2; // v2.1 Task 7: heard in the next beat
-    take_turn(&mut engine, &moderator, 1).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &moderator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 1).await.unwrap();
     let ev = events(&h, ROOM);
 
     // Recorded verbatim (record everything); neutralised only when shown.
@@ -395,6 +404,7 @@ async fn commons_starts_empty() {
         [
             "room-engine/src/chronicle.rs", // chronicler: reads, for the operator's story
             "room-engine/src/commons.rs",   // the note_commons tool, the only writer
+            "room-engine/src/wealth.rs",    // v3 Task 2: reads a note to pay its cited authors
             "room-store/src/project.rs",    // the projection (reads)
         ],
     );
@@ -421,9 +431,11 @@ async fn second_note_in_a_round_is_clamped() {
     let mock = Arc::new(h.mock("commons"));
     let mut engine = start(&h, &cfg, mock);
     let innovator = PersonaId::new("innovator");
-    take_turn(&mut engine, &innovator, 4).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 4).await.unwrap();
     engine.round = 2;
-    take_turn(&mut engine, &innovator, 4).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &innovator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 4).await.unwrap();
     let ev = events(&h, ROOM);
 
     let texts: Vec<String> = notes(&ev).into_iter().map(|n| n.text).collect();
@@ -545,7 +557,8 @@ async fn new_births_get_note_commons_living_personas_keep_theirs() {
     )
     .unwrap();
     let before = events(&h, OLD).len();
-    take_turn(&mut engine, &moderator, 9).await.unwrap();
+    let tt_seat = room_engine::envoys::Seat::resident(&engine, &moderator); // v3 Task 8
+    take_turn(&mut engine, &tt_seat, 9).await.unwrap();
     let turn: Vec<Event> = events(&h, OLD)[before..].to_vec();
     let sent: Vec<String> = turn
         .iter()

@@ -9,7 +9,8 @@
 //!
 //! The loop stops on the kill switch, a budget pause (which latches: no
 //! router call after it), or a room with fewer than two living personas
-//! (`room.collapsed`, an outcome, not an error).
+//! (`room.collapsed`, an outcome, not an error). v3 Task 7: or a room whose
+//! day start left nobody living (`room.ended {reason: empty}`).
 //!
 //! v0 Task 8: a day already started and not ended (the process stopped
 //! mid-day; see `Engine::resume`) is continued, not restarted: no second
@@ -33,6 +34,7 @@ use room_core::kinds::{DayEnded, DayStarted, EventKind, RoomCollapsed};
 use room_core::time::Timestamp;
 
 use crate::engine::{Engine, EngineError};
+use crate::envoys::Seat; // v3 Task 8
 use crate::turn::take_turn;
 use crate::{rules, votes};
 // v0 Task 7
@@ -55,6 +57,10 @@ pub enum DayOutcome {
     Killed,
     /// Fewer than two living personas; `room.collapsed` was recorded.
     Collapsed,
+    // v3 Task 7 (R13)
+    /// Nobody lives in the room after its day start settled (every resident
+    /// departed); `room.ended {reason: empty}` was recorded.
+    Emptied,
 }
 
 /// Fewer than this many living personas collapses the room.
@@ -73,6 +79,11 @@ fn stop(e: EngineError) -> Result<DayOutcome, EngineError> {
 fn collapsed(engine: &mut Engine) -> Result<bool, EngineError> {
     let living = engine.store.lock().living_personas(&engine.room_id)?.len();
     if living >= MIN_LIVING {
+        return Ok(false);
+    }
+    // v3 final fix wave (I3): a mover on its way here (departed, not yet
+    // arrived) arrives at the next day start; the room is judged then.
+    if crate::moves::arrivals_pending(engine)? {
         return Ok(false);
     }
     let body = EventKind::RoomCollapsed(RoomCollapsed {
@@ -94,12 +105,17 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
     if human::gate(engine)? {
         return Ok(DayOutcome::Paused);
     }
-    if collapsed(engine)? {
+    // v3 Task 7 (R13): with neighbours on, departures are settled and
+    // refilled at the day start first; the beat loop's check then fires
+    // only when nothing could be born.
+    if !engine.society.neighbours && collapsed(engine)? {
         return Ok(DayOutcome::Collapsed);
     }
     // v2.2 Task 5b (G18): a room with the speaking allowance grants
     // `give_floor` to whoever lacks it (founders, newborns, a live room).
     crate::allowance::grant(engine)?;
+    // v3 Task 2: the wealth tools, once per living resident.
+    crate::society::grant(engine)?;
     let day = engine.day;
     engine.round = 1;
     // v0 Task 8: a day that was started and never ended (crash, kill,
@@ -130,6 +146,20 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
                     )
                     .day(day),
             )?;
+            // v3 Task 2: seed, income, tax and loans due, right after
+            // `day.started`. v3 Task 7: moves first; a room left empty ends.
+            if crate::society::day_start(engine, &started.id)? == crate::society::DayStart::Emptied
+            {
+                return Ok(DayOutcome::Emptied);
+            }
+            // v3 Task 7 (R13): each departure of today is refilled.
+            if let Err(e) = crate::moves::refill(engine).await {
+                return stop(e);
+            }
+            // v3 Task 10: a room founded by two gets its day-1 immigrant.
+            if let Err(e) = crate::founding::day_one_immigrant(engine).await {
+                return stop(e);
+            }
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -141,6 +171,26 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             (None, Some(started.ts), std::collections::BTreeSet::new())
         }
     };
+    // v3 Task 2: a day that stopped between `day.started` and its first
+    // turn records what the day start had not (each step skips its own).
+    if let Some(seq) = started_seq
+        && spoken.is_empty()
+    {
+        let cause = engine.store.lock().event_id_at(seq)?;
+        if let Some(cause) = cause
+            && crate::society::day_start(engine, &cause)? == crate::society::DayStart::Emptied
+        {
+            return Ok(DayOutcome::Emptied); // v3 Task 7
+        }
+        // v3 Task 7 (R13): a refill a stop cut short.
+        if let Err(e) = crate::moves::refill(engine).await {
+            return stop(e);
+        }
+        // v3 Task 10
+        if let Err(e) = crate::founding::day_one_immigrant(engine).await {
+            return stop(e);
+        }
+    }
     // News from outside: a day that stopped between `day.started` and its
     // news (crash, kill) asks again before its first turn, never later.
     if started_seq.is_some() && spoken.is_empty() {
@@ -181,7 +231,25 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         crate::allowance::announce(engine)?;
         if let Some(ledger) = crate::allowance::ledger(engine)? {
             let begun = spoken.iter().any(|(b, _)| *b == beat);
-            if !begun && !living.iter().any(|p| ledger.voiced(p)) {
+            // v3 Task 3 (R8): a persona that can buy a beat is voiced.
+            let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
+            let mut anyone = false;
+            for p in &living {
+                if crate::envoys::is_away(engine, p)? {
+                    continue; // v3 Task 8 (R10)
+                }
+                let bal = if price.is_some() {
+                    crate::wealth::try_balance(engine, p)?
+                } else {
+                    0
+                };
+                anyone |= ledger.voiced_or_buys(p, bal, price);
+            }
+            // v3 Task 8: a guest with a free beat keeps the beat going.
+            for g in crate::envoys::guests_today(engine)? {
+                anyone |= ledger.voiced(&g.id);
+            }
+            if !begun && !anyone {
                 engine.round = beat.saturating_sub(1).max(1);
                 break;
             }
@@ -190,16 +258,55 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             if spoken.contains(&(beat, persona.clone())) {
                 continue;
             }
-            // v2.2 Task 5b (G18): no voice left, not called (read at its
-            // seat, so a beat given earlier in this beat counts).
-            if crate::allowance::ledger(engine)?.is_some_and(|l| !l.voiced(persona)) {
+            // v3 Task 8 (R10, Review Focus 1): away as an envoy, read at its
+            // seat, so an arrival recorded mid-beat in its host counts.
+            if crate::envoys::is_away(engine, persona)? {
                 continue;
             }
+            // v2.2 Task 5b (G18): no voice left, not called (read at its
+            // seat, so a beat given earlier in this beat counts).
+            if let Some(l) = crate::allowance::ledger(engine)? {
+                // v3 Task 3 (R8): coins buy a beat beyond the free ones.
+                let price = crate::wealth::price(engine, room_core::kinds::SpendOn::Beat)?;
+                let bal = if price.is_some() {
+                    crate::wealth::try_balance(engine, persona)?
+                } else {
+                    0
+                };
+                if !l.voiced_or_buys(persona, bal, price) {
+                    continue;
+                }
+            }
             let seat = u32::try_from(seat).unwrap_or(u32::MAX);
-            if let Err(e) = take_turn(engine, persona, seat).await {
+            let resident = Seat::resident(engine, persona); // v3 Task 8
+            if let Err(e) = take_turn(engine, &resident, seat).await {
                 return stop(e);
             }
             crate::allowance::announce(engine)?; // v2.2 Task 5b
+        }
+        // v3 Task 8 (R9): then today's guests, in arrival order, each with
+        // the host's free beats (a guest buys none abroad).
+        for (i, guest) in crate::envoys::guests_today(engine)?.iter().enumerate() {
+            if spoken.contains(&(beat, guest.id.clone())) {
+                continue;
+            }
+            let at_home = engine
+                .store
+                .lock()
+                .living_persona(&guest.home, &guest.home_id)?
+                .is_some();
+            if !at_home {
+                continue;
+            }
+            if let Some(l) = crate::allowance::ledger(engine)?
+                && !l.voiced(&guest.id)
+            {
+                continue;
+            }
+            let slot = u32::try_from(living.len() + i).unwrap_or(u32::MAX);
+            if let Err(e) = take_turn(engine, guest, slot).await {
+                return stop(e);
+            }
         }
         // A15: votes close after the beat, never inside it.
         votes::close_ready(engine)?;

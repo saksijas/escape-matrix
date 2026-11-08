@@ -56,6 +56,11 @@ pub struct GateCaps {
     pub usd_per_room_day: f64,
     /// Per room: rolling 24 h soft cap (`world.cost_pressure_usd_per_day`).
     pub room_soft_usd_per_day: f64,
+    // v3 final fix wave (I2)
+    /// Whether a room's latest `budget.share` caps its soft limit: `true`
+    /// only while `[society] neighbours` is on. With it off (a rollback), a
+    /// share recorded earlier no longer applies.
+    pub split: bool,
 }
 
 impl GateCaps {
@@ -65,6 +70,7 @@ impl GateCaps {
             usd_per_day: cfg.caps.usd_per_day,
             usd_per_room_day: cfg.caps.usd_per_room_day,
             room_soft_usd_per_day: cfg.knobs.world.cost_pressure_usd_per_day,
+            split: cfg.neighbours_on(), // v3 final fix wave (I2)
         }
     }
 }
@@ -381,12 +387,20 @@ fn checks(
         ),
         check(BudgetScope::RoomDay, caps.usd_per_room_day, room_day),
     ];
-    if caps.room_soft_usd_per_day < caps.usd_per_room_day {
-        out.push(check(
-            BudgetScope::DaySoft,
-            caps.room_soft_usd_per_day,
-            room_day,
-        ));
+    // v3 Task 6 (R15): the room's share of the shared day, when it has
+    // one, caps its soft limit. v3 final fix wave (I2): only while
+    // neighbours is on.
+    let share = if caps.split {
+        room_store::budget_share(conn, room)?
+    } else {
+        None
+    };
+    let soft = match share {
+        Some(share) => caps.room_soft_usd_per_day.min(share),
+        None => caps.room_soft_usd_per_day,
+    };
+    if soft < caps.usd_per_room_day {
+        out.push(check(BudgetScope::DaySoft, soft, room_day));
     }
     Ok(out)
 }

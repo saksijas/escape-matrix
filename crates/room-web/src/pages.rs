@@ -145,7 +145,7 @@ pub(crate) fn layout(title: &str, room: Option<&RoomId>, body: Html) -> Html {
     w!(h; "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
            <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
            <link rel=\"stylesheet\" href=\"/static/style.css\"><title>",
-       title, " · room</title></head><body><nav id=\"top\"><a href=\"/\">rooms</a><a href=\"/spend\">spend</a>");
+       title, " · room</title></head><body><nav id=\"top\"><a href=\"/\">rooms</a><a href=\"/spend\">spend</a><a href=\"/world\">world</a>");
     if let Some(r) = room {
         w!(h; "| <strong>", r, "</strong> ");
         for (path, label) in [
@@ -949,4 +949,160 @@ pub fn spend(s: &Store, _: &Params) -> Result<Html, WebError> {
     }
     h.raw("</table>");
     Ok(layout("Spend", None, h))
+}
+
+// v3 Task 11
+/// `/world`: every room in one table, the moves between them, the envoys
+/// and each room's coins. Read from the logs and the ledger only.
+pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
+    use room_core::kinds::EventKind;
+
+    let rooms = s.room_ids()?;
+    let mut h = Html::new();
+    if rooms.is_empty() {
+        h.raw("<p>room.db holds no room yet.</p>");
+        return Ok(layout("World", None, h));
+    }
+    type Coins = Vec<(String, String, i64)>;
+    let mut wealth: Vec<(RoomId, Coins)> = vec![];
+    h.raw(
+        "<h2>Rooms</h2><table><tr><th>room</th><th>name</th><th>founded from</th>\
+         <th>state</th><th>day</th><th>population</th><th>treasury</th><th>Gini</th></tr>",
+    );
+    for room in &rooms {
+        let started = s.society_events(&["room.started"], Some(room))?;
+        let founding = started.iter().find_map(|e| match &e.body {
+            EventKind::RoomStarted(r) => r.founding.clone(),
+            _ => None,
+        });
+        let from = founding
+            .as_ref()
+            .map_or_else(|| "seeded".to_owned(), |f| f.from_room.to_string());
+        let ended = s
+            .society_events(&["room.ended"], Some(room))?
+            .into_iter()
+            .find_map(|e| match e.body {
+                EventKind::RoomEnded(r) => Some(r),
+                _ => None,
+            });
+        let state = match &ended {
+            Some(r) => format!(
+                "ended ({})",
+                serde_json::to_value(r.reason)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default()
+            ),
+            None => "living".to_owned(),
+        };
+        let living = s.living_personas(room)?;
+        let balances = s.balances_before(room, i64::MAX)?;
+        let rows: Coins = living
+            .iter()
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    p.persona_id.to_string(),
+                    balances
+                        .get(&format!("p:{}", p.persona_id))
+                        .copied()
+                        .unwrap_or(0),
+                )
+            })
+            .collect();
+        let coins: Vec<i64> = rows.iter().map(|r| r.2).collect();
+        let name = s
+            .room_name(room)?
+            .or_else(|| founding.map(|f| f.name))
+            .unwrap_or_default();
+        w!(h; "<tr><td><a href=\"/rooms/", room, "\">", room, "</a></td><td>", name,
+           "</td><td>", from, "</td><td>", state, "</td><td>", s.last_started_day(room)?,
+           "</td><td>", living.len(), "</td><td>",
+           balances.get("treasury").copied().unwrap_or(0), "</td><td>",
+           format!("{:.3}", room_engine::report::gini(&coins)), "</td></tr>");
+        wealth.push((room.clone(), rows));
+    }
+    h.raw("</table>");
+
+    // Moves: the home half of every departure.
+    h.raw(
+        "<h2>Moves</h2><table><tr><th>move</th><th>who</th><th>from → to</th>\
+         <th>why</th><th>day</th></tr>",
+    );
+    let mut moves = 0;
+    for e in s.society_events(&["persona.departed"], None)? {
+        let EventKind::PersonaDeparted(d) = &e.body else {
+            continue;
+        };
+        let home = e
+            .session_id
+            .as_ref()
+            .map_or_else(String::new, ToString::to_string);
+        let who = s
+            .persona_row(&RoomId::new(home.as_str()), &d.persona_id)?
+            .map_or_else(|| d.persona_id.to_string(), |r| r.name);
+        let why = serde_json::to_value(d.reason)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        w!(h; "<tr><td>", d.move_id, "</td><td>", who, " (", d.persona_id, ")</td><td>",
+           home, " → ", d.to, "</td><td>", why, "</td><td>", d.day, "</td></tr>");
+        moves += 1;
+    }
+    h.raw("</table>");
+    if moves == 0 {
+        h.raw("<p><em>none</em></p>");
+    }
+
+    // Envoys: sent from home; the host day from the host's arrival, and
+    // whether the home recorded the return.
+    h.raw(
+        "<h2>Envoys</h2><table><tr><th>envoy</th><th>who</th><th>from → to</th>\
+         <th>host day</th><th>returned</th></tr>",
+    );
+    let arrived = s.society_events(&["envoy.arrived"], None)?;
+    let returned = s.society_events(&["envoy.returned"], None)?;
+    let mut envoys = 0;
+    for e in s.society_events(&["envoy.sent"], None)? {
+        let EventKind::EnvoySent(x) = &e.body else {
+            continue;
+        };
+        let home = e
+            .session_id
+            .as_ref()
+            .map_or_else(String::new, ToString::to_string);
+        let who = s
+            .persona_row(&RoomId::new(home.as_str()), &x.persona)?
+            .map_or_else(|| x.persona.to_string(), |r| r.name);
+        let host_day = arrived.iter().find_map(|a| match &a.body {
+            EventKind::EnvoyArrived(a) if a.envoy_id == x.envoy_id => Some(a.day.to_string()),
+            _ => None,
+        });
+        let back = returned
+            .iter()
+            .any(|r| matches!(&r.body, EventKind::EnvoyReturned(r) if r.envoy_id == x.envoy_id));
+        w!(h; "<tr><td>", x.envoy_id, "</td><td>", who, " (", x.persona, ")</td><td>",
+           home, " → ", x.to_room, "</td><td>", host_day.unwrap_or_default(), "</td><td>",
+           if back { "yes" } else { "no" }, "</td></tr>");
+        envoys += 1;
+    }
+    h.raw("</table>");
+    if envoys == 0 {
+        h.raw("<p><em>none</em></p>");
+    }
+
+    h.raw("<h2>Coins</h2>");
+    for (room, rows) in &wealth {
+        w!(h; "<h3><a href=\"/rooms/", room, "\">", room, "</a></h3>");
+        if rows.is_empty() {
+            h.raw("<p><em>nobody living</em></p>");
+            continue;
+        }
+        h.raw("<table><tr><th>name</th><th>id</th><th>coins</th></tr>");
+        for (name, id, coins) in rows {
+            w!(h; "<tr><td>", name, "</td><td>", id, "</td><td>", coins, "</td></tr>");
+        }
+        h.raw("</table>");
+    }
+    Ok(layout("World", None, h))
 }
