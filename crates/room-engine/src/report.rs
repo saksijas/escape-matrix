@@ -1698,6 +1698,13 @@ pub fn wealth_section(
         return Ok(None);
     }
     let end_seq = store.day_ended_seq(room, day)?.unwrap_or(i64::MAX);
+    // The day's rows and events are those recorded after the previous
+    // `day.ended` and before this one's.
+    let lo_seq = if day > 1 {
+        store.day_ended_seq(room, day - 1)?.unwrap_or(0)
+    } else {
+        0
+    };
     let balances = store.balances_before(room, end_seq)?;
     let retired = store.retired_personas(room)?;
     let gone: BTreeSet<String> = retired
@@ -1706,9 +1713,9 @@ pub fn wealth_section(
         .map(|r| r.persona_id.to_string())
         .collect();
     let change: BTreeMap<String, i64> = store
-        .ledger_rows(room, Some(day))?
+        .ledger_rows(room, None)?
         .into_iter()
-        .filter(|r| r.event_seq < end_seq) // v3 Task 11
+        .filter(|r| r.event_seq > lo_seq && r.event_seq < end_seq) // v3 Task 11
         .fold(BTreeMap::new(), |mut m, r| {
             *m.entry(r.account).or_default() += r.delta;
             m
@@ -1719,9 +1726,9 @@ pub fn wealth_section(
     let before_end = |e: &Event| i64::try_from(e.seq).is_ok_and(|s| s < end_seq);
     let on_day = |kinds: &[&str]| -> Result<Vec<Event>, room_store::StoreError> {
         Ok(store
-            .events_on_day(room, kinds, day)?
+            .society_events(kinds, Some(room))?
             .into_iter()
-            .filter(&before_end)
+            .filter(|e| before_end(e) && i64::try_from(e.seq).is_ok_and(|s| s > lo_seq))
             .collect())
     };
     let pname = |id: &str| {
@@ -1963,15 +1970,15 @@ pub fn neighbours_section(
         .as_ref()
         .map_or(1, |c| c.knobs.world.report_every_days.max(1));
     let from = day.saturating_sub(every - 1).max(1);
-    let window: Vec<&Event> = events
+    // Every event belongs to exactly one report: the first whose
+    // `day.ended` comes after it (so one that lands in the log after day
+    // N ended, from another room, shows in day N+1's report).
+    let lo = events
         .iter()
-        // A petition can arrive before the target's first day.started
-        // (no envelope day): it counts on the day its payload names.
-        .filter(|e| match &e.body {
-            EventKind::PetitionFiled(p) => (from..=day).contains(&p.day),
-            _ => e.day.is_some_and(|d| (from..=day).contains(&d)),
-        })
-        .collect();
+        .rev()
+        .find(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day + 1 == from))
+        .map_or(0, |e| e.seq);
+    let window: Vec<&Event> = events.iter().filter(|e| e.seq > lo).collect();
     let pname = |id: &str| {
         store
             .persona_row(room, &room_core::id::PersonaId::new(id))

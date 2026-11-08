@@ -385,3 +385,99 @@ async fn web_world_page() {
         "{w}"
     );
 }
+
+/// `(report day, kind)` of every event of `kinds` in `room`: the first day
+/// whose `day.ended` comes after it.
+fn report_day_of(h: &Harness, room: &str, kinds: &[&str]) -> Vec<(u32, room_core::event::Event)> {
+    use room_core::kinds::EventKind;
+    let log = h
+        .store
+        .session_events(&room_core::id::SessionId::new(room))
+        .unwrap();
+    let ends: Vec<(u32, u64)> = log
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::DayEnded(d) => Some((d.day, e.seq)),
+            _ => None,
+        })
+        .collect();
+    log.iter()
+        .filter(|e| kinds.contains(&e.body.name()))
+        .filter_map(|e| {
+            ends.iter()
+                .find(|(_, s)| *s > e.seq)
+                .map(|(d, _)| (*d, e.clone()))
+        })
+        .collect()
+}
+
+/// `(id -> (coins, change))` of the `## Wealth` table.
+fn wealth_rows(text: &str) -> std::collections::BTreeMap<String, (i64, i64)> {
+    let mut out = std::collections::BTreeMap::new();
+    let at = text.find("## Wealth").unwrap();
+    for line in text[at..].lines().skip(4) {
+        if !line.starts_with("| ") {
+            break;
+        }
+        let c: Vec<&str> = line.split('|').map(str::trim).collect();
+        out.insert(
+            c[2].to_owned(),
+            (c[3].parse().unwrap(), c[4].parse().unwrap()),
+        );
+    }
+    out
+}
+
+#[tokio::test]
+async fn every_event_is_in_exactly_one_report() {
+    // A payment half and a petition land in a log after its `day.ended`
+    // (the other room runs on): each shows in the first report whose
+    // cut is after it, and in no other; coins stay previous + change.
+    let h = envoyed(false).await;
+    let paid = report_day_of(&h, "room_1", &["wealth.paid"]);
+    assert_eq!(paid.len(), 1);
+    for day in 1..=3u32 {
+        let text = report_of(&h, "room_1", day);
+        assert_eq!(
+            text.contains("for the welcome"),
+            paid[0].0 == day,
+            "payment in day {day}'s report only (belongs to day {})",
+            paid[0].0
+        );
+    }
+    for room in ["room_1", "room_2"] {
+        for day in 2..=3u32 {
+            let (prev, now) = (
+                wealth_rows(&report_of(&h, room, day - 1)),
+                wealth_rows(&report_of(&h, room, day)),
+            );
+            for (id, (coins, change)) in &now {
+                if let Some((before, _)) = prev.get(id) {
+                    assert_eq!(*coins, before + change, "{room} day {day} {id}");
+                }
+            }
+        }
+    }
+    drop(h);
+
+    let h = moved(false).await;
+    let filed = report_day_of(&h, "room_2", &["petition.filed"]);
+    assert_eq!(filed.len(), 1);
+    let letter = "I keep the books.";
+    for day in 1..=3u32 {
+        assert_eq!(
+            report_of(&h, "room_2", day).contains(letter),
+            filed[0].0 == day,
+            "petition in day {day}'s report only (belongs to day {})",
+            filed[0].0
+        );
+    }
+    let arrived = report_day_of(&h, "room_2", &["persona.arrived"]);
+    assert_eq!(arrived.len(), 1);
+    for day in 1..=3u32 {
+        assert_eq!(
+            report_of(&h, "room_2", day).contains("cfo.2 from room_1"),
+            arrived[0].0 == day
+        );
+    }
+}
