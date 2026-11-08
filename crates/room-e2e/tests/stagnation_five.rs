@@ -49,7 +49,7 @@ fn v1_events() -> Vec<Event> {
 }
 
 fn resume_v1(h: &Harness) -> Engine {
-    let cfg = room_e2e::with_seeds(room_e2e::mock_config(""));
+    let cfg = room_e2e::with_seeds(room_e2e::mock_config(room_e2e::V1_FIXTURE_KNOBS));
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("upgrade_v1")), kill.clone(), None);
     Engine::resume(

@@ -674,7 +674,7 @@ async fn pre_v2_personas_can_wish() {
     let v1 = v1_copy(tmp.path());
     let old = read_jsonl(&std::fs::read(v1_dir().join("events.jsonl")).unwrap()).unwrap();
     let h = Harness::migrated("chosen_pre_v2", &v1, &old);
-    let cfg = room_e2e::with_seeds(room_e2e::mock_config(""));
+    let cfg = room_e2e::with_seeds(room_e2e::mock_config(room_e2e::V1_FIXTURE_KNOBS));
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("chosen_pre_v2")), kill.clone(), None);
     let mut engine = Engine::resume(

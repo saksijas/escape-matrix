@@ -662,7 +662,9 @@ async fn live_room_gets_speak_beats_once() {
         let db = src.path().join("main.db");
         std::fs::copy(dir.join("room.db"), &db).unwrap();
         let h = Harness::migrated("live_room_gets_speak_beats_once", &db, &old);
-        let cfg = room_e2e::with_traits(room_e2e::with_seeds(room_e2e::mock_config("")));
+        let cfg = room_e2e::with_traits(room_e2e::with_seeds(room_e2e::mock_config(
+            room_e2e::V1_FIXTURE_KNOBS,
+        )));
         let mut engine = resume(&h, &cfg, "tools_granted", ROOM_MAIN);
         // The knob's default 6, capped at the room's rounds_per_day.
         let (_, rounds) = h
@@ -694,7 +696,7 @@ async fn live_room_gets_speak_beats_once() {
         let db = src.path().join("main.db");
         std::fs::copy(dir.join("room.db"), &db).unwrap();
         let h = Harness::migrated("live_room_without_library", &db, &old);
-        let cfg = room_e2e::with_seeds(room_e2e::mock_config(""));
+        let cfg = room_e2e::with_seeds(room_e2e::mock_config(room_e2e::V1_FIXTURE_KNOBS));
         let mut engine = resume(&h, &cfg, "tools_granted", ROOM_MAIN);
         assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
         drop(engine);

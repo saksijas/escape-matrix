@@ -94,22 +94,7 @@ pub(crate) fn seed_rule_events(
     engine: &Engine,
     caused_by: &EventId,
 ) -> Vec<room_core::event::NewEvent> {
-    let mut seeds = engine.knobs.sandbox_rule_seeds();
-    // v2 Task 2 (D49): the gene knob, only when there are genes.
-    if engine.router.pool().is_some() {
-        seeds.push((
-            "model_mutation_rate".to_owned(),
-            Value::from(engine.knobs.persona.model_mutation_rate),
-        ));
-    }
-    // v2.2 Task 5b (G18): the speaking allowance, only with a library.
-    if engine.traits.is_some() {
-        seeds.push((
-            crate::allowance::RULE.to_owned(),
-            Value::from(engine.knobs.speak_beats()),
-        ));
-    }
-    seeds
+    seed_values(engine, &engine.knobs)
         .into_iter()
         .map(|(rule, value)| {
             let body = EventKind::RuleApplied(RuleApplied {
@@ -128,6 +113,109 @@ pub(crate) fn seed_rule_events(
                 .caused_by(caused_by.clone())
         })
         .collect()
+}
+
+// v3.1 Task 1: split from `seed_rule_events`, so a resume can compare
+// the room's own knobs with the live room.toml's.
+/// The `(rule, value)` pairs [`seed_rule_events`] seeds from `knobs`.
+fn seed_values(engine: &Engine, knobs: &room_core::config::RoomKnobs) -> Vec<(String, Value)> {
+    let mut seeds = knobs.sandbox_rule_seeds();
+    // v2 Task 2 (D49): the gene knob, only when there are genes.
+    if engine.router.pool().is_some() {
+        seeds.push((
+            "model_mutation_rate".to_owned(),
+            Value::from(knobs.persona.model_mutation_rate),
+        ));
+    }
+    // v2.2 Task 5b (G18): the speaking allowance, only with a library.
+    if engine.traits.is_some() {
+        seeds.push((
+            crate::allowance::RULE.to_owned(),
+            Value::from(knobs.speak_beats()),
+        ));
+    }
+    seeds
+}
+
+// v3.1 Task 1 (Mustafa 2026-11-08)
+/// The `via` of a rule.applied [`reseed`] makes.
+pub const RESEED_VIA: &str = "reseed";
+
+// v3.1 Task 1 (Mustafa 2026-11-08)
+/// room.toml is the default, a room's vote is the override. At every
+/// resume, for each rule the seed would write today: when the room's
+/// current version was written by the config (`by` `system/config`, via
+/// `seed` or [`RESEED_VIA`]: the room never voted on it), room.toml's
+/// value for it changed since that version was written, and the room
+/// holds a different value, one `rule.applied` (version + 1) by
+/// `system/config` via [`RESEED_VIA`] sets the live value.
+///
+/// "Changed since": the knob a `seed` version came from is the room's own
+/// `room.started` snapshot (`engine.knobs`), so a founded room's `population`
+/// (R18: from its founders, not the knob) is not reset while room.toml's
+/// `population` stays put; the knob a reseed came from is its own value.
+/// A rule the room does not have is not added; a value the vote path
+/// would refuse is skipped. The two stagnation-window rules are reseeded
+/// only while both are the config's, so the window stays one number.
+/// Idempotent: once applied, the room holds the live value.
+pub fn reseed(engine: &mut Engine, live: &room_core::config::RoomKnobs) -> Result<(), EngineError> {
+    let room = engine.room_id.clone();
+    let before: std::collections::BTreeMap<String, Value> =
+        seed_values(engine, &engine.knobs).into_iter().collect();
+    let by_config = |by: &[String; 3]| by[0] == "system" && by[1] == "config";
+    let (scalar, object) = WINDOW_RULES;
+    let window_ours = {
+        let s = engine.store.lock();
+        [scalar, object].iter().all(|r| {
+            s.current_rule_by(&room, r)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, _, by)| by_config(&by))
+        })
+    };
+    for (rule, value) in seed_values(engine, live) {
+        let Some((version, current, by)) = engine.store.lock().current_rule_by(&room, &rule)?
+        else {
+            continue;
+        };
+        if !by_config(&by) || current == value {
+            continue;
+        }
+        if (rule == scalar || rule == object) && !window_ours {
+            continue;
+        }
+        let knob_then = if by[2] == RESEED_VIA {
+            Some(&current)
+        } else {
+            before.get(&rule)
+        };
+        if knob_then == Some(&value) {
+            continue;
+        }
+        let patch = serde_json::json!({ "value": value });
+        if validate_room_patch(&engine.store.lock(), &room, &rule, &patch).is_err() {
+            continue;
+        }
+        let body = EventKind::RuleApplied(RuleApplied {
+            rule: rule.clone(),
+            from_version: Some(version),
+            to_version: version + 1,
+            value: value.clone(),
+            provenance: Provenance {
+                by: By {
+                    kind: ByKind::System,
+                    id: "config".into(),
+                    via: RESEED_VIA.into(),
+                },
+                reason: format!(
+                    "room.toml changed: {current} → {value} (the room never voted on this rule)"
+                ),
+                evidence: vec!["room.toml".into()],
+            },
+        });
+        engine.append(engine.event_now(Actor::system("rules"), body))?;
+    }
+    Ok(())
 }
 
 // v2.1 Task 7 (design v2.1 A12)

@@ -429,6 +429,13 @@ exports = "exports"
 kill_file = "KILL"
 "#;
 
+// v3.1 Task 1
+/// The room.toml knobs the committed v1 and main fixtures were started
+/// with (`v1_day_one`, `main_day_one`). A resume under other knobs reseeds
+/// the rules the room never voted on (v3.1 Task 1), so a test about
+/// something else resumes them under these.
+pub const V1_FIXTURE_KNOBS: &str = "[world]\npopulation = 4\nrounds_per_day = 1\n";
+
 /// A valid `room.toml` routing both roles to the mock provider, plus
 /// `knobs_toml` (e.g. `"[world]\npopulation = 2\n"`). Caps as the example.
 pub fn mock_config(knobs_toml: &str) -> OuterConfig {
