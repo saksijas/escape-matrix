@@ -19,7 +19,11 @@
 # - world.cost_pressure_usd_per_day below: rolling 24 h, one room (its
 #   daily soft cap; the room waits it out, other rooms go on).
 # They nest: soft <= usd_per_room_day <= usd_per_day <= weekly_usd_cap, and
-# world.room_cap x soft <= usd_per_day. Every call reserves its estimate
+# world.room_cap x soft <= usd_per_day. v3: with [society] neighbours on,
+# the last check is skipped: the day is split instead, each room's soft cap
+# being min(soft, usd_per_day / living rooms), recorded as `budget.share`
+# at each room's day start (4 rooms here: min(3.5, 12 / 4) = 3.0 each;
+# 3 rooms: 3.5). Every call reserves its estimate
 # against all of them before it is sent (`budget.reserved`), and settles
 # at its real cost (`budget.settled`). Also set provider-side prepaid
 # credit limits to match (docs/deploy.md). First paid run (ruling R9):
@@ -155,8 +159,8 @@ traits = "seeds/traits"
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas
 # may change by vote; the caps above are never knobs.
 [world]
-room_cap = 3                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1
-cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day
+room_cap = 4                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1. v3: living rooms; an ended-empty room frees its slot; free slots are for founding (raising it is Mustafa's call)
+cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day unless [society] neighbours is on (then each room gets min(it, usd_per_day / living rooms))
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
 # population_max = 7            # sandbox; v2 Task 5: chosen births only below it (default population + 2, 2..32)
@@ -165,6 +169,15 @@ min_day_seconds = 60             # ≈ one real minute per sim day; a clock floo
 report_every_days = 1
 pause_every_days = 0             # 0 = never
 pause_timeout_hours = 24
+
+# v3 (rooms meet + wealth): an operational switch read at every start and
+# resume, like paths.traits; not snapshotted into a room's knobs. Absent or
+# both false: no coins, no neighbours, nothing new in any prompt or report.
+# On a live room.db the first resume with wealth on seeds the `economy` rule
+# and 10 coins per living persona, once. Back up room.db first.
+[society]
+wealth = true       # coins, prices, pay/lend/pact, money votes (propose_act), broke retirement
+neighbours = true   # neighbours block, envoys, moving, founding, budget split; requires wealth
 
 [persona]
 mutation_rate = 0.05             # sandbox: forced random mutation / persona / day

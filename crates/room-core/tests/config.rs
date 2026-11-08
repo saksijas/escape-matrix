@@ -157,11 +157,20 @@ fn config_rejects_soft_caps_above_daily_hard() {
             "{field}: {err:?}"
         );
     };
-    // Three rooms at $3.50 = $10.50 <= $12 (v1 Task 3, R7: the example's
-    // default).
+    // v3 Task 12: the example has four rooms at $3.50 = $14 > $12, which
+    // only `[society] neighbours` allows (R15: the day is split instead).
     ok(EXAMPLE);
-    // Four rooms at $3.50 = $14 > $12.
-    bad(&with("room_cap = 3", "room_cap = 4"), "world.room_cap");
+    // Without neighbours, four rooms at $3.50 = $14 > $12 is refused.
+    bad(
+        &with("neighbours = true", "neighbours = false"),
+        "world.room_cap",
+    );
+    // Three rooms at $3.50 = $10.50 <= $12 (v1 Task 3, R7) fit either way.
+    ok(&with("neighbours = true", "neighbours = false").replacen(
+        "room_cap = 4",
+        "room_cap = 3",
+        1,
+    ));
     // The soft cap above the per-room hard cap.
     bad(
         &with(
@@ -175,7 +184,7 @@ fn config_rejects_soft_caps_above_daily_hard() {
         "cost_pressure_usd_per_day = 3.5",
         "cost_pressure_usd_per_day = 5.0",
     )
-    .replacen("room_cap = 3", "room_cap = 1", 1));
+    .replacen("room_cap = 4", "room_cap = 1", 1));
     // The per-room hard cap above the shared daily cap.
     bad(
         &with("usd_per_room_day = 5.0", "usd_per_room_day = 12.5"),
@@ -339,10 +348,14 @@ fn example_parses_with_knobs() {
     for section in ["[world]", "[persona]", "[social]", "[oversight]"] {
         assert!(EXAMPLE.contains(section), "example lacks {section}");
     }
-    assert_eq!(
-        cfg.knobs,
-        RoomKnobs::default(),
-        "example spells out the defaults"
+    // v3 Task 12: the example raises `room_cap` to 4 (the plan's
+    // value for founding); every other knob is its default.
+    let mut defaults = RoomKnobs::default();
+    defaults.world.room_cap = 4;
+    assert_eq!(cfg.knobs, defaults, "example spells out the defaults");
+    assert!(
+        cfg.wealth_on() && cfg.neighbours_on(),
+        "example turns v3 on"
     );
     assert!(cfg.knobs.world.cost_pressure_usd_per_day <= cfg.caps.usd_per_day);
 
@@ -393,7 +406,7 @@ fn cost_pressure_above_daily_cap_rejected() {
     // Equal to the per-room hard daily cap is allowed (v1 Task 2; v1 Task 3:
     // with one room, so the shared day fits it).
     OuterConfig::from_toml_str(&with(line, "cost_pressure_usd_per_day = 5.0").replacen(
-        "room_cap = 3",
+        "room_cap = 4",
         "room_cap = 1",
         1,
     ))
@@ -424,7 +437,7 @@ fn knob_ranges_are_checked() {
             "stagnation_days = 0",
             "persona.stagnation_days",
         ),
-        ("room_cap = 3", "room_cap = 0", "world.room_cap"),
+        ("room_cap = 4", "room_cap = 0", "world.room_cap"),
     ] {
         let err = OuterConfig::from_toml_str(&with(from, to)).unwrap_err();
         assert!(

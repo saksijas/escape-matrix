@@ -362,6 +362,60 @@ refuses the start before anything is written.
    line, the web lineage page, and `· <Name> has no voice left today` in
    transcripts.
 
+### Rooms meet and wealth (v3)
+
+v3 needs one new `room.toml` table and no new key, price row or file:
+
+```toml
+[society]
+wealth = true       # coins, prices, pay/lend/pact, money votes, broke retirement
+neighbours = true   # neighbours, envoys, moving, founding, budget split; needs wealth
+```
+
+It is read at every start and resume, like `paths.traits`, and is not a
+room knob (a room's `[world]` comes from its `room.started` snapshot).
+Without it the binary behaves as v2.2. `neighbours = true` with `wealth =
+false` is refused.
+
+1. **Back up `room.db` first.** Stop the service and copy the DB (§7)
+   before the first v3 start. The v3 binary migrates it in place when it
+   first opens it (schema 15: `wealth_ledger`, `persona_departures`,
+   `persona_arrivals`, `budget_shares`, and the `living_personas` view;
+   schema 16 rebuilds `commons` without its persona foreign key so guests
+   can note, with a trigger in its place). There is no way back on the
+   same file: the backup is the rollback.
+2. **Once, at each room's first resume with `wealth` on** (before its
+   next beat): one `rule.applied` of `economy` (`via: "v3_default"`), then
+   at the start of the next day it runs, `wealth.minted {why: seed}` of 10
+   for every living persona, the day's income, and one
+   `persona.tools_granted` per living persona (the wealth tools, and with
+   neighbours the neighbour tools). History before is untouched; a later
+   restart records none of these again.
+3. **`room_cap` is Mustafa's call.** Founding needs a free slot: a
+   `found_room` at `room_cap` living rooms is refused ("the world already
+   holds N living rooms"). `room.toml.example` has `room_cap = 4`; the
+   live file keeps its value until Mustafa raises it. A room that ends
+   empty frees its slot. With neighbours on, unnamed `room run` on a
+   `room.db` that holds rooms only continues them and starts rooms founded
+   by personas; it never seeds new ones (R14), so raising the cap does not
+   start strangers' rooms. `room run <name>` still starts a named room.
+4. **The budget split.** With neighbours on, the check `room_cap` ×
+   `world.cost_pressure_usd_per_day` ≤ `caps.usd_per_day` is skipped:
+   instead each room's soft cap for a day is `min(cost_pressure_usd_per_day,
+   usd_per_day / living rooms)`, recorded as `budget.share` at its day
+   start (the report's `## Spend` says `Soft cap … (split over N
+   rooms)`). The shared `caps.usd_per_day` and every hard cap still bind
+   all rooms together, as before. A founded room runs in the same process
+   and shares the gate, kill switch and caps.
+5. **Cost.** Coins change who speaks (a persona out of free beats buys one
+   for 2 coins), not how many calls a beat makes; a guest's turns are
+   charged to its host room. A founded room adds a room's calls (its
+   share of the split day).
+6. **What to look for:** the report's `## Wealth` (balances, treasury,
+   loans open and defaulted, pacts, taxes, who went broke) and
+   `## Neighbours` (envoys, moves, letters, foundings) sections, and the
+   web `/world` page.
+
 ## 5. Start and stop
 
 ```sh
