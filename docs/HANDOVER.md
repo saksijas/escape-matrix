@@ -1,4 +1,36 @@
-# Handover — 2026-11-08 (after v3)
+# Handover — 2026-11-08 (v3.1)
+
+## v3.1 (branch `v3.1`, not pushed)
+
+Plan `docs/plans/v3.1-plan.md`. Two changes:
+
+- **room.toml is the default, a room's vote is the override.** At every
+  resume, a rule the room never voted on (current version by
+  `system/config`) follows a changed room.toml knob: one `rule.applied`
+  via `reseed`. **At the next restart of the live rooms:** room_1 and
+  room_2 hold `population_max = 7` from their day-1 seed (default
+  `population + 2`), and room.toml now says 10, so each records one
+  `rule.applied population_max 7 → 10` (if they never voted on it). Any
+  other knob that differs from what a room started with (`population`,
+  `rounds_per_day`, `mutation_rate`, `stagnation_days` with an untouched
+  window, `model_mutation_rate`, `speak_beats` seeded at day 1) is
+  reseeded the same way; check the live room.toml against each room's
+  `room.started` config before the restart if that is not wanted.
+- **`invite_newcomer`.** A room can vote one newcomer in; it comes at the
+  next day start if the room is below `population_max` and the treasury
+  can pay its 10 starting coins (the treasury pays them), else
+  `newcomer.lapsed`. One a day. The report's `## Born` names it.
+
+- **Prompts (Tasks 3–5).** Each turn shows the persona's own coin trail
+  and the treasury's since its last turn; the letter refusal names the
+  real-world (Sarajevo) day and hours to reset; a resident named by a
+  `send_envoy` reads, every turn, that it must call `accept_envoy` by a
+  given day. Prompts get longer (the trail is two lines), so per-call
+  token estimates rise slightly.
+
+No migration (schema stays 16).
+
+## Before v3.1
 
 ## State (v3)
 

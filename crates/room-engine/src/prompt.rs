@@ -253,6 +253,10 @@ pub struct PromptInput<'a> {
     /// Whether this is a guest's turn: it has no vote here, so its open
     /// votes are facts, with no call to vote and no ballot line.
     pub guest: bool,
+    // v3.1 Task 5
+    /// Envoy votes naming the persona that wait for its `accept_envoy`
+    /// ([`crate::envoys::offer_lines`]), one plain line each.
+    pub envoy_offers: &'a [String],
 }
 
 // v3 Task 10 (v3 design §4)
@@ -942,6 +946,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
                 None => "You have not voted.".to_owned(),
             };
             let _ = writeln!(user, "- {}: {}. {mine}", clean(&v.vote_id), clean(&v.text));
+        }
+    }
+    // v3.1 Task 5: an envoy offer waiting for this persona's consent.
+    if !input.envoy_offers.is_empty() {
+        let _ = writeln!(user);
+        for line in input.envoy_offers {
+            let _ = writeln!(user, "{}", clean(line));
         }
     }
     // v2.1 Task 3 (A7; fix round 1, O-R7): the room's own agreements,

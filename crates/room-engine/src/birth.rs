@@ -1413,6 +1413,18 @@ pub async fn immigrant_for_founding(
     immigrant(engine, Some(cause), index).await
 }
 
+// v3.1 Task 2
+/// The newcomer a passed `invite_newcomer` brings: the immigrant path
+/// (including the mixed newcomer), caused by the invite's `act.passed`.
+/// `None` when no seed of the library is left unseated.
+pub async fn immigrant_invited(
+    engine: &mut Engine,
+    cause: EventId,
+) -> Result<Option<PersonaId>, EngineError> {
+    let index = engine.store.lock().births_on(&engine.room_id, engine.day)?;
+    immigrant(engine, Some(cause), index).await
+}
+
 /// The v1 immigrant: `seed` as-is, recorded with `seeds: [seed]` and why
 /// it is not a mix.
 fn single_seed(

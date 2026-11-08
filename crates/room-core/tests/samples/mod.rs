@@ -768,5 +768,10 @@ pub fn all() -> Vec<EventKind> {
             paid: [(p("skeptic"), 15), (p("moderator"), 15)].into(),
             rng_seed: 99,
         }),
+        // v3.1 Task 2
+        K::NewcomerLapsed(NewcomerLapsed {
+            vote_id: VoteId::new("vote_0001"),
+            reason: "room full: 10 living of population_max 10".into(),
+        }),
     ]
 }

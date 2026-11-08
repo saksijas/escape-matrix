@@ -394,6 +394,45 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
             lapsed.join("; ")
         );
     }
+    // v3.1 Task 2: one line each, only when an invited newcomer came or
+    // an invitation lapsed.
+    let invites: std::collections::BTreeMap<String, String> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ActPassed(p) => Some((e.id.to_string(), p.vote_id.to_string())),
+            _ => None,
+        })
+        .collect();
+    let invited = pick(&|e| match &e.body {
+        EventKind::PersonaBorn(b) => {
+            let vote = invites.get(&e.caused_by.as_ref()?.to_string())?;
+            Some(format!(
+                "{}, invited by the room's vote {vote}",
+                b.persona_id
+            ))
+        }
+        _ => None,
+    });
+    if !invited.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nInvited newcomers: {} ({})",
+            invited.len(),
+            invited.join("; ")
+        );
+    }
+    let uninvited = pick(&|e| match &e.body {
+        EventKind::NewcomerLapsed(l) => Some(format!("{}: {}", l.vote_id, flat(&l.reason))),
+        _ => None,
+    });
+    if !uninvited.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nInvitations lapsed: {} ({})",
+            uninvited.len(),
+            uninvited.join("; ")
+        );
+    }
 
     // v3 Task 5: the wealth section, only in a room with an `economy`.
     if let Some(section) = wealth_section(store, room, day)? {
@@ -1662,6 +1701,7 @@ fn act_label(act: &room_core::kinds::Act) -> String {
         Act::SpendTreasury { to, amount, .. } => {
             format!("act: pay {to} {amount} from the treasury")
         }
+        Act::InviteNewcomer {} => "act: invite a newcomer".to_owned(), // v3.1 Task 2
     }
 }
 

@@ -627,6 +627,37 @@ async fn email_frequency_is_per_real_day() {
     // Sim days 1 and 2, one real day: the second letter is clamped.
     assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
     assert_eq!(outcomes(&h), [ToolOutcome::Queued, ToolOutcome::Clamped]);
+    // v3.1 Task 4: the refusal names the real-world day, when it resets in
+    // hours (from the injected clock), and that many room days at the
+    // room's recent pace; never "tomorrow".
+    let (clamp_ts, msg) = events(&h)
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ToolResult(r)
+                if r.tool == "contact_user" && r.outcome == ToolOutcome::Clamped =>
+            {
+                Some((e.ts, r.result["message"].as_str().unwrap().to_owned()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let midnight = room_core::time::Timestamp::parse_rfc3339("2026-11-05T23:00:00.000Z").unwrap();
+    let hours = (midnight.unix_millis() - clamp_ts.unix_millis() + 3_599_999) / 3_600_000;
+    assert!(
+        msg.starts_with(
+            "You can write to Mustafa once per real-world day (Europe/Sarajevo) and have already \
+             written today, so this message was not queued. Your next letter can go after \
+             midnight there,"
+        ),
+        "{msg}"
+    );
+    assert!(msg.contains(&format!("in about {hours} hours")), "{msg}");
+    assert!(
+        msg.contains("(at this room's recent pace, roughly "),
+        "{msg}"
+    );
+    assert!(msg.contains(" of your days)"), "{msg}");
+    assert!(!msg.contains("tomorrow"), "{msg}");
     // 23:00Z on 2026-11-05 is already 2026-11-06 in Sarajevo (UTC+1):
     // a new real day, though the UTC date is the same.
     let now = h.store.clock().now();
@@ -646,6 +677,52 @@ async fn email_frequency_is_per_real_day() {
     drop(engine);
     h.assert_replay_equal();
     h.assert_artifact(&RoomId::new(ROOM));
+}
+
+// v3.1 review fix (item 4): the room's pace is its days' own lengths; a
+// stop between days (a pause, a night) does not count as day time.
+#[tokio::test]
+async fn letter_pace_ignores_pauses_between_days() {
+    let h = Harness::new("outbox_pace");
+    let cfg = room_e2e::mock_config(KNOBS);
+    let mut engine = start(&h, &cfg, "outbox_pace");
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    // Two hours stopped between days 1 and 2; still the same Sarajevo day.
+    h.clock.advance_millis(2 * 3_600_000);
+    assert_eq!(engine.run(Some(2)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let (clamp_ts, msg) = ev
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::ToolResult(r)
+                if r.tool == "contact_user" && r.outcome == ToolOutcome::Clamped =>
+            {
+                Some((e.ts, r.result["message"].as_str().unwrap().to_owned()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut spans = vec![];
+    for day in [1, 2] {
+        let at = |kind: &str| {
+            ev.iter()
+                .find(|e| e.body.name() == kind && e.day == Some(day))
+                .unwrap()
+                .ts
+                .unix_millis()
+        };
+        spans.push(at("day.ended") - at("day.started"));
+    }
+    let per_day = spans.iter().sum::<i64>() / 2;
+    let midnight = room_core::time::Timestamp::parse_rfc3339("2026-11-05T23:00:00.000Z").unwrap();
+    let left = midnight.unix_millis() - clamp_ts.unix_millis();
+    let days = (left + per_day / 2) / per_day;
+    assert!(
+        msg.contains(&format!("roughly {days} of your days")),
+        "want {days}: {msg}"
+    );
+    h.assert_replay_equal();
 }
 
 #[tokio::test]

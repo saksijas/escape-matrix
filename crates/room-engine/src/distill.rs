@@ -289,6 +289,7 @@ fn handle(
                 tool: &call.name,
                 arguments: call.arguments.as_ref(),
                 emails_today: 0,
+                email_reset: room_tools::gateway::EmailReset::default(), // v3.1 Task 4
                 notes_this_round: 0, // v1 Task 4: not offered here
                 note_limit: 1,
             },

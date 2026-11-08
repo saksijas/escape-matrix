@@ -193,3 +193,140 @@ impl Store {
         Ok(out)
     }
 }
+
+// v3.1 Task 3
+impl Store {
+    /// The `seq` of the latest completed `turn.requested` before `before`
+    /// of any of `seats` (`(room, persona)`: a guest's turns here and at
+    /// home). Completed: its turn has a `turn.spoken` (a pass records one
+    /// too); a turn cut off by a stop or a failed call does not count.
+    /// (v3.1 review fix, item 2.)
+    pub fn prev_turn_requested(
+        &self,
+        seats: &[(&RoomId, &room_core::id::PersonaId)],
+        before: i64,
+    ) -> Result<Option<i64>, StoreError> {
+        let mut best: Option<i64> = None;
+        for (room, persona) in seats {
+            let mut stmt = self.conn().prepare(
+                "SELECT event_seq, turn_id, phase FROM turns WHERE session_id = ?1 \
+                 AND persona_id = ?2 AND event_seq < ?3 ORDER BY event_seq",
+            )?;
+            let rows = stmt.query_map((room.as_str(), persona.as_str(), before), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut requested: Vec<(i64, Option<String>)> = vec![];
+            let mut spoken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            for row in rows {
+                let (seq, turn, phase) = row?;
+                if phase == "spoken" {
+                    if let Some(t) = turn {
+                        spoken.insert(t);
+                    }
+                } else if phase == "requested" {
+                    requested.push((seq, turn));
+                }
+            }
+            let done = requested
+                .iter()
+                .rev()
+                .find(|(_, t)| t.as_ref().is_some_and(|t| spoken.contains(t)))
+                .map(|(seq, _)| *seq);
+            best = best.max(done);
+        }
+        Ok(best)
+    }
+
+    // v3.1 review fix (item 1)
+    /// The `seq` of `persona`'s row in `room` (its birth or arrival there).
+    pub fn persona_row_seq(
+        &self,
+        room: &RoomId,
+        persona: &room_core::id::PersonaId,
+    ) -> Result<Option<i64>, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(event_seq) FROM personas WHERE session_id = ?1 AND persona_id = ?2",
+            (room.as_str(), persona.as_str()),
+            |r| r.get(0),
+        )?)
+    }
+
+    // v3.1 review fix (item 3)
+    /// Every persona the room ever held (living, retired, departed), by
+    /// id, with the name it was born or arrived with.
+    pub fn persona_names(
+        &self,
+        room: &RoomId,
+    ) -> Result<BTreeMap<room_core::id::PersonaId, String>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT persona_id, name FROM personas WHERE session_id = ?1 ORDER BY event_seq",
+        )?;
+        let rows = stmt.query_map([room.as_str()], |r| {
+            Ok((
+                room_core::id::PersonaId::new(r.get::<_, String>(0)?),
+                r.get::<_, String>(1)?,
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// `account`'s ledger rows in `room` after event `after`, with the
+    /// event behind each, in log order.
+    pub fn account_moves(
+        &self,
+        room: &RoomId,
+        account: &Account,
+        after: i64,
+    ) -> Result<Vec<(i64, room_core::event::Event)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT l.delta, e.json FROM wealth_ledger l JOIN events e ON e.seq = l.event_seq \
+             WHERE l.session_id = ?1 AND l.account = ?2 AND l.event_seq > ?3 \
+             ORDER BY l.event_seq, l.line",
+        )?;
+        let rows = stmt.query_map((room.as_str(), account_key(account), after), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (delta, json) = row?;
+            Ok((delta, serde_json::from_str(&json)?))
+        })
+        .collect()
+    }
+
+    /// `account`'s balance in `room` over the ledger rows of events with
+    /// `seq <= upto`.
+    pub fn balance_upto(
+        &self,
+        room: &RoomId,
+        account: &Account,
+        upto: i64,
+    ) -> Result<i64, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COALESCE(SUM(delta), 0) FROM wealth_ledger \
+             WHERE session_id = ?1 AND account = ?2 AND event_seq <= ?3",
+            (room.as_str(), account_key(account), upto),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The event with id `id`, if the log holds it.
+    pub fn event_by_id(
+        &self,
+        id: &room_core::id::EventId,
+    ) -> Result<Option<room_core::event::Event>, StoreError> {
+        use rusqlite::OptionalExtension;
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json FROM events WHERE id = ?1",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        json.map(|j| Ok(serde_json::from_str(&j)?)).transpose()
+    }
+}

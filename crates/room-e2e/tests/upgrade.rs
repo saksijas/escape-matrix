@@ -299,10 +299,12 @@ fn mock_model(name: &str) -> ModelRef {
 /// persona route) and `mock-a`; the Moderator's route is `mock-m`, which
 /// is not in the pool.
 fn v1_pooled_cfg() -> OuterConfig {
-    let mut cfg = room_e2e::with_seeds(room_e2e::mock_config(
+    let mut cfg = room_e2e::with_seeds(room_e2e::mock_config(&format!(
+        "{}{}",
+        room_e2e::V1_FIXTURE_KNOBS, // v3.1 Task 1
         "[models.pool]\nentries = [\n  { provider = \"mock\", model = \"mock-1\", weight = 1 },\n  \
          { provider = \"mock\", model = \"mock-a\", weight = 1 },\n]\n",
-    ));
+    )));
     cfg.models.insert("moderator".into(), mock_model("mock-m"));
     cfg
 }
@@ -496,7 +498,7 @@ async fn upgrade_without_pool_records_no_gene() {
     assert!(!out.exists());
     assert_eq!(std::fs::read(&v1).unwrap(), before);
     let h = Harness::migrated("upgrade_without_pool", &v1, &events);
-    let cfg = room_e2e::with_seeds(room_e2e::mock_config(""));
+    let cfg = room_e2e::with_seeds(room_e2e::mock_config(room_e2e::V1_FIXTURE_KNOBS));
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(&cfg, Arc::new(h.mock("upgrade_v1")), kill.clone(), None);
     let mut engine = Engine::resume(
@@ -659,11 +661,13 @@ async fn main_db_records_genes_once() {
     // First pooled start, a day (the chronicler runs), two more resumes.
     // The live room.toml turns the chronicler on (a `mock://` moderator
     // leaves it off by default).
-    let mut cfg = room_e2e::with_seeds(room_e2e::mock_config(
+    let mut cfg = room_e2e::with_seeds(room_e2e::mock_config(&format!(
+        "{}{}",
+        room_e2e::V1_FIXTURE_KNOBS, // v3.1 Task 1
         "[oversight]\nchronicler = \"on\"\n\
          [models.pool]\nentries = [\n  { provider = \"mock\", model = \"mock-1\", weight = 1 },\n  \
          { provider = \"mock\", model = \"mock-a\", weight = 1 },\n]\n",
-    ));
+    )));
     cfg.models.insert("moderator".into(), mock_model("mock-m"));
     let resume = |h: &Harness| {
         let kill = h.kill_switch();

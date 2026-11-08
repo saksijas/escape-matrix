@@ -13,7 +13,9 @@
 //! income tax, which the wealth day start reads from `act.proposed` and
 //! `act.passed`; `fine` is `wealth.fined` (R6); `spend_treasury` is
 //! `wealth.paid` from the treasury. v3 Task 7: `admit` (neighbours on) is
-//! `petition.admitted` ([`crate::moves`]). `send_envoy` is Task 8's arm;
+//! `petition.admitted` ([`crate::moves`]). v3.1 Task 2: `invite_newcomer`
+//! has no effect at the pass; its newcomer comes at the next day start
+//! ([`crate::newcomer`]). `send_envoy` is Task 8's arm;
 //! until then it refuses.
 //!
 //! Crash and resume: the outcome and its effect are separate appends, so
@@ -71,6 +73,7 @@ fn act_example(act: &str) -> &'static str {
             r#"{"act": "send_envoy", "terms": {"persona": "<persona id>", "to_room": "<room id>"}}"#
         }
         "admit" => r#"{"act": "admit", "terms": {"petition": "<petition id>"}}"#,
+        "invite_newcomer" => r#"{"act": "invite_newcomer", "terms": {}}"#, // v3.1 Task 2
         _ => "",
     }
 }
@@ -338,6 +341,9 @@ pub(crate) fn check(
                 crate::envoys::send_check(engine, persona, to_room)?
             }
         }
+        // v3.1 Task 2: room and treasury are checked when the newcomer is
+        // due (the next day start), not now.
+        Act::InviteNewcomer {} => Ok(()),
     })
 }
 
@@ -374,6 +380,9 @@ fn apply(
         Act::SendEnvoy { persona, to_room } => {
             crate::envoys::on_passed(engine, vote_id, proposer, persona, to_room, cause)
         }
+        // v3.1 Task 2: the newcomer comes at the next day start
+        // ([`crate::newcomer::arrive`]).
+        Act::InviteNewcomer {} => Ok(()),
     }
 }
 
@@ -385,6 +394,7 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
             from: TaxBase::Income,
             ..
         } => true,
+        Act::InviteNewcomer {} => true, // v3.1 Task 2: due at the next day start
         // v3 Task 8: sent (by the pass or a later consent), whatever caused
         // it; fix round 1: or passed and waiting for consent (nothing to
         // carry out until `accept_envoy`).
@@ -656,6 +666,7 @@ pub(crate) fn vote_text(
             format!("sending {} as an envoy to {}", name(persona)?, to_room)
         }
         Act::Admit { petition } => format!("admitting petition {}", one_line(&cap(petition))),
+        Act::InviteNewcomer {} => "inviting one newcomer to live in the room".to_owned(), // v3.1 Task 2
     };
     Ok(format!("{proposer} proposes {what}"))
 }

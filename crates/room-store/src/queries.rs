@@ -342,6 +342,27 @@ impl Store {
         )?)
     }
 
+    // v3.1 Task 1
+    /// The current version, value and who made it (`by_kind`, `by_id`,
+    /// `by_via`, as stored) of `rule` in this room.
+    pub fn current_rule_by(
+        &self,
+        room: &RoomId,
+        rule: &str,
+    ) -> Result<Option<(u32, Value, [String; 3])>, StoreError> {
+        let row: Option<(u32, String, String, String, String)> = self
+            .conn()
+            .query_row(
+                "SELECT version, value, by_kind, by_id, by_via FROM current_rules \
+                 WHERE session_id = ?1 AND rule_id = ?2",
+                [room.as_str(), rule],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        row.map(|(v, value, k, i, via)| Ok((v, serde_json::from_str(&value)?, [k, i, via])))
+            .transpose()
+    }
+
     // Stagnation 5 days (Mustafa 2026-11-07)
     /// Whether any `rule.applied` of `rule` in this room was made
     /// `{.., via}` (a one-time system switch looks for its own mark).
@@ -741,6 +762,35 @@ impl Store {
             (room.as_str(), day),
             |r| r.get(0),
         )?)
+    }
+
+    // v3.1 Task 4
+    /// The room's latest `n` ended days, oldest first: each day's
+    /// `(day.started, day.ended)` times.
+    pub fn recent_day_spans(
+        &self,
+        room: &RoomId,
+        n: usize,
+    ) -> Result<Vec<(room_core::time::Timestamp, room_core::time::Timestamp)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT s.ts, e.ts FROM days e JOIN days s ON s.session_id = e.session_id \
+             AND s.day = e.day AND s.phase = 'started' \
+             WHERE e.session_id = ?1 AND e.phase = 'ended' ORDER BY e.day DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map((room.as_str(), i64::try_from(n).unwrap_or(i64::MAX)), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (a, b) = row?;
+            let parse = |t: &str| {
+                room_core::time::Timestamp::parse_rfc3339(t)
+                    .map_err(|e| StoreError::Corrupt(format!("day time {t:?}: {e}")))
+            };
+            out.push((parse(&a)?, parse(&b)?));
+        }
+        out.reverse();
+        Ok(out)
     }
 
     // v0 Task 8

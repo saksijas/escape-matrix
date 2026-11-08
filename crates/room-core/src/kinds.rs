@@ -181,6 +181,8 @@ event_kinds! {
     FoundingJoined(FoundingJoined) = "founding.joined",
     FoundingLapsed(FoundingLapsed) = "founding.lapsed",
     RoomFounded(RoomFounded) = "room.founded",
+    // v3.1 Task 2: an invited newcomer who could not come.
+    NewcomerLapsed(NewcomerLapsed) = "newcomer.lapsed",
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -311,6 +313,8 @@ pub enum Act {
         amount: u32,
         reason: String,
     },
+    // v3.1 Task 2: one immigrant at the next day start.
+    InviteNewcomer {},
 }
 
 /// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
@@ -1514,6 +1518,14 @@ payloads! {
 
     pub struct PetitionLapsed {
         pub petition_id: String,
+        pub reason: String,
+    }
+
+    // v3.1 Task 2
+    /// A passed `invite_newcomer` whose newcomer did not come at the next
+    /// day start (`room full`, `treasury short`, ...). An event, no table.
+    pub struct NewcomerLapsed {
+        pub vote_id: VoteId,
         pub reason: String,
     }
 

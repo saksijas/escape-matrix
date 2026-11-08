@@ -1,0 +1,166 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I put it to a vote.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "invite_newcomer",
+      "terms": {},
+      "why": "a new voice"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Counted.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

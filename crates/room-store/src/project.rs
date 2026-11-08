@@ -662,6 +662,7 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::FoundingJoined(_)
         | K::FoundingLapsed(_)
         | K::RoomFounded(_) // v3 Task 1: events only
+        | K::NewcomerLapsed(_) // v3.1 Task 2: events only
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only

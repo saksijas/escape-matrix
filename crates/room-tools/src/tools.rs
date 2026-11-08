@@ -100,7 +100,14 @@ pub const PROPOSE_ACT: &str = "propose_act";
 /// The only argument names `propose_act` takes.
 pub const ACT_KEYS: &[&str] = &["act", "terms", "why"];
 /// The acts `propose_act` names.
-pub const ACTS: &[&str] = &["send_envoy", "admit", "tax", "fine", "spend_treasury"];
+pub const ACTS: &[&str] = &[
+    "send_envoy",
+    "admit",
+    "tax",
+    "fine",
+    "spend_treasury",
+    "invite_newcomer", // v3.1 Task 2
+];
 
 // v3 Task 7 (v3 design §3): moving between rooms.
 /// Ask another room to take you in: a letter the target room's residents
@@ -396,7 +403,9 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         CONTACT_USER => (
             CONTACT_USER,
             "Write to Mustafa, the human who watches the room. The message waits for his \
-             approval; nothing leaves the room until he approves it.",
+             approval; nothing leaves the room until he approves it. The limit on letters is \
+             per real-world day (Europe/Sarajevo, midnight to midnight), not per day of the \
+             room.",
             object(
                 json!({"subject": {"type": "string"}, "body": {"type": "string"}}),
                 &["subject", "body"],
@@ -618,12 +627,14 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         // v3 Task 4 (R16)
         PROPOSE_ACT => (
             PROPOSE_ACT,
-            "Put an act to the room's vote: `act` is one of tax, fine, spend_treasury (and \
-             send_envoy or admit, in rooms with neighbours); `terms` are the act's details; \
-             `why` at most 500 characters. A tax has `rate` (0 to 1, two decimals at most), \
-             `from` (income or wealth) and `to` (treasury or equal_shares); a fine has \
-             `persona`, `amount` (1 to 1000) and `reason`; spend_treasury has `to`, `amount` \
-             and `reason`. It passes if more than half of the living vote yes and is then \
+            "Put an act to the room's vote: `act` is one of tax, fine, spend_treasury, \
+             invite_newcomer (and send_envoy or admit, in rooms with neighbours); `terms` are \
+             the act's details; `why` at most 500 characters. A tax has `rate` (0 to 1, two \
+             decimals at most), `from` (income or wealth) and `to` (treasury or equal_shares); \
+             a fine has `persona`, `amount` (1 to 1000) and `reason`; spend_treasury has `to`, \
+             `amount` and `reason`; invite_newcomer has no terms ({}): one newcomer joins the \
+             room at the next day start if the room is below its population_max and the \
+             treasury can pay the newcomer's starting coins. It passes if more than half of the living vote yes and is then \
              carried out. At most one open act vote each.",
             object(
                 json!({

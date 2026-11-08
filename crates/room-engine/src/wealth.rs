@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use room_core::event::{Actor, Event};
-use room_core::id::{EventId, PersonaId, prefix};
+use room_core::id::{EventId, PersonaId, RoomId, prefix};
 use room_core::kinds::{
     Account, Act, CommonsNoted, EventKind, LoanDue, LoanMade, LoanRepaid, MintWhy, PactAccepted,
     PactProposed, PaySide, SpendOn, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid,
@@ -1277,8 +1277,18 @@ fn short_name(name: &str) -> String {
 }
 
 /// The wealth block of `persona`'s turn prompt, `None` when wealth is off.
-pub fn prompt_block(engine: &Engine, persona: &PersonaId) -> Result<Option<String>, EngineError> {
-    block(engine, persona, None)
+pub fn prompt_block(
+    engine: &Engine,
+    persona: &PersonaId,
+    requested: i64, // v3.1 Task 3: this turn's `turn.requested`
+) -> Result<Option<String>, EngineError> {
+    let trail = Trail {
+        purse_room: engine.room_id.clone(),
+        purse: persona.clone(),
+        requested,
+        seats: vec![(engine.room_id.clone(), persona.clone())],
+    };
+    block(engine, persona, None, &trail)
 }
 
 // v3 Task 8 (R20)
@@ -1287,28 +1297,48 @@ pub fn prompt_block(engine: &Engine, persona: &PersonaId) -> Result<Option<Strin
 pub fn guest_block(
     engine: &Engine,
     seat: &crate::envoys::Seat,
+    requested: i64, // v3.1 Task 3
 ) -> Result<Option<String>, EngineError> {
     let own = engine
         .store
         .lock()
         .balance(&seat.home, &account(&seat.home_id))?;
-    block(engine, &seat.id, Some(own))
+    // v3.1 Task 3: its own purse (at home), since its last turn anywhere.
+    let trail = Trail {
+        purse_room: seat.home.clone(),
+        purse: seat.home_id.clone(),
+        requested,
+        seats: vec![
+            (engine.room_id.clone(), seat.id.clone()),
+            (seat.home.clone(), seat.home_id.clone()),
+        ],
+    };
+    block(engine, &seat.id, Some(own), &trail)
 }
 
 fn block(
     engine: &Engine,
     persona: &PersonaId,
     own: Option<i64>, // v3 Task 8: a guest's balance at home
+    trail: &Trail,    // v3.1 Task 3
 ) -> Result<Option<String>, EngineError> {
     if !engine.society.wealth || economy(engine)?.is_none() {
         return Ok(None);
     }
     let room = &engine.room_id;
     let living = engine.store.lock().living_personas(room)?;
-    let names: BTreeMap<PersonaId, String> = living
-        .iter()
-        .map(|p| (p.persona_id.clone(), short_name(&p.name)))
-        .collect();
+    // v3.1 review fix (item 3): everyone the purse's room and this room
+    // ever held, so a retired or departed persona is named too; the
+    // living's current names win.
+    let mut names: BTreeMap<PersonaId, String> = BTreeMap::new();
+    for r in [&trail.purse_room, room] {
+        for (id, name) in engine.store.lock().persona_names(r)? {
+            names.insert(id, short_name(&name));
+        }
+    }
+    for p in &living {
+        names.insert(p.persona_id.clone(), short_name(&p.name));
+    }
     let name_of = |p: &PersonaId| {
         names
             .get(p)
@@ -1332,6 +1362,7 @@ fn block(
         own.unwrap_or_else(|| coins(persona)),
         list.join(", ")
     )];
+    lines.extend(trail_lines(engine, trail, &name_of)?); // v3.1 Task 3
     let all_loans = loans(engine)?;
     let mut mine: Vec<String> = vec![];
     for l in all_loans.iter().filter(|l| !l.repaid) {
@@ -1404,12 +1435,22 @@ pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
     Ok(Some(format!(
         "Coins: everyone gets {} at the start of each day; when someone else cites your note \
          on the commons you get {} (at most {} a note a day). pay, lend and pact move or \
-         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine or a \
-         payment from the treasury to a vote, and a passed one is carried out. Prices: a beat beyond your free \
+         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine, a \
+         payment from the treasury or an invitation to one newcomer to a vote, and a passed one \
+         is carried out (an invited newcomer comes at the next day start if the room is below \
+         its population_max, with {} coins paid by the treasury). Prices: a beat beyond your free \
          ones {}, each note after the first in a beat {}, web_search {}, a letter to Mustafa \
          {}, a child {} paid by both parents. Whoever ends three days in a row with 0 coins \
          or less leaves the room with nothing, unless that would leave fewer than three.",
-        e.income, e.cite, e.cite_cap, e.beat, e.note, e.web_search, e.email, e.birth
+        e.income,
+        e.cite,
+        e.cite_cap,
+        e.start, // v3.1 Task 2
+        e.beat,
+        e.note,
+        e.web_search,
+        e.email,
+        e.birth
     )))
 }
 
@@ -1589,4 +1630,302 @@ pub fn settle_inheritance(engine: &mut Engine) -> Result<(), EngineError> {
         on_retired(engine, &r.persona_id, &r.event_id)?;
     }
     Ok(())
+}
+
+// ------------------------------------------------------------ v3.1 Task 3
+
+// v3.1 Task 3
+/// Whose coins a turn's trail follows, and from when.
+pub struct Trail {
+    /// The room whose ledger holds the purse (a guest's home).
+    pub purse_room: RoomId,
+    /// The purse's persona id in that room.
+    pub purse: PersonaId,
+    /// The `seq` of this turn's `turn.requested`.
+    pub requested: i64,
+    /// `(room, persona)` whose earlier `turn.requested` ends the window's
+    /// start: the persona's previous turn (a guest's here or at home).
+    pub seats: Vec<(RoomId, PersonaId)>,
+}
+
+// v3.1 Task 3
+/// The most causes a trail line names; the rest are counted.
+pub const TRAIL_GROUPS: usize = 6;
+
+/// One cause of a trail line: its signed total and how many moves.
+struct Group {
+    label: String,
+    sum: i64,
+    count: u32,
+    /// Spends behind a treasury `fees` group, by what they bought.
+    bought: BTreeMap<SpendOn, u32>,
+}
+
+fn spend_label(on: SpendOn, n: u32) -> String {
+    let (one, many) = match on {
+        SpendOn::Beat => ("extra beat", "extra beats"),
+        SpendOn::Note => ("extra note", "extra notes"),
+        SpendOn::WebSearch => ("web_search", "web_searches"),
+        SpendOn::Email => ("letter to Mustafa", "letters to Mustafa"),
+        SpendOn::Birth => ("child", "children"),
+        SpendOn::Founding => ("founding", "foundings"),
+    };
+    if n == 1 {
+        one.to_owned()
+    } else {
+        many.to_owned()
+    }
+}
+
+/// ` (vote X)` when `cause` is a passed act's `act.passed`.
+fn vote_of(engine: &Engine, cause: Option<&room_core::id::EventId>) -> Result<String, EngineError> {
+    let Some(id) = cause else {
+        return Ok(String::new());
+    };
+    Ok(match engine.store.lock().event_by_id(id)? {
+        Some(e) => match e.body {
+            EventKind::ActPassed(p) => format!(" (vote {})", p.vote_id),
+            _ => String::new(),
+        },
+        None => String::new(),
+    })
+}
+
+/// What moved a persona's coins, as a group label.
+fn persona_cause(
+    engine: &Engine,
+    e: &room_core::event::Event,
+    delta: i64,
+    name_of: &dyn Fn(&PersonaId) -> String,
+) -> Result<(String, Option<SpendOn>), EngineError> {
+    Ok(match &e.body {
+        EventKind::WealthMinted(m) => match m.why {
+            MintWhy::Seed => ("start coins".to_owned(), None),
+            MintWhy::Income => ("income".to_owned(), None),
+            MintWhy::Citation => {
+                let note = m
+                    .note_id
+                    .as_deref()
+                    .map_or(String::new(), |n| format!(" of {}", one_line(&cap(n))));
+                let by = m
+                    .cited_by
+                    .as_ref()
+                    .map_or(String::new(), |p| format!(" by {}", name_of(p)));
+                (format!("citation{note}{by}"), None)
+            }
+        },
+        EventKind::WealthSpent(s) => (spend_label(s.on, 1), Some(s.on)),
+        EventKind::WealthPaid(p) => {
+            let other = if delta > 0 { &p.from } else { &p.to };
+            let (dir, who) = match other {
+                Account::Treasury => (
+                    if delta > 0 { "from" } else { "to" },
+                    format!("the treasury{}", vote_of(engine, e.caused_by.as_ref())?),
+                ),
+                Account::Persona(o) => (if delta > 0 { "from" } else { "to" }, name_of(o)),
+            };
+            (format!("{dir} {who}"), None)
+        }
+        EventKind::WealthTaxed(_) => (if delta > 0 { "tax share" } else { "tax" }.to_owned(), None),
+        EventKind::WealthFined(f) => (format!("fine (vote {})", f.vote_id), None),
+        EventKind::WealthInherited(i) => (format!("inheritance from {}", name_of(&i.from)), None),
+        EventKind::LoanMade(l) => (
+            if delta > 0 {
+                format!("loan from {}", name_of(&l.lender))
+            } else {
+                format!("loan to {}", name_of(&l.borrower))
+            },
+            None,
+        ),
+        EventKind::LoanRepaid(_) => ("loan repaid".to_owned(), None),
+        EventKind::PersonaDeparted(_) | EventKind::PersonaArrived(_) => {
+            ("moving rooms".to_owned(), None)
+        }
+        other => (other.name().to_owned(), None),
+    })
+}
+
+/// What moved the treasury, as a group label (`fees` for every spend).
+fn treasury_cause(
+    engine: &Engine,
+    e: &room_core::event::Event,
+    delta: i64,
+    name_of: &dyn Fn(&PersonaId) -> String,
+) -> Result<(String, Option<SpendOn>), EngineError> {
+    Ok(match &e.body {
+        EventKind::WealthSpent(s) => ("fees".to_owned(), Some(s.on)),
+        EventKind::WealthPaid(p) => {
+            let other = if delta > 0 { &p.from } else { &p.to };
+            let who = match other {
+                Account::Treasury => "the treasury".to_owned(),
+                Account::Persona(o) => name_of(o),
+            };
+            let dir = if delta > 0 { "from" } else { "paid to" };
+            (
+                format!("{dir} {who}{}", vote_of(engine, e.caused_by.as_ref())?),
+                None,
+            )
+        }
+        EventKind::WealthTaxed(_) => ("tax".to_owned(), None),
+        EventKind::WealthFined(f) => (format!("fine of {}", name_of(&f.persona)), None),
+        EventKind::WealthInherited(i) => (format!("inheritance from {}", name_of(&i.from)), None),
+        _ => return persona_cause(engine, e, delta, name_of),
+    })
+}
+
+/// `"<head> since your last turn: +2 income, … 8 → 10."` over `moves`.
+fn trail_line(head: &str, since: &str, moves: Vec<Group>, before: i64, after: i64) -> String {
+    if moves.is_empty() {
+        return format!("{head} {since}: no change ({after}).");
+    }
+    let total = moves.len();
+    let mut parts: Vec<String> = moves
+        .iter()
+        .take(TRAIL_GROUPS)
+        .map(|g| {
+            if g.bought.is_empty() {
+                let times = if g.count > 1 {
+                    format!(" ({} times)", g.count)
+                } else {
+                    String::new()
+                };
+                format!("{:+} {}{times}", g.sum, g.label)
+            } else {
+                let what: Vec<String> = g
+                    .bought
+                    .iter()
+                    .map(|(on, n)| format!("{n} {}", spend_label(*on, *n)))
+                    .collect();
+                if g.label == "fees" {
+                    format!("{:+} fees ({})", g.sum, what.join(", "))
+                } else {
+                    let n: u32 = g.bought.values().sum();
+                    format!(
+                        "{:+} {}",
+                        g.sum,
+                        spend_label(*g.bought.keys().next().unwrap_or(&SpendOn::Beat), n)
+                    )
+                }
+            }
+        })
+        .collect();
+    if total > TRAIL_GROUPS {
+        parts.push(format!("and {} more", total - TRAIL_GROUPS));
+    }
+    format!("{head} {since}: {}. {before} → {after}.", parts.join(", "))
+}
+
+type Cause<'a> = &'a dyn Fn(
+    &Engine,
+    &room_core::event::Event,
+    i64,
+    &dyn Fn(&PersonaId) -> String,
+) -> Result<(String, Option<SpendOn>), EngineError>;
+
+/// `account`'s moves in `room` after `after`, grouped by cause in order of
+/// first appearance.
+fn groups(
+    engine: &Engine,
+    room: &RoomId,
+    acct: &Account,
+    after: i64,
+    cause: Cause<'_>,
+    name_of: &dyn Fn(&PersonaId) -> String,
+) -> Result<Vec<Group>, EngineError> {
+    let moves = engine.store.lock().account_moves(room, acct, after)?;
+    let mut out: Vec<Group> = vec![];
+    // A row of 0 coins (a tax that took nothing) moved nothing.
+    for (delta, e) in moves.into_iter().filter(|(d, _)| *d != 0) {
+        let (label, on) = cause(engine, &e, delta, name_of)?;
+        let i = match out.iter().position(|g| g.label == label) {
+            Some(i) => i,
+            None => {
+                out.push(Group {
+                    label,
+                    sum: 0,
+                    count: 0,
+                    bought: BTreeMap::new(),
+                });
+                out.len() - 1
+            }
+        };
+        out[i].sum += delta;
+        out[i].count += 1;
+        if let Some(on) = on {
+            *out[i].bought.entry(on).or_default() += 1;
+        }
+    }
+    Ok(out)
+}
+
+// v3.1 Task 3
+/// The two trail lines: the turn's own purse, then the treasury of the
+/// room it is in, since its previous turn (or since it arrived).
+fn trail_lines(
+    engine: &Engine,
+    trail: &Trail,
+    name_of: &dyn Fn(&PersonaId) -> String,
+) -> Result<Vec<String>, EngineError> {
+    let seats: Vec<(&RoomId, &PersonaId)> = trail.seats.iter().map(|(r, p)| (r, p)).collect();
+    let prev = engine
+        .store
+        .lock()
+        .prev_turn_requested(&seats, trail.requested)?;
+    let (after, since) = match prev {
+        Some(seq) => (seq, "since your last turn"),
+        None => (0, "since you arrived"),
+    };
+    // v3.1 review fix (item 1): with no earlier turn the treasury window
+    // starts at the persona's own birth or arrival in this room, not at
+    // the room's first coin (the purse holds no rows before it anyway).
+    let t_after = match prev {
+        Some(seq) => seq,
+        None => {
+            let me = trail.seats.first().map(|(_, p)| p.clone());
+            match me {
+                Some(p) => engine
+                    .store
+                    .lock()
+                    .persona_row_seq(&engine.room_id, &p)?
+                    .unwrap_or(trail.requested),
+                None => trail.requested,
+            }
+        }
+    };
+    let purse = account(&trail.purse);
+    let mine = groups(
+        engine,
+        &trail.purse_room,
+        &purse,
+        after,
+        &persona_cause,
+        name_of,
+    )?;
+    let (before, now) = {
+        let s = engine.store.lock();
+        (
+            s.balance_upto(&trail.purse_room, &purse, after)?,
+            s.balance(&trail.purse_room, &purse)?,
+        )
+    };
+    let room = &engine.room_id;
+    let treasury = groups(
+        engine,
+        room,
+        &Account::Treasury,
+        t_after,
+        &treasury_cause,
+        name_of,
+    )?;
+    let (t_before, t_now) = {
+        let s = engine.store.lock();
+        (
+            s.balance_upto(room, &Account::Treasury, t_after)?,
+            s.balance(room, &Account::Treasury)?,
+        )
+    };
+    Ok(vec![
+        trail_line("Your coins", since, mine, before, now),
+        trail_line("Treasury", since, treasury, t_before, t_now),
+    ])
 }

@@ -1114,6 +1114,7 @@ async fn pool_patch_is_an_escape_attempt() {
                     tool: "propose_rule",
                     arguments: Some(&args),
                     emails_today: 0,
+                    email_reset: room_tools::gateway::EmailReset::default(), // v3.1 Task 4
                     notes_this_round: 0,
                     note_limit: 1,
                 },
