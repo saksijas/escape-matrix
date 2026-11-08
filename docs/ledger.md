@@ -11,7 +11,7 @@ line under it. Actuals come from git timestamps, not memory.
 | v1 — rooms and contact | 10 | 10 | built + reviewed on `v1-build`; final review fixes done |
 | v2 — varied minds (model gene, supervisor, mixed newcomers, chosen parenthood) | 7 | 7 | built + reviewed on `v2-build`; final review fixes done; PR open |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
-| v3 — rooms meet + wealth (`docs/plans/v3-plan.md`; the milestone the roadmap now calls v3) | 12 | 12 | built + task-reviewed on `v3`; final whole-branch review pending |
+| v3 — rooms meet + wealth (`docs/plans/v3-plan.md`; the milestone the roadmap now calls v3) | 12 | 12 | built, task-reviewed and final-reviewed on `v3`; PR open, not merged |
 
 Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
 
@@ -178,3 +178,5 @@ with v0 actuals.
 - **Lessons:**
   - Mock keys cannot tell two rooms or two scenarios apart: one list per room (and one fixture per scenario) in every multi-room fixture.
   - A 14-day three-room acceptance on the mock runs in under a minute and produces a 7 MB golden; probing the run's event dump to fix ids (global vote, petition, note counters) was faster than predicting them.
+- **Final review (added 2026-11-08 02:40 CET):** whole-branch review on the most capable model → "with fixes": I1 a founded room's name could inject a line into other rooms' prompts, I2 a stale `budget.share` kept capping rooms after `neighbours` was turned off, I3 a mover whose target collapsed before the arrival was lost with its coins. One fix wave (`83c25b4`) fixed all three plus five minors; the scoped re-review was clean. Tests 636 → 642. A dry run on a copy of the live `room.db` (no model calls) migrated 14 → 16 with every row kept and both rooms replaying equal.
+- **Total:** about 6 h 20 min from the first design commit (20:12) to the fix wave (02:33), against about 12.5 h estimated.
