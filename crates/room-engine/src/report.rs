@@ -400,6 +400,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         out.push_str(&section);
     }
 
+    // v3 Task 11: the neighbours, right after the wealth.
+    if let Some(section) = neighbours_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
     // v2 Task 6 (design v2 §5.5, D46): the minds, after the count
     // sections. Only in a room with a pool or a gene, so reports of rooms
     // without either stay byte-identical.
@@ -1662,7 +1667,7 @@ fn act_label(act: &room_core::kinds::Act) -> String {
 
 // v3 Task 5
 /// The Gini coefficient of `xs` (negatives as 0), 0 for none or all zero.
-fn gini(xs: &[i64]) -> f64 {
+pub fn gini(xs: &[i64]) -> f64 {
     let mut v: Vec<f64> = xs.iter().map(|x| (*x).max(0) as f64).collect();
     let n = v.len() as f64;
     let sum: f64 = v.iter().sum();
@@ -1700,15 +1705,25 @@ pub fn wealth_section(
         .filter(|r| r.day < day)
         .map(|r| r.persona_id.to_string())
         .collect();
-    let change: BTreeMap<String, i64> =
-        store
-            .ledger_rows(room, Some(day))?
+    let change: BTreeMap<String, i64> = store
+        .ledger_rows(room, Some(day))?
+        .into_iter()
+        .filter(|r| r.event_seq < end_seq) // v3 Task 11
+        .fold(BTreeMap::new(), |mut m, r| {
+            *m.entry(r.account).or_default() += r.delta;
+            m
+        });
+    // v3 Task 11: nothing recorded at or after the day's `day.ended` (a
+    // guest's payment can land in this log late, under this day), so the
+    // section renders the same later.
+    let before_end = |e: &Event| i64::try_from(e.seq).is_ok_and(|s| s < end_seq);
+    let on_day = |kinds: &[&str]| -> Result<Vec<Event>, room_store::StoreError> {
+        Ok(store
+            .events_on_day(room, kinds, day)?
             .into_iter()
-            .fold(BTreeMap::new(), |mut m, r| {
-                *m.entry(r.account).or_default() += r.delta;
-                m
-            });
-    let on_day = |kinds: &[&str]| store.events_on_day(room, kinds, day);
+            .filter(&before_end)
+            .collect())
+    };
     let pname = |id: &str| {
         store
             .persona_row(room, &room_core::id::PersonaId::new(id))
@@ -1761,7 +1776,11 @@ pub fn wealth_section(
     list(&mut out, &top);
 
     // Loans: made up to the end of the day, not repaid by then.
-    let loans: Vec<_> = store.events_up_to_day(room, &["loan.made", "loan.repaid"], day)?;
+    let loans: Vec<_> = store
+        .events_up_to_day(room, &["loan.made", "loan.repaid"], day)?
+        .into_iter()
+        .filter(&before_end) // v3 Task 11
+        .collect();
     let repaid: BTreeSet<String> = loans
         .iter()
         .filter_map(|e| match &e.body {
@@ -1906,4 +1925,211 @@ fn acct(a: &room_core::kinds::Account) -> String {
         room_core::kinds::Account::Treasury => "treasury".to_owned(),
         room_core::kinds::Account::Persona(p) => p.to_string(),
     }
+}
+
+// v3 Task 11
+/// Letters in the report are cut to this many characters.
+const LETTER_REPORT_CHARS: usize = 200;
+
+// v3 Task 11
+/// `## Neighbours` for `day`: what crossed the room's border (envoys,
+/// moves, letters, foundings) and the budget share in force. Read from the
+/// room's own log only, up to the day's cut, so it renders the same later.
+/// `None` in a room whose log shows no neighbours (no `budget.share` and no
+/// `neighbours.shown`), so older reports stay byte-identical.
+pub fn neighbours_section(
+    store: &Store,
+    room: &RoomId,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    let all = store.session_events(&SessionId::new(room.as_str()))?;
+    let cut = all
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == day))
+        .unwrap_or(all.len());
+    let events = &all[..cut];
+    if !events.iter().any(|e| {
+        matches!(
+            &e.body,
+            EventKind::BudgetShare(_) | EventKind::NeighboursShown(_)
+        )
+    }) {
+        return Ok(None);
+    }
+    let config: Option<OuterConfig> = store
+        .room_row(room)?
+        .and_then(|r| serde_json::from_value(r.config).ok());
+    let every = config
+        .as_ref()
+        .map_or(1, |c| c.knobs.world.report_every_days.max(1));
+    let from = day.saturating_sub(every - 1).max(1);
+    let window: Vec<&Event> = events
+        .iter()
+        // A petition can arrive before the target's first day.started
+        // (no envelope day): it counts on the day its payload names.
+        .filter(|e| match &e.body {
+            EventKind::PetitionFiled(p) => (from..=day).contains(&p.day),
+            _ => e.day.is_some_and(|d| (from..=day).contains(&d)),
+        })
+        .collect();
+    let pname = |id: &str| {
+        store
+            .persona_row(room, &room_core::id::PersonaId::new(id))
+            .ok()
+            .flatten()
+            .map_or_else(|| flat(id), |r| flat(&r.name))
+    };
+    let who = |id: &str| format!("{} ({})", pname(id), flat(id));
+    let letter = |t: &str| {
+        let cut: String = t.chars().take(LETTER_REPORT_CHARS).collect();
+        flat(&cut)
+    };
+    let (mut sent, mut back, mut received, mut lapsed) = (vec![], vec![], vec![], vec![]);
+    let (mut left, mut arrived) = (vec![], vec![]);
+    let (mut letters_out, mut letters_in) = (vec![], vec![]);
+    let (mut admitted, mut petitions_lapsed) = (vec![], vec![]);
+    let mut foundings = vec![];
+    for e in &window {
+        match &e.body {
+            EventKind::EnvoySent(s) => sent.push(format!(
+                "{} to {}, day {}",
+                who(s.persona.as_str()),
+                s.to_room,
+                e.day.unwrap_or(day)
+            )),
+            EventKind::EnvoyReturned(r) => back.push(format!(
+                "{} from {}, host day {}",
+                who(r.persona.as_str()),
+                r.host,
+                r.host_day
+            )),
+            EventKind::EnvoyArrived(a) => received.push(format!(
+                "{} ({}) from {}, host day {}",
+                flat(&a.name),
+                flat(a.guest_id.as_str()),
+                a.from_room,
+                a.day
+            )),
+            EventKind::EnvoyLapsed(l) => {
+                lapsed.push(format!("{}: {}", who(l.persona.as_str()), flat(&l.reason)))
+            }
+            EventKind::PersonaDeparted(d) => left.push(format!(
+                "{} for {} ({}), {} coins, {}",
+                who(d.persona_id.as_str()),
+                d.to,
+                name(&d.reason),
+                d.coins,
+                d.move_id
+            )),
+            EventKind::PersonaArrived(a) => {
+                let renamed = if a.persona_id == a.from_persona_id {
+                    String::new()
+                } else {
+                    format!(" as {}", flat(a.persona_id.as_str()))
+                };
+                let was = if renamed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (was {})", flat(a.from_persona_id.as_str()))
+                };
+                arrived.push(format!(
+                    "{}{renamed} from {}{was}, {} coins",
+                    flat(&a.name),
+                    a.from_room,
+                    a.coins
+                ));
+            }
+            EventKind::PetitionFiled(p) => letters_in.push(format!(
+                "{} of {} (petition {}): {}",
+                who(p.persona.as_str()),
+                p.from_room,
+                flat(&p.petition_id),
+                letter(&p.letter)
+            )),
+            EventKind::PetitionAdmitted(a) => {
+                admitted.push(format!("{} ({})", flat(&a.petition_id), flat(&a.move_id)));
+            }
+            EventKind::PetitionLapsed(l) => {
+                petitions_lapsed.push(format!("{}: {}", flat(&l.petition_id), flat(&l.reason)));
+            }
+            EventKind::ToolCalled(c) if c.tool == "ask_to_join" => {
+                let ok = events.iter().any(|r| {
+                    matches!(&r.body, EventKind::ToolResult(t)
+                        if t.call_id == c.call_id && t.outcome == ToolOutcome::Ok)
+                });
+                if ok {
+                    letters_out.push(format!(
+                        "{} to {}: {}",
+                        who(&e.actor.id),
+                        flat(c.args["room"].as_str().unwrap_or("?")),
+                        letter(c.args["letter"].as_str().unwrap_or(""))
+                    ));
+                }
+            }
+            EventKind::FoundingProposed(f) => foundings.push(format!(
+                "proposed {} \"{}\" ({}), pledge {}",
+                flat(&f.founding_id),
+                flat(&f.name),
+                f.with.len() + 1,
+                f.pledge
+            )),
+            EventKind::FoundingJoined(j) => foundings.push(format!(
+                "joined {}: {} pledged {}",
+                flat(&j.founding_id),
+                who(j.persona.as_str()),
+                j.pledge
+            )),
+            EventKind::FoundingLapsed(l) => foundings.push(format!(
+                "lapsed {}: {}",
+                flat(&l.founding_id),
+                flat(&l.reason)
+            )),
+            EventKind::RoomFounded(f) => foundings.push(format!(
+                "founded {} \"{}\" with {} founders",
+                f.room,
+                flat(&f.name),
+                f.founders.len()
+            )),
+            EventKind::RoomStarted(s) => {
+                if let Some(f) = &s.founding {
+                    foundings.push(format!(
+                        "this room was founded from {} as \"{}\"",
+                        f.from_room,
+                        flat(&f.name)
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::from("\n## Neighbours\n");
+    let share = events.iter().rev().find_map(|e| match &e.body {
+        EventKind::BudgetShare(b) => Some(b),
+        _ => None,
+    });
+    if let Some(b) = share {
+        let _ = writeln!(
+            out,
+            "\nBudget share in force: {} a day (split over {} rooms).",
+            cap_usd(b.share_usd.get()),
+            b.living_rooms
+        );
+    }
+    for (title, lines) in [
+        ("Envoys sent out", sent),
+        ("Envoys back", back),
+        ("Envoys received", received),
+        ("Envoys lapsed", lapsed),
+        ("Left", left),
+        ("Arrived", arrived),
+        ("Letters sent", letters_out),
+        ("Letters received", letters_in),
+        ("Petitions admitted", admitted),
+        ("Petitions lapsed", petitions_lapsed),
+        ("Foundings", foundings),
+    ] {
+        let _ = writeln!(out, "\n### {title}\n");
+        list(&mut out, &lines);
+    }
+    Ok(Some(out))
 }
