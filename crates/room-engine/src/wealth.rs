@@ -249,14 +249,69 @@ pub fn pay_child(
 }
 
 // v3 Task 3 (R7)
-/// Gives back a birth share when the birth did not happen.
-pub fn refund(
-    engine: &mut Engine,
-    to: &PersonaId,
-    amount: u32,
+/// The memo of a birth share given back.
+pub const REFUND_MEMO: &str = "refund: no child was born";
+
+// v3 final fix wave (M2)
+/// The refunds of a wish whose child was not born, unappended (the caller
+/// appends them with the lapse, in one write): to each of `parents`, what
+/// it paid for this wish (`wealth.spent {on: birth}` caused by `cause`)
+/// less what was already refunded for it (`wealth.paid` from the treasury
+/// caused by `cause`), and never more than the treasury holds. Empty
+/// without wealth or when nothing is owed, so a resumed tick refunds
+/// nobody twice.
+pub fn refund_events(
+    engine: &Engine,
+    parents: &[&PersonaId],
     cause: &EventId,
-) -> Result<(), EngineError> {
-    from_treasury(engine, to, amount, "refund: no child was born", cause)
+) -> Result<Vec<room_core::event::NewEvent>, EngineError> {
+    if !engine.society.wealth {
+        return Ok(vec![]);
+    }
+    let (events, mut treasury) = {
+        let store = engine.store.lock();
+        (
+            store.events_on_day(
+                &engine.room_id,
+                &["wealth.spent", "wealth.paid"],
+                engine.day,
+            )?,
+            store.balance(&engine.room_id, &Account::Treasury)?,
+        )
+    };
+    let mut out = vec![];
+    for who in parents {
+        let mut owed: i64 = 0;
+        for e in events
+            .iter()
+            .filter(|e| e.caused_by.as_ref() == Some(cause))
+        {
+            match &e.body {
+                EventKind::WealthSpent(s) if s.on == SpendOn::Birth && s.by == **who => {
+                    owed += i64::from(s.amount);
+                }
+                EventKind::WealthPaid(p) if p.from == Account::Treasury && p.to == account(who) => {
+                    owed -= i64::from(p.amount);
+                }
+                _ => {}
+            }
+        }
+        let amount = owed.min(treasury);
+        if amount <= 0 {
+            continue;
+        }
+        treasury -= amount;
+        let body = EventKind::WealthPaid(WealthPaid {
+            transfer_id: engine.ids().next_id(prefix::TRANSFER),
+            from: Account::Treasury,
+            to: account(who),
+            amount: u32::try_from(amount).unwrap_or(u32::MAX),
+            memo: REFUND_MEMO.to_owned(),
+            side: PaySide::Both,
+        });
+        out.push(system(engine, body).caused_by(cause.clone()));
+    }
+    Ok(out)
 }
 
 // v3 Task 3 fix round 1 (R8)

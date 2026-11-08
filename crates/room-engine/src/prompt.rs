@@ -262,7 +262,8 @@ pub struct InviteLine {
     /// The proposer's display name.
     pub from: String,
     pub room_name: String,
-    /// Display names of the co-founders the proposer named.
+    /// Display names of the co-founders: the proposer, then the other
+    /// invitees (v3 final fix wave M1: never the persona shown the line).
     pub names: Vec<String>,
     pub founding_id: String,
     pub pitch: String,
@@ -515,6 +516,13 @@ pub enum RoomNotice {
         id: PersonaId,
         from: RoomId,
     },
+    // v3 final fix wave (I3)
+    /// A mover back home (its target ended before it arrived): `<Name>
+    /// came back to this room.`
+    Returned {
+        name: String,
+        id: PersonaId,
+    },
     // v3 Task 8 (v3 design §2): shown on every turn while true.
     /// A guest of today: `<Name>, an envoy from <room>, is here today.`
     EnvoyHere {
@@ -550,6 +558,10 @@ impl RoomNotice {
                     clean(&one_line(&cap(name))),
                     clean(&one_line(&cap(from.as_str())))
                 );
+            }
+            // v3 final fix wave (I3)
+            Self::Returned { name, .. } => {
+                return format!("{} came back to this room.", clean(&one_line(&cap(name))));
             }
             // v3 Task 8: the brief's fixed copy.
             Self::EnvoyHere { name, from } => {

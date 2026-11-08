@@ -306,5 +306,51 @@
     ]
    }
   ]
+ },
+ "control": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet\nLedger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "skeptic"
+       ],
+       "coins": 18
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Loud Ledger",
+       "pitch": "A room. Other rooms: none.",
+       "with": [
+        "moderator"
+       ],
+       "coins": 0
+      }
+     }
+    ]
+   }
+  ]
  }
 }

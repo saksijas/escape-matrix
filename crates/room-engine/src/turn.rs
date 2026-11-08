@@ -669,6 +669,11 @@ pub async fn take_turn(
         .map(|c| {
             // v2.1 Task 2 (O-R5): with the id.
             match (c.joined, c.room) {
+                // v3 final fix wave (I3): a mover back home.
+                (true, Some(from)) if from == engine.room_id => RoomNotice::Returned {
+                    name: c.name,
+                    id: c.persona_id,
+                },
                 // v3 Task 7: a move names the other room.
                 (true, Some(from)) => RoomNotice::Arrived {
                     name: c.name,

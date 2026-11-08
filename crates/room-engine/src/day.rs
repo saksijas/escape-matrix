@@ -81,6 +81,11 @@ fn collapsed(engine: &mut Engine) -> Result<bool, EngineError> {
     if living >= MIN_LIVING {
         return Ok(false);
     }
+    // v3 final fix wave (I3): a mover on its way here (departed, not yet
+    // arrived) arrives at the next day start; the room is judged then.
+    if crate::moves::arrivals_pending(engine)? {
+        return Ok(false);
+    }
     let body = EventKind::RoomCollapsed(RoomCollapsed {
         living: u32::try_from(living).unwrap_or(u32::MAX),
         reason: format!("fewer than {MIN_LIVING} living personas"),

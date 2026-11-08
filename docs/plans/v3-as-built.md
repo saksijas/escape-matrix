@@ -252,3 +252,34 @@ refused ("society.neighbours needs society.wealth: founding costs coins").
   over a day of 12 are refused only without neighbours).
 - **Docs:** README "How to run v3", this file, `docs/HANDOVER.md`,
   `docs/deploy.md` (§4 "Rooms meet and wealth (v3)"), `docs/ledger.md`.
+
+## Final fix wave (whole-branch review)
+
+- **I1** `found_room` refuses a name or pitch with a control character
+  (line breaks, U+2028/U+2029 included): "The {name|pitch} must be one
+  line with no control characters, so nothing was proposed." The
+  neighbours block shows a room's name and its headline flattened, capped
+  (`prompt::cap`) and neutralised (`<<<` → `‹‹‹`); the headline is quoted:
+  `Latest: "…"`.
+- **I2** `GateCaps.split` (`= cfg.neighbours_on()` in `GateCaps::of`): a
+  room's latest `budget.share` caps its soft limit only while it is true.
+- **I3** With neighbours on, `day::collapsed` records nothing while a
+  departure to the room has not arrived (`moves::arrivals_pending`); the
+  next day start applies it. A departure whose target has `room.ended`
+  with no arrival there comes back home at the home's next day start
+  (settle step 2b, `moves::returns`): the arrival batch in the home's log,
+  `persona.arrived {reason: returned, from_room: <home>}`, the same
+  `move_id`, the R11 id (`cfo.2`), the coins it left with. New
+  `DepartReason::Returned` (arrivals only; `persona_departures` still
+  checks `moved`/`founded`). Prompt notice: `<Name> came back to this
+  room.`
+- **M1** Invitations list the proposer and the other invitees, never the
+  persona shown the line.
+- **M2** A lapsed paid wish's refunds and its `child.wish_lapsed` are one
+  `append_all`; each refund is what that parent paid for this wish less
+  what was already refunded, at most what the treasury holds
+  (`wealth::refund_events`).
+- **M3** Confirmed by test: a factory error's `room.paused` in a founded,
+  unstarted room's log replays alone, and the later `Found` start works.
+- **M5** `founding::waiting_lines`: `room start` / `room resume` print
+  `room <id> founded by … from …; it starts at the next `room run``.

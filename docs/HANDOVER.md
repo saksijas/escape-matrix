@@ -62,6 +62,30 @@ No agent calls a paid API or touches the live `room.db`.
    `## Wealth` and `## Neighbours`; `/world` lists both rooms; turn
    requests carry `Coins (everyone sees everyone's): you have …` and
    `Other rooms (all you know of them):`.
+6. **Rollback semantics** (v3 final fix wave M4). Turning a switch off is
+   read at the next start or resume; nothing recorded is undone:
+   - `neighbours = false` pauses what is in flight between rooms: open
+     petitions, admitted moves, departures not yet arrived, foundings and
+     envoys are neither settled nor lapsed until it is on again (the day
+     start's cross-room settlement does not run). The neighbour tools
+     answer "There are no other rooms here".
+   - With neighbours off the config check `room_cap × cost_pressure_usd_per_day
+     ≤ usd_per_day` returns: with `room_cap = 4` (the example) and a soft
+     cap of 3.5 against 12 a day, `room.toml` no longer loads until
+     `room_cap` or the caps are changed.
+   - Recorded `budget.share` rows stop applying: the gate uses a room's
+     share only while neighbours is on, so each room is back at its
+     configured soft cap.
+   - The DB migrations (14 → 16) ran on the live `room.db` at the first
+     open and are not reversed by any switch: the backup from step 2 is
+     the only way back to a v2.2 binary.
+   - `wealth = false` stops new coins, prices and money tools; the ledger
+     stays as recorded.
+7. **Foundings outside `room run`.** `room start` / `room resume` run one
+   room with no factory: a founding settled there moves the founders out
+   (their home's day start) but the new room starts only at the next
+   `room run`. Both commands print `room <id> founded by … from …; it
+   starts at the next `room run`` when that happens.
 
 ## What to watch after the v3 switch
 

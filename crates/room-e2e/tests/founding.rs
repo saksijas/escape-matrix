@@ -283,6 +283,19 @@ async fn two_founders_found_a_room() {
             && p.contains("(founding found_0001): A room that counts before it speaks.")),
         "skeptic is shown the invitation"
     );
+    // v3 final fix wave (M1): the co-founders it names are the proposer and
+    // the other invitees, never the invitee itself.
+    let with = "invites you to found \"The Quiet Ledger\" with CFO (founding found_0001)";
+    assert!(
+        prompts.iter().any(|p| p.contains(with)),
+        "the invitation names the proposer as co-founder"
+    );
+    assert!(
+        prompts
+            .iter()
+            .all(|p| !p.contains("with Skeptic (founding")),
+        "the invitee is not its own co-founder"
+    );
     replay_all(&h, &["room_1", "room_2", "room_3"]);
     h.assert_db_artifact();
 }
@@ -413,4 +426,48 @@ async fn founding_empties() {
     let _ = PersonaId::new("cfo");
     replay_all(&h, &["room_1", "room_2", "room_3"]);
     h.assert_db_artifact();
+}
+
+// v3 final fix wave (I1)
+/// A founded room's name and pitch reach other rooms' prompts: a name or a
+/// pitch with a control character (a line break, U+2028) is refused at the
+/// tool, which records only its result.
+#[tokio::test]
+async fn found_room_refuses_control_characters() {
+    let h = Harness::new("founding_control");
+    let c = cfg(3);
+    let g = gate(&h, &c);
+    let ends = run_rooms(
+        start(&h, &g, &c, "control", FOUR),
+        Some(1),
+        common::hour(&h),
+        Some(factory(&h, &g, &c, "control")),
+    )
+    .await;
+    completed(&ends);
+    drop((ends, g));
+    let r1 = log(&h, "room_1");
+    assert!(of_kind(&r1, "founding.proposed").is_empty());
+    let results: Vec<String> = r1
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::ToolResult(r) if r.tool == "found_room" => {
+                assert_eq!(r.outcome, ToolOutcome::Failed, "{}", r.result);
+                Some(r.result["message"].as_str().unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(
+        results.iter().any(|m| m
+            == "The name must be one line with no control characters, so nothing was proposed."),
+        "{results:?}"
+    );
+    assert!(
+        results.iter().any(|m| m
+            == "The pitch must be one line with no control characters, so nothing was proposed."),
+        "{results:?}"
+    );
+    replay_all(&h, &["room_1", "room_2"]);
 }

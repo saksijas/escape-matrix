@@ -175,6 +175,10 @@ pause_timeout_hours = 24
 # both false: no coins, no neighbours, nothing new in any prompt or report.
 # On a live room.db the first resume with wealth on seeds the `economy` rule
 # and 10 coins per living persona, once. Back up room.db first.
+# Copied as-is, this file starts a society room: wealth and neighbours on,
+# world.room_cap = 4 (personas may found rooms up to it). Delete this
+# section (or set both false) for a room without coins or neighbours; then
+# room_cap x cost_pressure_usd_per_day <= caps.usd_per_day applies again.
 [society]
 wealth = true       # coins, prices, pay/lend/pact, money votes (propose_act), broke retirement
 neighbours = true   # neighbours block, envoys, moving, founding, budget split; requires wealth

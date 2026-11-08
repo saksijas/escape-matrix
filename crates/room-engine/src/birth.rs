@@ -922,13 +922,10 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
         }
         // v3 Task 3 (R7): the parents pay before the blend; a shortfall
         // lapses the wish with nothing spent.
-        let paid = match pay_for_child(engine, &a, &b, &wished)? {
-            Ok(paid) => paid,
-            Err(why) => {
-                lapse(engine, &a, &b, &wished, format!("{LAPSE_PRICE}: {why}"))?;
-                continue;
-            }
-        };
+        if let Err(why) = pay_for_child(engine, &a, &b, &wished)? {
+            lapse(engine, &a, &b, &wished, format!("{LAPSE_PRICE}: {why}"))?;
+            continue;
+        }
         let index = engine.store.lock().births_on(&room, day)?;
         let why = match child_of(
             engine,
@@ -959,8 +956,8 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             Err(EngineError::Paused { reason })
                 if engine.budget_hold().is_some() && !engine.is_halted() =>
             {
-                refund_for_child(engine, &a, &b, paid, &wished)?; // v3 Task 3
-                lapse(
+                // v3 Task 3; v3 final fix wave (M2): one write.
+                refund_and_lapse(
                     engine,
                     &a,
                     &b,
@@ -974,8 +971,7 @@ pub async fn chosen(engine: &mut Engine) -> Result<Option<PersonaId>, EngineErro
             }
             Err(e) => return Err(e),
         };
-        refund_for_child(engine, &a, &b, paid, &wished)?; // v3 Task 3
-        lapse(engine, &a, &b, &wished, why)?;
+        refund_and_lapse(engine, &a, &b, &wished, why)?; // v3 Task 3; final fix wave (M2)
     }
     Ok(born)
 }
@@ -1049,15 +1045,20 @@ fn pay_for_child(
 // v3 Task 3 (R7)
 /// A wish that lapsed after its parents paid (a failed or clamped blend)
 /// gives the coins back from the treasury, so a lapse spends nothing.
-fn refund_for_child(
+/// v3 final fix wave (M2): the refunds ([`crate::wealth::refund_events`]:
+/// what is still owed, at most what the treasury holds) and the lapse are
+/// one write, so a crash cannot leave a refund without its lapse.
+fn refund_and_lapse(
     engine: &mut Engine,
     a: &PersonaId,
     b: &PersonaId,
-    paid: (u32, u32),
     wished: &Chosen,
+    reason: String,
 ) -> Result<(), EngineError> {
-    crate::wealth::refund(engine, a, paid.0, &wished.second)?;
-    crate::wealth::refund(engine, b, paid.1, &wished.second)
+    let mut events = crate::wealth::refund_events(engine, &[a, b], &wished.second)?;
+    events.push(lapse_event(engine, a, b, wished, reason));
+    engine.store.lock().append_all(events)?;
+    Ok(())
 }
 
 // v2 Task 5
@@ -1170,17 +1171,27 @@ fn lapse(
     wished: &Chosen,
     reason: String,
 ) -> Result<(), EngineError> {
+    engine.append(lapse_event(engine, a, b, wished, reason))?;
+    Ok(())
+}
+
+// v3 final fix wave (M2)
+/// The `child.wish_lapsed` [`lapse`] appends, unappended.
+fn lapse_event(
+    engine: &Engine,
+    a: &PersonaId,
+    b: &PersonaId,
+    wished: &Chosen,
+    reason: String,
+) -> room_core::event::NewEvent {
     let body = EventKind::ChildWishLapsed(ChildWishLapsed {
         a: a.clone(),
         b: b.clone(),
         reason,
     });
-    engine.append(
-        engine
-            .event_now(actor(), body)
-            .caused_by(wished.second.clone()),
-    )?;
-    Ok(())
+    engine
+        .event_now(actor(), body)
+        .caused_by(wished.second.clone())
 }
 
 fn clone(

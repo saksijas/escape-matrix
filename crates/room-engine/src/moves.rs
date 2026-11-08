@@ -373,19 +373,13 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
                 .caused_by(cause.clone()),
         )?;
     }
+    // 2b. v3 final fix wave (I3): a mover whose target ended before its
+    // arrival comes back home, keyed by the same `move_id`.
+    returns(engine, cause)?;
     // 3. Foundings (v3 Task 9: the hook; Task 10 executes the pledged ones).
     crate::founding::settle(engine, cause)?; // v3 Task 9
     // 4. Target side: arrivals of every departure to me.
-    let arrived: BTreeSet<String> = engine
-        .store
-        .lock()
-        .society_events(&["persona.arrived"], Some(&me))?
-        .into_iter()
-        .filter_map(|e| match e.body {
-            EventKind::PersonaArrived(a) => Some(a.move_id),
-            _ => None,
-        })
-        .collect();
+    let arrived = arrived_moves(engine, &me)?;
     for d in departures(engine, None)? {
         let EventKind::PersonaDeparted(dep) = &d.body else {
             continue;
@@ -403,6 +397,68 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
     Ok(DayStart::Go)
 }
 
+// v3 final fix wave (I3)
+/// Whether a departure to this room has not arrived yet (its target half
+/// is this room's next day start). Such a room does not collapse.
+pub(crate) fn arrivals_pending(engine: &Engine) -> Result<bool, EngineError> {
+    if !engine.society.neighbours {
+        return Ok(false);
+    }
+    let me = &engine.room_id;
+    let arrived = arrived_moves(engine, me)?;
+    Ok(departures(engine, None)?.iter().any(|d| {
+        matches!(&d.body, EventKind::PersonaDeparted(dep)
+            if dep.to == *me && !arrived.contains(&dep.move_id))
+    }))
+}
+
+/// The `move_id` of every `persona.arrived` in `room`.
+fn arrived_moves(engine: &Engine, room: &RoomId) -> Result<BTreeSet<String>, EngineError> {
+    Ok(engine
+        .store
+        .lock()
+        .society_events(&["persona.arrived"], Some(room))?
+        .into_iter()
+        .filter_map(|e| match e.body {
+            EventKind::PersonaArrived(a) => Some(a.move_id),
+            _ => None,
+        })
+        .collect())
+}
+
+// v3 final fix wave (I3)
+/// Step 2b of [`settle`], the home side: every departure of this room whose
+/// target has ended (`room.ended`) with no arrival there comes back here,
+/// as an arrival batch with `reason: returned`, `from_room` this room and
+/// the same `move_id` (the R11 id: suffixed, since this room held it). The
+/// coins it left with come back with it. Idempotent by `move_id`.
+fn returns(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
+    let me = engine.room_id.clone();
+    let back = arrived_moves(engine, &me)?;
+    for d in departures(engine, Some(&me))? {
+        let EventKind::PersonaDeparted(dep) = &d.body else {
+            continue;
+        };
+        if back.contains(&dep.move_id) {
+            continue;
+        }
+        let ended = !engine
+            .store
+            .lock()
+            .society_events(&["room.ended"], Some(&dep.to))?
+            .is_empty();
+        if !ended || arrived_moves(engine, &dep.to)?.contains(&dep.move_id) {
+            continue;
+        }
+        let (_, mut events) = arrival_events(engine, &d, cause)?;
+        if let Some(EventKind::PersonaArrived(a)) = events.first_mut().map(|e| &mut e.body) {
+            a.reason = DepartReason::Returned;
+        }
+        engine.store.lock().append_all(events)?;
+    }
+    Ok(())
+}
+
 /// `id`, or `id` qualified with `room` when it is not already qualified:
 /// a persona of another room as this room writes it.
 pub(crate) fn foreign(room: &RoomId, here: &RoomId, id: &PersonaId) -> PersonaId {
@@ -412,6 +468,10 @@ pub(crate) fn foreign(room: &RoomId, here: &RoomId, id: &PersonaId) -> PersonaId
         if at == here.as_str() {
             return PersonaId::new(plain);
         }
+        return id.clone();
+    }
+    // v3 final fix wave (I3): a mover returning home is not foreign there.
+    if room == here {
         return id.clone();
     }
     qualified(room, id)

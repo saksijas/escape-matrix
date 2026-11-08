@@ -9,6 +9,7 @@ use room_core::kinds::{BudgetShare, EventKind, Neighbour, NeighboursShown, Perso
 use room_tools::tools::{NEIGHBOUR_TOOLS, WEALTH_TOOLS, with_tools, with_wealth_tools};
 
 use crate::engine::{Engine, EngineError};
+use crate::prompt::{cap, clean, one_line};
 
 /// A persona of another room as the room it is not a resident of writes
 /// it: `<persona_id>@<room_id>` (a "qualified id"). The only constructor.
@@ -201,19 +202,25 @@ pub fn neighbours_block(engine: &Engine) -> Result<Option<String>, EngineError> 
     if shown.rooms.is_empty() {
         return Ok(None);
     }
+    // v3 final fix wave (I1): a founded room's name and a chronicle headline
+    // are text another room's personas or chronicler wrote; each is shown
+    // on one line, capped and neutralised, the headline quoted.
+    let flat = |s: &str| clean(&one_line(&cap(s)));
     let mut out = String::from("Other rooms (all you know of them):");
     for r in &shown.rooms {
         let name = r
             .name
             .as_ref()
-            .map(|n| format!(" \"{n}\""))
+            .map(|n| format!(" \"{}\"", flat(n)))
             .unwrap_or_default();
         out.push_str(&format!(
             "\n- {}{name}: {} living, day {}.",
-            r.room, r.living, r.day
+            flat(r.room.as_str()),
+            r.living,
+            r.day
         ));
         if let Some(h) = &r.headline {
-            out.push_str(&format!(" Latest: {h}"));
+            out.push_str(&format!(" Latest: \"{}\"", flat(h)));
         }
     }
     Ok(Some(out))

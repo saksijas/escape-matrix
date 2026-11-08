@@ -507,6 +507,7 @@ async fn prompt_text_is_what_model_request_records() {
             usd_per_day: 5.0,
             usd_per_room_day: 5.0,
             room_soft_usd_per_day: 5.0,
+            split: false,
         },
     );
     let kill_dir = tempfile::tempdir().unwrap();

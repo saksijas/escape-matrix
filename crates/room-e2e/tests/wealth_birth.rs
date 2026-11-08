@@ -262,3 +262,111 @@ async fn resume_after_both_parents_paid_charges_once() {
 async fn resume_between_the_two_charges_charges_once() {
     charged_once_after_cut("wealth_birth_resume_first", 1).await;
 }
+
+// v3 final fix wave (M2)
+/// `wealth_birth.mock.json` with every blend call failing (text, no tool
+/// call): day 1's paid wish lapses and both parents are refunded.
+fn failing_blend() -> Arc<room_llm::MockTransport> {
+    let path = room_e2e::fixture_path("wealth_birth.mock.json");
+    let mut all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for e in all["chat"].as_array_mut().unwrap() {
+        if e["kind"] == "blend" {
+            e["text"] = json!("No.");
+            e["tool_calls"] = json!([]);
+        }
+    }
+    Arc::new(
+        room_llm::MockTransport::from_fixture_json(&all.to_string())
+            .unwrap()
+            .requiring_judge(),
+    )
+}
+
+/// `(to, amount)` of every refund in `ev`.
+fn refunds(ev: &[Event]) -> Vec<(String, u32)> {
+    ev.iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p) if p.memo.starts_with("refund") => {
+                Some((serde_json::to_value(&p.to).unwrap().to_string(), p.amount))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// v3 final fix wave (M2)
+/// A wish whose blend failed refunds each parent what it paid, once: the
+/// refunds and the lapse are one write, and a tick resumed after a refund
+/// (a cut inside that write) refunds only what was not refunded yet. The
+/// treasury never goes below zero.
+#[tokio::test]
+async fn failed_blend_refunds_once() {
+    let full = Harness::new("wealth_birth_refund_full");
+    let cfg = cfg();
+    let kill = full.kill_switch();
+    let router = room_e2e::mock_router(&cfg, failing_blend(), kill.clone(), None);
+    let mut engine = Engine::start(
+        full.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        RoomSetup {
+            room_id: room(),
+            rng_seed: 7,
+            seeds: load_seeds(&room_e2e::seeds_dir()).unwrap(),
+            nudge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let all = full.store.events(None).unwrap();
+    let paid = refunds(&all);
+    assert_eq!(paid.len(), 2, "{paid:?}");
+    let lapsed: Vec<&Event> = all
+        .iter()
+        .filter(|e| e.body.name() == "child.wish_lapsed")
+        .collect();
+    assert_eq!(lapsed.len(), 1);
+    // One write: the refunds sit right before the lapse.
+    let first = all
+        .iter()
+        .find(|e| matches!(&e.body, EventKind::WealthPaid(p) if p.memo.starts_with("refund")))
+        .unwrap()
+        .seq;
+    assert_eq!(lapsed[0].seq, first + 2, "refunds and lapse together");
+    common::coins_conserved(&full, &room());
+
+    // A cut after the first refund (as a crash inside a non-atomic write
+    // left it): the resumed tick refunds the other parent only.
+    let prefix: Vec<Event> = all.into_iter().filter(|e| e.seq <= first).collect();
+    let h = Harness::crashed("wealth_birth_refund_cut", &prefix);
+    let kill = h.kill_switch();
+    let router = room_e2e::mock_router(&cfg, failing_blend(), kill.clone(), None);
+    let mut engine = Engine::resume(
+        h.open_store(),
+        &cfg,
+        router,
+        Arc::new(NoSearch),
+        kill,
+        room(),
+    )
+    .unwrap();
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let mut got = refunds(&ev);
+    got.sort();
+    let mut want = paid.clone();
+    want.sort();
+    assert_eq!(got, want, "each parent refunded once");
+    assert_eq!(
+        ev.iter()
+            .filter(|e| e.body.name() == "child.wish_lapsed")
+            .count(),
+        1
+    );
+    h.assert_replay_equal();
+    common::coins_conserved(&h, &room());
+}

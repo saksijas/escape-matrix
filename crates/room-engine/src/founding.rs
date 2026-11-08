@@ -232,6 +232,7 @@ pub fn open_foundings(engine: &Engine) -> Result<Vec<OpenFounding>, EngineError>
 /// The invitations `persona` has not answered, as prompt lines: `{Name}
 /// invites you to found "{name}" with {names} (founding {id}): {pitch}`,
 /// one per open founding that names it and that it has not joined.
+/// `{names}`: the proposer, then the other invitees (not `persona`).
 pub fn invitation_lines(
     engine: &Engine,
     persona: &PersonaId,
@@ -251,10 +252,10 @@ pub fn invitation_lines(
         if !f.proposed.with.contains(persona) || f.joined(persona) {
             continue;
         }
-        let names = f
-            .proposed
-            .with
-            .iter()
+        // v3 final fix wave (M1): its co-founders are the proposer and the
+        // other invitees, never the invitee itself.
+        let names = std::iter::once(&f.proposer)
+            .chain(f.proposed.with.iter().filter(|p| *p != persona))
             .map(&name_of)
             .collect::<Result<Vec<_>, _>>()?;
         out.push(crate::prompt::InviteLine {
@@ -340,6 +341,20 @@ pub fn founded_line(store: &Store, room: &RoomId) -> Result<Option<String>, Stor
             f.home
         )
     }))
+}
+
+// v3 final fix wave (M5)
+/// One line per room founded and not started: `room start` and `room
+/// resume` run one room with no factory, so a founding they settle waits
+/// for the next `room run`; they print these lines so it is not silent.
+pub fn waiting_lines(store: &Store) -> Result<Vec<String>, StoreError> {
+    let mut out = vec![];
+    for room in founded_unstarted(store)? {
+        if let Some(line) = founded_line(store, &room)? {
+            out.push(format!("{line}; it starts at the next `room run`"));
+        }
+    }
+    Ok(out)
 }
 
 /// The first free `room_<n>` (n ≥ 1) over every id the store holds: started
@@ -595,6 +610,16 @@ pub(crate) fn found_room(
             .to_owned()
     };
     let (name, pitch) = (text("name"), text("pitch"));
+    // v3 final fix wave (I1): the name and the pitch reach other rooms'
+    // prompts (the neighbours block, invitations): one line, no control
+    // characters (line breaks, U+2028/U+2029 included).
+    for (what, s) in [("name", &name), ("pitch", &pitch)] {
+        if s.chars().any(is_control) {
+            return failed(format!(
+                "The {what} must be one line with no control characters, so {done}."
+            ));
+        }
+    }
     let chars = name.chars().count();
     if !(1..=FOUND_NAME_MAX).contains(&chars) {
         return failed(format!(
@@ -760,6 +785,12 @@ pub(crate) fn join_founding(
              founded."
         )),
     ))
+}
+
+// v3 final fix wave (I1)
+/// A control character, or a line or paragraph separator.
+fn is_control(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 // v3 Task 10

@@ -855,3 +855,154 @@ async fn admitted_to_an_ended_room_frees_the_petitioner() {
     assert_eq!(filed[0]["persona"], "cfo");
     replay_all(&h, &["room_1", "room_2", "room_3"]);
 }
+
+// v3 final fix wave (I3)
+/// `move_admitted` with room_2 taking its day 3 before room_1's: room_1's
+/// day 3 start then records cfo's departure while room_2 has already
+/// started its day 3 (no arrival until room_2's day 4). Returns the store's
+/// events and the departure.
+async fn departed_before_target_day() -> (Vec<Event>, Event) {
+    let full = Harness::new("moving_pending_full");
+    let rooms = two_rooms();
+    let g = gate(&full, &rooms[0].cfg);
+    let ends = run_rooms(
+        start(&full, &g, "move_admitted", &rooms),
+        Some(2),
+        common::hour(&full),
+        None,
+    )
+    .await;
+    completed(&ends);
+    drop(ends);
+    for r in [&rooms[1], &rooms[0]] {
+        let ends = run_rooms(
+            resume(&full, &g, "move_admitted", &[r]),
+            Some(1),
+            common::hour(&full),
+            None,
+        )
+        .await;
+        completed(&ends);
+        drop(ends);
+    }
+    drop(g);
+    let departed = of_kind(&log(&full, "room_1"), "persona.departed")[0].clone();
+    assert_eq!(departed.day, Some(3));
+    assert!(of_kind(&log(&full, "room_2"), "persona.arrived").is_empty());
+    (full.store.events(None).unwrap(), departed)
+}
+
+/// Hand-appends `persona.retired` for each of `who` in `room` (day 3).
+fn retire(h: &mut Harness, room: &str, who: &[&str]) {
+    for p in who {
+        let body = EventKind::PersonaRetired(room_core::kinds::PersonaRetired {
+            persona_id: PersonaId::new(*p),
+            reason: "test: the room drops to one".to_owned(),
+            day: 3,
+        });
+        let e = h
+            .store
+            .new_event(room_core::event::Actor::system("evolution"), body)
+            .session(SessionId::new(room));
+        h.store.append(e).unwrap();
+    }
+}
+
+// v3 final fix wave (I3)
+/// A target that drops to one living resident mid-day, with a mover on its
+/// way (departed, not arrived), does not collapse: its next day start
+/// applies the arrival, and the coins that left the home arrive.
+#[tokio::test]
+async fn pending_arrival_holds_off_collapse() {
+    let (all, departed) = departed_before_target_day().await;
+    // room_2 stopped after its day 3 beat 1 (mid-day, someone spoke).
+    let cut = all
+        .iter()
+        .find(|e| {
+            e.session_id.as_ref().map(SessionId::as_str) == Some("room_2")
+                && e.day == Some(3)
+                && e.round == Some(2)
+        })
+        .expect("room_2 day 3 beat 2")
+        .seq;
+    let prefix: Vec<Event> = all
+        .into_iter()
+        .filter(|e| e.session_id.as_ref().map(SessionId::as_str) != Some("room_2") || e.seq < cut)
+        .collect();
+    let mut h = Harness::crashed("moving_pending_arrival", &prefix);
+    retire(&mut h, "room_2", &["cfo", "optimist"]);
+    assert_eq!(living(&h, "room_2"), ["moderator"]);
+
+    let rooms = two_rooms();
+    let g = gate(&h, &rooms[1].cfg);
+    let ends = run_rooms(
+        resume(&h, &g, "move_admitted", &[&rooms[1]]),
+        Some(2),
+        common::hour(&h),
+        None,
+    )
+    .await;
+    completed(&ends);
+    drop((ends, g));
+    let r2 = log(&h, "room_2");
+    assert!(of_kind(&r2, "room.collapsed").is_empty(), "no collapse");
+    assert!(of_kind(&r2, "room.ended").is_empty());
+    let d = payload(&departed);
+    let got = arrivals(&h, "room_2");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].2, "room_1");
+    assert_eq!(got[0].3, d["move_id"].as_str().unwrap());
+    assert_eq!(got[0].4, d["coins"].as_u64().unwrap(), "its coins arrived");
+    assert_eq!(of_kind(&r2, "persona.arrived")[0].day, Some(4));
+    assert!(living(&h, "room_2").contains(&got[0].0));
+    replay_all(&h, &["room_1", "room_2"]);
+}
+
+// v3 final fix wave (I3)
+/// A target that ended before the arrival (here: hand-appended) does not
+/// strand the mover: the home's next day start brings it back, keyed by
+/// the same `move_id`, with the coins it left with.
+#[tokio::test]
+async fn mover_returns_when_target_ended() {
+    let (all, departed) = departed_before_target_day().await;
+    let mut h = Harness::crashed("moving_return", &all);
+    let ended = h
+        .store
+        .new_event(
+            room_core::event::Actor::system("room"),
+            EventKind::RoomEnded(room_core::kinds::RoomEnded {
+                reason: StopReason::Collapsed,
+                days: 3,
+            }),
+        )
+        .session(SessionId::new("room_2"));
+    h.store.append(ended).unwrap();
+
+    let rooms = two_rooms();
+    let g = gate(&h, &rooms[0].cfg);
+    let ends = run_rooms(
+        resume(&h, &g, "move_admitted", &[&rooms[0]]),
+        Some(1),
+        common::hour(&h),
+        None,
+    )
+    .await;
+    completed(&ends);
+    drop((ends, g));
+    let d = payload(&departed);
+    let r1 = log(&h, "room_1");
+    let back = arrivals(&h, "room_1");
+    assert_eq!(back.len(), 1, "{back:?}");
+    let (id, from_id, from, move_id, coins) = &back[0];
+    assert_eq!(id, "cfo.2", "room_1 held cfo: the returner is suffixed");
+    assert_eq!(from_id, "cfo");
+    assert_eq!(from, "room_1");
+    assert_eq!(move_id, d["move_id"].as_str().unwrap());
+    assert_eq!(*coins, d["coins"].as_u64().unwrap());
+    let arrived = of_kind(&r1, "persona.arrived")[0];
+    assert_eq!(arrived.day, Some(4));
+    assert_eq!(payload(arrived)["reason"], "returned");
+    assert!(living(&h, "room_1").contains(&"cfo.2".to_owned()));
+    assert!(arrivals(&h, "room_2").is_empty());
+    replay_all(&h, &["room_1", "room_2"]);
+}

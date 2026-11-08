@@ -430,6 +430,12 @@ async fn founded_room_started_on_restart() {
     drop(ends);
     assert_eq!(of_kind(&log(&h, "room_1"), "room.founded").len(), 1);
     assert!(log(&h, "room_3").is_empty(), "founded, not started");
+    // v3 final fix wave (M5): what `room start` / `room resume` print when a
+    // founding settled in a run with no factory.
+    assert_eq!(
+        room_engine::founding::waiting_lines(&h.store).unwrap(),
+        ["room room_3 founded by cfo, skeptic from room_1; it starts at the next `room run`"]
+    );
 
     let plan = plan_rooms_for(&h.store, 3, &[], true).unwrap();
     assert_eq!(
@@ -568,6 +574,36 @@ async fn factory_failure_halts() {
         }
     );
     h.assert_replay_equal();
+    // v3 final fix wave (M3): the pause sits alone in room_3's log, before
+    // any `rooms` row: that log still replays apart from the others.
+    assert_eq!(
+        log(&h, "room_3")
+            .iter()
+            .map(|e| e.body.name())
+            .collect::<Vec<_>>(),
+        ["room.paused"]
+    );
+    let logs: Vec<Vec<Event>> = ["room_1", "room_2", "room_3"]
+        .iter()
+        .map(|r| log(&h, r))
+        .collect();
+    h.assert_rooms_replay_apart(&logs);
+    // And the later `Found` start (a working factory) starts it once.
+    let g = gate(&h, &c);
+    let engine = factory(&h, &g, &c).found(&RoomId::new("room_3")).unwrap();
+    assert_eq!(engine.day, 1);
+    let ends = run_rooms(vec![engine], Some(1), common::hour(&h), None).await;
+    completed(&ends);
+    drop((ends, g));
+    let r3 = log(&h, "room_3");
+    assert_eq!(of_kind(&r3, "room.started").len(), 1);
+    assert_eq!(of_kind(&r3, "persona.arrived").len(), 2);
+    assert_eq!(of_kind(&r3, "day.ended").len(), 1);
+    assert_eq!(
+        plan_rooms_for(&h.store, 3, &[], true).unwrap()[2],
+        Plan::Continue(RoomId::new("room_3"))
+    );
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
 }
 
 fn resume(h: &Harness, gate: &BudgetGate, cfg: &OuterConfig, rooms: &[&str]) -> Vec<Engine> {

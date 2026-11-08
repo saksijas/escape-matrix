@@ -617,6 +617,15 @@ pub fn run_room(engine: Engine, days: Option<u32>) -> CmdResult {
     let Some(end) = ends.into_iter().next() else {
         return Err("no room ran".into());
     };
+    // v3 final fix wave (M5): a founding settled here (no factory) starts
+    // only at the next `room run`; say so.
+    if let Some(engine) = &end.engine {
+        let lines = room_engine::founding::waiting_lines(&engine.store.lock())
+            .map_err(|e| e.to_string())?;
+        for line in lines {
+            println!("{line}");
+        }
+    }
     match end.stop() {
         Stop::Completed | Stop::Collapsed | Stop::Emptied => Ok(Exit::Ok), // v3 Task 7
         Stop::Killed => Ok(Exit::Killed),

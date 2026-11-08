@@ -254,7 +254,9 @@ snake_enums! {
     pub enum PaySide { Both, Debit, Credit, }
     pub enum TaxBase { Income, Wealth, }
     pub enum TaxTo { Treasury, EqualShares, }
-    pub enum DepartReason { Moved, Founded, }
+    /// v3 final fix wave (I3): `Returned` only on a `persona.arrived` in
+    /// the mover's own home, when the target ended before the arrival.
+    pub enum DepartReason { Moved, Founded, Returned, }
 }
 
 // (`snake_enums!` cannot mark a `#[default]` variant.)
@@ -1528,6 +1530,9 @@ payloads! {
 
     /// The target half of a move or founding: seats `persona_id` as a
     /// persona of this room (as a `persona.born` would), with its coins.
+    /// v3 final fix wave (I3): with `reason: returned`, the home's own
+    /// arrival of a mover whose target ended first (`from_room` is the home;
+    /// the same `move_id` as the departure).
     pub struct PersonaArrived {
         pub move_id: String,
         pub persona_id: PersonaId,
