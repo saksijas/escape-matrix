@@ -45,6 +45,7 @@ use crate::tools::{
 // v3 Task 7
 use crate::tools::{ACCEPT_ENVOY, ACCEPT_ENVOY_KEYS};
 use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS}; // v3 Task 8
+use crate::tools::{FOUND_ROOM, FOUND_ROOM_KEYS, JOIN_FOUNDING, JOIN_FOUNDING_KEYS}; // v3 Task 10
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -467,6 +468,25 @@ impl Gateway {
                 args,
                 &["vote_id"],
                 &[],
+                &[],
+            ),
+            // v3 Task 10: `with` is a list the engine checks.
+            FOUND_ROOM => self.shaped_call(
+                FOUND_ROOM,
+                "founds a room",
+                FOUND_ROOM_KEYS,
+                args,
+                &["name", "pitch"],
+                &["coins"],
+                &[],
+            ),
+            JOIN_FOUNDING => self.shaped_call(
+                JOIN_FOUNDING,
+                "joins a founding",
+                JOIN_FOUNDING_KEYS,
+                args,
+                &["id"],
+                &["coins"],
                 &[],
             ),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):

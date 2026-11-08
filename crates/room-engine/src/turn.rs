@@ -699,6 +699,12 @@ pub async fn take_turn(
     } else {
         crate::moves::letter_lines(engine, persona_id, snap.before)?
     };
+    // v3 Task 10: foundings that name this persona (residents only).
+    let invites = if guest {
+        vec![]
+    } else {
+        crate::founding::invitation_lines(engine, persona_id)?
+    };
     // v2.1 Task 3 (A7): the norms in force.
     let norm_lines = norms::prompt_lines(engine)?;
     // News from outside: the day's headline, if one arrived.
@@ -747,6 +753,7 @@ pub async fn take_turn(
         news_on: engine.news_per_day > 0, // news from outside
         news: news.as_ref(),
         letters: &letters, // v3 Task 7
+        invites: &invites, // v3 Task 10
         guest,             // v3 Task 8 fix round 1
     });
     let ctx = CallContext {
@@ -1045,6 +1052,23 @@ pub async fn take_turn(
                     PACT => crate::wealth::pact(engine, &site, args)?,
                     room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
                     _ => crate::wealth::accept_pact(engine, &site, args)?,
+                }
+            }
+            // v3 Task 10: founding a room, pledging coins.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::FOUND_ROOM
+                    || call.name == room_tools::tools::JOIN_FOUNDING =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                if call.name == room_tools::tools::FOUND_ROOM {
+                    crate::founding::found_room(engine, &site, args)?
+                } else {
+                    crate::founding::join_founding(engine, &site, args)?
                 }
             }
             // v3 Task 8: consent to go as an envoy.

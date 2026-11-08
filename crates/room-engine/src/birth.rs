@@ -1390,6 +1390,18 @@ async fn immigrant(
     single_seed(engine, cause, &a, gene, why).map(Some)
 }
 
+// v3 Task 10
+/// The day-1 immigrant of a room founded by two: the immigrant path
+/// (including the mixed newcomer), seeded as any refill birth, caused by
+/// the room's `room.started`.
+pub async fn immigrant_for_founding(
+    engine: &mut Engine,
+    cause: EventId,
+) -> Result<Option<PersonaId>, EngineError> {
+    let index = engine.store.lock().births_on(&engine.room_id, engine.day)?;
+    immigrant(engine, Some(cause), index).await
+}
+
 /// The v1 immigrant: `seed` as-is, recorded with `seeds: [seed]` and why
 /// it is not a mix.
 fn single_seed(

@@ -204,6 +204,7 @@ fn input<'a>(
         wealth_how: None, // v3 Task 2
         neighbours: None, // v3 Task 6
         letters: &[],     // v3 Task 7
+        invites: &[],     // v3 Task 10
         guest: false,     // v3 Task 8
         day: 2,
         round: 4,

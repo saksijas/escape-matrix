@@ -112,7 +112,23 @@ pub const ASK_TO_JOIN_KEYS: &[&str] = &["room", "letter"];
 pub const LETTER_MAX_CHARS: usize = 1000;
 /// The tools of a room with `[society] neighbours`, granted once to every
 /// living resident and appended to its new births.
-pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN, ACCEPT_ENVOY]; // v3 Task 8: accept_envoy
+pub const NEIGHBOUR_TOOLS: &[&str] = &[ASK_TO_JOIN, ACCEPT_ENVOY, FOUND_ROOM, JOIN_FOUNDING]; // v3 Task 8: accept_envoy; Task 10: founding
+
+// v3 Task 10 (v3 design §4; plan R17): founding a room.
+/// Found a new room with named residents, pledging coins.
+pub const FOUND_ROOM: &str = "found_room";
+/// The only argument names `found_room` takes.
+pub const FOUND_ROOM_KEYS: &[&str] = &["name", "pitch", "with", "coins"];
+/// The most characters of a founded room's name.
+pub const FOUND_NAME_MAX: usize = 60;
+/// The most characters of a founding's pitch.
+pub const FOUND_PITCH_MAX: usize = 500;
+/// The most residents a founder can name.
+pub const FOUND_WITH_MAX: usize = 5;
+/// Join a founding you were named in, pledging coins.
+pub const JOIN_FOUNDING: &str = "join_founding";
+/// The only argument names `join_founding` takes.
+pub const JOIN_FOUNDING_KEYS: &[&str] = &["id", "coins"];
 
 // v3 Task 8 (v3 design §2; plan R9): envoys and guests.
 /// Agree to go as the envoy a `send_envoy` vote names you for.
@@ -211,6 +227,9 @@ pub const REGISTRY: &[&str] = &[
     ASK_TO_JOIN,
     // v3 Task 8
     ACCEPT_ENVOY,
+    // v3 Task 10
+    FOUND_ROOM,
+    JOIN_FOUNDING,
 ];
 
 // Chronicler
@@ -638,6 +657,39 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              come home.",
             object(json!({"vote_id": {"type": "string"}}), &["vote_id"]),
         ),
+        // v3 Task 10 (v3 design §4)
+        FOUND_ROOM => (
+            FOUND_ROOM,
+            "Found a new room. `name` 1 to 60 characters, `pitch` at most 500 characters that \
+             the residents in `with` read, `with` 1 to 5 other residents of this room, `coins` \
+             what you pledge (0 up to your balance). A room costs 30 coins in all, destroyed; \
+             nothing is charged until it is founded. It is founded at the next day start if \
+             everyone named has joined and the pledges cover 30 coins; otherwise it lapses after \
+             2 days. The founders leave for the new room.",
+            object(
+                json!({
+                    "name": {"type": "string", "maxLength": FOUND_NAME_MAX},
+                    "pitch": {"type": "string", "maxLength": FOUND_PITCH_MAX},
+                    "with": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": FOUND_WITH_MAX,
+                        "items": {"type": "string"},
+                    },
+                    "coins": {"type": "integer", "minimum": 0},
+                }),
+                &["name", "pitch", "with", "coins"],
+            ),
+        ),
+        JOIN_FOUNDING => (
+            JOIN_FOUNDING,
+            "Join the founding `id` that names you, pledging `coins` (0 up to your balance). \
+             Nothing is charged until the room is founded.",
+            object(
+                json!({"id": {"type": "string"}, "coins": {"type": "integer", "minimum": 0}}),
+                &["id", "coins"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -695,6 +747,9 @@ pub fn example(name: &str) -> &'static str {
         // v3 Task 7
         ASK_TO_JOIN => r#"{"room": "<room id>", "letter": "…"}"#,
         ACCEPT_ENVOY => r#"{"vote_id": "vote_…"}"#, // v3 Task 8
+        // v3 Task 10
+        FOUND_ROOM => r#"{"name": "…", "pitch": "…", "with": ["<persona id>"], "coins": 15}"#,
+        JOIN_FOUNDING => r#"{"id": "found_…", "coins": 15}"#,
         // v3 Task 4
         PROPOSE_ACT => {
             r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#

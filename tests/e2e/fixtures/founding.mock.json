@@ -1,0 +1,310 @@
+{
+ "common": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ],
+ "found": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "pay",
+      "arguments": {
+       "to": "cfo",
+       "amount": 8,
+       "memo": "For the road."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "pay",
+      "arguments": {
+       "to": "skeptic",
+       "amount": 5,
+       "memo": "For the road."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet Ledger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "skeptic"
+       ],
+       "coins": 18
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 15
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "lapse": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "pay",
+      "arguments": {
+       "to": "cfo",
+       "amount": 8,
+       "memo": "For the road."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet Ledger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "skeptic"
+       ],
+       "coins": 18
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "short": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet Ledger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "skeptic"
+       ],
+       "coins": 10
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 10
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "cap": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet Ledger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "skeptic"
+       ],
+       "coins": 18
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "empties": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "The Quiet Ledger",
+       "pitch": "A room that counts before it speaks.",
+       "with": [
+        "moderator"
+       ],
+       "coins": 16
+      }
+     }
+    ]
+   },
+   {
+    "persona": "moderator",
+    "day": 3,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 14
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

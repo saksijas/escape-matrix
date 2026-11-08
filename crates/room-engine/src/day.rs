@@ -151,6 +151,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             if let Err(e) = crate::moves::refill(engine).await {
                 return stop(e);
             }
+            // v3 Task 10: a room founded by two gets its day-1 immigrant.
+            if let Err(e) = crate::founding::day_one_immigrant(engine).await {
+                return stop(e);
+            }
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -175,6 +179,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
         // v3 Task 7 (R13): a refill a stop cut short.
         if let Err(e) = crate::moves::refill(engine).await {
+            return stop(e);
+        }
+        // v3 Task 10
+        if let Err(e) = crate::founding::day_one_immigrant(engine).await {
             return stop(e);
         }
     }

@@ -246,10 +246,41 @@ pub struct PromptInput<'a> {
     /// Letters of petitions to this room not yet shown to the persona,
     /// oldest first ([`crate::moves::letter_lines`]).
     pub letters: &'a [LetterLine],
+    // v3 Task 10
+    /// Foundings that name the persona and that it has not joined.
+    pub invites: &'a [InviteLine],
     // v3 Task 8 fix round 1
     /// Whether this is a guest's turn: it has no vote here, so its open
     /// votes are facts, with no call to vote and no ballot line.
     pub guest: bool,
+}
+
+// v3 Task 10 (v3 design §4)
+/// One open founding that names the persona, as its turn prompt shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InviteLine {
+    /// The proposer's display name.
+    pub from: String,
+    pub room_name: String,
+    /// Display names of the co-founders the proposer named.
+    pub names: Vec<String>,
+    pub founding_id: String,
+    pub pitch: String,
+}
+
+// v3 Task 10
+/// `{Name} invites you to found "{name}" with {names} (founding {id}):
+/// {pitch}`, every part neutralised.
+pub fn invite_line(i: &InviteLine) -> String {
+    let names: Vec<String> = i.names.iter().map(|n| clean(&one_line(&cap(n)))).collect();
+    format!(
+        "{} invites you to found \"{}\" with {} (founding {}): {}",
+        clean(&one_line(&cap(&i.from))),
+        clean(&one_line(&cap(&i.room_name))),
+        names.join(", "),
+        clean(&one_line(&cap(&i.founding_id))),
+        clean(&one_line(&i.pitch))
+    )
 }
 
 // v3 Task 7 (v3 design §3)
@@ -938,6 +969,13 @@ pub fn build_prompt(input: &PromptInput<'_>) -> Prompt {
         let _ = writeln!(user);
         for l in input.letters {
             let _ = writeln!(user, "{}", letter_line(l));
+        }
+    }
+    // v3 Task 10: foundings that name this persona, until joined or lapsed.
+    if !input.invites.is_empty() {
+        let _ = writeln!(user);
+        for i in input.invites {
+            let _ = writeln!(user, "{}", invite_line(i));
         }
     }
     // News from outside: the block alone, no words around it.
