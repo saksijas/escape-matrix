@@ -297,3 +297,139 @@ async fn wealth_off_arrives_free() {
     assert!(of(&ev, "newcomer.lapsed").is_empty());
     h.assert_replay_equal();
 }
+
+// v3.1 review fix (item 1): `pay_owed` pays only in the crash window (a
+// newcomer born today with no ledger row), never on a later day.
+
+/// The economy's `start`, set to `start` as a vote would.
+fn set_start(engine: &Engine, start: u32) {
+    let (from, mut value) = engine
+        .store
+        .lock()
+        .current_rule(&engine.room_id, "economy")
+        .unwrap()
+        .unwrap();
+    value["start"] = json!(start);
+    test_event(
+        engine,
+        EventKind::RuleApplied(room_core::kinds::RuleApplied {
+            rule: "economy".into(),
+            from_version: Some(from),
+            to_version: from + 1,
+            value,
+            provenance: room_core::event::Provenance {
+                by: room_core::event::By {
+                    kind: room_core::event::ByKind::System,
+                    id: "test".into(),
+                    via: "test".into(),
+                },
+                reason: "test".into(),
+                evidence: vec![],
+            },
+        }),
+    );
+}
+
+/// Treasury payments to `who` on `day`.
+fn treasury_paid_on(ev: &[Event], who: &PersonaId, day: u32) -> Vec<Value> {
+    ev.iter()
+        .filter(|e| e.day == Some(day))
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p)
+                if p.from == Account::Treasury && p.to == Account::Persona(who.clone()) =>
+            {
+                Some(payload(e))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn start_voted_back_up_pays_nothing_later() {
+    let h = Harness::new("newcomer_start_zero");
+    let cfg = cfg("", true);
+    let mut engine = vote_passes(&h, &cfg, 10).await;
+    // The room voted `start` to 0 before the newcomer came: it comes unpaid.
+    set_start(&engine, 0);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    let ev = events(&h);
+    let born = immigrants(&ev, 3);
+    assert_eq!(born.len(), 1, "{born:?}");
+    let newcomer = born[0].0.clone();
+    assert!(treasury_paid_on(&ev, &newcomer, 3).is_empty());
+    // Back to 10: a later day start owes the newcomer nothing from the
+    // treasury (the seed step treats it as any resident without a row).
+    set_start(&engine, 10);
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    assert!(
+        treasury_paid_on(&ev, &newcomer, 4).is_empty(),
+        "{:?}",
+        treasury_paid_on(&ev, &newcomer, 4)
+    );
+    assert_eq!(treasury(&h), 10, "the treasury paid nobody");
+    finish(&h);
+}
+
+#[tokio::test]
+async fn wealth_back_on_pays_no_second_start() {
+    let h = Harness::new("newcomer_wealth_back_on");
+    let engine = vote_passes(&h, &cfg("", true), 10).await;
+    drop(engine);
+    // Day 3 without wealth: the newcomer comes free.
+    let mut engine = resume(&h, &cfg("", false));
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let newcomer = immigrants(&ev, 3)[0].0.clone();
+    // Day 4 with wealth again: the seed step gives it `start` like anyone
+    // without a ledger row; the treasury pays no second start.
+    let mut engine = resume(&h, &cfg("", true));
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    assert!(
+        treasury_paid_on(&ev, &newcomer, 4).is_empty(),
+        "{:?}",
+        treasury_paid_on(&ev, &newcomer, 4)
+    );
+    assert_eq!(
+        h.store
+            .balance(&room(), &Account::Persona(newcomer))
+            .unwrap(),
+        10,
+        "exactly one start"
+    );
+    finish(&h);
+}
+
+#[tokio::test]
+async fn stop_between_birth_and_payment_pays_once() {
+    // The `newcomer_arrives` log cut just before the treasury's payment.
+    let all = room_core::event::read_jsonl(
+        &std::fs::read(room_e2e::artifact_file("newcomer_arrives.e2e.jsonl")).unwrap(),
+    )
+    .unwrap();
+    let cut = all
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::WealthPaid(p) if p.memo == room_engine::newcomer::MEMO))
+        .unwrap();
+    let h = Harness::crashed("newcomer_crash", &all[..cut]);
+    let newcomer = immigrants(&all[..cut], 3)[0].0.clone();
+    let mut engine = resume(&h, &cfg("", true));
+    assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
+    drop(engine);
+    let ev = events(&h);
+    let paid = treasury_paid_on(&ev, &newcomer, 3);
+    assert_eq!(paid.len(), 1, "{paid:?}");
+    assert_eq!(paid[0]["amount"], 10);
+    let minted = ev.iter().any(|e| {
+        matches!(&e.body, EventKind::WealthMinted(m)
+            if m.to == Account::Persona(newcomer.clone()) && m.why == MintWhy::Seed)
+    });
+    assert!(!minted, "the newcomer got a seed mint");
+    assert_eq!(immigrants(&ev, 3).len(), 1, "no second newcomer");
+    finish(&h);
+}

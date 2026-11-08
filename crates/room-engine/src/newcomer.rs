@@ -23,7 +23,8 @@
 //! A lapse is `newcomer.lapsed {vote_id, reason}` and nothing else.
 //! Idempotent: an invite with a newcomer or a lapse is never taken again;
 //! [`pay_owed`] (run first, and before the wealth day start of a resumed
-//! day) pays a newcomer born by a process that stopped before its payment.
+//! day) pays a newcomer born today by a process that stopped before its
+//! payment, and only that one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,19 +128,34 @@ fn treasury(engine: &Engine) -> Result<i64, EngineError> {
         .balance(&engine.room_id, &Account::Treasury)?)
 }
 
-/// Pays every invited newcomer the treasury has not paid yet (a process
-/// that stopped between the birth and the payment), at most what the
-/// treasury holds. A no-op without wealth.
+/// Pays an invited newcomer whose birth today was cut off from its payment
+/// (a process that stopped between the two), at most what the treasury
+/// holds. Only that crash window (v3.1 review fix): a newcomer born on
+/// today's day start with no ledger row in the room. A newcomer of an
+/// earlier day, or one with a row (paid, or seeded by the day start), is
+/// never paid again, whatever `start` or wealth became since. A no-op
+/// without wealth.
 pub fn pay_owed(engine: &mut Engine) -> Result<(), EngineError> {
     let Some(start) = start(engine)?.filter(|s| *s > 0) else {
         return Ok(());
     };
     let st = state(engine)?;
+    let today = engine.day;
     for inv in &st.passed {
-        let Some((id, _)) = st.born.get(&inv.passed) else {
+        let Some((id, day)) = st.born.get(&inv.passed) else {
             continue;
         };
-        if st.paid.contains(&(inv.passed.clone(), id.clone())) {
+        if *day != Some(today) || st.paid.contains(&(inv.passed.clone(), id.clone())) {
+            continue;
+        }
+        // The same "no ledger row" test the wealth day start's seed uses.
+        let key = room_store::account_key(&Account::Persona(id.clone()));
+        if engine
+            .store
+            .lock()
+            .balances(&engine.room_id)?
+            .contains_key(&key)
+        {
             continue;
         }
         let held = u32::try_from(treasury(engine)?.max(0)).unwrap_or(u32::MAX);
