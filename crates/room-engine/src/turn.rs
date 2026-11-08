@@ -719,9 +719,9 @@ pub async fn take_turn(
     let allowance = crate::allowance::prompt_line(engine, persona_id, &tool_names)?;
     // v3 Task 2: the coins block and the "How the room works" line.
     let wealth = if guest {
-        crate::wealth::guest_block(engine, seat)? // v3 Task 8 (R20)
+        crate::wealth::guest_block(engine, seat, seq_of(&requested))? // v3 Task 8 (R20); v3.1 Task 3
     } else {
-        crate::wealth::prompt_block(engine, persona_id)?
+        crate::wealth::prompt_block(engine, persona_id, seq_of(&requested))? // v3.1 Task 3
     };
     let wealth_how = crate::wealth::how_line(engine)?;
     let neighbours = crate::society::neighbours_block(engine)?; // v3 Task 6
@@ -1307,4 +1307,10 @@ pub(crate) fn enum_name<T: serde::Serialize>(v: &T) -> String {
         Ok(serde_json::Value::String(s)) => s,
         _ => "unknown".to_owned(),
     }
+}
+
+// v3.1 Task 3
+/// An event's `seq` as the store's `i64`.
+fn seq_of(e: &room_core::event::Event) -> i64 {
+    i64::try_from(e.seq).unwrap_or(i64::MAX)
 }

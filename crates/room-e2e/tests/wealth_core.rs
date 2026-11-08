@@ -561,6 +561,10 @@ async fn citation_capped() {
 
 #[tokio::test]
 async fn prompt_shows_balances_not_earnings() {
+    // v3.1 Task 3 (Mustafa 2026-11-08) supersedes "balances, not
+    // earnings": a persona now reads what moved its OWN coins since its
+    // last turn. Everyone's balance stays a bare number, and no internal
+    // field name (`cited_by`, `minted`) reaches a prompt.
     let h = Harness::new("wealth_core_cite_prompts");
     let ev = citation_room(&h).await;
     let prompts = turn_prompts(&ev);
@@ -572,17 +576,29 @@ async fn prompt_shows_balances_not_earnings() {
         );
         assert!(user.contains("Innovator "), "everyone's balance: {user}");
         assert!(
-            !user.contains("citation") && !user.contains("cited_by"),
-            "{p} day {day} beat {beat}: earnings leaked: {user}"
+            !user.contains("cited_by"),
+            "{p} day {day} beat {beat}: internals leaked: {user}"
         );
+        // Only the persona's own trail names a citation.
+        if p != "innovator" {
+            assert!(
+                !user.contains("citation"),
+                "{p}: someone else's earnings: {user}"
+            );
+        }
     }
-    // After the first citation the author's number has moved, the reason
-    // is not said.
+    // After the first citation the author's number has moved, and its own
+    // trail says why.
     let late = prompts
         .iter()
         .find(|(p, _, b, _)| p == "innovator" && *b == 2)
         .unwrap();
     assert!(late.3.contains("you have 14."), "{}", late.3);
+    assert!(
+        late.3.contains("Your coins since your last turn: +1 citation of note_0001 by Moderator, +1 citation of note_0001 by Video Desk. 12 → 14."),
+        "{}",
+        late.3
+    );
     for (_, _, _, user) in &prompts {
         assert!(!user.contains("minted"), "{user}");
     }
