@@ -160,6 +160,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             if let Err(e) = crate::founding::day_one_immigrant(engine).await {
                 return stop(e);
             }
+            // v3.1 Task 2: the newcomer a passed invite brings.
+            if let Err(e) = crate::newcomer::arrive(engine).await {
+                return stop(e);
+            }
             // v2 Task 3 (D51, D52): genes recorded and switched before the
             // day's first call.
             crate::genes::reconcile(engine, Some(started.id.clone()))?;
@@ -177,6 +181,9 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         && spoken.is_empty()
     {
         let cause = engine.store.lock().event_id_at(seq)?;
+        // v3.1 Task 2: a newcomer born before a stop is paid before the
+        // seed step could mint for it.
+        crate::newcomer::pay_owed(engine)?;
         if let Some(cause) = cause
             && crate::society::day_start(engine, &cause)? == crate::society::DayStart::Emptied
         {
@@ -188,6 +195,10 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         }
         // v3 Task 10
         if let Err(e) = crate::founding::day_one_immigrant(engine).await {
+            return stop(e);
+        }
+        // v3.1 Task 2
+        if let Err(e) = crate::newcomer::arrive(engine).await {
             return stop(e);
         }
     }

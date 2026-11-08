@@ -1404,12 +1404,22 @@ pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
     Ok(Some(format!(
         "Coins: everyone gets {} at the start of each day; when someone else cites your note \
          on the commons you get {} (at most {} a note a day). pay, lend and pact move or \
-         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine or a \
-         payment from the treasury to a vote, and a passed one is carried out. Prices: a beat beyond your free \
+         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine, a \
+         payment from the treasury or an invitation to one newcomer to a vote, and a passed one \
+         is carried out (an invited newcomer comes at the next day start if the room is below \
+         its population_max, with {} coins paid by the treasury). Prices: a beat beyond your free \
          ones {}, each note after the first in a beat {}, web_search {}, a letter to Mustafa \
          {}, a child {} paid by both parents. Whoever ends three days in a row with 0 coins \
          or less leaves the room with nothing, unless that would leave fewer than three.",
-        e.income, e.cite, e.cite_cap, e.beat, e.note, e.web_search, e.email, e.birth
+        e.income,
+        e.cite,
+        e.cite_cap,
+        e.start, // v3.1 Task 2
+        e.beat,
+        e.note,
+        e.web_search,
+        e.email,
+        e.birth
     )))
 }
 
