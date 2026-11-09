@@ -792,9 +792,10 @@ pub fn all() -> Vec<EventKind> {
             ask: 10,
             yes: Some(3),
             no: Some(1),
-            owed: 7,
+            abstain: Some(1), // v3.2.1
+            owed: 6,
             paid: 5,
-            shortfall: 2,
+            shortfall: 1,
             reason: None,
         }),
         // v3.2 Task 3

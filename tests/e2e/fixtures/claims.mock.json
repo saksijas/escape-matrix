@@ -11,7 +11,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "a map of the room's votes",
       "where": "the commons board",
       "price": 10
@@ -20,7 +19,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "another map",
       "where": "the commons board",
       "price": 3
@@ -29,7 +27,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "a third map",
       "where": "the commons board",
       "price": 0
@@ -38,7 +35,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "world",
       "what": "a fourth map",
       "where": "note_0042",
       "price": 5
@@ -125,7 +121,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "the index of claims",
       "where": "claim_0001",
       "price": 10
@@ -178,7 +173,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "a summary",
       "where": "vote_0001",
       "price": 9
@@ -248,7 +242,6 @@
     {
      "name": "claim_work",
      "arguments": {
-      "to": "room",
       "what": "everything",
       "where": "the whole room",
       "price": 1000000

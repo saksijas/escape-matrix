@@ -1,23 +1,27 @@
 //! v3.2 Task 2 (Mustafa 2026-11-09, with his scope changes of that day):
 //! work claims.
 //!
-//! `claim_work {to, what, where, price}` asks to be paid for work done.
+//! `claim_work {what, where, price}` asks to be paid for work done.
 //! The claimant names its own price (1..=[`CLAIM_ASK_MAX`]); `where` points
 //! into the record (every id-shaped token in it must exist in this room).
 //!
-//! - **To the room** (one per resident per sim day): `claim.filed` (the
-//!   claimant's act) and a `vote.called` with the claim's `vote_id`. The
+//! One per resident per sim day: `claim.filed` (the claimant's act) and a `vote.called` with the claim's `vote_id`. The
 //!   claimant cannot vote on it and the vote does not wait for it
-//!   ([`voters`]). When it closes, `claim.settled` (system/claims, caused by
-//!   the `vote.closed`): owed = floor(ask × yes ÷ (yes + no)), 0 when none
-//!   cast; paid from the treasury, at most what it holds, the rest recorded
-//!   as `shortfall`; nothing for a claimant who has left. The ledger moves
-//!   with the `claim.settled` itself, so payout and record are one write.
-//! - **To the world** (one per resident per real Europe/Sarajevo day):
-//!   `claim.filed` only. It waits, never expiring, for the operator's world
-//!   desk ([`crate::world::settle_claim`], `room world settle`), outside the
-//!   agent loop: the store refuses a world `claim.settled` from anyone but
-//!   the operator.
+//! ([`voters`]). When it closes, `claim.settled` (system/claims, caused by
+//! the `vote.closed`): owed = floor(ask × yes ÷ (yes + no + abstain)), 0
+//! when nobody could vote (v3.2.1: an abstention counts as not-yes; before
+//! it, ÷ (yes + no), and those settlements stay as recorded); paid from the treasury, at most what it holds, the rest recorded
+//! as `shortfall`; nothing for a claimant who has left. The ledger moves
+//! with the `claim.settled` itself, so payout and record are one write.
+//!
+//! v3.2.1 (Mustafa 2026-11-09): work is paid only by the room's own vote.
+//! Claims to the world are no longer filed and the world desk no longer
+//! settles them. A legacy `to: world` `claim.filed` and its operator
+//! `claim.settled` still fold, replay and show in the report and the web
+//! view; residents read nothing about them.
+//!
+//! Projections and replay use the recorded `owed`/`paid`, never this
+//! module's formula, so old settlements replay byte-equal.
 //!
 //! Everything is folded from the log (no table).
 
@@ -153,7 +157,6 @@ pub(crate) fn file(
     engine: &mut Engine,
     site: &CallSite<'_>,
     args: &Value,
-    now: room_core::time::Timestamp,
 ) -> Result<(ToolOutcome, Value), EngineError> {
     if !engine.society.wealth || crate::wealth::economy(engine)?.is_none() {
         return failed(format!(
@@ -162,15 +165,6 @@ pub(crate) fn file(
     }
     let shape = format!("{CLAIM_WORK} {}", example(CLAIM_WORK));
     let done = "nothing was claimed";
-    let to = match args.get("to").and_then(Value::as_str).map(str::trim) {
-        Some("room") => ClaimTo::Room,
-        Some("world") => ClaimTo::World,
-        _ => {
-            return failed(format!(
-                "`to` is \"room\" or \"world\"; {done}. Call it like {shape}."
-            ));
-        }
-    };
     let what = args
         .get("what")
         .and_then(Value::as_str)
@@ -225,46 +219,29 @@ pub(crate) fn file(
     }
     let mine: Vec<Claim> = claims(engine)?
         .into_iter()
-        .filter(|c| c.claimant == *site.persona && c.filed.to == to)
+        .filter(|c| c.claimant == *site.persona && c.filed.to == ClaimTo::Room)
         .collect();
-    match to {
-        ClaimTo::Room => {
-            if mine.iter().any(|c| c.day == engine.day) {
-                return Ok((
-                    ToolOutcome::Clamped,
-                    message(format!(
-                        "You can put one claim to the room per day of the room and have put one \
-                         today (day {}), so this claim was not filed. The next can go on day {}.",
-                        engine.day,
-                        engine.day + 1
-                    )),
-                ));
-            }
-        }
-        ClaimTo::World => {
-            let today = room_core::time::sarajevo_day(now);
-            if mine
-                .iter()
-                .any(|c| room_core::time::sarajevo_day(c.ts) == today)
-            {
-                let reset = crate::turn::email_reset(engine, now)?;
-                return Ok((ToolOutcome::Clamped, message(world_limit(reset))));
-            }
-        }
+    if mine.iter().any(|c| c.day == engine.day) {
+        return Ok((
+            ToolOutcome::Clamped,
+            message(format!(
+                "You can put one claim to the room per day of the room and have put one today \
+                 (day {}), so this claim was not filed. The next can go on day {}.",
+                engine.day,
+                engine.day + 1
+            )),
+        ));
     }
     let claim_id = engine.ids().next_id(prefix::CLAIM);
-    let vote_id = match to {
-        ClaimTo::Room => Some(VoteId::new(engine.ids().next_id(prefix::VOTE))),
-        ClaimTo::World => None,
-    };
+    let vote_id = VoteId::new(engine.ids().next_id(prefix::VOTE));
     let filed = engine.append(
         engine
             .event_now(
                 site.actor.clone(),
                 EventKind::ClaimFiled(ClaimFiled {
                     claim_id: claim_id.clone(),
-                    to,
-                    vote_id: vote_id.clone(),
+                    to: ClaimTo::Room,
+                    vote_id: Some(vote_id.clone()),
                     what,
                     pointer,
                     ask,
@@ -273,19 +250,6 @@ pub(crate) fn file(
             .turn(site.turn_id.clone())
             .caused_by(site.called.clone()),
     )?;
-    let Some(vote_id) = vote_id else {
-        return Ok((
-            ToolOutcome::Ok,
-            json!({
-                "message": format!(
-                    "Claim {claim_id} is sent to the world, asking {ask} coins. The people who \
-                     run the room decide, outside it: the price, less, or nothing. Their answer \
-                     reaches you in a later turn."
-                ),
-                "claim_id": claim_id,
-            }),
-        ));
-    };
     engine.append(
         engine
             .event_now(
@@ -308,8 +272,8 @@ pub(crate) fn file(
             "message": format!(
                 "Claim {claim_id} is put to the room as vote {vote_id}, asking {ask} coins. The \
                  others vote; you do not vote on your own claim. When it closes you are paid \
-                 {ask} × yes ÷ (yes + no) coins, rounded down, from the treasury, at most what \
-                 it holds."
+                 {ask} × yes ÷ (yes + no + abstain) coins, rounded down, from the treasury, at \
+                 most what it holds; whoever does not vote counts as not yes."
             ),
             "claim_id": claim_id,
             "vote_id": vote_id,
@@ -317,30 +281,10 @@ pub(crate) fn file(
     ))
 }
 
-/// The refusal of a second world claim on one real-world day (the v3.1
-/// letter limit's wording).
-fn world_limit(reset: room_tools::gateway::EmailReset) -> String {
-    let when = match reset.hours {
-        0 => "in less than an hour".to_owned(),
-        1 => "in about 1 hour".to_owned(),
-        h => format!("in about {h} hours"),
-    };
-    let pace = match reset.room_days {
-        None => String::new(),
-        Some(0) => " (at this room's recent pace, less than one of your days)".to_owned(),
-        Some(1) => " (at this room's recent pace, roughly 1 of your days)".to_owned(),
-        Some(d) => format!(" (at this room's recent pace, roughly {d} of your days)"),
-    };
-    format!(
-        "You can send one claim to the world per real-world day (Europe/Sarajevo) and have sent \
-         one today, so this claim was not filed. Your next world claim can go after midnight \
-         there, {when}{pace}."
-    )
-}
-
-/// owed = floor(ask × yes ÷ (yes + no)); 0 when none cast.
-pub fn owed(ask: u32, yes: u32, no: u32) -> u32 {
-    let cast = u64::from(yes) + u64::from(no);
+/// owed = floor(ask × yes ÷ (yes + no + abstain)); 0 when nobody could
+/// vote (v3.2.1).
+pub fn owed(ask: u32, yes: u32, no: u32, abstain: u32) -> u32 {
+    let cast = u64::from(yes) + u64::from(no) + u64::from(abstain);
     if cast == 0 {
         return 0;
     }
@@ -348,19 +292,20 @@ pub fn owed(ask: u32, yes: u32, no: u32) -> u32 {
 }
 
 /// The settlement of a closed room claim vote, caused by its `vote.closed`
-/// (`yes`/`no` are its counts, the claimant excluded).
+/// (`yes`/`no`/`abstain` are its counts, the claimant excluded).
 pub(crate) fn close(
     engine: &mut Engine,
     claim: &Claim,
     yes: u32,
     no: u32,
+    abstain: u32,
     closed: &EventId,
 ) -> Result<(), EngineError> {
     if claim.settled.is_some() {
         return Ok(());
     }
     let ask = claim.filed.ask;
-    let owed = owed(ask, yes, no);
+    let owed = owed(ask, yes, no, abstain);
     let living = engine
         .store
         .lock()
@@ -386,6 +331,7 @@ pub(crate) fn close(
         ask,
         yes: Some(yes),
         no: Some(no),
+        abstain: Some(abstain),
         owed,
         paid,
         shortfall,
@@ -419,12 +365,12 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
     for c in pending {
         let found = closed.iter().find_map(|e| match &e.body {
             EventKind::VoteClosed(v) if Some(&v.vote_id) == c.filed.vote_id.as_ref() => {
-                Some((v.yes, v.no, e.id.clone()))
+                Some((v.yes, v.no, v.abstain, e.id.clone()))
             }
             _ => None,
         });
-        if let Some((yes, no, id)) = found {
-            close(engine, &c, yes, no, &id)?;
+        if let Some((yes, no, abstain, id)) = found {
+            close(engine, &c, yes, no, abstain, &id)?;
         }
     }
     Ok(())
@@ -447,8 +393,8 @@ pub(crate) fn vote_text(
         ""
     };
     Ok(format!(
-        "{} ({}) claims {} coins for: {} (where: {}). If it closes with yes and no votes, the \
-         treasury pays {} × yes ÷ (yes + no), rounded down.{own}",
+        "{} ({}) claims {} coins for: {} (where: {}). If it closes, the treasury pays {} × yes \
+         ÷ (yes + no + abstain), rounded down: not voting counts as not yes.{own}",
         one_line(&cap(&name)),
         c.claimant,
         c.filed.ask,
@@ -458,14 +404,16 @@ pub(crate) fn vote_text(
     ))
 }
 
-/// How a settled room claim reads: `Claim C by Ada: 3 of 4 yes → paid 7 of
-/// 10.`
+/// How a settled room claim reads: `Claim C by Ada: 3 of 4 votes yes →
+/// paid 7 of 10.` (a pre-v3.2.1 settlement, without `abstain`: `3 of 4
+/// yes`, its yes and no only).
 pub fn settled_text(name: &str, s: &ClaimSettled) -> String {
     let (yes, no) = (s.yes.unwrap_or(0), s.no.unwrap_or(0));
-    let tally = if yes + no == 0 {
-        "no yes or no votes".to_owned()
-    } else {
-        format!("{yes} of {} yes", yes + no)
+    let tally = match s.abstain {
+        Some(a) if yes + no + a == 0 => "nobody could vote".to_owned(),
+        Some(a) => format!("{yes} of {} votes yes", yes + no + a),
+        None if yes + no == 0 => "no yes or no votes".to_owned(),
+        None => format!("{yes} of {} yes", yes + no),
     };
     let result = if let Some(r) = &s.reason {
         format!("nothing paid ({})", one_line(&cap(r)))
@@ -480,12 +428,9 @@ pub fn settled_text(name: &str, s: &ClaimSettled) -> String {
     format!("Claim {} by {name}: {tally} → {result}.", s.claim_id)
 }
 
-/// The coins block's claim lines for `persona`: room claims settled today
-/// or yesterday, and its own world claims still waiting.
-pub(crate) fn prompt_lines(
-    engine: &Engine,
-    persona: &PersonaId,
-) -> Result<Vec<String>, EngineError> {
+/// The coins block's claim lines: room claims settled today or yesterday.
+/// (v3.2.1: nothing about legacy world claims.)
+pub(crate) fn prompt_lines(engine: &Engine) -> Result<Vec<String>, EngineError> {
     let all = claims(engine)?;
     let names = engine.store.lock().persona_names(&engine.room_id)?;
     let name_of = |p: &PersonaId| one_line(&cap(names.get(p).map_or(p.as_str(), String::as_str)));
@@ -501,15 +446,6 @@ pub(crate) fn prompt_lines(
     let mut lines = vec![];
     if !recent.is_empty() {
         lines.push(format!("Room claims settled lately: {}", recent.join(" ")));
-    }
-    for c in all
-        .iter()
-        .filter(|c| c.claimant == *persona && c.filed.to == ClaimTo::World && c.settled.is_none())
-    {
-        lines.push(format!(
-            "Your claim {} to the world (asking {} coins, filed day {}) waits for an answer.",
-            c.filed.claim_id, c.filed.ask, c.day
-        ));
     }
     Ok(lines)
 }

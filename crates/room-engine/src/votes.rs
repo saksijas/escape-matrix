@@ -336,7 +336,7 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
         && vote.question.is_none()
         && let Some(c) = crate::claims::of_vote(engine, &vote.vote_id)?
     {
-        return crate::claims::close(engine, &c, yes, no, &closed.id);
+        return crate::claims::close(engine, &c, yes, no, abstain, &closed.id);
     }
     // v2.1 Task 3 (A7): a norm proposal's vote (no rule, no question).
     if vote.rule.is_none() && vote.question.is_none() && !vote.non_binding {

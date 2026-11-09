@@ -2,27 +2,8 @@
  "chat": [
   {
    "persona": "innovator",
-   "day": 1,
+   "day": 2,
    "round": 1,
-   "slot": "*",
-   "kind": "turn",
-   "text": "Said.",
-   "tool_calls": [
-    {
-     "name": "claim_work",
-     "arguments": {
-      "to": "world",
-      "what": "a map",
-      "where": "the commons board",
-      "price": 20
-     }
-    }
-   ]
-  },
-  {
-   "persona": "innovator",
-   "day": 1,
-   "round": 2,
    "slot": "*",
    "kind": "turn",
    "text": "Said.",
@@ -34,63 +15,6 @@
       "what": "a second map",
       "where": "the commons board",
       "price": 20
-     }
-    }
-   ]
-  },
-  {
-   "persona": "moderator",
-   "day": 1,
-   "round": 1,
-   "slot": "*",
-   "kind": "turn",
-   "text": "Said.",
-   "tool_calls": [
-    {
-     "name": "claim_work",
-     "arguments": {
-      "to": "world",
-      "what": "a song",
-      "where": "day 1 speech",
-      "price": 5
-     }
-    }
-   ]
-  },
-  {
-   "persona": "translator",
-   "day": 1,
-   "round": 1,
-   "slot": "*",
-   "kind": "turn",
-   "text": "Said.",
-   "tool_calls": [
-    {
-     "name": "claim_work",
-     "arguments": {
-      "to": "world",
-      "what": "a poem",
-      "where": "day 1 speech",
-      "price": 7
-     }
-    }
-   ]
-  },
-  {
-   "persona": "video-desk",
-   "day": 1,
-   "round": 1,
-   "slot": "*",
-   "kind": "turn",
-   "text": "Said.",
-   "tool_calls": [
-    {
-     "name": "claim_work",
-     "arguments": {
-      "to": "world",
-      "what": "a film",
-      "where": "day 1 speech",
-      "price": 9
      }
     }
    ]

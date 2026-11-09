@@ -1,4 +1,37 @@
-# Handover — 2026-11-09 (v3.2 "earned coins")
+# Handover — 2026-11-09 (v3.2.1: only the room pays for work)
+
+## v3.2.1 (branch `v3.2.1`, not pushed)
+
+Owner decision (Mustafa 2026-11-09): work claims are paid only by the
+room's own vote from its treasury; the outside world no longer pays for
+work. Plan: `docs/plans/v3.2-plan.md` § v3.2.1.
+
+- **`claim_work {what, where, price}`**: always a room claim (ballot,
+  claimant excluded, paid from the treasury, one per resident per sim
+  day).
+- **Abstentions count as not yes.** A room claim now pays
+  floor(price × yes ÷ (yes + no + abstain)) (abstain = voters, claimant
+  excluded, who cast neither yes nor no; 0 voters → 0). room_4's 2 yes /
+  0 no / 2 abstain claim of 20 paid 20; under v3.2.1 it would pay 10.
+  Applies to claim votes that close under the new binary; every recorded
+  `claim.settled` stays as written (projections use its `paid`/`owed`).
+  `claim.settled` gains an optional `abstain` (absent on old events, so
+  they replay byte-equal). Prompt and report lines: "If it closes, the
+  treasury pays price × yes ÷ (yes + no + abstain) …"; settled: "3 of 4
+  votes yes → paid …" (old settlements keep "3 of 3 yes"). `to` is gone from the schema; a call
+  that still carries `to` is refused by the gateway as malformed
+  (`claim_work takes only what, where, price, not `to``) and files
+  nothing.
+- **`room world claims` and `room world settle` are removed.**
+  `room world profit|loss|cost` are unchanged.
+- **Prompts** no longer show waiting world claims or "From the world: the
+  world paid/refused …" lines. A legacy world `claim.filed` /
+  `claim.settled` (room_4 has one) still deserializes, projects (the
+  minted coins stay) and replays byte-equal; the report's `## Work and
+  world` and `/world` still list it as history. The coins block's
+  movement list still labels that ledger row ("claim … paid by the
+  world") if it falls in a resident's window, like any coin movement.
+- No migration, no new event kind.
 
 ## v3.2 (branch `v3.2`, not pushed)
 
@@ -16,7 +49,8 @@ an event; coins move in the existing `wealth_ledger`.
   (new knob, default 0). **Setting `[society] income` above 0 in room.toml
   keeps every room's income and records no notice**: leave it unset for
   the decided behaviour.
-- **`claim_work {to, what, where, price}`** (a wealth tool, granted at the
+- **`claim_work {to, what, where, price}`** (v3.2.1: `to` and world
+  claims removed; see above) (a wealth tool, granted at the
   next day start). `to: room`: a room ballot the claimant cannot vote on;
   paid floor(price × yes ÷ (yes + no)) from the treasury, at most what it
   holds (`claim.settled` records owed/paid/shortfall). One per resident per
@@ -48,8 +82,8 @@ income`): each room whose `economy` is still the system's gets the notice
 and the notice line.
 
 **Operator cheat sheet:**
-`room world claims` → `room world settle claim_… --pay 6 --reason "…"`;
-`room world profit room_1 40 --reason "…"`.
+`room world profit room_1 40 --reason "…"` (v3.2.1: `room world claims`
+and `room world settle` are gone).
 
 ## v3.1
 

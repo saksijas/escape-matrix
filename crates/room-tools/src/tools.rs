@@ -94,11 +94,11 @@ pub const ACCEPT_PACT_KEYS: &[&str] = &["id"];
 pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT, PROPOSE_ACT, CLAIM_WORK]; // v3 Task 4; v3.2 Task 2: claim_work
 
 // v3.2 Task 2 (Mustafa 2026-11-09): earned coins.
-/// Claim payment for work done: from the room (a vote, paid from the
-/// treasury) or from the world (the operator's desk, new coins).
+/// Claim payment for work done: a room vote, paid from the treasury
+/// (v3.2.1: the world no longer pays for work).
 pub const CLAIM_WORK: &str = "claim_work";
 /// The only argument names `claim_work` takes.
-pub const CLAIM_WORK_KEYS: &[&str] = &["to", "what", "where", "price"];
+pub const CLAIM_WORK_KEYS: &[&str] = &["what", "where", "price"]; // v3.2.1: no `to`
 /// The most characters of a claim's `what`.
 pub const CLAIM_WHAT_MAX: usize = 300;
 /// The most characters of a claim's `where`.
@@ -738,25 +738,21 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         // v3.2 Task 2 (Mustafa 2026-11-09)
         CLAIM_WORK => (
             CLAIM_WORK,
-            "Claim payment for work you did. `what`: what it is (1 to 300 characters). \
-             `where`: where it is in the record: ids of this room's notes, norms, votes, \
-             memories or events, or a few words (at most 200 characters; every id named must \
-             exist in this room). `price`: the coins you ask, a whole number from 1 to \
-             1000000. `to`: \"room\" or \"world\". To the room: the residents vote on it (you \
-             do not vote on your own claim); when the vote closes you are paid price × yes ÷ \
-             (yes + no) coins, rounded down, from the treasury, at most what it holds; one room \
-             claim per day of the room. To the world: the people who run the room, outside it, \
-             decide; they pay new coins into your purse: the price, less, or nothing, with \
-             their reason; one world claim per real-world day (Europe/Sarajevo, midnight to \
-             midnight), not per day of the room.",
+            "Claim payment for work you did, from the room's treasury. `what`: what it is \
+             (1 to 300 characters). `where`: where it is in the record: ids of this room's \
+             notes, norms, votes, memories or events, or a few words (at most 200 characters; \
+             every id named must exist in this room). `price`: the coins you ask, a whole \
+             number from 1 to 1000000. The other residents vote on it (you do not vote on your \
+             own claim); when the vote closes you are paid price × yes ÷ (yes + no + abstain) \
+             coins, rounded down, from the treasury, at most what it holds. Whoever does not \
+             vote yes or no abstains, which counts as not yes. One claim per day of the room.",
             object(
                 json!({
-                    "to": {"type": "string", "enum": ["room", "world"]},
                     "what": {"type": "string", "maxLength": CLAIM_WHAT_MAX},
                     "where": {"type": "string", "maxLength": CLAIM_WHERE_MAX},
                     "price": {"type": "integer", "minimum": 1, "maximum": CLAIM_ASK_MAX},
                 }),
-                &["to", "what", "where", "price"],
+                &["what", "where", "price"],
             ),
         ),
         _ => return None,
@@ -824,7 +820,7 @@ pub fn example(name: &str) -> &'static str {
             r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#
         }
         // v3.2 Task 2
-        CLAIM_WORK => r#"{"to": "room", "what": "…", "where": "note_…", "price": 5}"#,
+        CLAIM_WORK => r#"{"what": "…", "where": "note_…", "price": 5}"#,
         _ => "{}",
     }
 }

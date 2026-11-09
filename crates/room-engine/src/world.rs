@@ -15,20 +15,22 @@
 //!   `system/config`, so the v3.1 reseed never sets it back (it never touches
 //!   `economy` anyway), and the v3.2 stipend step changes only
 //!   `income_ends`.
-//! - [`settle_claim`]: a world work claim's answer: pay it in full, less, or
-//!   nothing; new coins to the claimant, nothing when it has left.
 //!
-//! Residents read each of these once, in their first turn after it
+//! v3.2.1 (Mustafa 2026-11-09): the world no longer pays for work; only the
+//! room's own vote does. `settle_claim` and `open_claims` are gone. A legacy
+//! world `claim.settled` (operator) still replays and shows in the report
+//! and the web view ([`events`], [`line`]), but never in a prompt.
+//!
+//! Residents read each world-desk event once, in their first turn after it
 //! ([`prompt_lines`]).
 
 use room_core::event::{Actor, By, ByKind, Event, Provenance};
 use room_core::id::{PersonaId, RoomId, SessionId};
 use room_core::kinds::{
-    Account, ClaimSettled, ClaimTo, EventKind, RuleApplied, WorldCost, WorldLoss, WorldProfit,
+    Account, ClaimTo, EventKind, RuleApplied, WorldCost, WorldLoss, WorldProfit,
 };
 use room_store::Store;
 
-use crate::claims::Claim;
 use crate::engine::{Engine, EngineError};
 use crate::prompt::{cap, one_line};
 
@@ -204,102 +206,11 @@ pub fn cost(
     Ok(written.remove(0))
 }
 
-/// World claims with no answer yet, in every room (or `room`), in filing
-/// order.
-pub fn open_claims(
-    store: &Store,
-    room: Option<&RoomId>,
-) -> Result<Vec<(RoomId, Claim)>, EngineError> {
-    let rooms = match room {
-        Some(r) => vec![r.clone()],
-        None => store.room_ids()?,
-    };
-    let mut out = vec![];
-    for r in rooms {
-        for c in crate::claims::claims_in(store, &r)? {
-            if c.filed.to == ClaimTo::World && c.settled.is_none() {
-                out.push((r.clone(), c));
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// `room world settle <claim> --pay <x> --reason …`: `claim.settled`
-/// (operator), caused by the `claim.filed`. `pay` 0..=ask: the ask pays in
-/// full, less is a counteroffer, 0 refuses. A claimant no longer living in
-/// its room is paid nothing, and the reason says so.
-pub fn settle_claim(
-    store: &mut Store,
-    claim_id: &str,
-    pay: u32,
-    reason: &str,
-) -> Result<Event, EngineError> {
-    let found = store
-        .room_ids()?
-        .into_iter()
-        .map(|r| Ok((r.clone(), crate::claims::claims_in(store, &r)?)))
-        .collect::<Result<Vec<_>, EngineError>>()?
-        .into_iter()
-        .find_map(|(r, cs)| {
-            cs.into_iter()
-                .find(|c| c.filed.claim_id == claim_id.trim())
-                .map(|c| (r, c))
-        });
-    let Some((room, claim)) = found else {
-        return refuse(format!("no claim {claim_id}"));
-    };
-    if claim.filed.to != ClaimTo::World {
-        return refuse(format!(
-            "{claim_id} is a claim to the room; the room's vote settles it"
-        ));
-    }
-    if claim.settled.is_some() {
-        return refuse(format!("{claim_id} is already settled"));
-    }
-    let reason = ready(store, &room, reason)?;
-    if pay > claim.filed.ask {
-        return refuse(format!(
-            "{claim_id} asks {} coins; the world pays 0 to {}, not {pay}",
-            claim.filed.ask, claim.filed.ask
-        ));
-    }
-    let living = store.living_persona(&room, &claim.claimant)?.is_some();
-    let (paid, reason) = if living {
-        (pay, reason)
-    } else {
-        (
-            0,
-            format!(
-                "{} has left the room, so nothing was paid ({reason})",
-                claim.claimant
-            ),
-        )
-    };
-    let day = room_day(store, &room)?;
-    let new = operator_event(
-        store,
-        &room,
-        day,
-        EventKind::ClaimSettled(ClaimSettled {
-            claim_id: claim.filed.claim_id.clone(),
-            to: ClaimTo::World,
-            claimant: claim.claimant.clone(),
-            ask: claim.filed.ask,
-            yes: None,
-            no: None,
-            owed: paid,
-            paid,
-            shortfall: 0,
-            reason: Some(reason),
-        }),
-    )
-    .caused_by(claim.event_id.clone());
-    Ok(store.append(new)?)
-}
-
-/// The kinds a resident reads from the world.
+/// The kinds the report and the web view show from the world (with legacy
+/// world claim settlements).
 const SHOWN: &[&str] = &["world.profit", "world.loss", "world.cost", "claim.settled"];
+/// The kinds a resident reads from the world (v3.2.1: no claim settlements).
+const PROMPT_SHOWN: &[&str] = &["world.profit", "world.loss", "world.cost"];
 
 /// How a price is named in a world line.
 fn price_name(knob: &str) -> &str {
@@ -393,7 +304,10 @@ pub(crate) fn prompt_lines(
             None => s.persona_row_seq(room, persona)?.unwrap_or(requested),
         }
     };
-    let events = engine.store.lock().society_events(SHOWN, Some(room))?;
+    let events = engine
+        .store
+        .lock()
+        .society_events(PROMPT_SHOWN, Some(room))?;
     Ok(events
         .iter()
         .filter(|e| {

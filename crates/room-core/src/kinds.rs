@@ -1587,7 +1587,8 @@ payloads! {
     }
 
     // v3.2 Task 2
-    /// A claim's payout. Room: `owed` = floor(ask × yes ÷ (yes + no)),
+    /// A claim's payout. Room: `owed` = floor(ask × yes ÷ (yes + no +
+    /// abstain)) since v3.2.1 (before: ÷ (yes + no), `abstain` absent),
     /// `paid` from the treasury (at most what it held), `shortfall` = owed
     /// − paid; system/claims. World: `paid` new coins chosen by the
     /// operator (0 = refused), `owed` = `paid`; operator only. `reason`:
@@ -1602,6 +1603,11 @@ payloads! {
         pub yes: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub no: Option<u32>,
+        /// v3.2.1: the vote's abstentions (voters, claimant excluded, who
+        /// cast neither yes nor no). Absent on claims settled before
+        /// v3.2.1, whose `owed` was floor(ask × yes ÷ (yes + no)).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub abstain: Option<u32>,
         pub owed: u32,
         pub paid: u32,
         pub shortfall: u32,

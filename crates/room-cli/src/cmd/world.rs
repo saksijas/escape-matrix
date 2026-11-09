@@ -2,7 +2,8 @@
 //! desk. Each is one operator append (or one transaction) on the room DB,
 //! safe beside a running `room run`, like `room approve`. Nothing a persona
 //! or the room process can reach calls these; the store refuses `world.*`
-//! and a world claim's settlement from any actor but the operator.
+//! from any actor but the operator. v3.2.1: `claims` and `settle` are gone;
+//! the world no longer pays for work.
 
 use clap::{Args, Subcommand};
 use room_core::id::RoomId;
@@ -39,20 +40,6 @@ pub enum WorldWhat {
         room: String,
         knob: String,
         value: u32,
-        #[arg(long)]
-        reason: String,
-    },
-    /// List the work claims sent to the world that have no answer yet.
-    Claims {
-        #[arg(long)]
-        room: Option<String>,
-    },
-    /// Answer a world claim: --pay its ask pays in full, less is a
-    /// counteroffer, 0 refuses. New coins to the claimant.
-    Settle {
-        claim: String,
-        #[arg(long)]
-        pay: u32,
         #[arg(long)]
         reason: String,
     },
@@ -99,36 +86,6 @@ pub fn run(ctx: &Ctx, a: WorldArgs) -> CmdResult {
                 .map_err(e)?;
             println!("{room}: {knob} now costs {value} ({})", ev.id);
         }
-        WorldWhat::Claims { room } => {
-            let r = room.map(|r| RoomId::new(r.as_str()));
-            let open = world::open_claims(&s, r.as_ref()).map_err(e)?;
-            if open.is_empty() {
-                println!("no world claim is waiting");
-            }
-            for (room, c) in open {
-                println!(
-                    "{}\t{room}\t{}\tday {}\tasks {}\twhat: {}\twhere: {}",
-                    c.filed.claim_id,
-                    c.claimant,
-                    c.day,
-                    c.filed.ask,
-                    one_line(&c.filed.what),
-                    one_line(&c.filed.pointer)
-                );
-            }
-        }
-        WorldWhat::Settle { claim, pay, reason } => {
-            let ev = world::settle_claim(&mut s, &claim, pay, &reason).map_err(e)?;
-            let (paid, ask) = match &ev.body {
-                room_core::kinds::EventKind::ClaimSettled(c) => (c.paid, c.ask),
-                _ => (0, 0),
-            };
-            println!("{claim}: paid {paid} of {ask} ({})", ev.id);
-        }
     }
     Ok(Exit::Ok)
-}
-
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
