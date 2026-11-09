@@ -1078,7 +1078,7 @@ pub async fn take_turn(
                     PACT => crate::wealth::pact(engine, &site, args)?,
                     room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
                     room_tools::tools::CLAIM_WORK => {
-                        crate::claims::file(engine, &site, args, called.ts)? // v3.2 Task 2
+                        crate::claims::file(engine, &site, args)? // v3.2 Task 2
                     }
                     _ => crate::wealth::accept_pact(engine, &site, args)?,
                 }

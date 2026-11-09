@@ -463,7 +463,7 @@ impl Gateway {
                 CLAIM_WORK,
                 CLAIM_WORK_KEYS,
                 args,
-                &["to", "what", "where"],
+                &["what", "where"],
                 &["price"],
                 &[],
             ),

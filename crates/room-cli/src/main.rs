@@ -97,8 +97,8 @@ enum Command {
     /// repeatable, or `--days A-B`); safe beside a running `room run`.
     Chronicle(cmd::chronicle::ChronicleArgs),
     // v3.2 Task 4
-    /// The operator's world desk: profit, loss, cost, and answers to the
-    /// work claims residents send to the world. Safe beside `room run`.
+    /// The operator's world desk: profit, loss and cost. Safe beside
+    /// `room run`.
     World(cmd::world::WorldArgs),
 }
 

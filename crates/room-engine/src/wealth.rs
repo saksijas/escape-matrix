@@ -1372,8 +1372,8 @@ pub fn prompt_block(
 
 // v3.2 Tasks 1-4
 /// A resident's lines under its coins: the end of the daily income while
-/// it is announced, the jobs board, room claims settled lately and its own
-/// waiting world claims, and what the world did since its last turn.
+/// it is announced, the jobs board, room claims settled lately, and what
+/// the world desk did since its last turn.
 fn resident_lines(
     engine: &Engine,
     persona: &PersonaId,
@@ -1388,7 +1388,7 @@ fn resident_lines(
         lines.push(stipend_line(e.income, n));
     }
     lines.extend(crate::jobs::board_line(engine)?);
-    lines.extend(crate::claims::prompt_lines(engine, persona)?);
+    lines.extend(crate::claims::prompt_lines(engine)?);
     let names = engine.store.lock().persona_names(&engine.room_id)?;
     let name_of = |p: &PersonaId| short_name(names.get(p).map_or(p.as_str(), String::as_str));
     lines.extend(crate::world::prompt_lines(
