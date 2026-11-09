@@ -41,7 +41,7 @@ use serde_json::Value;
 mod common;
 
 const BASE_SEED: u64 = 7;
-const ON: &str = "[society]\nwealth = true\nneighbours = true\n";
+const ON: &str = "[society]\nwealth = true\nincome = 2\nneighbours = true\n";
 
 /// `rooms` rooms of three, one round a day, the chronicler on; `soft` is the
 /// per-room soft cap, `day` the shared daily hard cap, `room_day` the room's.
@@ -574,7 +574,7 @@ async fn share_applies_only_with_neighbours_on() {
     drop(s);
     // Off (neighbours rolled back; the daily cap raised so room_cap × soft
     // fits): the recorded share no longer applies.
-    let off = cfg(2, 8.0, 20.0, 9.0, "[society]\nwealth = true\n");
+    let off = cfg(2, 8.0, 20.0, 9.0, "[society]\nwealth = true\nincome = 2\n");
     let gate = BudgetGate::new(h.shared_store(), GateCaps::of(&off));
     assert!(
         matches!(gate.cap_room(&room, 1.5).unwrap(), room_llm::CapRoom::Fits),

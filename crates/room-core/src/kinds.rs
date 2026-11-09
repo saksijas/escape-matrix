@@ -183,6 +183,23 @@ event_kinds! {
     RoomFounded(RoomFounded) = "room.founded",
     // v3.1 Task 2: an invited newcomer who could not come.
     NewcomerLapsed(NewcomerLapsed) = "newcomer.lapsed",
+    // v3.2 Task 2: a work claim the room votes on, and its payout.
+    ClaimFiled(ClaimFiled) = "claim.filed",
+    ClaimSettled(ClaimSettled) = "claim.settled",
+    // v3.2 Task 3: the room's jobs board.
+    JobPosted(JobPosted) = "job.posted",
+    JobAwarded(JobAwarded) = "job.awarded",
+    JobCancelled(JobCancelled) = "job.cancelled",
+    // v3.2 Task 4: the operator's world desk.
+    WorldProfit(WorldProfit) = "world.profit",
+    WorldLoss(WorldLoss) = "world.loss",
+    WorldCost(WorldCost) = "world.cost",
+}
+
+// v3.2 Task 5: for `skip_serializing_if` on a number that is absent at 0.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Declares payload structs with the shared derives and strictness.
@@ -259,6 +276,9 @@ snake_enums! {
     /// v3 final fix wave (I3): `Returned` only on a `persona.arrived` in
     /// the mover's own home, when the target ended before the arrival.
     pub enum DepartReason { Moved, Founded, Returned, }
+    /// v3.2 Task 2: who a work claim asks: the room (a vote, paid from the
+    /// treasury) or the world (the operator's desk, new coins).
+    pub enum ClaimTo { Room, World, }
 }
 
 // (`snake_enums!` cannot mark a `#[default]` variant.)
@@ -315,6 +335,18 @@ pub enum Act {
     },
     // v3.1 Task 2: one immigrant at the next day start.
     InviteNewcomer {},
+    // v3.2 Task 3: the jobs board, paid from the treasury.
+    PostJob {
+        title: String,
+        price: u32,
+    },
+    AwardJob {
+        job: String,
+        to: PersonaId,
+    },
+    CancelJob {
+        job: String,
+    },
 }
 
 /// Design §5.1 `mutation`: serialised as `none`, `self_rewrite`, `blend`
@@ -1397,6 +1429,9 @@ payloads! {
         pub amount: u32,
         pub due_day: u32,
         pub terms: String,
+        // v3.2 Task 5: whole percent of `amount` owed on top; absent = 0.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub interest: u32,
     }
 
     /// A loan reached its due day, `owed` coins. An event, no table.
@@ -1409,6 +1444,11 @@ payloads! {
 
     pub struct LoanRepaid {
         pub loan_id: String,
+        // v3.2 Task 5: the split of what was repaid (absent before v3.2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub principal: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub interest: Option<u32>,
     }
 
     pub struct PactProposed {
@@ -1526,6 +1566,100 @@ payloads! {
     /// day start (`room full`, `treasury short`, ...). An event, no table.
     pub struct NewcomerLapsed {
         pub vote_id: VoteId,
+        pub reason: String,
+    }
+
+    // v3.2 Task 2
+    /// A resident's claim to be paid for work it did, asking `ask` coins.
+    /// `to: room`: put to the room's vote `vote_id`, paid from the
+    /// treasury by the tally. `to: world`: waits for the operator's world
+    /// desk (`room world settle`), which mints what it pays. The
+    /// claimant's act. An event, no table.
+    pub struct ClaimFiled {
+        pub claim_id: String,
+        pub to: ClaimTo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub vote_id: Option<VoteId>,
+        pub what: String,
+        #[serde(rename = "where")]
+        pub pointer: String,
+        pub ask: u32,
+    }
+
+    // v3.2 Task 2
+    /// A claim's payout. Room: `owed` = floor(ask × yes ÷ (yes + no)),
+    /// `paid` from the treasury (at most what it held), `shortfall` = owed
+    /// − paid; system/claims. World: `paid` new coins chosen by the
+    /// operator (0 = refused), `owed` = `paid`; operator only. `reason`:
+    /// the operator's words, or why nothing was paid (claimant gone).
+    /// Ledger: +`paid` to the claimant (room: −`paid` from the treasury).
+    pub struct ClaimSettled {
+        pub claim_id: String,
+        pub to: ClaimTo,
+        pub claimant: PersonaId,
+        pub ask: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub yes: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub no: Option<u32>,
+        pub owed: u32,
+        pub paid: u32,
+        pub shortfall: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<String>,
+    }
+
+    // v3.2 Task 3
+    /// A passed `post_job`: an open job on the board.
+    pub struct JobPosted {
+        pub job_id: String,
+        pub vote_id: VoteId,
+        pub title: String,
+        pub price: u32,
+    }
+
+    // v3.2 Task 3
+    /// A passed `award_job`: the job is closed and `price` coins go from
+    /// the treasury to `to` (the `wealth.paid` beside it).
+    pub struct JobAwarded {
+        pub job_id: String,
+        pub vote_id: VoteId,
+        pub to: PersonaId,
+        pub price: u32,
+    }
+
+    // v3.2 Task 3
+    /// A passed `cancel_job`: the job is closed unpaid.
+    pub struct JobCancelled {
+        pub job_id: String,
+        pub vote_id: VoteId,
+    }
+
+    // v3.2 Task 4
+    /// The operator's world desk: the outside world paid the room.
+    /// Ledger: +`amount` to the treasury (new coins).
+    pub struct WorldProfit {
+        pub amount: u32,
+        pub reason: String,
+    }
+
+    // v3.2 Task 4
+    /// The world desk: the room lost coins. `amount` is what left the
+    /// treasury (at most what it held), `asked` what the operator named.
+    /// Ledger: -`amount` from the treasury.
+    pub struct WorldLoss {
+        pub asked: u32,
+        pub amount: u32,
+        pub reason: String,
+    }
+
+    // v3.2 Task 4
+    /// The world desk changed a price of the `economy` rule (the
+    /// `rule.applied` beside it, by `system/world`).
+    pub struct WorldCost {
+        pub knob: String,
+        pub from: u32,
+        pub to: u32,
         pub reason: String,
     }
 

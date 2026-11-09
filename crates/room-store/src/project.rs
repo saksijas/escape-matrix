@@ -563,6 +563,24 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
                 (Account::Persona(p.borrower.clone()), i64::from(p.amount)),
             ],
         )?,
+        // v3.2 Task 2: a claim's payout (room: from the treasury; world:
+        // new coins). Nothing paid, no row.
+        K::ClaimSettled(p) if p.paid > 0 => {
+            let n = i64::from(p.paid);
+            let mut lines = vec![];
+            if p.to == room_core::kinds::ClaimTo::Room {
+                lines.push((Account::Treasury, -n));
+            }
+            lines.push((Account::Persona(p.claimant.clone()), n));
+            ledger(e, lines)?
+        }
+        // v3.2 Task 4: the world desk moves the treasury.
+        K::WorldProfit(p) if p.amount > 0 => {
+            ledger(e, vec![(Account::Treasury, i64::from(p.amount))])?
+        }
+        K::WorldLoss(p) if p.amount > 0 => {
+            ledger(e, vec![(Account::Treasury, -i64::from(p.amount))])?
+        }
         K::BudgetShare(p) => vec![
             Row::new("budget_shares", e)?
                 .room(e)?
@@ -663,6 +681,14 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::FoundingLapsed(_)
         | K::RoomFounded(_) // v3 Task 1: events only
         | K::NewcomerLapsed(_) // v3.1 Task 2: events only
+        | K::ClaimFiled(_) // v3.2 Task 2: events only
+        | K::ClaimSettled(_) // v3.2 Task 2: nothing paid
+        | K::JobPosted(_) // v3.2 Task 3: events only
+        | K::JobAwarded(_)
+        | K::JobCancelled(_)
+        | K::WorldProfit(_) // v3.2 Task 4: 0 coins
+        | K::WorldLoss(_)
+        | K::WorldCost(_)
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only

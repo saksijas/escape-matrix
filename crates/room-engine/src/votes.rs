@@ -170,6 +170,15 @@ fn cast(
             )
         });
     };
+    // v3.2 Task 2: nobody votes on their own work claim.
+    if let Some(c) = crate::claims::of_vote(engine, &vote.vote_id)?
+        && c.claimant == *site.persona
+    {
+        return failed(format!(
+            "{vote_id} is your own claim; you cannot vote on it, and the vote does not wait for \
+             you."
+        ));
+    }
     let ballots = engine.store.lock().ballots_for(&vote.vote_id)?;
     if ballots.iter().any(|b| &b.voter == site.persona) {
         return failed(format!(
@@ -275,9 +284,13 @@ pub fn present_ids(engine: &Engine) -> Result<Vec<PersonaId>, EngineError> {
 /// turn since (called after each turn). Votes span day boundaries (D10).
 pub fn close_ready(engine: &mut Engine) -> Result<(), EngineError> {
     crate::acts::settle(engine)?; // v3 Task 4
-    let living = present_ids(engine)?; // v3 Task 8 (R10)
+    crate::claims::settle(engine)?; // v3.2 Task 2
+    let present = present_ids(engine)?; // v3 Task 8 (R10)
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched {
+        // v3.2 Task 2: a room claim's vote neither waits for nor counts
+        // its claimant.
+        let living = crate::claims::voters(engine, &vote.vote_id, &present)?;
         // v2.1 Task 7 (A15): asked in a later beat than the call's (the
         // call's own beat did not see it).
         let spoke = engine
@@ -318,6 +331,13 @@ fn close(engine: &mut Engine, vote: &OpenVote, living: &[PersonaId]) -> Result<(
             passed,
         }),
     ))?;
+    // v3.2 Task 2: a room work claim's vote.
+    if vote.rule.is_none()
+        && vote.question.is_none()
+        && let Some(c) = crate::claims::of_vote(engine, &vote.vote_id)?
+    {
+        return crate::claims::close(engine, &c, yes, no, &closed.id);
+    }
     // v2.1 Task 3 (A7): a norm proposal's vote (no rule, no question).
     if vote.rule.is_none() && vote.question.is_none() && !vote.non_binding {
         let tally = crate::norms::Tally {
@@ -423,6 +443,25 @@ pub fn prompt_lines(
     let mut lines = vec![];
     let fetched = engine.store.lock().open_votes(&engine.room_id)?;
     for vote in fetched.into_iter().filter(|v| v.called_seq < before) {
+        // v3.2 Task 2: a room work claim shows the claim.
+        if vote.rule.is_none()
+            && vote.question.is_none()
+            && let Some(c) = crate::claims::of_vote(engine, &vote.vote_id)?
+        {
+            let mine = engine
+                .store
+                .lock()
+                .ballots_for(&vote.vote_id)?
+                .into_iter()
+                .find(|b| &b.voter == persona);
+            lines.push(OpenVoteLine {
+                vote_id: vote.vote_id.to_string(),
+                text: crate::claims::vote_text(engine, &c, persona)?,
+                norm_text: None,
+                your_ballot: mine.map(|b| b.ballot),
+            });
+            continue;
+        }
         // v2.1 Task 3 (A7): a norm vote shows the proposal, uncapped.
         let norm = match (&vote.rule, &vote.question) {
             (None, None) => crate::norms::proposal_of(engine, &vote.vote_id)?,

@@ -19,7 +19,8 @@ pub mod run; // v0 Task 14
 pub mod serve; // v1 Task 9
 pub mod start;
 pub mod stop_all;
-pub mod upgrade; // v1 Task 1
+pub mod upgrade;
+pub mod world; // v3.2 Task 4 // v1 Task 1
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

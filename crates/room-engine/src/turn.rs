@@ -1056,8 +1056,15 @@ pub async fn take_turn(
             }
             // v3 Task 2: coins between personas, decided here.
             (GatewayOutcome::Deferred, Some(args))
-                if [PAY, LEND, PACT, ACCEPT_PACT, room_tools::tools::PROPOSE_ACT]
-                    .contains(&call.name.as_str()) =>
+                if [
+                    PAY,
+                    LEND,
+                    PACT,
+                    ACCEPT_PACT,
+                    room_tools::tools::PROPOSE_ACT,
+                    room_tools::tools::CLAIM_WORK, // v3.2 Task 2
+                ]
+                .contains(&call.name.as_str()) =>
             {
                 let site = CallSite {
                     persona: persona_id,
@@ -1070,6 +1077,9 @@ pub async fn take_turn(
                     LEND => crate::wealth::lend(engine, &site, args)?,
                     PACT => crate::wealth::pact(engine, &site, args)?,
                     room_tools::tools::PROPOSE_ACT => crate::acts::propose(engine, &site, args)?, // v3 Task 4
+                    room_tools::tools::CLAIM_WORK => {
+                        crate::claims::file(engine, &site, args, called.ts)? // v3.2 Task 2
+                    }
                     _ => crate::wealth::accept_pact(engine, &site, args)?,
                 }
             }
@@ -1339,7 +1349,7 @@ const PACE_DAYS: usize = 3;
 /// length (`day.ended` − `day.started`) of its latest [`PACE_DAYS`] ended
 /// days (`None` before any day ended). Both
 /// read only the engine's clock and the log, so they replay.
-fn email_reset(
+pub(crate) fn email_reset(
     engine: &Engine,
     now: room_core::time::Timestamp,
 ) -> Result<room_tools::gateway::EmailReset, EngineError> {

@@ -40,7 +40,7 @@ fn cfg() -> OuterConfig {
     room_e2e::with_seeds(room_e2e::mock_config(
         "[world]\npopulation = 4\nrounds_per_day = 1\n\
          [persona]\nmutation_rate = 0.0\nbond_min = -1.0\nparent_cooldown_days = 0\n\
-         bond_days = 1\n[society]\nwealth = true\n",
+         bond_days = 1\n[society]\nwealth = true\nincome = 2\n",
     ))
 }
 

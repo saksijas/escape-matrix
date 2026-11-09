@@ -1104,5 +1104,36 @@ pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
         }
         h.raw("</table>");
     }
+
+    // v3.2 Task 4: the operator's world desk and the claims sent to it.
+    h.raw("<h2>World desk</h2>");
+    let mut any = false;
+    for room in &rooms {
+        let names = s.persona_names(room)?;
+        let name_of =
+            |p: &room_core::id::PersonaId| names.get(p).cloned().unwrap_or_else(|| p.to_string());
+        let lines: Vec<String> = room_engine::world::events(s, room)?
+            .iter()
+            .filter_map(|e| room_engine::world::line(e, None, &name_of))
+            .collect();
+        let open = room_engine::world::open_claims(s, Some(room))?;
+        if lines.is_empty() && open.is_empty() {
+            continue;
+        }
+        any = true;
+        w!(h; "<h3><a href=\"/rooms/", room, "\">", room, "</a></h3><ul>");
+        for l in &lines {
+            w!(h; "<li>", l, "</li>");
+        }
+        for (_, c) in &open {
+            w!(h; "<li>Waiting: claim ", c.filed.claim_id, " by ", name_of(&c.claimant),
+               " (day ", c.day, ") asks ", c.filed.ask, ": ", c.filed.what, " (where: ",
+               c.filed.pointer, ")</li>");
+        }
+        h.raw("</ul>");
+    }
+    if !any {
+        h.raw("<p><em>none</em></p>");
+    }
     Ok(layout("World", None, h))
 }

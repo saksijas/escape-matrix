@@ -58,7 +58,7 @@ fn cfg(beats: u32, speak: u32) -> OuterConfig {
     };
     room_e2e::with_traits(room_e2e::mock_config(&format!(
         "[world]\npopulation = 3\nrounds_per_day = {beats}\n{speak}\
-         [persona]\nmutation_rate = 0.0\n[society]\nwealth = true\n"
+         [persona]\nmutation_rate = 0.0\n[society]\nwealth = true\nincome = 2\n"
     )))
 }
 

@@ -584,6 +584,12 @@ pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
                 expected -= i64::from(s.amount);
             }
             EventKind::PersonaArrived(a) => expected += i64::from(a.coins),
+            // v3.2: the world desk and world claims add or remove coins.
+            EventKind::WorldProfit(w) => expected += i64::from(w.amount),
+            EventKind::WorldLoss(w) => expected -= i64::from(w.amount),
+            EventKind::ClaimSettled(c) if c.to == room_core::kinds::ClaimTo::World => {
+                expected += i64::from(c.paid);
+            }
             EventKind::PersonaDeparted(d) => expected -= i64::from(d.coins),
             EventKind::WealthPaid(p) => match p.side {
                 PaySide::Credit => expected += i64::from(p.amount),

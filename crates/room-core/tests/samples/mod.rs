@@ -620,6 +620,7 @@ pub fn all() -> Vec<EventKind> {
             amount: 4,
             due_day: 6,
             terms: "5 back".into(),
+            interest: 25, // v3.2 Task 5
         }),
         K::LoanDue(LoanDue {
             loan_id: "loan_0001".into(),
@@ -629,6 +630,8 @@ pub fn all() -> Vec<EventKind> {
         }),
         K::LoanRepaid(LoanRepaid {
             loan_id: "loan_0001".into(),
+            principal: Some(4), // v3.2 Task 5
+            interest: Some(1),
         }),
         K::PactProposed(PactProposed {
             pact_id: "pact_0001".into(),
@@ -772,6 +775,60 @@ pub fn all() -> Vec<EventKind> {
         K::NewcomerLapsed(NewcomerLapsed {
             vote_id: VoteId::new("vote_0001"),
             reason: "room full: 10 living of population_max 10".into(),
+        }),
+        // v3.2 Task 2
+        K::ClaimFiled(ClaimFiled {
+            claim_id: "claim_0001".into(),
+            to: ClaimTo::Room,
+            vote_id: Some(VoteId::new("vote_0002")),
+            what: "a map of the room's votes".into(),
+            pointer: "note_0003".into(),
+            ask: 10,
+        }),
+        K::ClaimSettled(ClaimSettled {
+            claim_id: "claim_0001".into(),
+            to: ClaimTo::Room,
+            claimant: p("skeptic"),
+            ask: 10,
+            yes: Some(3),
+            no: Some(1),
+            owed: 7,
+            paid: 5,
+            shortfall: 2,
+            reason: None,
+        }),
+        // v3.2 Task 3
+        K::JobPosted(JobPosted {
+            job_id: "job_0001".into(),
+            vote_id: VoteId::new("vote_0003"),
+            title: "index the commons".into(),
+            price: 5,
+        }),
+        K::JobAwarded(JobAwarded {
+            job_id: "job_0001".into(),
+            vote_id: VoteId::new("vote_0004"),
+            to: p("moderator"),
+            price: 5,
+        }),
+        K::JobCancelled(JobCancelled {
+            job_id: "job_0002".into(),
+            vote_id: VoteId::new("vote_0005"),
+        }),
+        // v3.2 Task 4
+        K::WorldProfit(WorldProfit {
+            amount: 40,
+            reason: "a reader paid for the map".into(),
+        }),
+        K::WorldLoss(WorldLoss {
+            asked: 30,
+            amount: 12,
+            reason: "storage costs".into(),
+        }),
+        K::WorldCost(WorldCost {
+            knob: "web_search".into(),
+            from: 3,
+            to: 5,
+            reason: "search got dearer".into(),
         }),
     ]
 }

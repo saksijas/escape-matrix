@@ -11,13 +11,16 @@ pub mod turn;
 pub mod tools;
 // v0 Task 6 (v2.1 Task 7: the chair is retired)
 pub mod acts; // v3 Task 4
+pub mod claims; // v3.2 Task 2
 pub mod day;
 pub mod envoys; // v3 Task 8
 pub mod founding; // v3 Task 9
+pub mod jobs; // v3.2 Task 3
 pub mod moves; // v3 Task 7
 pub mod newcomer; // v3.1 Task 2
 pub mod rules;
 pub mod votes;
+pub mod world; // v3.2 Task 4
 // v0 Task 7
 pub mod memory;
 pub mod reflect;

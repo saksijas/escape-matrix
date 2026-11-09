@@ -103,7 +103,23 @@ pub struct SocietyConfig {
     pub wealth: bool,
     #[serde(default)]
     pub neighbours: bool,
+    // v3.2 Task 1 (Mustafa 2026-11-09): the daily income a room's `economy`
+    // is seeded with (default 0: coins are earned). While it is 0, a room
+    // still holding a system-written income gets five days' notice that it
+    // ends; a configured income > 0 keeps every room's income. Not
+    // serialised at 0, so older snapshots stay byte-identical.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub income: u32,
 }
+
+// v3.2 Task 1
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
+/// The most `[society] income` may be (the `economy` rule's own bound).
+pub const SOCIETY_INCOME_MAX: u32 = 1000;
 
 /// The TOML shape: knob sections sit at the top level, and serde cannot
 /// combine `flatten` with `deny_unknown_fields`.
@@ -1167,6 +1183,9 @@ impl OuterConfig {
         if let Some(s) = &self.society {
             if s.neighbours && !s.wealth {
                 return invalid("society.neighbours needs society.wealth: founding costs coins");
+            }
+            if s.income > SOCIETY_INCOME_MAX {
+                return invalid("society.income must be 0 to 1000");
             }
         }
         self.knobs.validate(c, self.neighbours_on())?; // retarget Task 3 (v3 Task 1: split)

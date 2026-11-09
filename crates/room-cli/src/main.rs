@@ -96,6 +96,10 @@ enum Command {
     /// Write the daily story of ended days that have none (`--day N`,
     /// repeatable, or `--days A-B`); safe beside a running `room run`.
     Chronicle(cmd::chronicle::ChronicleArgs),
+    // v3.2 Task 4
+    /// The operator's world desk: profit, loss, cost, and answers to the
+    /// work claims residents send to the world. Safe beside `room run`.
+    World(cmd::world::WorldArgs),
 }
 
 fn main() -> ExitCode {
@@ -122,6 +126,7 @@ fn main() -> ExitCode {
         Command::Upgrade(a) => cmd::upgrade::run(a), // v1 Task 1
         Command::Serve(a) => cmd::serve::run(&ctx, a), // v1 Task 9
         Command::Chronicle(a) => cmd::chronicle::run(&ctx, a), // chronicle backfill
+        Command::World(a) => cmd::world::run(&ctx, a), // v3.2 Task 4
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

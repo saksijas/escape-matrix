@@ -106,6 +106,25 @@ impl Store {
     }
 }
 
+// v3.2 Task 2
+impl Store {
+    /// Whether `id` is named, as a whole JSON string, by one of `room`'s
+    /// records that mint ids personas can point at (norms, votes, jobs,
+    /// claims, loans, pacts, foundings, petitions, envoys). Memories,
+    /// events and notes are [`Store::is_commons_cite`].
+    pub fn room_names_id(&self, room: &RoomId, id: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind IN ('norm.proposed', 'norm.passed', 'vote.called', 'job.posted', \
+             'claim.filed', 'loan.made', 'pact.proposed', 'founding.proposed', \
+             'petition.filed', 'envoy.sent') \
+             AND instr(json, '\"' || ?2 || '\"') > 0)",
+            [room.as_str(), id],
+            |r| r.get(0),
+        )?)
+    }
+}
+
 // v3 Task 2
 impl Store {
     /// Events of the given `kinds` recorded in `room` under sim `day`, in
