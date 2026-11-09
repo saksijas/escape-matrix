@@ -1,6 +1,59 @@
-# Handover — 2026-11-08 (v3.1)
+# Handover — 2026-11-09 (v3.2 "earned coins")
 
-## v3.1 (branch `v3.1`, not pushed)
+## v3.2 (branch `v3.2`, not pushed)
+
+Plan `docs/plans/v3.2-plan.md` (final shape after Mustafa's two scope
+changes of 2026-11-09). No migration (schema stays 16): every new fact is
+an event; coins move in the existing `wealth_ledger`.
+
+- **The daily income ends with five days' notice.** At the first v3.2
+  resume of a room whose `economy` the room never voted on, one
+  `rule.applied economy` by `system/config` (via `v3_2`) sets
+  `income_ends = D + 5` (D = the day the room resumes on). Until then each
+  prompt says `The daily 2 coins stop at the start of day N. …`; from day
+  N's start no income is minted. A room that voted on `economy` keeps its
+  income (nothing recorded). New rooms are seeded with `[society] income`
+  (new knob, default 0). **Setting `[society] income` above 0 in room.toml
+  keeps every room's income and records no notice**: leave it unset for
+  the decided behaviour.
+- **`claim_work {to, what, where, price}`** (a wealth tool, granted at the
+  next day start). `to: room`: a room ballot the claimant cannot vote on;
+  paid floor(price × yes ÷ (yes + no)) from the treasury, at most what it
+  holds (`claim.settled` records owed/paid/shortfall). One per resident per
+  sim day. `to: world`: waits for the operator (one per resident per real
+  Sarajevo day); never expires.
+- **World desk (operator only, `room world …`):** `profit <room> <coins>`,
+  `loss <room> <coins>` (floored at the treasury), `cost <room> <knob>
+  <value>` (beat, note, web_search, email, birth; written by
+  `system/world`, never set back by a resume), `claims [--room]` (open
+  world claims), `settle <claim> --pay <x>` (x = ask pays in full, less is
+  a counteroffer, 0 refuses; new coins). All need `--reason`, which the
+  residents read once in their next turn. The store refuses `world.*` and
+  a world `claim.settled` from anyone but the operator.
+- **Jobs:** acts `post_job {title, price}`, `award_job {job, to}` (treasury
+  pays; rejected if the job is closed or the treasury is short),
+  `cancel_job {job}`. Open jobs are listed in every resident's prompt.
+- **Loans with interest:** `lend` takes optional `interest` (0..=100 %
+  of the principal, rounded up). Owed amounts show in both prompts;
+  `loan.repaid` records principal and interest. Still unenforced.
+- **`propose_act`'s description** now says plainly what tax and fine do.
+- **Report:** `## Work and world` (claims, jobs, world desk) when the day
+  had any. **`room serve`:** `/world` has a "World desk" section (events
+  and waiting world claims).
+
+**At the next restart of the live rooms** (wealth on, no `[society]
+income`): each room whose `economy` is still the system's gets the notice
+(income ends 5 sim days after the restart day) and every resident gets
+`claim_work` at the next day start. Prompts grow by the new tool schema
+and the notice line.
+
+**Operator cheat sheet:**
+`room world claims` → `room world settle claim_… --pay 6 --reason "…"`;
+`room world profit room_1 40 --reason "…"`.
+
+## v3.1
+
+(branch `v3.1`, merged in PR #37)
 
 Plan `docs/plans/v3.1-plan.md`. Two changes:
 
