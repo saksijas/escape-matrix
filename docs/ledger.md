@@ -186,3 +186,9 @@ with v0 actuals.
 **Estimate (2026-11-09, `docs/plans/v3.2-plan.md`):** 6 tasks (1 stipend end 1.5 h, 2 claims to room and world 3.5 h, 3 jobs 2 h, 4 world desk 2.5 h, 5 loan interest 1.5 h, 6 serve/replay/review/docs 1.5 h). **About 12.5 h.** Two scope changes from Mustafa arrived during the build (claims judged by the room; then no cap and claims to the world, plus the world desk and loan interest); the estimate is for the final shape.
 
 **Actual:** to be filled from git when the branch is merged.
+
+## v4 (rooms deal with rooms)
+
+**Estimate (2026-11-09, `docs/plans/v4-plan.md`, copied here unchanged):** 8 tasks (1 kinds/accounts/slot 45 min, 2 ties 60, 3 board and coins and loans across ties 75, 4 merge 90, 5 secession 60, 6 guest asks host 30, 7 report/`/world`/prompt audit 60, 8 acceptance/docs 75). **About 8 h including task reviews, plus about 1.5 h for the final whole-branch review and fix wave: about 9.5 h** (11.5–12 h with a 20–30% stall buffer). Order 1 → 2 → {3, 5, 6} → 4 → 7 → 8. Measured pace on v3 was about half the estimate, so the real figure is likely 5–6 h.
+
+**Actual:** to be filled from git when the build ends.

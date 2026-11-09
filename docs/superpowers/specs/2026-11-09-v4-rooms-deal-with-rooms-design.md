@@ -488,6 +488,16 @@ personas' own words.
 
 ## 15. Open questions (my recommendation in bold)
 
+**Decided 2026-11-09 (Mustafa): every recommendation below is accepted.**
+Merges need a tie; secession keeps the 30-coin cost (destroyed); rules the
+old room voted on travel with the seceders, the rest seed from room.toml;
+norms are not copied; births replace departures only up to the room's
+`population` rule; no automatic tie between a new room and its origin;
+closing a tie does not cancel loans; no force or attack mechanic (no raids,
+gates, guards or randomness): hostility must emerge from the primitives.
+Ship-time operator config (not edited by agents): `room_cap = 5`,
+`usd_per_day = 25`, `weekly_usd_cap = 175`.
+
 1. **Do merges need a tie?** **Yes** (§1).
 2. **Secession cost.** **Keep 30 coins destroyed.** A founding takes a
    slot and a budget share from every other room; with income ended, 30
