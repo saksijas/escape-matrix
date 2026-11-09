@@ -143,6 +143,14 @@ const DESIGN_KINDS: &[&str] = &[
     "founding.lapsed",           // v3 Task 1
     "room.founded",              // v3 Task 1
     "newcomer.lapsed",           // v3.1 Task 2
+    "claim.filed",               // v3.2 Task 2
+    "claim.settled",             // v3.2 Task 2
+    "job.posted",                // v3.2 Task 3
+    "job.awarded",               // v3.2 Task 3
+    "job.cancelled",             // v3.2 Task 3
+    "world.profit",              // v3.2 Task 4
+    "world.loss",                // v3.2 Task 4
+    "world.cost",                // v3.2 Task 4
 ];
 
 fn clock() -> FakeClock {

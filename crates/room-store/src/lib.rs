@@ -686,6 +686,27 @@ fn write(tx: &Transaction<'_>, event: &Event) -> Result<(), StoreError> {
             event.actor.id
         )));
     }
+    // v3.2 Task 4: the world desk and a world claim's settlement are the
+    // operator's alone; a room claim's payout is the system's alone.
+    let world_write = matches!(
+        &event.body,
+        EventKind::WorldProfit(_) | EventKind::WorldLoss(_) | EventKind::WorldCost(_)
+    ) || matches!(&event.body, EventKind::ClaimSettled(c) if c.to == room_core::kinds::ClaimTo::World);
+    if world_write && event.actor.kind != ActorKind::Operator {
+        return Err(StoreError::Refused(format!(
+            "{} may only come from the operator, not {}",
+            event.body.name(),
+            event.actor.id
+        )));
+    }
+    if matches!(&event.body, EventKind::ClaimSettled(c) if c.to == room_core::kinds::ClaimTo::Room)
+        && event.actor.kind != ActorKind::System
+    {
+        return Err(StoreError::Refused(format!(
+            "a room claim's payout may only come from the system, not {}",
+            event.actor.id
+        )));
+    }
     // v1 Task 8 (D36): only the service's outbox records a send.
     if is_send(&event.body) && event.actor != Actor::system(OUTBOX_ACTOR) {
         return Err(StoreError::Refused(format!(

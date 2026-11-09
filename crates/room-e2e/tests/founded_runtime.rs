@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 mod common;
 
 const BASE_SEED: u64 = 11;
-const ON: &str = "[society]\nwealth = true\nneighbours = true\n";
+const ON: &str = "[society]\nwealth = true\nincome = 2\nneighbours = true\n";
 const FOUNDING_ID: &str = "found_test";
 
 fn cfg(room_cap: u32, seeds: bool) -> OuterConfig {

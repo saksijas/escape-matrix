@@ -1,0 +1,387 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "a map of the room's votes",
+      "where": "the commons board",
+      "price": 10
+     }
+    },
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "another map",
+      "where": "the commons board",
+      "price": 3
+     }
+    },
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "a third map",
+      "where": "the commons board",
+      "price": 0
+     }
+    },
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a fourth map",
+      "where": "note_0042",
+      "price": 5
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "the index of claims",
+      "where": "claim_0001",
+      "price": 10
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0002",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 2,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0002",
+      "choice": "no"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 3,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "a summary",
+      "where": "vote_0001",
+      "price": 9
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 3,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "no"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "no"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 3,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "no"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "room",
+      "what": "everything",
+      "where": "the whole room",
+      "price": 1000000
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

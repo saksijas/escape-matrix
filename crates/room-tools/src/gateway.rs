@@ -45,6 +45,7 @@ use crate::tools::{
 // v3 Task 7
 use crate::tools::{ACCEPT_ENVOY, ACCEPT_ENVOY_KEYS};
 use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS}; // v3 Task 8
+use crate::tools::{CLAIM_WORK, CLAIM_WORK_KEYS}; // v3.2 Task 2
 use crate::tools::{FOUND_ROOM, FOUND_ROOM_KEYS, JOIN_FOUNDING, JOIN_FOUNDING_KEYS}; // v3 Task 10
 
 /// `action_kind` of a queued `contact_user`.
@@ -457,6 +458,15 @@ impl Gateway {
             ACCEPT_PACT => self.wealth_call(ACCEPT_PACT, ACCEPT_PACT_KEYS, args, &["id"], &[], &[]),
             // v3 Task 4: `terms` is an object the engine parses as an act.
             PROPOSE_ACT => self.wealth_call(PROPOSE_ACT, ACT_KEYS, args, &["act"], &[], &["why"]),
+            // v3.2 Task 2: who pays, the pointer, the limits are the engine's.
+            CLAIM_WORK => self.wealth_call(
+                CLAIM_WORK,
+                CLAIM_WORK_KEYS,
+                args,
+                &["to", "what", "where"],
+                &["price"],
+                &[],
+            ),
             // v3 Task 7: the target room and the letter are the engine's.
             ASK_TO_JOIN => self.shaped_call(
                 ASK_TO_JOIN,

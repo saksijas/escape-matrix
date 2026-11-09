@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 mod common;
 
 const BASE_SEED: u64 = 7;
-const ON: &str = "[society]\nwealth = true\nneighbours = true\n";
+const ON: &str = "[society]\nwealth = true\nincome = 2\nneighbours = true\n";
 const EMBED_PRICE: f64 = 0.02;
 
 fn cfg(rounds: u32, rooms: u32) -> OuterConfig {

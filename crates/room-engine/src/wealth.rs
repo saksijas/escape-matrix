@@ -44,6 +44,9 @@ pub const LOAN_TERMS_MAX: usize = 300;
 pub const PACT_TERMS_MAX: usize = 500;
 /// A loan falls due at most this many days after the day it is made.
 pub const LOAN_DAYS_MAX: u32 = 30;
+// v3.2 Task 5
+/// The most interest a loan may carry, in percent of its principal.
+pub const LOAN_INTEREST_MAX: u64 = 100;
 /// Pacts one persona may propose in a day.
 pub const PACTS_PER_DAY: u32 = 3;
 /// One free note a beat plus up to two bought (plan Global Constraints).
@@ -76,13 +79,17 @@ pub struct Economy {
     pub birth: u32,
     /// What a child starts with, from the treasury.
     pub child_start: u32,
+    // v3.2 Task 1: the day from whose start `income` is 0 (absent: never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub income_ends: Option<u32>,
 }
 
 impl Economy {
     /// The value a room is seeded with (the wealth design's table).
+    /// v3.2 Task 1: no daily income; coins are earned.
     pub const DEFAULT: Economy = Economy {
         start: 10,
-        income: 2,
+        income: 0,
         cite: 1,
         cite_cap: 3,
         beat: 2,
@@ -91,7 +98,19 @@ impl Economy {
         email: 5,
         birth: 20,
         child_start: 10,
+        income_ends: None,
     };
+
+    // v3.2 Task 1
+    /// The income paid at the start of `day`: `income`, or 0 from
+    /// `income_ends` on.
+    pub fn income_on(&self, day: u32) -> u32 {
+        if self.income_ends.is_some_and(|n| day >= n) {
+            0
+        } else {
+            self.income
+        }
+    }
 
     /// The rule value as JSON.
     pub fn to_value(self) -> Value {
@@ -375,6 +394,41 @@ struct Loan {
     due_recorded_on: Vec<u32>,
 }
 
+// v3.2 Task 5
+/// What a loan of `amount` at `pct` percent owes: the principal plus the
+/// interest, rounded up to a whole coin.
+pub fn loan_owed(amount: u32, pct: u32) -> u32 {
+    amount.saturating_add(loan_interest(amount, pct))
+}
+
+// v3.2 Task 5
+/// The interest of a loan of `amount` at `pct` percent: ceil(amount × pct
+/// ÷ 100).
+pub fn loan_interest(amount: u32, pct: u32) -> u32 {
+    let n = u64::from(amount) * u64::from(pct);
+    u32::try_from(n.div_ceil(100)).unwrap_or(u32::MAX)
+}
+
+impl Loan {
+    fn owed(&self) -> u32 {
+        loan_owed(self.made.amount, self.made.interest)
+    }
+}
+
+/// `11 (10 lent + 1 interest)` or just `10` without interest.
+fn owed_text(l: &Loan) -> String {
+    if l.made.interest == 0 {
+        l.made.amount.to_string()
+    } else {
+        format!(
+            "{} ({} lent + {} interest)",
+            l.owed(),
+            l.made.amount,
+            l.owed() - l.made.amount
+        )
+    }
+}
+
 fn loans(engine: &Engine) -> Result<Vec<Loan>, EngineError> {
     let events = engine.store.lock().society_events(
         &["loan.made", "loan.due", "loan.repaid"],
@@ -389,7 +443,7 @@ fn loans(engine: &Engine) -> Result<Vec<Loan>, EngineError> {
                 repaid: false,
                 due_recorded_on: vec![],
             }),
-            EventKind::LoanRepaid(LoanRepaid { loan_id }) => {
+            EventKind::LoanRepaid(LoanRepaid { loan_id, .. }) => {
                 if let Some(l) = out.iter_mut().find(|l| l.made.loan_id == loan_id) {
                     l.repaid = true;
                 }
@@ -516,13 +570,14 @@ pub fn day_start(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError
             }
         }
     }
-    if eco.income > 0 {
+    let income = eco.income_on(day); // v3.2 Task 1
+    if income > 0 {
         for p in &living {
             if income_today.contains_key(p) {
                 continue;
             }
-            mint(engine, p, eco.income, MintWhy::Income, cause)?;
-            income_today.insert(p.clone(), eco.income);
+            mint(engine, p, income, MintWhy::Income, cause)?;
+            income_today.insert(p.clone(), income);
         }
     }
     // 3. the standing income tax, once a day.
@@ -539,7 +594,7 @@ pub fn day_start(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError
                 loan_id: l.made.loan_id.clone(),
                 lender: l.made.lender.clone(),
                 borrower: l.made.borrower.clone(),
-                owed: l.made.amount,
+                owed: l.owed(), // v3.2 Task 5
             });
             engine.append(system(engine, body).caused_by(cause.clone()))?;
         }
@@ -1062,7 +1117,7 @@ fn repay_covered(
         })
         .collect();
     for l in pair {
-        let mut need = u64::from(l.made.amount);
+        let mut need = u64::from(l.owed()); // v3.2 Task 5: with interest
         for (seq, left) in &mut pool {
             if need == 0 {
                 break;
@@ -1076,6 +1131,8 @@ fn repay_covered(
         if need == 0 && !l.repaid {
             let body = EventKind::LoanRepaid(LoanRepaid {
                 loan_id: l.made.loan_id.clone(),
+                principal: Some(l.made.amount), // v3.2 Task 5
+                interest: Some(l.owed() - l.made.amount),
             });
             engine.append(system(engine, body).caused_by(cause.clone()))?;
         }
@@ -1121,6 +1178,19 @@ pub(crate) fn lend(
             "The terms are {chars} characters and at most {LOAN_TERMS_MAX} fit; {done}."
         ));
     }
+    // v3.2 Task 5: optional interest, a whole percent 0..=100.
+    let interest = match args.get("interest") {
+        None | Some(Value::Null) => 0,
+        Some(v) => match v.as_u64().filter(|n| *n <= LOAN_INTEREST_MAX) {
+            Some(n) => u32::try_from(n).unwrap_or(0),
+            None => {
+                return failed(format!(
+                    "`interest` must be a whole percent from 0 to {LOAN_INTEREST_MAX}; {done}. \
+                     Call it like {shape}."
+                ));
+            }
+        },
+    };
     let loan_id = engine.ids().next_id(prefix::LOAN);
     engine.append(
         engine
@@ -1133,6 +1203,7 @@ pub(crate) fn lend(
                     amount,
                     due_day,
                     terms,
+                    interest, // v3.2 Task 5
                 }),
             )
             .turn(site.turn_id.clone())
@@ -1142,9 +1213,10 @@ pub(crate) fn lend(
     Ok((
         ToolOutcome::Ok,
         message(format!(
-            "Lent {} ({target}) {amount} coins as {loan_id}, due day {due_day}. Nothing \
-             enforces it. You have {left} coins.",
-            one_line(&cap(&target_name))
+            "Lent {} ({target}) {amount} coins as {loan_id}, due day {due_day}; {} owed. \
+             Nothing enforces it. You have {left} coins.",
+            one_line(&cap(&target_name)),
+            loan_owed(amount, interest)
         )),
     ))
 }
@@ -1288,7 +1360,50 @@ pub fn prompt_block(
         requested,
         seats: vec![(engine.room_id.clone(), persona.clone())],
     };
-    block(engine, persona, None, &trail)
+    let Some(mut out) = block(engine, persona, None, &trail)? else {
+        return Ok(None);
+    };
+    for line in resident_lines(engine, persona, requested)? {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    Ok(Some(out))
+}
+
+// v3.2 Tasks 1-4
+/// A resident's lines under its coins: the end of the daily income while
+/// it is announced, the jobs board, room claims settled lately and its own
+/// waiting world claims, and what the world did since its last turn.
+fn resident_lines(
+    engine: &Engine,
+    persona: &PersonaId,
+    requested: i64,
+) -> Result<Vec<String>, EngineError> {
+    let mut lines = vec![];
+    if let Some(e) = economy(engine)?
+        && let Some(n) = e.income_ends
+        && e.income > 0
+        && engine.day < n
+    {
+        lines.push(stipend_line(e.income, n));
+    }
+    lines.extend(crate::jobs::board_line(engine)?);
+    lines.extend(crate::claims::prompt_lines(engine, persona)?);
+    let names = engine.store.lock().persona_names(&engine.room_id)?;
+    let name_of = |p: &PersonaId| short_name(names.get(p).map_or(p.as_str(), String::as_str));
+    lines.extend(crate::world::prompt_lines(
+        engine, persona, requested, &name_of,
+    )?);
+    Ok(lines)
+}
+
+// v3.2 Task 1
+/// The notice of the income's end.
+pub fn stipend_line(income: u32, ends: u32) -> String {
+    format!(
+        "The daily {income} coins stop at the start of day {ends}. After that, coins come from \
+         work claims, room jobs, and citations."
+    )
 }
 
 // v3 Task 8 (R20)
@@ -1370,14 +1485,14 @@ fn block(
             mine.push(format!(
                 "you owe {} {} by day {}.",
                 name_of(&l.made.lender),
-                l.made.amount,
+                owed_text(l), // v3.2 Task 5
                 l.made.due_day
             ));
         } else if l.made.lender == *persona {
             mine.push(format!(
                 "{} owes you {} by day {}.",
                 name_of(&l.made.borrower),
-                l.made.amount,
+                owed_text(l), // v3.2 Task 5
                 l.made.due_day
             ));
         }
@@ -1413,7 +1528,7 @@ fn block(
                 "{} owes {} {} coins.",
                 name_of(&l.made.borrower),
                 name_of(&l.made.lender),
-                l.made.amount
+                l.owed() // v3.2 Task 5
             )
         })
         .collect();
@@ -1432,17 +1547,23 @@ pub fn how_line(engine: &Engine) -> Result<Option<String>, EngineError> {
     let Some(e) = economy(engine)? else {
         return Ok(None);
     };
+    // v3.2 Task 1: the income as it is today.
+    let income = match e.income_on(engine.day) {
+        0 => "nobody gets a daily income".to_owned(),
+        n => format!("everyone gets {n} at the start of each day"),
+    };
     Ok(Some(format!(
-        "Coins: everyone gets {} at the start of each day; when someone else cites your note \
-         on the commons you get {} (at most {} a note a day). pay, lend and pact move or \
-         promise coins; nothing enforces a loan or a pact. propose_act puts a tax, a fine, a \
-         payment from the treasury or an invitation to one newcomer to a vote, and a passed one \
-         is carried out (an invited newcomer comes at the next day start if the room is below \
-         its population_max, with {} coins paid by the treasury). Prices: a beat beyond your free \
+        "Coins: {income}; when someone else cites your note on the commons you get {} (at most \
+         {} a note a day). claim_work asks to be paid for work: by the room (a vote, paid from \
+         the treasury) or by the world outside. Jobs the room posts and awards (post_job, \
+         award_job) are paid from the treasury. pay, lend and pact move or promise coins; \
+         nothing enforces a loan or a pact. propose_act puts a tax, a fine, a payment from the \
+         treasury, a job or an invitation to one newcomer to a vote, and a passed one is \
+         carried out (an invited newcomer comes at the next day start if the room is below its \
+         population_max, with {} coins paid by the treasury). Prices: a beat beyond your free \
          ones {}, each note after the first in a beat {}, web_search {}, a letter to Mustafa \
          {}, a child {} paid by both parents. Whoever ends three days in a row with 0 coins \
          or less leaves the room with nothing, unless that would leave fewer than three.",
-        e.income,
         e.cite,
         e.cite_cap,
         e.start, // v3.1 Task 2
@@ -1741,6 +1862,16 @@ fn persona_cause(
         EventKind::PersonaDeparted(_) | EventKind::PersonaArrived(_) => {
             ("moving rooms".to_owned(), None)
         }
+        // v3.2 Task 2
+        EventKind::ClaimSettled(c) => (
+            match c.to {
+                room_core::kinds::ClaimTo::Room => format!("claim {} (room vote)", c.claim_id),
+                room_core::kinds::ClaimTo::World => {
+                    format!("claim {} paid by the world", c.claim_id)
+                }
+            },
+            None,
+        ),
         other => (other.name().to_owned(), None),
     })
 }
@@ -1769,6 +1900,13 @@ fn treasury_cause(
         EventKind::WealthTaxed(_) => ("tax".to_owned(), None),
         EventKind::WealthFined(f) => (format!("fine of {}", name_of(&f.persona)), None),
         EventKind::WealthInherited(i) => (format!("inheritance from {}", name_of(&i.from)), None),
+        // v3.2 Tasks 2 and 4
+        EventKind::ClaimSettled(c) => (
+            format!("paid to {} for claim {}", name_of(&c.claimant), c.claim_id),
+            None,
+        ),
+        EventKind::WorldProfit(_) => ("from the world".to_owned(), None),
+        EventKind::WorldLoss(_) => ("lost to the world".to_owned(), None),
         _ => return persona_cause(engine, e, delta, name_of),
     })
 }

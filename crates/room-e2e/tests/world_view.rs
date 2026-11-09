@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 mod common;
 
 const BASE_SEED: u64 = 7;
-const ON: &str = "[society]\nwealth = true\nneighbours = true\n";
+const ON: &str = "[society]\nwealth = true\nincome = 2\nneighbours = true\n";
 const EMBED_PRICE: f64 = 0.02;
 const EVIL: &str = "<b>x</b>";
 
@@ -284,7 +284,7 @@ async fn report_without_neighbours_has_none() {
     let h = Harness::new("world_plain");
     let cfg = room_e2e::with_seeds(room_e2e::mock_config(
         "[world]\npopulation = 3\nrounds_per_day = 1\n[persona]\nmutation_rate = 0.0\n\
-         [society]\nwealth = true\n",
+         [society]\nwealth = true\nincome = 2\n",
     ));
     let kill = h.kill_switch();
     let router = room_e2e::mock_router(

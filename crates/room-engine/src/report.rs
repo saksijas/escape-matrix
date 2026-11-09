@@ -439,6 +439,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         out.push_str(&section);
     }
 
+    // v3.2: claims, jobs and the world desk, after the wealth.
+    if let Some(section) = work_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
     // v3 Task 11: the neighbours, right after the wealth.
     if let Some(section) = neighbours_section(store, room, day)? {
         out.push_str(&section);
@@ -487,6 +492,13 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
         .iter()
         .filter_map(|e| match &e.body {
             EventKind::ActProposed(a) => Some((a.vote_id.to_string(), act_label(&a.act))),
+            // v3.2 Task 2: a room claim's vote is on the claim.
+            EventKind::ClaimFiled(c) => c.vote_id.as_ref().map(|v| {
+                (
+                    v.to_string(),
+                    format!("claim {}: {} asks {}", c.claim_id, e.actor.id, c.ask),
+                )
+            }),
             _ => None,
         })
         .collect();
@@ -1702,6 +1714,10 @@ fn act_label(act: &room_core::kinds::Act) -> String {
             format!("act: pay {to} {amount} from the treasury")
         }
         Act::InviteNewcomer {} => "act: invite a newcomer".to_owned(), // v3.1 Task 2
+        // v3.2 Task 3
+        Act::PostJob { title, price } => format!("act: post job \"{}\" for {price}", flat(title)),
+        Act::AwardJob { job, to } => format!("act: award {} to {to}", flat(job)),
+        Act::CancelJob { job } => format!("act: cancel {}", flat(job)),
     }
 }
 
@@ -1724,6 +1740,91 @@ pub fn gini(xs: &[i64]) -> f64 {
 }
 
 // v3 Task 5
+// v3.2 Tasks 2-4
+/// `## Work and world` for `day`: work claims filed and settled, jobs
+/// posted, awarded and cancelled, and the world desk's events, from the
+/// log only (code-written). `None` when the day had none, so older reports
+/// stay byte-identical.
+pub fn work_section(store: &Store, room: &RoomId, day: u32) -> Result<Option<String>, EngineError> {
+    use room_core::kinds::ClaimTo;
+    let end_seq = store.day_ended_seq(room, day)?.unwrap_or(i64::MAX);
+    let lo_seq = if day > 1 {
+        store.day_ended_seq(room, day - 1)?.unwrap_or(0)
+    } else {
+        0
+    };
+    let events: Vec<Event> = store
+        .society_events(
+            &[
+                "claim.filed",
+                "claim.settled",
+                "job.posted",
+                "job.awarded",
+                "job.cancelled",
+                "world.profit",
+                "world.loss",
+                "world.cost",
+            ],
+            Some(room),
+        )?
+        .into_iter()
+        .filter(|e| i64::try_from(e.seq).is_ok_and(|s| s > lo_seq && s < end_seq))
+        .collect();
+    if events.is_empty() {
+        return Ok(None);
+    }
+    let pname = |id: &room_core::id::PersonaId| {
+        store
+            .persona_row(room, id)
+            .ok()
+            .flatten()
+            .map_or_else(|| id.to_string(), |r| flat(&r.name))
+    };
+    let mut out = String::from("\n## Work and world\n\n");
+    for e in &events {
+        let line = match &e.body {
+            EventKind::ClaimFiled(c) => format!(
+                "Claim {} by {} to the {}, asking {}: {} (where: {})",
+                c.claim_id,
+                pname(&room_core::id::PersonaId::new(e.actor.id.as_str())),
+                match c.to {
+                    ClaimTo::Room => "room",
+                    ClaimTo::World => "world",
+                },
+                c.ask,
+                flat(&c.what),
+                flat(&c.pointer)
+            ),
+            EventKind::ClaimSettled(c) if c.to == ClaimTo::Room => {
+                crate::claims::settled_text(&pname(&c.claimant), c)
+            }
+            EventKind::JobPosted(j) => format!(
+                "Job {} posted (vote {}): \"{}\" pays {}",
+                j.job_id,
+                j.vote_id,
+                flat(&j.title),
+                j.price
+            ),
+            EventKind::JobAwarded(j) => format!(
+                "Job {} awarded to {} (vote {}): {} coins from the treasury",
+                j.job_id,
+                pname(&j.to),
+                j.vote_id,
+                j.price
+            ),
+            EventKind::JobCancelled(j) => {
+                format!("Job {} cancelled (vote {})", j.job_id, j.vote_id)
+            }
+            _ => match crate::world::line(e, None, &|p| pname(p)) {
+                Some(l) => l,
+                None => continue,
+            },
+        };
+        let _ = writeln!(out, "- {line}");
+    }
+    Ok(Some(out))
+}
+
 /// `## Wealth` for `day`, from the log and the ledger only; `None` in a
 /// room without an `economy` rule (so older reports stay byte-identical).
 pub fn wealth_section(

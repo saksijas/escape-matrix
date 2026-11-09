@@ -42,7 +42,7 @@ const SEED: u64 = 7;
 fn cfg(beats: u32) -> OuterConfig {
     room_e2e::with_traits(room_e2e::mock_config(&format!(
         "[world]\npopulation = 4\nrounds_per_day = {beats}\n\
-         [persona]\nmutation_rate = 0.0\nstagnation_days = 30\n[society]\nwealth = true\n"
+         [persona]\nmutation_rate = 0.0\nstagnation_days = 30\n[society]\nwealth = true\nincome = 2\n"
     )))
 }
 

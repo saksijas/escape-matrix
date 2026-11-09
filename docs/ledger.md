@@ -180,3 +180,9 @@ with v0 actuals.
   - A 14-day three-room acceptance on the mock runs in under a minute and produces a 7 MB golden; probing the run's event dump to fix ids (global vote, petition, note counters) was faster than predicting them.
 - **Final review (added 2026-11-08 02:40 CET):** whole-branch review on the most capable model → "with fixes": I1 a founded room's name could inject a line into other rooms' prompts, I2 a stale `budget.share` kept capping rooms after `neighbours` was turned off, I3 a mover whose target collapsed before the arrival was lost with its coins. One fix wave (`83c25b4`) fixed all three plus five minors; the scoped re-review was clean. Tests 636 → 642. A dry run on a copy of the live `room.db` (no model calls) migrated 14 → 16 with every row kept and both rooms replaying equal.
 - **Total:** about 6 h 20 min from the first design commit (20:12) to the fix wave (02:33), against about 12.5 h estimated.
+
+## v3.2 (earned coins)
+
+**Estimate (2026-11-09, `docs/plans/v3.2-plan.md`):** 6 tasks (1 stipend end 1.5 h, 2 claims to room and world 3.5 h, 3 jobs 2 h, 4 world desk 2.5 h, 5 loan interest 1.5 h, 6 serve/replay/review/docs 1.5 h). **About 12.5 h.** Two scope changes from Mustafa arrived during the build (claims judged by the room; then no cap and claims to the world, plus the world desk and loan interest); the estimate is for the final shape.
+
+**Actual:** to be filled from git when the branch is merged.

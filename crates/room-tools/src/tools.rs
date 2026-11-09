@@ -86,12 +86,26 @@ pub const PACT: &str = "pact";
 pub const ACCEPT_PACT: &str = "accept_pact";
 /// The only argument names each wealth tool takes.
 pub const PAY_KEYS: &[&str] = &["to", "amount", "memo"];
-pub const LEND_KEYS: &[&str] = &["to", "amount", "due_day", "terms"];
+pub const LEND_KEYS: &[&str] = &["to", "amount", "due_day", "terms", "interest"]; // v3.2 Task 5: interest
 pub const PACT_KEYS: &[&str] = &["with", "terms"];
 pub const ACCEPT_PACT_KEYS: &[&str] = &["id"];
 /// The tools of the wealth core, granted once to every living resident of a
 /// room with `[society] wealth` and appended to its new births.
-pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT, PROPOSE_ACT]; // v3 Task 4
+pub const WEALTH_TOOLS: &[&str] = &[PAY, LEND, PACT, ACCEPT_PACT, PROPOSE_ACT, CLAIM_WORK]; // v3 Task 4; v3.2 Task 2: claim_work
+
+// v3.2 Task 2 (Mustafa 2026-11-09): earned coins.
+/// Claim payment for work done: from the room (a vote, paid from the
+/// treasury) or from the world (the operator's desk, new coins).
+pub const CLAIM_WORK: &str = "claim_work";
+/// The only argument names `claim_work` takes.
+pub const CLAIM_WORK_KEYS: &[&str] = &["to", "what", "where", "price"];
+/// The most characters of a claim's `what`.
+pub const CLAIM_WHAT_MAX: usize = 300;
+/// The most characters of a claim's `where`.
+pub const CLAIM_WHERE_MAX: usize = 200;
+/// The most coins a claim may ask (a guard against absurd numbers, not a
+/// price cap).
+pub const CLAIM_ASK_MAX: u32 = 1_000_000;
 
 // v3 Task 4 (plan R16): typed proposals.
 /// Put a typed act to the room's vote: a tax, a fine, a payment from the
@@ -107,6 +121,10 @@ pub const ACTS: &[&str] = &[
     "fine",
     "spend_treasury",
     "invite_newcomer", // v3.1 Task 2
+    // v3.2 Task 3
+    "post_job",
+    "award_job",
+    "cancel_job",
 ];
 
 // v3 Task 7 (v3 design §3): moving between rooms.
@@ -237,6 +255,8 @@ pub const REGISTRY: &[&str] = &[
     // v3 Task 10
     FOUND_ROOM,
     JOIN_FOUNDING,
+    // v3.2 Task 2
+    CLAIM_WORK,
 ];
 
 // Chronicler
@@ -595,13 +615,17 @@ pub fn definition(name: &str) -> Option<ToolDef> {
             LEND,
             "Lend coins to another persona of the room: `to` is its id, `amount` a whole \
              number of coins you have, `due_day` the day it is due (after today, at most \
-             30 days on), `terms` at most 300 characters. Nothing enforces a loan.",
+             30 days on), `terms` at most 300 characters, `interest` (optional) a whole \
+             percent from 0 to 100 of the amount, owed on top over the whole loan (rounded \
+             up). The loan counts as repaid once the borrower has paid the lender the amount \
+             plus the interest with pay. Nothing enforces a loan.",
             object(
                 json!({
                     "to": {"type": "string"},
                     "amount": {"type": "integer", "minimum": 1},
                     "due_day": {"type": "integer", "minimum": 1},
                     "terms": {"type": "string", "maxLength": 300},
+                    "interest": {"type": "integer", "minimum": 0, "maximum": 100},
                 }),
                 &["to", "amount", "due_day"],
             ),
@@ -628,14 +652,24 @@ pub fn definition(name: &str) -> Option<ToolDef> {
         PROPOSE_ACT => (
             PROPOSE_ACT,
             "Put an act to the room's vote: `act` is one of tax, fine, spend_treasury, \
-             invite_newcomer (and send_envoy or admit, in rooms with neighbours); `terms` are \
-             the act's details; `why` at most 500 characters. A tax has `rate` (0 to 1, two \
-             decimals at most), `from` (income or wealth) and `to` (treasury or equal_shares); \
-             a fine has `persona`, `amount` (1 to 1000) and `reason`; spend_treasury has `to`, \
-             `amount` and `reason`; invite_newcomer has no terms ({}): one newcomer joins the \
-             room at the next day start if the room is below its population_max and the \
-             treasury can pay the newcomer's starting coins. It passes if more than half of the living vote yes and is then \
-             carried out. At most one open act vote each.",
+             invite_newcomer, post_job, award_job, cancel_job (and send_envoy or admit, in rooms \
+             with neighbours); `terms` are the act's details; `why` at most 500 characters. \
+             tax has `rate` (0 to 1, two decimals at most), `from` and `to`: from wealth takes \
+             rate × each resident's coins (rounded down) once, when it passes; from income takes \
+             rate × each resident's daily income at every day start from then on, until another \
+             income tax replaces it (rate 0 ends it); to treasury puts what is taken in the \
+             treasury, to equal_shares splits it equally among the residents. fine has \
+             `persona`, `amount` (1 to 1000) and `reason`: it takes that many coins from that \
+             resident (at most what it holds) into the treasury. spend_treasury has `to`, \
+             `amount` and `reason`: the treasury pays that resident. invite_newcomer has no \
+             terms ({}): one newcomer joins the room at the next day start if the room is below \
+             its population_max and the treasury can pay the newcomer's starting coins. \
+             post_job has `title` (1 to 300 characters) and `price` (1 to 1000): the job is \
+             listed on the room's jobs board. award_job has `job` (a job id from the board) and \
+             `to`: the treasury pays that resident the job's price and the job closes; it fails \
+             if the treasury holds less. cancel_job has `job`: the job closes unpaid. An act \
+             passes if more than half of the living vote yes and is then carried out. At most \
+             one open act vote each.",
             object(
                 json!({
                     "act": {"type": "string", "enum": ACTS},
@@ -701,6 +735,30 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["id", "coins"],
             ),
         ),
+        // v3.2 Task 2 (Mustafa 2026-11-09)
+        CLAIM_WORK => (
+            CLAIM_WORK,
+            "Claim payment for work you did. `what`: what it is (1 to 300 characters). \
+             `where`: where it is in the record: ids of this room's notes, norms, votes, \
+             memories or events, or a few words (at most 200 characters; every id named must \
+             exist in this room). `price`: the coins you ask, a whole number from 1 to \
+             1000000. `to`: \"room\" or \"world\". To the room: the residents vote on it (you \
+             do not vote on your own claim); when the vote closes you are paid price × yes ÷ \
+             (yes + no) coins, rounded down, from the treasury, at most what it holds; one room \
+             claim per day of the room. To the world: the people who run the room, outside it, \
+             decide; they pay new coins into your purse: the price, less, or nothing, with \
+             their reason; one world claim per real-world day (Europe/Sarajevo, midnight to \
+             midnight), not per day of the room.",
+            object(
+                json!({
+                    "to": {"type": "string", "enum": ["room", "world"]},
+                    "what": {"type": "string", "maxLength": CLAIM_WHAT_MAX},
+                    "where": {"type": "string", "maxLength": CLAIM_WHERE_MAX},
+                    "price": {"type": "integer", "minimum": 1, "maximum": CLAIM_ASK_MAX},
+                }),
+                &["to", "what", "where", "price"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -752,7 +810,7 @@ pub fn example(name: &str) -> &'static str {
         GIVE_FLOOR => r#"{"to": "<persona id>"}"#,
         // v3 Task 2
         PAY => r#"{"to": "<persona id>", "amount": 3, "memo": "…"}"#,
-        LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…"}"#,
+        LEND => r#"{"to": "<persona id>", "amount": 3, "due_day": 5, "terms": "…", "interest": 0}"#,
         PACT => r#"{"with": "<persona id>", "terms": "…"}"#,
         ACCEPT_PACT => r#"{"id": "pact_…"}"#,
         // v3 Task 7
@@ -765,6 +823,8 @@ pub fn example(name: &str) -> &'static str {
         PROPOSE_ACT => {
             r#"{"act": "tax", "terms": {"rate": 0.25, "from": "wealth", "to": "treasury"}, "why": "…"}"#
         }
+        // v3.2 Task 2
+        CLAIM_WORK => r#"{"to": "room", "what": "…", "where": "note_…", "price": 5}"#,
         _ => "{}",
     }
 }

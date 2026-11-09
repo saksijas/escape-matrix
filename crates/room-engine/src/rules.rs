@@ -328,7 +328,11 @@ pub(crate) fn v3_economy_event(
         rule: ECONOMY_RULE.into(),
         from_version: None,
         to_version: 1,
-        value: crate::wealth::Economy::DEFAULT.to_value(),
+        value: crate::wealth::Economy {
+            income: engine.society.income, // v3.2 Task 1: `[society] income`, default 0
+            ..crate::wealth::Economy::DEFAULT
+        }
+        .to_value(),
         provenance: Provenance {
             by: By {
                 kind: ByKind::System,
@@ -340,6 +344,70 @@ pub(crate) fn v3_economy_event(
         },
     });
     Ok(Some(engine.event_now(Actor::system("rules"), body)))
+}
+
+// v3.2 Task 1
+/// The `economy` field naming the day the daily income ends.
+pub const INCOME_ENDS: &str = "income_ends";
+/// Sim days of notice before the daily income ends.
+pub const STIPEND_NOTICE_DAYS: u32 = 5;
+/// The `via` of the one-time stipend end.
+pub const STIPEND_VIA: &str = "v3_2";
+
+// v3.2 Task 1 (Mustafa 2026-11-09)
+/// At every start and resume with wealth on: a room whose current
+/// `economy` was written by the system (`system/rules`, `system/config`
+/// or `system/world`: the room never voted on it), with a daily income and
+/// no `income_ends`, gets one `rule.applied` by `system/config` (via
+/// [`STIPEND_VIA`]) setting `income_ends` to the room's current day +
+/// [`STIPEND_NOTICE_DAYS`]. Nothing else in the rule changes, so a world
+/// desk price stays. A room that voted on `economy` keeps it as voted (its
+/// income goes on). Nothing while room.toml sets `[society] income` above
+/// 0: the operator asked for an income. Exactly once: afterwards the rule has `income_ends`.
+pub fn v3_2_stipend_end(engine: &mut Engine) -> Result<(), EngineError> {
+    // A configured `[society] income` keeps the income (room.toml is the
+    // default).
+    if !engine.society.wealth || engine.society.income > 0 {
+        return Ok(());
+    }
+    let Some((version, current, by)) = engine
+        .store
+        .lock()
+        .current_rule_by(&engine.room_id, ECONOMY_RULE)?
+    else {
+        return Ok(());
+    };
+    if by[0] != "system" {
+        return Ok(());
+    }
+    let eco: crate::wealth::Economy = serde_json::from_value(current.clone())
+        .map_err(|e| EngineError::Rules(format!("rule `economy` does not fit its schema: {e}")))?;
+    if eco.income == 0 || eco.income_ends.is_some() {
+        return Ok(());
+    }
+    let ends = engine.day + STIPEND_NOTICE_DAYS;
+    let mut value = current;
+    value[INCOME_ENDS] = Value::from(ends);
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: ECONOMY_RULE.into(),
+        from_version: Some(version),
+        to_version: version + 1,
+        value,
+        provenance: Provenance {
+            by: By {
+                kind: ByKind::System,
+                id: "config".into(),
+                via: STIPEND_VIA.into(),
+            },
+            reason: format!(
+                "v3.2: the daily income ends at the start of day {ends} ({STIPEND_NOTICE_DAYS} \
+                 days' notice); after that coins come from work claims, room jobs and citations"
+            ),
+            evidence: vec!["docs/plans/v3.2-plan.md".into()],
+        },
+    });
+    engine.append(engine.event_now(Actor::system("rules"), body))?;
+    Ok(())
 }
 
 // v2 Task 6 (ruling V-R12, Mustafa 2026-11-06)
@@ -739,11 +807,25 @@ fn economy(v: &Value) -> Result<(), String> {
             short(v)
         )
     })?;
-    if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) {
+    // v3.2 Task 1: `income_ends` is optional (a day, or null for never).
+    if let Some(k) = o
+        .keys()
+        .find(|k| !KEYS.contains(&k.as_str()) && k.as_str() != INCOME_ENDS)
+    {
         return Err(format!(
-            "`economy` has no field `{k}`; its fields are {}.",
+            "`economy` has no field `{k}`; its fields are {}, {INCOME_ENDS}.",
             KEYS.join(", ")
         ));
+    }
+    match o.get(INCOME_ENDS) {
+        None | Some(Value::Null) => {}
+        Some(v) if v.as_u64().is_some_and(|n| (1..=100_000).contains(&n)) => {}
+        Some(v) => {
+            return Err(format!(
+                "In `economy`, `{INCOME_ENDS}` must be a day number (1 to 100000) or null; got {}.",
+                short(v)
+            ));
+        }
     }
     let get = |k: &str| -> Result<u64, String> {
         let hi = if k == "cite_cap" { 10 } else { 1000 };

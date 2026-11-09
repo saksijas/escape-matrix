@@ -74,6 +74,12 @@ fn act_example(act: &str) -> &'static str {
         }
         "admit" => r#"{"act": "admit", "terms": {"petition": "<petition id>"}}"#,
         "invite_newcomer" => r#"{"act": "invite_newcomer", "terms": {}}"#, // v3.1 Task 2
+        // v3.2 Task 3
+        "post_job" => r#"{"act": "post_job", "terms": {"title": "…", "price": 5}}"#,
+        "award_job" => {
+            r#"{"act": "award_job", "terms": {"job": "<job id>", "to": "<persona id>"}}"#
+        }
+        "cancel_job" => r#"{"act": "cancel_job", "terms": {"job": "<job id>"}}"#,
         _ => "",
     }
 }
@@ -344,6 +350,10 @@ pub(crate) fn check(
         // v3.1 Task 2: room and treasury are checked when the newcomer is
         // due (the next day start), not now.
         Act::InviteNewcomer {} => Ok(()),
+        // v3.2 Task 3: the jobs board.
+        Act::PostJob { title, price } => crate::jobs::check_post(title, *price),
+        Act::AwardJob { job, to } => crate::jobs::check_award(engine, job, to)?,
+        Act::CancelJob { job } => crate::jobs::check_cancel(engine, job)?,
     })
 }
 
@@ -383,6 +393,10 @@ fn apply(
         // v3.1 Task 2: the newcomer comes at the next day start
         // ([`crate::newcomer::arrive`]).
         Act::InviteNewcomer {} => Ok(()),
+        // v3.2 Task 3
+        Act::PostJob { title, price } => crate::jobs::post(engine, vote_id, title, *price, cause),
+        Act::AwardJob { job, to } => crate::jobs::award(engine, vote_id, job, to, cause),
+        Act::CancelJob { job } => crate::jobs::cancel(engine, vote_id, job, cause),
     }
 }
 
@@ -418,6 +432,15 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
             .iter()
             .filter(by_passed)
             .any(|e| matches!(e.body, EventKind::WealthPaid(_))),
+        // v3.2 Task 3
+        Act::PostJob { .. } | Act::AwardJob { .. } | Act::CancelJob { .. } => {
+            today.iter().filter(by_passed).any(|e| {
+                matches!(
+                    e.body,
+                    EventKind::JobPosted(_) | EventKind::JobAwarded(_) | EventKind::JobCancelled(_)
+                )
+            })
+        }
     }
 }
 
@@ -586,6 +609,9 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "petition.admitted", // v3 Task 7
                             "envoy.sent",        // v3 Task 8
                             "act.passed",        // v3 Task 8
+                            "job.posted",        // v3.2 Task 3
+                            "job.awarded",
+                            "job.cancelled",
                         ],
                         engine.day,
                     )?),
@@ -667,6 +693,17 @@ pub(crate) fn vote_text(
         }
         Act::Admit { petition } => format!("admitting petition {}", one_line(&cap(petition))),
         Act::InviteNewcomer {} => "inviting one newcomer to live in the room".to_owned(), // v3.1 Task 2
+        // v3.2 Task 3
+        Act::PostJob { title, price } => format!(
+            "posting a job paying {price} coins from the treasury: {}",
+            one_line(&cap(title))
+        ),
+        Act::AwardJob { job, to } => format!(
+            "awarding job {} to {} (paid from the treasury)",
+            one_line(&cap(job)),
+            name(to)?
+        ),
+        Act::CancelJob { job } => format!("cancelling job {}", one_line(&cap(job))),
     };
     Ok(format!("{proposer} proposes {what}"))
 }

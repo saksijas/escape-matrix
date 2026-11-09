@@ -1,0 +1,145 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "lend",
+     "arguments": {
+      "to": "translator",
+      "amount": 1,
+      "due_day": 3,
+      "interest": 101
+     }
+    },
+    {
+     "name": "lend",
+     "arguments": {
+      "to": "moderator",
+      "amount": 10,
+      "due_day": 3,
+      "terms": "back with interest",
+      "interest": 10
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 2,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "innovator",
+      "amount": 10,
+      "memo": "most of it"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 3,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "innovator",
+      "amount": 1,
+      "memo": "the rest"
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

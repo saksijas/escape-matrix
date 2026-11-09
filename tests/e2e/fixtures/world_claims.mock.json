@@ -1,0 +1,175 @@
+{
+ "chat": [
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a map",
+      "where": "the commons board",
+      "price": 20
+     }
+    }
+   ]
+  },
+  {
+   "persona": "innovator",
+   "day": 1,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a second map",
+      "where": "the commons board",
+      "price": 20
+     }
+    }
+   ]
+  },
+  {
+   "persona": "moderator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a song",
+      "where": "day 1 speech",
+      "price": 5
+     }
+    }
+   ]
+  },
+  {
+   "persona": "translator",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a poem",
+      "where": "day 1 speech",
+      "price": 7
+     }
+    }
+   ]
+  },
+  {
+   "persona": "video-desk",
+   "day": 1,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "Said.",
+   "tool_calls": [
+    {
+     "name": "claim_work",
+     "arguments": {
+      "to": "world",
+      "what": "a film",
+      "where": "day 1 speech",
+      "price": 9
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ]
+}

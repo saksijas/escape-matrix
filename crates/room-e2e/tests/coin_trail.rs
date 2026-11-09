@@ -35,7 +35,7 @@ const ROOM: &str = "room-trail";
 fn cfg() -> OuterConfig {
     room_e2e::with_traits(room_e2e::mock_config(
         "[world]\npopulation = 3\nrounds_per_day = 3\nspeak_beats = 1\n\
-         [persona]\nmutation_rate = 0.0\nstagnation_days = 30\n[society]\nwealth = true\n",
+         [persona]\nmutation_rate = 0.0\nstagnation_days = 30\n[society]\nwealth = true\nincome = 2\n",
     ))
 }
 

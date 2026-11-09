@@ -865,6 +865,7 @@ impl Engine {
             crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
             crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
             crate::rules::reseed(&mut engine, &cfg.knobs)?; // v3.1 Task 1
+            crate::rules::v3_2_stipend_end(&mut engine)?; // v3.2 Task 1
             return Ok(engine);
         }
         // v0 Task 11: an open intervention window is ended by this resume
@@ -886,6 +887,7 @@ impl Engine {
         crate::rules::v2_2_speak_beats(&mut engine)?; // v2.2 Task 5b (G18)
         crate::rules::v3_economy(&mut engine)?; // v3 Task 2 (R4)
         crate::rules::reseed(&mut engine, &cfg.knobs)?; // v3.1 Task 1
+        crate::rules::v3_2_stipend_end(&mut engine)?; // v3.2 Task 1
         Ok(engine)
     }
 

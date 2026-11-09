@@ -182,6 +182,10 @@ pause_timeout_hours = 24
 [society]
 wealth = true       # coins, prices, pay/lend/pact, money votes (propose_act), broke retirement
 neighbours = true   # neighbours block, envoys, moving, founding, budget split; requires wealth
+# income = 0        # v3.2: daily income a room's economy is seeded with (default 0: coins are
+#                   # earned by claims, jobs, citations). While 0, a room still paid a daily
+#                   # income by the system gets one notice: it ends 5 sim days after the
+#                   # first v3.2 resume. A value > 0 keeps every room's income.
 
 [persona]
 mutation_rate = 0.05             # sandbox: forced random mutation / persona / day

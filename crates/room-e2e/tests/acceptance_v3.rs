@@ -125,7 +125,10 @@ fn prices() -> String {
 /// The live room.toml: v2.2 (`society` false, `room_cap` 2), then v3.
 fn cfg(society: bool) -> OuterConfig {
     let (cap, society) = if society {
-        (4, "[society]\nwealth = true\nneighbours = true\n")
+        (
+            4,
+            "[society]\nwealth = true\nincome = 2\nneighbours = true\n",
+        )
     } else {
         (2, "")
     };

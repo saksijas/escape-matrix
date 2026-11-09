@@ -37,6 +37,10 @@ pub mod prefix {
     pub const LOAN: &str = "loan";
     pub const PACT: &str = "pact";
     pub const TRANSFER: &str = "xfer";
+    // v3.2 Task 3: jobs on a room's board.
+    pub const JOB: &str = "job";
+    // v3.2 Task 2: work claims.
+    pub const CLAIM: &str = "claim";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].

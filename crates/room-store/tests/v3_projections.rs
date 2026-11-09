@@ -149,6 +149,7 @@ fn ledger_scenario(s: &mut Store) {
             amount: 1,
             due_day: 5,
             terms: "t".into(),
+            interest: 0,
         }),
     ); // a 1, c 4
     // Events-only kinds change nothing.
@@ -165,6 +166,8 @@ fn ledger_scenario(s: &mut Store) {
         s,
         EventKind::LoanRepaid(LoanRepaid {
             loan_id: "loan_0001".into(),
+            principal: None,
+            interest: None,
         }),
     );
     put_v3(
@@ -422,6 +425,8 @@ fn events_only_kinds() -> Vec<EventKind> {
         }),
         EventKind::LoanRepaid(LoanRepaid {
             loan_id: "loan_0001".into(),
+            principal: None,
+            interest: None,
         }),
         EventKind::PactProposed(PactProposed {
             pact_id: "pact_0001".into(),

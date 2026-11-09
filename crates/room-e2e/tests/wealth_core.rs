@@ -53,7 +53,7 @@ const SEATS: [&str; 3] = ["innovator", "moderator", "video-desk"];
 
 fn knobs(beats: u32, society: bool) -> String {
     let society = if society {
-        "\n[society]\nwealth = true\n"
+        "\n[society]\nwealth = true\nincome = 2\n"
     } else {
         ""
     };
@@ -224,7 +224,14 @@ async fn seed_and_income() {
         .filter(|e| {
             e.body.name() == "persona.tools_granted"
                 && payload(e)["tools"]
-                    == json!(["pay", "lend", "pact", "accept_pact", "propose_act"])
+                    == json!([
+                        "pay",
+                        "lend",
+                        "pact",
+                        "accept_pact",
+                        "propose_act",
+                        "claim_work"
+                    ])
         })
         .map(payload)
         .collect();

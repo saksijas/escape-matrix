@@ -44,7 +44,7 @@ const BROKE: &str = "broke: left the room with nothing";
 
 fn cfg(pop: u32, society: bool) -> OuterConfig {
     let society = if society {
-        "\n[society]\nwealth = true\n"
+        "\n[society]\nwealth = true\nincome = 2\n"
     } else {
         ""
     };
@@ -223,7 +223,7 @@ async fn inherit(name: &str, children: bool) -> Harness {
     let cfg = room_e2e::with_seeds(room_e2e::mock_config(
         "[world]\npopulation = 4\nrounds_per_day = 1\n\
          [persona]\nstagnation_days = 2\nmutation_rate = 0.0\nmemory_retention_days = 1\n\
-         bond_min = -1.0\nparent_cooldown_days = 0\nbond_days = 1\n[social]\nseed_memories = \"rich\"\n[society]\nwealth = true\n",
+         bond_min = -1.0\nparent_cooldown_days = 0\nbond_days = 1\n[social]\nseed_memories = \"rich\"\n[society]\nwealth = true\nincome = 2\n",
     ));
     let mut engine = start(&h, &cfg, "wealth_survival_inherit");
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
@@ -311,7 +311,7 @@ async fn crash_between_retirement_and_inheritance() {
     let cfg = room_e2e::with_seeds(room_e2e::mock_config(
         "[world]\npopulation = 4\nrounds_per_day = 1\n\
          [persona]\nstagnation_days = 2\nmutation_rate = 0.0\nmemory_retention_days = 1\n\
-         bond_min = -1.0\nparent_cooldown_days = 0\nbond_days = 1\n[social]\nseed_memories = \"rich\"\n[society]\nwealth = true\n",
+         bond_min = -1.0\nparent_cooldown_days = 0\nbond_days = 1\n[social]\nseed_memories = \"rich\"\n[society]\nwealth = true\nincome = 2\n",
     ));
     let mut engine = resume(&h, &cfg, "wealth_survival_inherit");
     assert_eq!(engine.run(Some(1)).await.unwrap(), DayOutcome::Completed);
