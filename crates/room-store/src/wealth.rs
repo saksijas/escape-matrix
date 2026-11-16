@@ -13,6 +13,9 @@ pub fn account_key(account: &Account) -> String {
     match account {
         Account::Treasury => "treasury".to_owned(),
         Account::Persona(id) => format!("p:{id}"),
+        // v4 Task 1: a `{"room": …}` half is this log's own treasury row;
+        // the named room books the other half in its own log.
+        Account::Room(_) => "treasury".to_owned(),
     }
 }
 

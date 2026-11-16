@@ -150,6 +150,8 @@ fn ledger_scenario(s: &mut Store) {
             due_day: 5,
             terms: "t".into(),
             interest: 0,
+            transfer_id: None, // v4 Task 1
+            side: None,
         }),
     ); // a 1, c 4
     // Events-only kinds change nothing.
@@ -168,6 +170,8 @@ fn ledger_scenario(s: &mut Store) {
             loan_id: "loan_0001".into(),
             principal: None,
             interest: None,
+            transfer_id: None, // v4 Task 1
+            side: None,
         }),
     );
     put_v3(
@@ -427,6 +431,8 @@ fn events_only_kinds() -> Vec<EventKind> {
             loan_id: "loan_0001".into(),
             principal: None,
             interest: None,
+            transfer_id: None, // v4 Task 1
+            side: None,
         }),
         EventKind::PactProposed(PactProposed {
             pact_id: "pact_0001".into(),
@@ -798,7 +804,7 @@ fn v14_database_migrates_in_place() {
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16); // v3 Task 8: and V16
+    assert_eq!(version, 17); // v3 Task 8: and V16; v4 Task 1: and V17
     assert_eq!(living(&s), before, "the view reads differently after V15");
     let tables = s.table_names().unwrap();
     for t in [
@@ -951,7 +957,7 @@ fn v15_database_migrates_commons() {
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17); // v4 Task 1
     assert_eq!(rows(&s, COMMONS), before, "same rows, same rowids");
     assert_eq!(rows(&s, RESOLVED), resolved, "embeddings still resolve");
     let triggers = rows(

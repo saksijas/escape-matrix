@@ -113,7 +113,7 @@ fn mints(ev: &[Event]) -> Vec<(MintWhy, String, u32, Option<u32>)> {
         .filter_map(|e| match &e.body {
             EventKind::WealthMinted(m) => match &m.to {
                 Account::Persona(p) => Some((m.why, p.to_string(), m.amount, e.day)),
-                Account::Treasury => None,
+                Account::Treasury | Account::Room(_) => None, // v4 Task 1
             },
             _ => None,
         })

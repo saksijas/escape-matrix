@@ -556,13 +556,18 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
             lines.push((Account::Treasury, i64::from(p.treasury)));
             ledger(e, lines)?
         }
-        K::LoanMade(p) => ledger(
-            e,
-            vec![
-                (Account::Persona(p.lender.clone()), -i64::from(p.amount)),
-                (Account::Persona(p.borrower.clone()), i64::from(p.amount)),
-            ],
-        )?,
+        K::LoanMade(p) => {
+            // v4 Task 1: a cross-room half moves only its own side.
+            let n = i64::from(p.amount);
+            let mut lines = vec![];
+            if p.side != Some(PaySide::Credit) {
+                lines.push((Account::Persona(p.lender.clone()), -n));
+            }
+            if p.side != Some(PaySide::Debit) {
+                lines.push((Account::Persona(p.borrower.clone()), n));
+            }
+            ledger(e, lines)?
+        }
         // v3.2 Task 2: a claim's payout (room: from the treasury; world:
         // new coins). Nothing paid, no row.
         K::ClaimSettled(p) if p.paid > 0 => {
@@ -689,6 +694,18 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
         | K::WorldProfit(_) // v3.2 Task 4: 0 coins
         | K::WorldLoss(_)
         | K::WorldCost(_)
+        // v4 Task 1: events only (the coin halves are `wealth.paid`).
+        | K::TiesOffered(_)
+        | K::TiesOpened(_)
+        | K::TiesLapsed(_)
+        | K::TiesClosed(_)
+        | K::BoardPosted(_)
+        | K::MergeOffered(_)
+        | K::MergeLapsed(_)
+        | K::MergeAgreed(_)
+        | K::RoomMerged(_)
+        | K::MergeReceived(_)
+        | K::FoundingEndowed(_)
         | K::ChronicleRequested(_) // chronicle backfill: events only
         | K::EmbedDisabledForDay(_) // v1 Task 5 fix round 1: events only
         | K::AuditStarted(_) // v1 Task 7: events only

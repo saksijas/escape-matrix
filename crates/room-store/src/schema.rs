@@ -1089,3 +1089,31 @@ BEGIN
     SELECT RAISE(ABORT, 'commons.noted by a persona not of this room');
 END;
 "#;
+
+// v4 Task 1
+/// Migration 17: `persona_departures.reason` also accepts `merged` (a
+/// resident of a room that merged into another leaves with that reason).
+/// SQLite cannot change a CHECK in place, so the rows are copied aside, the
+/// table recreated and the rows put back, as migration 16 did. The
+/// `living_personas` view reads the table by name and is unchanged; the
+/// append-only triggers come back from the migrate loop.
+pub const V17: &str = r#"
+PRAGMA defer_foreign_keys = ON;
+CREATE TABLE persona_departures_v17 AS SELECT * FROM persona_departures;
+DROP TABLE persona_departures;
+CREATE TABLE persona_departures (
+    event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+    ts TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    to_room TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('moved', 'founded', 'merged')),
+    move_id TEXT NOT NULL UNIQUE,
+    coins INTEGER NOT NULL,
+    day INTEGER NOT NULL,
+    UNIQUE (session_id, persona_id),
+    FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+);
+INSERT INTO persona_departures SELECT * FROM persona_departures_v17 ORDER BY event_seq;
+DROP TABLE persona_departures_v17;
+"#;

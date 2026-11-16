@@ -1133,6 +1133,8 @@ fn repay_covered(
                 loan_id: l.made.loan_id.clone(),
                 principal: Some(l.made.amount), // v3.2 Task 5
                 interest: Some(l.owed() - l.made.amount),
+                transfer_id: None, // v4 Task 1
+                side: None,
             });
             engine.append(system(engine, body).caused_by(cause.clone()))?;
         }
@@ -1203,7 +1205,9 @@ pub(crate) fn lend(
                     amount,
                     due_day,
                     terms,
-                    interest, // v3.2 Task 5
+                    interest,          // v3.2 Task 5
+                    transfer_id: None, // v4 Task 1
+                    side: None,
                 }),
             )
             .turn(site.turn_id.clone())
@@ -1844,6 +1848,8 @@ fn persona_cause(
                     format!("the treasury{}", vote_of(engine, e.caused_by.as_ref())?),
                 ),
                 Account::Persona(o) => (if delta > 0 { "from" } else { "to" }, name_of(o)),
+                // v4 Task 1
+                Account::Room(r) => (if delta > 0 { "from" } else { "to" }, r.to_string()),
             };
             (format!("{dir} {who}"), None)
         }
@@ -1890,6 +1896,7 @@ fn treasury_cause(
             let who = match other {
                 Account::Treasury => "the treasury".to_owned(),
                 Account::Persona(o) => name_of(o),
+                Account::Room(r) => r.to_string(), // v4 Task 1
             };
             let dir = if delta > 0 { "from" } else { "paid to" };
             (

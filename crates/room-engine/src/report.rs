@@ -1718,6 +1718,12 @@ fn act_label(act: &room_core::kinds::Act) -> String {
         Act::PostJob { title, price } => format!("act: post job \"{}\" for {price}", flat(title)),
         Act::AwardJob { job, to } => format!("act: award {} to {to}", flat(job)),
         Act::CancelJob { job } => format!("act: cancel {}", flat(job)),
+        // v4 Task 1
+        Act::OpenTies { room } => format!("act: offer ties to {room}"),
+        Act::CloseTies { room } => format!("act: close ties with {room}"),
+        Act::PayRoom { room, amount, .. } => format!("act: pay {room} {amount} from the treasury"),
+        Act::Merge { room } => format!("act: merge with {room}"),
+        Act::Endow { founding, amount } => format!("act: endow {founding} with {amount}"),
     }
 }
 
@@ -2072,6 +2078,7 @@ fn acct(a: &room_core::kinds::Account) -> String {
     match a {
         room_core::kinds::Account::Treasury => "treasury".to_owned(),
         room_core::kinds::Account::Persona(p) => p.to_string(),
+        room_core::kinds::Account::Room(r) => r.to_string(), // v4 Task 1
     }
 }
 

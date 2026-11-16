@@ -315,7 +315,7 @@ fn pid(s: &str) -> PersonaId {
 fn persona(a: &Account) -> Option<&str> {
     match a {
         Account::Persona(p) => Some(p.as_str()),
-        Account::Treasury => None,
+        Account::Treasury | Account::Room(_) => None, // v4 Task 1
     }
 }
 

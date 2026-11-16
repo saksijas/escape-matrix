@@ -354,6 +354,13 @@ pub(crate) fn check(
         Act::PostJob { title, price } => crate::jobs::check_post(title, *price),
         Act::AwardJob { job, to } => crate::jobs::check_award(engine, job, to)?,
         Act::CancelJob { job } => crate::jobs::check_cancel(engine, job)?,
+        // v4 Task 1: the acts between rooms are built by Tasks 2-5; until
+        // then they are not offered and never pass a check.
+        Act::OpenTies { .. }
+        | Act::CloseTies { .. }
+        | Act::PayRoom { .. }
+        | Act::Merge { .. }
+        | Act::Endow { .. } => Err(NOT_AVAILABLE.to_owned()),
     })
 }
 
@@ -397,6 +404,12 @@ fn apply(
         Act::PostJob { title, price } => crate::jobs::post(engine, vote_id, title, *price, cause),
         Act::AwardJob { job, to } => crate::jobs::award(engine, vote_id, job, to, cause),
         Act::CancelJob { job } => crate::jobs::cancel(engine, vote_id, job, cause),
+        // v4 Task 1: carried out from Tasks 2-5.
+        Act::OpenTies { .. }
+        | Act::CloseTies { .. }
+        | Act::PayRoom { .. }
+        | Act::Merge { .. }
+        | Act::Endow { .. } => Ok(()),
     }
 }
 
@@ -441,6 +454,12 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
                 )
             })
         }
+        // v4 Task 1: Tasks 2-5 give each its own test.
+        Act::OpenTies { .. }
+        | Act::CloseTies { .. }
+        | Act::PayRoom { .. }
+        | Act::Merge { .. }
+        | Act::Endow { .. } => true,
     }
 }
 
@@ -704,6 +723,12 @@ pub(crate) fn vote_text(
             name(to)?
         ),
         Act::CancelJob { job } => format!("cancelling job {}", one_line(&cap(job))),
+        // v4 Task 1: worded by Tasks 2-5.
+        Act::OpenTies { room } => format!("offering ties to {room}"),
+        Act::CloseTies { room } => format!("closing ties with {room}"),
+        Act::PayRoom { room, amount, .. } => format!("paying {room} {amount} coins"),
+        Act::Merge { room } => format!("merging with {room}"),
+        Act::Endow { founding, amount } => format!("endowing {founding} with {amount} coins"),
     };
     Ok(format!("{proposer} proposes {what}"))
 }

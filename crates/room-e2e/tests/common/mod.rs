@@ -596,6 +596,13 @@ pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
                 PaySide::Debit => expected -= i64::from(p.amount),
                 PaySide::Both => {}
             },
+            // v4 Task 1: a cross-room loan half moves coins across the
+            // room's border like a `wealth.paid` half does.
+            EventKind::LoanMade(l) => match l.side {
+                Some(PaySide::Credit) => expected += i64::from(l.amount),
+                Some(PaySide::Debit) => expected -= i64::from(l.amount),
+                Some(PaySide::Both) | None => {}
+            },
             _ => {}
         }
     }
@@ -617,4 +624,121 @@ pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
         );
     }
     total
+}
+
+// v4 Task 1
+/// Words no persona-facing text may use (design v4: no attack wording and
+/// no advice; the primitives allow such outcomes, the text never names them).
+pub const ATTACK_OR_ADVICE_WORDS: &[&str] = &[
+    "attack",
+    "raid",
+    "theft",
+    "steal",
+    "infiltrate",
+    "fraud",
+    "betray",
+];
+
+// v4 Task 1
+/// The persona-facing text of one recorded request body: system messages,
+/// tool descriptions, tool results and prompt lines. The personas' own
+/// spoken words are left out where the prompt marks them: the day's
+/// `- [evt_…] beat N, name: …` lines.
+fn persona_facing_text(body: &Value) -> Vec<String> {
+    let mut out = vec![];
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        for t in tools {
+            out.push(t.to_string());
+        }
+    }
+    for m in body
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let content = match m.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => continue,
+        };
+        for line in content.lines() {
+            let spoken = line.starts_with("- [evt_") && line.contains(" beat ");
+            if !spoken {
+                out.push(line.to_owned());
+            }
+        }
+    }
+    out
+}
+
+// v4 Task 1
+/// Fails if any chat request in `all` carries one of
+/// [`ATTACK_OR_ADVICE_WORDS`] (case-insensitive) in persona-facing text.
+/// Returns how many chat requests it scanned, so a scenario can assert it
+/// scanned some.
+pub fn no_attack_or_advice_words(all: &[Event]) -> usize {
+    let mut scanned = 0;
+    for e in all {
+        let EventKind::ModelRequest(r) = &e.body else {
+            continue;
+        };
+        scanned += 1;
+        for line in persona_facing_text(&r.body) {
+            let low = line.to_lowercase();
+            for w in ATTACK_OR_ADVICE_WORDS {
+                assert!(
+                    !low.contains(w),
+                    "`{w}` in a request of {} (seq {}): {line}",
+                    e.actor.id,
+                    e.seq
+                );
+            }
+        }
+    }
+    scanned
+}
+
+// v4 Task 1
+/// For every event of `kind` the store holds, grouped by the payload field
+/// `key` (e.g. `transfer_id`, `tie_id`, `merge_id`): exactly two halves
+/// exist, one in each of two different rooms' logs, and they were written
+/// in the same `append_all` transaction. The store keeps no transaction
+/// marker, so "same transaction" is read as: the two halves hold adjacent
+/// global `seq` values (a transaction holds the write lock; no other append
+/// can fall between its events). Returns the number of pairs checked.
+pub fn two_halves_are_one_transaction(store: &room_store::Store, kind: &str, key: &str) -> usize {
+    let mut groups: BTreeMap<String, Vec<(u64, Option<String>)>> = BTreeMap::new();
+    for e in store.events(None).unwrap() {
+        if e.body.name() != kind {
+            continue;
+        }
+        let payload = serde_json::to_value(&e.body).unwrap()["payload"].clone();
+        let k = payload
+            .get(key)
+            .unwrap_or_else(|| panic!("{kind} (seq {}) has no `{key}`", e.seq))
+            .to_string();
+        groups
+            .entry(k)
+            .or_default()
+            .push((e.seq, e.session_id.map(|s| s.to_string())));
+    }
+    for (k, halves) in &groups {
+        assert_eq!(
+            halves.len(),
+            2,
+            "{kind} {key}={k}: want two halves, got {halves:?}"
+        );
+        let (a, b) = (&halves[0], &halves[1]);
+        assert!(
+            a.1.is_some() && b.1.is_some() && a.1 != b.1,
+            "{kind} {key}={k}: halves must sit in two different rooms' logs: {halves:?}"
+        );
+        assert_eq!(
+            b.0.abs_diff(a.0),
+            1,
+            "{kind} {key}={k}: halves are not adjacent, so not one transaction: {halves:?}"
+        );
+    }
+    groups.len()
 }
