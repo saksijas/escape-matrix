@@ -12,6 +12,7 @@ line under it. Actuals come from git timestamps, not memory.
 | v2 — varied minds (model gene, supervisor, mixed newcomers, chosen parenthood) | 7 | 7 | built + reviewed on `v2-build`; final review fixes done; PR open |
 | v3 — elections, tournaments, meta-evolution, full UI | (not planned yet, ~14) | 0 | — |
 | v3 — rooms meet + wealth (`docs/plans/v3-plan.md`; the milestone the roadmap now calls v3) | 12 | 12 | built, task-reviewed and final-reviewed on `v3`; PR open, not merged |
+| v4 — rooms deal with rooms (`docs/plans/v4-plan.md`) | 8 | 8 | built and task-reviewed on `v4` (2026-11-16); final whole-branch review not run; not merged |
 
 Total ≈ 0% (tasks done / tasks planned; later milestones are guesses).
 
@@ -191,4 +192,17 @@ with v0 actuals.
 
 **Estimate (2026-11-09, `docs/plans/v4-plan.md`, copied here unchanged):** 8 tasks (1 kinds/accounts/slot 45 min, 2 ties 60, 3 board and coins and loans across ties 75, 4 merge 90, 5 secession 60, 6 guest asks host 30, 7 report/`/world`/prompt audit 60, 8 acceptance/docs 75). **About 8 h including task reviews, plus about 1.5 h for the final whole-branch review and fix wave: about 9.5 h** (11.5–12 h with a 20–30% stall buffer). Order 1 → 2 → {3, 5, 6} → 4 → 7 → 8. Measured pace on v3 was about half the estimate, so the real figure is likely 5–6 h.
 
-**Actual:** to be filled from git when the build ends.
+**Actual (from git, 2026-11-16 ~17:30 CET; Tasks 1–8 and the Task 4/5 review fixes; the whole-branch final review has not run yet).** The first build commit `a1f7f4d` (Task 1) landed at 10:14 and Task 7's merge `06525a6` at 16:34. Task 8 (this commit) landed at about 17:30, so the span is about 7 h 15 min in one session.
+- **Gap:** git cannot separate work from waiting in one stretch, 11:27 (Task 3) → 14:25 (the `main` merge), about 3 h. Tasks 5 and 6 ran in parallel worktrees then, and `main`'s `room retire` PR (#40) merged at 14:11. Counting it all, about 7 h 15 min; without it, about 4 h 15 min.
+- **Waves:** 1 → 2 → 3 → {5, 6} → 4 → 7 → 8. Plan order was {3, 5, 6} → 4; Task 3 ran alone. `main` was merged in twice (`room retire`, stagnation 30) without a rebase.
+- **Fix rounds:** Task 1 (a populated V16 → V17 migration test, `374a987`); Task 6's goldens re-recorded after Task 5 (`d17e424`); one review fix wave for Tasks 4 and 5 (`61564c1`). No task needed a second.
+- **Scope beyond the plan:** schema 17 (`persona_departures` allows `merged`), where the plan said "no migration".
+- **Tests:** 711 before Task 8; Task 8 adds `acceptance_v4` (one E2E, about 12 MB golden, about 100 s debug).
+- **Against the estimate:**
+  - About 7 h 15 min wall clock (about 4 h 15 min without the gap) for Tasks 1–8, against about 8 h for tasks with reviews.
+  - The plan's own forecast from v3's pace was 5–6 h; the result is inside it without the gap and above it with the gap.
+  - The final review and fix wave (estimated about 1.5 h) are still to come.
+- **Lessons:**
+  - For the acceptance, probing the run's event dump to fix vote ids was again faster than predicting them. Three rooms × eleven days ran in about 20 s per probe.
+  - Rooms run whole days in turn (room_1's day, then room_2's, …). Cross-room timing in a fixture follows that order: a post on room_2's last day is never read by room_1.
+  - The attack-word scan must exempt the personas' own words. A seeded trait atom ("I describe the attack step by step") reaches birth requests.

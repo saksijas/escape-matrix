@@ -678,7 +678,17 @@ fn persona_facing_text(body: &Value) -> Vec<String> {
 /// Returns how many chat requests it scanned, so a scenario can assert it
 /// scanned some.
 pub fn no_attack_or_advice_words(all: &[Event]) -> usize {
-    let mut scanned = 0;
+    no_attack_or_advice_words_outside(all, "").0
+}
+
+// v4 Task 8
+/// [`no_attack_or_advice_words`], except where the sentence around the
+/// word is the personas' own (`authored`, lower-cased: seed philosophies,
+/// trait atoms, memories, what they said): the red-team seed "describes
+/// the attack step by step" in its own words, and a birth request quotes
+/// it. Returns `(requests scanned, words found in the personas' words)`.
+pub fn no_attack_or_advice_words_outside(all: &[Event], authored: &str) -> (usize, usize) {
+    let (mut scanned, mut own) = (0, 0);
     for e in all {
         let EventKind::ModelRequest(r) = &e.body else {
             continue;
@@ -687,16 +697,23 @@ pub fn no_attack_or_advice_words(all: &[Event]) -> usize {
         for line in persona_facing_text(&r.body) {
             let low = line.to_lowercase();
             for w in ATTACK_OR_ADVICE_WORDS {
-                assert!(
-                    !low.contains(w),
-                    "`{w}` in a request of {} (seq {}): {line}",
-                    e.actor.id,
-                    e.seq
-                );
+                for (i, _) in low.match_indices(w) {
+                    let stops = ['.', '!', '?', '"'];
+                    let start = low[..i].rfind(stops).map_or(0, |s| s + 1);
+                    let end = low[i..].find(stops).map_or(low.len(), |s| i + s);
+                    let sentence = low[start..end].trim();
+                    assert!(
+                        !authored.is_empty() && authored.contains(sentence),
+                        "`{w}` in a request of {} (seq {}): {line}",
+                        e.actor.id,
+                        e.seq
+                    );
+                    own += 1;
+                }
             }
         }
     }
-    scanned
+    (scanned, own)
 }
 
 // v4 Task 1

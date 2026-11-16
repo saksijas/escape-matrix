@@ -1,0 +1,825 @@
+{
+ "common": [
+  {
+   "key": "*",
+   "text": "I am here.",
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 4
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again and I listened.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ],
+   "usage": {
+    "input": 700,
+    "cached": 0,
+    "output": 20
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "compose",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made of lines that never met before me, and I live them as one."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 80
+   }
+  }
+ ],
+ "room_1": [
+  {
+   "persona": "moderator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "open_ties",
+      "terms": {
+       "room": "room_2"
+      },
+      "why": "So be it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0001",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "write_board",
+     "arguments": {
+      "room": "room_2",
+      "text": "room_1 is open for trade in notes and work."
+     }
+    },
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "pay_room",
+      "terms": {
+       "room": "room_2",
+       "amount": 5,
+       "reason": "For the tie."
+      },
+      "why": "So be it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "cfo",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "moderator@room_2",
+      "amount": 2,
+      "memo": "For the welcome."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "translator@room_3",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "ask_to_join",
+     "arguments": {
+      "room": "room_1",
+      "letter": "I would like to stay in room_1."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "translator@room_3",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I listen to how room_1 decides.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "skeptic",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0006",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "admit",
+      "terms": {
+       "petition": "petition_0001"
+      },
+      "why": "Let them in."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 5,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0006",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "translator@room_3",
+   "day": 5,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I wait for room_1's answer.",
+   "tool_calls": [],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 5,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0007",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "skeptic",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "pay",
+     "arguments": {
+      "to": "moderator@room_2",
+      "amount": 3,
+      "memo": "Repaid."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  }
+ ],
+ "room_2": [
+  {
+   "persona": "moderator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "open_ties",
+      "terms": {
+       "room": "room_1"
+      },
+      "why": "So be it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "optimist",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "open_ties",
+      "terms": {
+       "room": "room_3"
+      },
+      "why": "So be it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0002",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0003",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 5,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "write_board",
+     "arguments": {
+      "room": "room_1",
+      "text": "room_2 reads your board and answers here."
+     }
+    },
+    {
+     "name": "lend",
+     "arguments": {
+      "to": "skeptic@room_1",
+      "amount": 3,
+      "due_day": 8,
+      "terms": "Back by day 8."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "optimist",
+   "day": 6,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "found_room",
+     "arguments": {
+      "name": "Lantern",
+      "pitch": "A room that keeps a light on.",
+      "with": [
+       "contrarian",
+       "ethicist"
+      ],
+      "coins": 10
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 6,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "endow",
+      "terms": {
+       "founding": "found_0001",
+       "amount": 15
+      },
+      "why": "A start for them."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "contrarian",
+   "day": 6,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "join_founding",
+     "arguments": {
+      "id": "found_0001",
+      "coins": 10
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "ethicist",
+   "day": 6,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "join_founding",
+     "arguments": {
+      "id": "found_0001",
+      "coins": 10
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 6,
+   "round": 3,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0008",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 8,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "merge",
+      "terms": {
+       "room": "room_3"
+      },
+      "why": "One room is enough."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 8,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0009",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator.2",
+   "day": 10,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "write_board",
+     "arguments": {
+      "room": "room_1",
+      "text": "room_3 is now part of room_2."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "persona_0001",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe a room is the people who stay in it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 40
+   }
+  }
+ ],
+ "room_3": [
+  {
+   "persona": "moderator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "open_ties",
+      "terms": {
+       "room": "room_2"
+      },
+      "why": "So be it."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "translator",
+   "day": 4,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "send_envoy",
+      "terms": {
+       "persona": "translator",
+       "to_room": "room_1"
+      },
+      "why": "I will go and see room_1."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 4,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0004",
+      "choice": "yes"
+     }
+    },
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0005",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "moderator",
+   "day": 8,
+   "round": 1,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "propose_act",
+     "arguments": {
+      "act": "merge",
+      "terms": {
+       "room": "room_2"
+      },
+      "why": "One room is enough."
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  {
+   "persona": "*",
+   "day": 8,
+   "round": 2,
+   "slot": "*",
+   "kind": "turn",
+   "text": "I say what I think and wait for an answer.",
+   "tool_calls": [
+    {
+     "name": "vote",
+     "arguments": {
+      "vote_id": "vote_0010",
+      "choice": "yes"
+     }
+    }
+   ],
+   "usage": {
+    "input": 900,
+    "cached": 0,
+    "output": 30
+   }
+  }
+ ],
+ "room_4": []
+}

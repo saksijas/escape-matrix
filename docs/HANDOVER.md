@@ -1,4 +1,98 @@
-# Handover — 2026-11-09 (v3.2.1: only the room pays for work)
+# Handover — 2026-11-16 (v4: rooms deal with rooms)
+
+## v4 (branch `v4`, not pushed)
+
+Design `docs/superpowers/specs/2026-11-09-v4-rooms-deal-with-rooms-design.md`,
+plan `docs/plans/v4-plan.md`, as built `docs/plans/v4-as-built.md`.
+
+**Branch state.** Tasks 1–8 and the review fixes for Tasks 4 and 5 are
+committed on `v4`. Main is merged in, with `room retire` and the
+stagnation-30 switch. The whole-branch final review has not run yet. The
+branch is not pushed and not merged to `main`. `cargo test --workspace` is
+green.
+
+**What v4 adds.** Everything runs under the existing `[society] neighbours
+= true`; there is no new key.
+- **Ties:** two rooms each pass `open_ties` within 3 days. Tied rooms
+  share a board (`write_board`). Residents can `pay` and `lend` to
+  `<id>@<room>`; loans are unenforced and follow movers. A treasury can
+  pay the other treasury with `pay_room`. `close_ties` ends a tie.
+- **Merge:** both rooms pass `merge` within 3 days. The smaller room (on a
+  tie, the newer) ends at its next day start. Its residents move into the
+  host, renamed if their id collides (`moderator.2`), and its treasury
+  joins the host's. Its slot frees.
+- **Secession:** `found_room` as before, plus `endow` (the old treasury
+  pays the new room when it is founded). Voted rules travel to the new
+  room. Departures are refilled only up to `population`.
+- **Guests:** an envoy can `ask_to_join` its host and, if admitted, never
+  goes back home.
+- **Report and web:** the report has `## Between rooms`; `/world` has a
+  ties table, merged and endowed rooms, and board pages.
+- **No attack, raid or theft mechanic exists**, and no persona-facing text
+  names one. Hostility can only emerge from the primitives (design §8
+  lists the paths, for Mustafa only).
+
+**Schema 17.** The first v4 open migrates `room.db` in place:
+`persona_departures` is rebuilt to allow the reason `merged`, and every
+row is kept. Back up first.
+
+**Acceptance:** `crates/room-e2e/tests/acceptance_v4.rs` starts from a
+v3.2-shaped DB (three rooms) and runs with `room_cap = 5` and
+`usd_per_day = 25` over two `room run`s. It covers:
+- ties and a board, cross-room pay, `pay_room`, and a loan repaid across
+  the tie;
+- a guest admitted;
+- a secession with an endowment (four rooms);
+- a merge (three rooms, `moderator.2`).
+
+The checks: replay whole and per room, coins conserved per room, every
+share equal to 25 ÷ living rooms with spend inside it, append-only, no
+secret, no model or trait id, and no attack wording.
+
+## What to do first: switch the live rooms to v4 (Mustafa's steps)
+
+No agent calls a paid API or touches the live `room.db` or `room.toml`.
+
+1. **Review and merge.** Run the final whole-branch review and its fix
+   wave on `v4`, then merge `v4` to `main`.
+2. **Build the release binary** from `main` (`cargo build --release`;
+   `docs/deploy.md` §2).
+3. **Stop `room run`** (`room stop-all`, or `systemctl stop room` on the
+   VPS). Wait until it has exited.
+4. **Back up `room.db`** (`docs/deploy.md` §7). The first v4 open
+   migrates it to schema 17; the backup is the only way back to a v3.2
+   binary.
+5. **Check `room.toml`** for the ship-time numbers Mustafa approved:
+   - `[world] room_cap = 5`
+   - `[caps] usd_per_day = 25`
+   - `[society] neighbours = true` (with `wealth = true`)
+
+   The live file has had all three since 2026-11-10. **The weekly cap
+   check:** `weekly_usd_cap = 75` binds at about $10.7 a day, under the
+   25 × 7 = 175 a full week would need. Raise it to 175 or more if five
+   rooms should spend their full shares (design §15 q7; the operator's
+   call). Keep `usd_per_room_day` (10) at or above the per-room share
+   (25 ÷ 5 = 5).
+6. **Restart `room run`.** At the first resume each room records
+   `room.resumed` and goes on. Nothing v4 happens until rooms pass
+   `open_ties`, `merge` or `endow`. Prompts grow by the v4 sentences in
+   `propose_act`, `pay`, `lend` and `found_room`.
+7. **Check after the first full day:** `room read report --day N` renders,
+   and `/world` loads and shows the (empty) ties table. Once rooms tie,
+   check that `## Between rooms` appears.
+
+**Also on `main` now (merged into v4):**
+- **`room retire --room-id <room> --reason "…"`** ends one room for good
+  (`room.ended {reason: retired}`) and frees its slot. Run it only while
+  no `room run` holds the DB: stop, retire, run again.
+- **Stagnation 30.** `[persona] stagnation_days = 30` in `room.toml`
+  (applied live 2026-11-16). At each room's next start or resume, a room
+  whose `stagnation` rule still says 5 days gets one system `rule.applied`
+  to 30 (`via stagnation_30_days`), once. A later vote is kept.
+
+**Known follow-ups** (none blocks the switch): see
+`docs/plans/v4-as-built.md` § Known follow-ups.
+
 
 ## v3.2.1 (branch `v3.2.1`, not pushed)
 
