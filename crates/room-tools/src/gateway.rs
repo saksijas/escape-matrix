@@ -47,6 +47,7 @@ use crate::tools::{ACCEPT_ENVOY, ACCEPT_ENVOY_KEYS};
 use crate::tools::{ASK_TO_JOIN, ASK_TO_JOIN_KEYS}; // v3 Task 8
 use crate::tools::{CLAIM_WORK, CLAIM_WORK_KEYS}; // v3.2 Task 2
 use crate::tools::{FOUND_ROOM, FOUND_ROOM_KEYS, JOIN_FOUNDING, JOIN_FOUNDING_KEYS}; // v3 Task 10
+use crate::tools::{WRITE_BOARD, WRITE_BOARD_KEYS}; // v4 Task 3
 
 /// `action_kind` of a queued `contact_user`.
 pub const EMAIL_USER: &str = "email_user";
@@ -504,6 +505,16 @@ impl Gateway {
                 args,
                 &["id"],
                 &["coins"],
+                &[],
+            ),
+            // v4 Task 3: which room and the text's limits are the engine's.
+            WRITE_BOARD => self.shaped_call(
+                WRITE_BOARD,
+                "writes on a board two tied rooms share",
+                WRITE_BOARD_KEYS,
+                args,
+                &["room", "text"],
+                &[],
                 &[],
             ),
             // web_search, vote, call_vote, reflect (v2.1 Task 2: pass):

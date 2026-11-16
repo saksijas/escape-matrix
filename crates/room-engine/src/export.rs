@@ -965,9 +965,11 @@ pub fn costs_json(store: &Store, room: &RoomId) -> Result<Value, EngineError> {
     }))
 }
 
-/// The days whose `day.ended` names a report, in order.
+/// The days whose `day.ended` names a report, in order; v4 Task 7: and,
+/// for a room that merged away, the day of its closing report (written at
+/// `room.merged`, with no `day.ended` after it).
 pub fn report_days(store: &Store, room: &RoomId) -> Result<Vec<u32>, EngineError> {
-    Ok(rows(
+    let mut days: Vec<u32> = rows(
         store,
         "SELECT day FROM days WHERE session_id = ?1 AND phase = 'ended' \
          AND report_path IS NOT NULL ORDER BY day",
@@ -977,7 +979,18 @@ pub fn report_days(store: &Store, room: &RoomId) -> Result<Vec<u32>, EngineError
     .into_iter()
     .filter_map(|r| r.get("day").and_then(Value::as_u64))
     .filter_map(|d| u32::try_from(d).ok())
-    .collect())
+    .collect();
+    // v4 Task 7
+    let closing = store
+        .society_events(&["room.merged"], Some(room))?
+        .into_iter()
+        .find_map(|e| e.day);
+    if let Some(d) = closing
+        && !days.contains(&d)
+    {
+        days.push(d);
+    }
+    Ok(days)
 }
 
 fn pretty(v: &Value) -> Result<Vec<u8>, EngineError> {

@@ -23,13 +23,13 @@ impl Store {
     }
 
     /// Rooms that count against `world.room_cap`: every started room except
-    /// one that ended `empty` or `retired` (it frees its slot).
+    /// one that ended `empty`, `merged` or `retired` (it frees its slot).
     pub fn slot_rooms(&self) -> Result<usize, StoreError> {
         let n: i64 = self.conn().query_row(
             "SELECT COUNT(*) FROM rooms r WHERE NOT EXISTS \
              (SELECT 1 FROM events e WHERE e.kind = 'room.ended' \
               AND e.session_id = r.session_id \
-              AND json_extract(e.json, '$.payload.reason') IN ('empty', 'retired'))",
+              AND json_extract(e.json, '$.payload.reason') IN ('empty', 'merged', 'retired'))", // v4 Task 1; retire-room
             [],
             |r| r.get(0),
         )?;

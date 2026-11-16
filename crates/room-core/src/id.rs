@@ -41,6 +41,11 @@ pub mod prefix {
     pub const JOB: &str = "job";
     // v3.2 Task 2: work claims.
     pub const CLAIM: &str = "claim";
+    // v4 Task 1: ties, their offers, merges and board posts.
+    pub const TIE: &str = "tie";
+    pub const OFFER: &str = "offer";
+    pub const MERGE: &str = "merge";
+    pub const POST: &str = "post";
 }
 
 /// The only source of fresh ids. `prefix` is one of [`prefix`].

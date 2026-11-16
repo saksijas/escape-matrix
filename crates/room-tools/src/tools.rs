@@ -127,6 +127,71 @@ pub const ACTS: &[&str] = &[
     "cancel_job",
 ];
 
+// v4 Task 2 (v4 design §1, §12): ties between rooms.
+/// The acts of ties. They are in `propose_act`'s `act` list and description
+/// only in a room with neighbours on ([`propose_act_with_ties`]).
+pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room", "merge", "endow"]; // v4 Task 3: pay_room; v4 Task 5: endow; v4 Task 4: merge
+
+/// The sentences a room with neighbours on reads in `propose_act` for
+/// [`TIE_ACTS`] (v4 design §12). `window_days` is the offer's window.
+pub fn tie_acts_text(window_days: u32) -> String {
+    format!(
+        "open_ties has `room`: this room offers ties to that room. If that room also passes \
+         open_ties naming this room within {window_days} of this room's days, the two rooms are \
+         tied: they share a board (write_board), their residents can pay and lend to each \
+         other (`to` is `<id>@<room>`), and each treasury can pay the other's (pay_room). \
+         close_ties has `room`: the tie ends when it passes. \
+         pay_room has `room` (a tied room), `amount` and `reason`: this treasury pays that \
+         room's treasury. \
+         merge has `room` (a tied room): if that room also passes merge naming this room \
+         within {window_days} of this room's days, the room with fewer living residents (on a \
+         tie, the newer room) ends at its next day start; its residents move into the other \
+         room with their philosophy, memories and coins, its treasury is added to the other's, \
+         and the other room's rules stay. \
+         endow has `founding` and `amount`: if that founding is founded, the treasury pays the \
+         new room's treasury that amount then (at most what it holds). " // v4 Task 3 (R-B); v4 Task 5 (R-B): endow after pay_room; v4 Task 4: merge between them
+    )
+}
+
+// v4 Task 3 (v4 design §1, §12): the board two tied rooms share.
+/// Write on the board this room shares with a tied room. Offered only in a
+/// room with neighbours on, to residents (not a guest tool).
+pub const WRITE_BOARD: &str = "write_board";
+/// The only argument names `write_board` takes.
+pub const WRITE_BOARD_KEYS: &[&str] = &["room", "text"];
+/// The sentence `pay` and `lend` gain in a room with neighbours on.
+pub const TIED_PAY_TEXT: &str =
+    "In a room with ties, `to` can be a resident of a tied room, written `<id>@<room>`.";
+
+/// The marker in `propose_act`'s description before which a later task's
+/// sentences go.
+const ACT_PASSES: &str = "An act passes if more than half";
+
+/// `propose_act`'s description and parameters for a room with neighbours
+/// on: the tie acts named in the `act` list and their sentences placed
+/// before the sentence on how an act passes.
+pub fn propose_act_with_ties(
+    description: &str,
+    parameters: &Value,
+    window_days: u32,
+) -> (String, Value) {
+    let text = tie_acts_text(window_days);
+    let description = match description.find(ACT_PASSES) {
+        Some(at) => format!("{}{text}{}", &description[..at], &description[at..]),
+        None => format!("{description} {text}"),
+    };
+    let mut parameters = parameters.clone();
+    if let Some(list) = parameters
+        .pointer_mut("/properties/act/enum")
+        .and_then(Value::as_array_mut)
+    {
+        for a in TIE_ACTS {
+            list.push(json!(a));
+        }
+    }
+    (description, parameters)
+}
+
 // v3 Task 7 (v3 design §3): moving between rooms.
 /// Ask another room to take you in: a letter the target room's residents
 /// read, which that room admits by a vote.
@@ -162,7 +227,16 @@ pub const ACCEPT_ENVOY: &str = "accept_envoy";
 pub const ACCEPT_ENVOY_KEYS: &[&str] = &["vote_id"];
 /// Exactly the tools a guest (an envoy in its host room) is offered: no
 /// vote, propose_*, rewrite, search, contact, lend or give_floor.
-pub const GUEST_TOOLS: &[&str] = &[PASS, WHISPER, NOTE_COMMONS, PAY, PACT, ACCEPT_PACT];
+/// v4 Task 6 (V7): `ask_to_join`, for its host room only.
+pub const GUEST_TOOLS: &[&str] = &[
+    PASS,
+    WHISPER,
+    NOTE_COMMONS,
+    PAY,
+    PACT,
+    ACCEPT_PACT,
+    ASK_TO_JOIN, // v4 Task 6
+];
 
 /// `tools` with every name of `add` it lacks appended, in order.
 pub fn with_tools(tools: &[String], add: &[&str]) -> Vec<String> {
@@ -257,6 +331,8 @@ pub const REGISTRY: &[&str] = &[
     JOIN_FOUNDING,
     // v3.2 Task 2
     CLAIM_WORK,
+    // v4 Task 3
+    WRITE_BOARD,
 ];
 
 // Chronicler
@@ -710,7 +786,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              what you pledge (0 up to your balance). A room costs 30 coins in all, destroyed; \
              nothing is charged until it is founded. It is founded at the next day start if \
              everyone named has joined and the pledges cover 30 coins; otherwise it lapses after \
-             2 days. The founders leave for the new room.",
+             2 days. The founders leave for the new room. The old room can give the new room \
+             coins from its treasury with the act endow.", // v4 Task 5
             object(
                 json!({
                     "name": {"type": "string", "maxLength": FOUND_NAME_MAX},
@@ -753,6 +830,20 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                     "price": {"type": "integer", "minimum": 1, "maximum": CLAIM_ASK_MAX},
                 }),
                 &["what", "where", "price"],
+            ),
+        ),
+        // v4 Task 3 (v4 design §12)
+        WRITE_BOARD => (
+            WRITE_BOARD,
+            "Write on the board this room shares with a tied room: `room` is that room's id, \
+             `text` 1 to 500 characters on one line. Residents of both rooms read it. One post \
+             a beat.",
+            object(
+                json!({
+                    "room": {"type": "string"},
+                    "text": {"type": "string", "maxLength": 500},
+                }),
+                &["room", "text"],
             ),
         ),
         _ => return None,
@@ -821,6 +912,7 @@ pub fn example(name: &str) -> &'static str {
         }
         // v3.2 Task 2
         CLAIM_WORK => r#"{"what": "…", "where": "note_…", "price": 5}"#,
+        WRITE_BOARD => r#"{"room": "<room id>", "text": "…"}"#, // v4 Task 3
         _ => "{}",
     }
 }

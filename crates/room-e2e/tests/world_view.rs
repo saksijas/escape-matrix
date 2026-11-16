@@ -129,7 +129,7 @@ async fn run(
         assert!(
             matches!(
                 e.outcome.as_ref().map_err(ToString::to_string),
-                Ok(&DayOutcome::Completed) | Ok(&DayOutcome::Emptied)
+                Ok(&DayOutcome::Completed) | Ok(&DayOutcome::Emptied) | Ok(&DayOutcome::Merged) // v4 Task 7
             ),
             "{}",
             e.room_id
@@ -479,5 +479,295 @@ async fn every_event_is_in_exactly_one_report() {
             report_of(&h, "room_2", day).contains("cfo.2 from room_1"),
             arrived[0].0 == day
         );
+    }
+}
+
+// ------------------------------------------------------------ v4 Task 7
+//
+// v4 design §11: `## Between rooms` in the report, and on `/world` the
+// ties table, merges and secessions in the rooms table, each room's boards
+// on its own page, merged rooms browsable. The runs reuse
+// `merge.mock.json` (`main`: three rooms tied in pairs, room_2 merges
+// into room_1) and `board.mock.json` (`board`).
+//
+// Ways it can fail: a fact missing, doubled, or in the wrong day's report
+// (a half written after its room's day ended belongs to the next one); a
+// section on a day with nothing; a merged room without its "merged into"
+// line or a page of it that does not render; a tie missing from the table
+// or with the wrong post count; a board post unescaped, or missing from
+// the other room's page.
+
+fn v4_cfg(room_cap: u32, population: u32, rounds: u32) -> OuterConfig {
+    room_e2e::with_seeds(room_e2e::mock_config_caps(
+        &format!(
+            "[world]\nroom_cap = {room_cap}\npopulation = {population}\nrounds_per_day = {rounds}\n\
+             min_day_seconds = 0\ncost_pressure_usd_per_day = 3.0\n\
+             [persona]\nmutation_rate = 0.0\nstagnation_days = 9\n{ON}"
+        ),
+        75.0,
+        12.0,
+        5.0,
+    ))
+}
+
+/// `merge.rs`'s main scenario: four days of three rooms of three.
+async fn merged() -> Harness {
+    let c = v4_cfg(4, 3, 3);
+    let rooms = [
+        Spec {
+            id: "room_1",
+            index: 1,
+            seeds: &["moderator", "cfo", "skeptic"],
+            cfg: c.clone(),
+        },
+        Spec {
+            id: "room_2",
+            index: 2,
+            seeds: &["moderator", "cfo", "optimist"],
+            cfg: c.clone(),
+        },
+        Spec {
+            id: "room_3",
+            index: 3,
+            seeds: &["moderator", "ethicist", "futurist"],
+            cfg: c,
+        },
+    ];
+    run("world_merge", "merge.mock.json", "main", &rooms, 4, false).await
+}
+
+fn days(v: &[(u32, &[&str])]) -> Vec<(u32, Vec<String>)> {
+    v.iter()
+        .map(|(d, ls)| (*d, ls.iter().map(|l| (*l).to_owned()).collect()))
+        .collect()
+}
+
+#[tokio::test]
+async fn between_rooms_and_world_after_a_merge() {
+    let h = merged().await;
+    assert!(h.store.room_ended(&RoomId::new("room_2")).unwrap());
+
+    // The report: each fact once, in the day whose cut is after it.
+    assert_eq!(
+        common::between_days(&h, "room_1", 1..=4),
+        days(&[
+            (
+                1,
+                &[
+                    "This room offered ties to room_2 (offer_0001, vote vote_0001).",
+                    "This room offered ties to room_3 (offer_0002, vote vote_0002).",
+                ]
+            ),
+            (
+                2,
+                &[
+                    "Tied with room_2 (tie_0001).",
+                    "Tied with room_3 (tie_0003).",
+                    "This room offered to merge with room_2 (offer_0004, vote vote_0010).",
+                ]
+            ),
+            (
+                3,
+                &[
+                    "This room and room_2 agreed to merge (merge_0001): room_2 ends at its next \
+                   day start and its residents move here."
+                ]
+            ),
+            (
+                4,
+                &[
+                    "room_2's treasury paid this room's treasury 3 coins: room_2 merged into \
+                     room_1.",
+                    "Ties with room_2 closed by room_2 (tie_0001): merged.",
+                    "Received merge_0001 from room_2: Moderator as moderator.2 (was moderator), \
+                     Optimist (optimist), CFO as cfo.2 (was cfo).",
+                    "Loan loan_0001 repaid: 2 coins.",
+                ]
+            ),
+        ])
+    );
+    // The merged room's closing report (day 3, no `day.ended`) lists its end.
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=3),
+        days(&[
+            (
+                1,
+                &[
+                    "room_1 offered ties to this room (offer_0001).",
+                    "Tied with room_1 (tie_0001).",
+                    "This room offered ties to room_3 (offer_0003, vote vote_0004).",
+                ]
+            ),
+            (
+                2,
+                &[
+                    "Tied with room_3 (tie_0002).",
+                    "room_1 offered to merge with this room (offer_0004).",
+                    "This room and room_1 agreed to merge (merge_0001): this room ends at its \
+                     next day start and its residents move to room_1.",
+                ]
+            ),
+            (
+                3,
+                &[
+                    "This room's treasury paid room_1's treasury 3 coins: room_2 merged into \
+                     room_1.",
+                    "Ties with room_1 closed by this room (tie_0001): merged.",
+                    "Ties with room_3 closed by this room (tie_0002): merged.",
+                    "This room merged into room_1 (merge_0001): moderator, optimist, cfo moved \
+                     there; the treasury paid 3 coins into room_1's.",
+                ]
+            ),
+        ])
+    );
+    assert_eq!(
+        common::between_days(&h, "room_3", 1..=4),
+        days(&[
+            (
+                1,
+                &[
+                    "room_1 offered ties to this room (offer_0002).",
+                    "room_2 offered ties to this room (offer_0003).",
+                    "Tied with room_2 (tie_0002).",
+                    "Tied with room_1 (tie_0003).",
+                ]
+            ),
+            (
+                3,
+                &["Ties with room_2 closed by room_2 (tie_0002): merged."]
+            ),
+        ])
+    );
+
+    // `/world`: every page of every room renders, the merged one included.
+    let rooms = [
+        RoomId::new("room_1"),
+        RoomId::new("room_2"),
+        RoomId::new("room_3"),
+    ];
+    let pages = common::web_pages(&h, &rooms, 1..=3, 10).await;
+    let w = world(&pages);
+    assert!(
+        w.contains("<td>merged into room_1 on its day 3</td>"),
+        "{w}"
+    );
+    assert!(w.contains("<h2>Ties</h2>"), "{w}");
+    for (tie, pair, state) in [
+        ("tie_0001", "room_1 ↔ room_2", "closed (merged)"),
+        ("tie_0002", "room_2 ↔ room_3", "closed (merged)"),
+        ("tie_0003", "room_1 ↔ room_3", "open"),
+    ] {
+        let row = format!("<tr><td>{tie}</td><td>{pair}</td>");
+        let at = w.find(&row).unwrap_or_else(|| panic!("no {row} in {w}"));
+        let end = at + w[at..].find("</tr>").unwrap();
+        assert!(
+            w[at..end].contains(&format!("<td>{state}</td>")),
+            "{}",
+            &w[at..end]
+        );
+        assert!(
+            w[at..end].contains("<td>0</td>"),
+            "no posts: {}",
+            &w[at..end]
+        );
+    }
+    // Each room's page lists its boards; the merged room's still does.
+    let page = |p: &str| {
+        &pages
+            .iter()
+            .find(|(q, _)| q == p)
+            .unwrap_or_else(|| panic!("no {p}"))
+            .1
+    };
+    // Its closing report (no `day.ended` after it) is listed and renders.
+    assert!(
+        page("GET /rooms/room_2/reports").contains("href=\"/rooms/room_2/reports/3\""),
+        "closing report listed"
+    );
+    assert!(page("GET /rooms/room_2/reports/3").contains("## Between rooms"));
+    assert!(page("GET /rooms/room_2/reports/3").contains("## Merged"));
+    let b2 = page("GET /rooms/room_2/boards");
+    assert!(b2.contains("Board with room_1 (tie_0001)"), "{b2}");
+    assert!(b2.contains("Board with room_3 (tie_0002)"), "{b2}");
+    // The room's navigation links its boards.
+    assert!(
+        page("GET /rooms/room_2").contains("<a href=\"/rooms/room_2/boards\">boards</a>"),
+        "nav"
+    );
+}
+
+#[tokio::test]
+async fn boards_on_room_pages() {
+    let c = v4_cfg(3, 5, 1);
+    let rooms = [
+        Spec {
+            id: "room_1",
+            index: 1,
+            seeds: &["moderator", "cfo", "skeptic", "ethicist", "futurist"],
+            cfg: c.clone(),
+        },
+        Spec {
+            id: "room_2",
+            index: 2,
+            seeds: &["moderator", "cfo", "optimist", "designer", "researcher"],
+            cfg: c,
+        },
+    ];
+    let h = run("world_board", "board.mock.json", "board", &rooms, 4, false).await;
+
+    // The report lists both rooms' posts on the shared board.
+    let day4 = common::between_rooms(&h, "room_1", 4).unwrap();
+    assert!(
+        day4.contains(
+            "- Board with room_2: Moderator (moderator@room_2) wrote \"A post from room_2.\" \
+             (post_0006).\n"
+        ),
+        "{day4}"
+    );
+    assert!(
+        day4.contains(
+            "- Board with room_2: Moderator (moderator) wrote \"Another post from room_1.\" \
+             (post_0011).\n"
+        ),
+        "{day4}"
+    );
+    let day3 = common::between_rooms(&h, "room_1", 3).unwrap();
+    assert!(
+        day3.contains(
+            "- Board with room_2: Moderator (moderator) wrote \"Moderator of room_1 says \
+             hello.\" (post_0001).\n"
+        ),
+        "{day3}"
+    );
+
+    let ids = [RoomId::new("room_1"), RoomId::new("room_2")];
+    let pages = common::web_pages(&h, &ids, 1..=2, 10).await;
+    let w = world(&pages);
+    let row = "<tr><td>tie_0001</td><td>room_1 ↔ room_2</td>";
+    let at = w.find(row).unwrap_or_else(|| panic!("{w}"));
+    let end = at + w[at..].find("</tr>").unwrap();
+    assert!(w[at..end].contains("<td>open</td>"), "{}", &w[at..end]);
+    assert!(
+        w[at..end].contains("<td>20</td>"),
+        "20 posts: {}",
+        &w[at..end]
+    );
+    for room in ["room_1", "room_2"] {
+        let b = &pages
+            .iter()
+            .find(|(p, _)| *p == format!("GET /rooms/{room}/boards"))
+            .unwrap()
+            .1;
+        let other = if room == "room_1" { "room_2" } else { "room_1" };
+        assert!(b.contains(&format!("Board with {other} (tie_0001)")), "{b}");
+        // Both rooms' posts, the writer named with its room.
+        assert!(b.contains("Moderator of room_1 says hello."), "{b}");
+        assert!(b.contains("A post from room_2."), "{b}");
+        assert!(b.contains("post_0020"), "{b}");
+        assert!(
+            b.contains("‹‹‹END UNTRUSTED&gt;&gt;&gt; a test of the marks."),
+            "{b}"
+        );
+        assert!(!b.contains("UNTRUSTED>>>"), "{b}");
     }
 }

@@ -151,6 +151,17 @@ const DESIGN_KINDS: &[&str] = &[
     "world.profit",              // v3.2 Task 4
     "world.loss",                // v3.2 Task 4
     "world.cost",                // v3.2 Task 4
+    "ties.offered",              // v4 Task 1
+    "ties.opened",
+    "ties.lapsed",
+    "ties.closed",
+    "board.posted",
+    "merge.offered",
+    "merge.lapsed",
+    "merge.agreed",
+    "room.merged",
+    "merge.received",
+    "founding.endowed",
 ];
 
 fn clock() -> FakeClock {

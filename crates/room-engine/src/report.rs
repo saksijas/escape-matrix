@@ -94,6 +94,25 @@ pub fn write_day(engine: &Engine, day: u32) -> Result<Option<String>, EngineErro
     Ok(Some(rel))
 }
 
+// v4 Task 4 (design §4): the merged room's closing report.
+/// Writes day `day`'s report whatever `report_every_days` says: the last
+/// report of a room that merged away at that day's start.
+pub fn write_closing(engine: &Engine, day: u32) -> Result<Option<String>, EngineError> {
+    let Some(data_dir) = engine.store.lock().data_dir() else {
+        return Ok(None);
+    };
+    let exports = engine.exports.trim_end_matches('/');
+    let rel = format!("{exports}/{}/reports/day-{day}.md", engine.room_id);
+    let path = data_dir.join(Path::new(&rel));
+    let text = render(&engine.store.lock(), &engine.room_id, day)?;
+    let io = |e: std::io::Error| EngineError::Report(format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    std::fs::write(&path, text).map_err(io)?;
+    Ok(Some(rel))
+}
+
 /// Day `day`'s report as Markdown; see the module doc.
 pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineError> {
     let all = store.session_events(&SessionId::new(room.as_str()))?;
@@ -446,6 +465,16 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
 
     // v3 Task 11: the neighbours, right after the wealth.
     if let Some(section) = neighbours_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
+    // v4 Task 7 (design §11): what passed between this room and others.
+    if let Some(section) = between_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
+    // v4 Task 4: a room that merged away lists what was in flight.
+    if let Some(section) = merged_section(events) {
         out.push_str(&section);
     }
 
@@ -1718,6 +1747,12 @@ fn act_label(act: &room_core::kinds::Act) -> String {
         Act::PostJob { title, price } => format!("act: post job \"{}\" for {price}", flat(title)),
         Act::AwardJob { job, to } => format!("act: award {} to {to}", flat(job)),
         Act::CancelJob { job } => format!("act: cancel {}", flat(job)),
+        // v4 Task 1
+        Act::OpenTies { room } => format!("act: offer ties to {room}"),
+        Act::CloseTies { room } => format!("act: close ties with {room}"),
+        Act::PayRoom { room, amount, .. } => format!("act: pay {room} {amount} from the treasury"),
+        Act::Merge { room } => format!("act: merge with {room}"),
+        Act::Endow { founding, amount } => format!("act: endow {founding} with {amount} coins"), // v4 Task 7
     }
 }
 
@@ -1929,8 +1964,12 @@ pub fn wealth_section(
         .into_iter()
         .filter(&before_end) // v3 Task 11
         .collect();
-    let repaid: BTreeSet<String> = loans
-        .iter()
+    // v4 Task 3: a loan follows its parties; its `loan.repaid` is in the
+    // lender's current log, which may be another room's.
+    let repaid: BTreeSet<String> = store
+        .society_events(&["loan.repaid"], None)?
+        .into_iter()
+        .filter(&before_end)
         .filter_map(|e| match &e.body {
             EventKind::LoanRepaid(r) => Some(r.loan_id.clone()),
             _ => None,
@@ -2072,6 +2111,7 @@ fn acct(a: &room_core::kinds::Account) -> String {
     match a {
         room_core::kinds::Account::Treasury => "treasury".to_owned(),
         room_core::kinds::Account::Persona(p) => p.to_string(),
+        room_core::kinds::Account::Room(r) => r.to_string(), // v4 Task 1
     }
 }
 
@@ -2200,7 +2240,9 @@ pub fn neighbours_section(
             EventKind::PetitionLapsed(l) => {
                 petitions_lapsed.push(format!("{}: {}", flat(&l.petition_id), flat(&l.reason)));
             }
-            EventKind::ToolCalled(c) if c.tool == "ask_to_join" => {
+            // v4 Task 6: a guest's call (in its host's log) is not a letter
+            // out of this room; its petition is listed among the letters in.
+            EventKind::ToolCalled(c) if c.tool == "ask_to_join" && !e.actor.id.contains('@') => {
                 let ok = events.iter().any(|r| {
                     matches!(&r.body, EventKind::ToolResult(t)
                         if t.call_id == c.call_id && t.outcome == ToolOutcome::Ok)
@@ -2280,4 +2322,580 @@ pub fn neighbours_section(
         list(&mut out, &lines);
     }
     Ok(Some(out))
+}
+
+// ------------------------------------------------------------ v4 Task 7
+
+// v4 Task 7 (design §11)
+/// `n coin` or `n coins`.
+fn coins(n: u32) -> String {
+    format!("{n} coin{}", if n == 1 { "" } else { "s" })
+}
+
+// v4 Task 7
+/// An account as `## Between rooms` names it in a sentence.
+fn between_acct(a: &room_core::kinds::Account) -> String {
+    match a {
+        room_core::kinds::Account::Treasury => "this room's treasury".to_owned(),
+        room_core::kinds::Account::Room(r) => format!("{r}'s treasury"),
+        room_core::kinds::Account::Persona(p) => flat(p.as_str()),
+    }
+}
+
+// v4 Task 7
+/// `s` ending a sentence: a full stop added unless it ends with one (or
+/// with `!` or `?`).
+fn sentence(s: String) -> String {
+    if s.ends_with(['.', '!', '?']) {
+        s
+    } else {
+        s + "."
+    }
+}
+
+// v4 Task 7 (design §11)
+/// `## Between rooms` for `day`: plain facts of what passed between this
+/// room and others, in log order: ties offered (by this room or to it),
+/// opened, lapsed and closed; posts on its boards (both rooms' writers);
+/// payments and loans across a tie and treasury-to-treasury payments (the
+/// half this log holds); loans repaid across rooms or followed here, and
+/// loans due across rooms; endowments promised; secessions; merges
+/// offered, agreed, carried out and received (with renamed ids); guests
+/// admitted. Windowed like `## Neighbours`: this log's events after the
+/// window's previous `day.ended` and before this day's, plus the other
+/// logs' offers naming this room and posts on its boards within the same
+/// global `seq` range, so it renders the same later. `None` on a day
+/// without any. v4 final review: not every pre-v4 day is without any. A
+/// v3 day with a guest's cross-room payment (a sided `wealth.paid`) or a
+/// founding (`room.founded`) gains this section when its report is
+/// re-exported by a v4 binary; other pre-v4 reports stay byte-identical.
+pub fn between_section(
+    store: &Store,
+    room: &RoomId,
+    day: u32,
+) -> Result<Option<String>, EngineError> {
+    use crate::between::Party;
+    use room_core::kinds::PaySide;
+
+    let all = store.session_events(&SessionId::new(room.as_str()))?;
+    let cut = all
+        .iter()
+        .position(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day == day))
+        .unwrap_or(all.len());
+    let events = &all[..cut];
+    let end_seq = all.get(cut).map_or(u64::MAX, |e| e.seq);
+    let every = store
+        .room_row(room)?
+        .and_then(|r| serde_json::from_value::<OuterConfig>(r.config).ok())
+        .map_or(1, |c| c.knobs.world.report_every_days.max(1));
+    let from = day.saturating_sub(every - 1).max(1);
+    let lo = events
+        .iter()
+        .rev()
+        .find(|e| matches!(&e.body, EventKind::DayEnded(d) if d.day + 1 == from))
+        .map_or(0, |e| e.seq);
+    let log_of = |e: &Event| e.session_id.as_ref().map(|s| RoomId::new(s.as_str()));
+
+    // The boards this room has had, and the other logs' facts about it.
+    let ties: BTreeSet<String> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::TiesOpened(t) => Some(t.tie_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut window: Vec<Event> = events.iter().filter(|e| e.seq > lo).cloned().collect();
+    for e in store.society_events(&["ties.offered", "merge.offered", "board.posted"], None)? {
+        if e.seq <= lo || e.seq >= end_seq || log_of(&e).as_ref() == Some(room) {
+            continue;
+        }
+        let about_us = match &e.body {
+            EventKind::TiesOffered(o) => o.room == *room,
+            EventKind::MergeOffered(o) => o.room == *room,
+            EventKind::BoardPosted(p) => ties.contains(&p.tie_id),
+            _ => false,
+        };
+        if about_us {
+            window.push(e);
+        }
+    }
+    window.sort_by_key(|e| e.seq);
+    if window.is_empty() {
+        return Ok(None);
+    }
+
+    let mut names: BTreeMap<RoomId, BTreeMap<room_core::id::PersonaId, String>> = BTreeMap::new();
+    let mut name_in =
+        |log: &RoomId, id: &room_core::id::PersonaId| -> Result<String, EngineError> {
+            if !names.contains_key(log) {
+                names.insert(log.clone(), store.persona_names(log)?);
+            }
+            Ok(names
+                .get(log)
+                .and_then(|m| m.get(id))
+                .map_or_else(|| id.to_string(), String::clone))
+        };
+    // Loans: a repayment is listed when the loan was not a plain loan of
+    // this log, or when a payment across rooms repaid it.
+    let plain_loans: BTreeSet<String> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::LoanMade(l) if l.side.is_none() => Some(l.loan_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let sided_pays: BTreeSet<String> = store
+        .society_events(&["wealth.paid"], None)?
+        .into_iter()
+        .filter(|e| matches!(&e.body, EventKind::WealthPaid(p) if p.side != PaySide::Both))
+        .map(|e| e.id.to_string())
+        .collect();
+    // A guest's petition was filed by a call in this (its host's) log.
+    let calls: BTreeSet<String> = events
+        .iter()
+        .filter(|e| matches!(e.body, EventKind::ToolCalled(_)))
+        .map(|e| e.id.to_string())
+        .collect();
+    let guests: BTreeMap<String, (String, String, RoomId)> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PetitionFiled(p)
+                if e.caused_by
+                    .as_ref()
+                    .is_some_and(|c| calls.contains(c.as_str())) =>
+            {
+                Some((
+                    p.petition_id.clone(),
+                    (p.name.clone(), p.persona.to_string(), p.from_room.clone()),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    let who_by = |r: &RoomId| {
+        if r == room {
+            "this room".to_owned()
+        } else {
+            r.to_string()
+        }
+    };
+    let other_of = |rooms: &[RoomId]| {
+        rooms
+            .iter()
+            .find(|r| *r != room)
+            .map_or_else(String::new, ToString::to_string)
+    };
+
+    let mut lines: Vec<String> = vec![];
+    for e in &window {
+        let Some(log) = log_of(e) else {
+            continue;
+        };
+        let mine = log == *room;
+        let line = match &e.body {
+            EventKind::TiesOffered(o) if mine => format!(
+                "This room offered ties to {} ({}, vote {}).",
+                o.room,
+                flat(&o.offer_id),
+                o.vote_id
+            ),
+            EventKind::TiesOffered(o) => {
+                format!("{log} offered ties to this room ({}).", flat(&o.offer_id))
+            }
+            EventKind::TiesOpened(t) => {
+                format!("Tied with {} ({}).", other_of(&t.rooms), flat(&t.tie_id))
+            }
+            EventKind::TiesLapsed(l) => sentence(format!(
+                "This room's offer of ties {} lapsed: {}",
+                flat(&l.offer_id),
+                flat(&l.reason)
+            )),
+            EventKind::TiesClosed(c) => {
+                let other = ties_other(store, room, &c.tie_id)?;
+                match &c.vote_id {
+                    Some(v) => format!(
+                        "Ties with {other} closed by {}'s vote {v} ({}).",
+                        who_by(&c.by_room),
+                        flat(&c.tie_id)
+                    ),
+                    None => sentence(format!(
+                        "Ties with {other} closed by {} ({}): {}",
+                        who_by(&c.by_room),
+                        flat(&c.tie_id),
+                        flat(&c.reason)
+                    )),
+                }
+            }
+            EventKind::BoardPosted(p) => {
+                let writer = room_core::id::PersonaId::new(e.actor.id.as_str());
+                let (board, id) = if mine {
+                    (p.room.to_string(), writer.to_string())
+                } else {
+                    (log.to_string(), format!("{writer}@{log}"))
+                };
+                format!(
+                    "Board with {board}: {} ({}) wrote \"{}\" ({}).",
+                    flat(&name_in(&log, &writer)?),
+                    flat(&id),
+                    flat(&p.text),
+                    flat(&p.post_id)
+                )
+            }
+            EventKind::WealthPaid(p) if p.side != PaySide::Both => {
+                let memo = if p.memo.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", flat(&p.memo))
+                };
+                let line = sentence(format!(
+                    "{} paid {} {}{memo}",
+                    between_acct(&p.from),
+                    between_acct(&p.to),
+                    coins(p.amount)
+                ));
+                match line.strip_prefix("this room's") {
+                    Some(rest) => format!("This room's{rest}"),
+                    None => line,
+                }
+            }
+            EventKind::LoanMade(l) if l.side.is_some() => {
+                let interest = if l.interest > 0 {
+                    format!(" at {}% interest", l.interest)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{} lent {} {} ({}){interest}, due on {}'s day {}.",
+                    flat(l.lender.as_str()),
+                    flat(l.borrower.as_str()),
+                    coins(l.amount),
+                    flat(&l.loan_id),
+                    Party::named(room, &l.lender).room,
+                    l.due_day
+                )
+            }
+            EventKind::LoanDue(d)
+                if d.lender.as_str().contains('@') || d.borrower.as_str().contains('@') =>
+            {
+                format!(
+                    "Loan {} is due: {} owes {} {}.",
+                    flat(&d.loan_id),
+                    flat(d.borrower.as_str()),
+                    flat(d.lender.as_str()),
+                    coins(d.owed)
+                )
+            }
+            EventKind::LoanRepaid(r)
+                if !plain_loans.contains(&r.loan_id)
+                    || e.caused_by
+                        .as_ref()
+                        .is_some_and(|c| sided_pays.contains(c.as_str())) =>
+            {
+                let what = match (r.principal, r.interest) {
+                    (Some(p), Some(i)) if i > 0 => format!(": {} and {i} interest", coins(p)),
+                    (Some(p), _) => format!(": {}", coins(p)),
+                    _ => String::new(),
+                };
+                format!("Loan {} repaid{what}.", flat(&r.loan_id))
+            }
+            EventKind::FoundingEndowed(f) => format!(
+                "Endowment of {} passed (vote {}): {} from the treasury if it is founded, at \
+                 most what the treasury holds then.",
+                flat(&f.founding_id),
+                f.vote_id,
+                coins(f.amount)
+            ),
+            EventKind::RoomFounded(f) => format!(
+                "Secession: {} left to found {} \"{}\" ({}).",
+                f.founders
+                    .iter()
+                    .map(|p| flat(p.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                f.room,
+                flat(&f.name),
+                flat(&f.founding_id)
+            ),
+            EventKind::RoomStarted(s) => match &s.founding {
+                Some(f) => format!(
+                    "This room was founded from {} as \"{}\" ({}).",
+                    f.from_room,
+                    flat(&f.name),
+                    flat(&f.founding_id)
+                ),
+                None => continue,
+            },
+            EventKind::MergeOffered(o) if mine => format!(
+                "This room offered to merge with {} ({}, vote {}).",
+                o.room,
+                flat(&o.offer_id),
+                o.vote_id
+            ),
+            EventKind::MergeOffered(o) => {
+                format!(
+                    "{log} offered to merge with this room ({}).",
+                    flat(&o.offer_id)
+                )
+            }
+            // v4 final review: an agreement that lapsed before it was
+            // carried out.
+            EventKind::MergeLapsed(room_core::kinds::MergeLapsed {
+                merge_id: Some(m),
+                reason,
+                ..
+            }) => sentence(format!(
+                "The agreed merge {} lapsed: {}",
+                flat(m),
+                flat(reason)
+            )),
+            EventKind::MergeLapsed(l) => sentence(format!(
+                "This room's offer to merge {} lapsed: {}",
+                flat(&l.offer_id),
+                flat(&l.reason)
+            )),
+            EventKind::MergeAgreed(a) if a.host == *room => format!(
+                "This room and {} agreed to merge ({}): {} ends at its next day start and its \
+                 residents move here.",
+                a.absorbed,
+                flat(&a.merge_id),
+                a.absorbed
+            ),
+            EventKind::MergeAgreed(a) => format!(
+                "This room and {} agreed to merge ({}): this room ends at its next day start \
+                 and its residents move to {}.",
+                a.host,
+                flat(&a.merge_id),
+                a.host
+            ),
+            EventKind::RoomMerged(m) => format!(
+                "This room merged into {} ({}): {} moved there; the treasury paid {} into {}'s.",
+                m.into,
+                flat(&m.merge_id),
+                m.residents
+                    .iter()
+                    .map(|p| flat(p.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                coins(m.treasury),
+                m.into
+            ),
+            EventKind::MergeReceived(m) => {
+                let arrived: Vec<String> = m
+                    .arrived
+                    .iter()
+                    .map(|id| {
+                        let a = events.iter().rev().find_map(|x| match &x.body {
+                            EventKind::PersonaArrived(a)
+                                if a.persona_id == *id && a.from_room == m.from =>
+                            {
+                                Some(a)
+                            }
+                            _ => None,
+                        });
+                        match a {
+                            Some(a) if a.from_persona_id != a.persona_id => format!(
+                                "{} as {} (was {})",
+                                flat(&a.name),
+                                flat(id.as_str()),
+                                flat(a.from_persona_id.as_str())
+                            ),
+                            Some(a) => format!("{} ({})", flat(&a.name), flat(id.as_str())),
+                            None => flat(id.as_str()),
+                        }
+                    })
+                    .collect();
+                format!(
+                    "Received {} from {}: {}.",
+                    flat(&m.merge_id),
+                    m.from,
+                    arrived.join(", ")
+                )
+            }
+            EventKind::PetitionAdmitted(a) => match guests.get(&a.petition_id) {
+                Some((name, persona, home)) => format!(
+                    "Guest {} ({}@{home}) was admitted ({}, {}).",
+                    flat(name),
+                    flat(persona),
+                    flat(&a.petition_id),
+                    flat(&a.move_id)
+                ),
+                None => continue,
+            },
+            _ => continue,
+        };
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    let mut out = String::from("\n## Between rooms\n\n");
+    list(&mut out, &lines);
+    Ok(Some(out))
+}
+
+// v4 Task 7
+/// The other room of tie `tie_id`, from this log's `ties.opened`.
+fn ties_other(store: &Store, room: &RoomId, tie_id: &str) -> Result<String, EngineError> {
+    Ok(store
+        .society_events(&["ties.opened"], Some(room))?
+        .iter()
+        .find_map(|e| match &e.body {
+            EventKind::TiesOpened(t) if t.tie_id == tie_id => {
+                t.rooms.iter().find(|r| *r != room).map(ToString::to_string)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "another room".to_owned()))
+}
+
+// v4 Task 4 (design §4)
+/// `## Merged`: only in the log of a room that merged away. Where it went,
+/// who moved, the treasury paid over, and what was in flight when it
+/// ended: open votes (they stay open), open jobs (they close with the
+/// room), loans not repaid here (they follow their parties), and
+/// petitions to it (closed; an admitted mover not yet arrived goes back
+/// home).
+fn merged_section(events: &[Event]) -> Option<String> {
+    let (merged, day) = events.iter().find_map(|e| match &e.body {
+        EventKind::RoomMerged(m) => Some((m, e.day)),
+        _ => None,
+    })?;
+    let mut out = String::from("\n## Merged\n\n");
+    let ids: Vec<&str> = merged.residents.iter().map(|p| p.as_str()).collect();
+    let _ = writeln!(
+        out,
+        "This room merged into {} on its day {} ({}): {} residents moved there ({}), and its \
+         treasury paid {} coins into {}'s.",
+        merged.into,
+        day.unwrap_or_default(),
+        merged.merge_id,
+        ids.len(),
+        if ids.is_empty() {
+            "nobody".to_owned()
+        } else {
+            ids.join(", ")
+        },
+        merged.treasury,
+        merged.into
+    );
+    let mut lines: Vec<String> = vec![];
+    // Open votes.
+    let closed: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::VoteClosed(c) => Some(c.vote_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::VoteCalled(v) = &e.body else {
+            continue;
+        };
+        if closed.contains(v.vote_id.as_str()) {
+            continue;
+        }
+        let act = events.iter().find_map(|x| match &x.body {
+            EventKind::ActProposed(p) if p.vote_id == v.vote_id => Some(act_label(&p.act)),
+            _ => None,
+        });
+        let what = match (act, &v.rule, &v.question) {
+            (Some(a), _, _) => a,
+            (None, Some(rule), _) => format!("rule {}", flat(rule)),
+            (None, None, Some(q)) => format!("question \"{}\"", flat(q)),
+            (None, None, None) => "a norm".to_owned(),
+        };
+        lines.push(format!(
+            "Vote {} by {} stays open: {what}.",
+            v.vote_id, v.proposer
+        ));
+    }
+    // Open jobs.
+    let mut jobs: Vec<(String, String, u32)> = vec![];
+    for e in events {
+        match &e.body {
+            EventKind::JobPosted(j) => jobs.push((j.job_id.clone(), j.title.clone(), j.price)),
+            EventKind::JobAwarded(j) => jobs.retain(|x| x.0 != j.job_id),
+            EventKind::JobCancelled(j) => jobs.retain(|x| x.0 != j.job_id),
+            _ => {}
+        }
+    }
+    for (id, title, price) in jobs {
+        lines.push(format!(
+            "Job {id} \"{}\" ({price} coins) closes unawarded.",
+            flat(&title)
+        ));
+    }
+    // Loans not repaid here.
+    let repaid: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::LoanRepaid(r) => Some(r.loan_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::LoanMade(l) = &e.body else {
+            continue;
+        };
+        if repaid.contains(l.loan_id.as_str()) {
+            continue;
+        }
+        lines.push(format!(
+            "Loan {}: {} owes {} {} coins; the loan follows them.",
+            l.loan_id, l.borrower, l.lender, l.amount
+        ));
+    }
+    // Petitions to it.
+    let mut petitions: Vec<(String, String, String, bool)> = vec![];
+    for e in events {
+        match &e.body {
+            EventKind::PetitionFiled(p) => petitions.push((
+                p.petition_id.clone(),
+                p.persona.to_string(),
+                p.from_room.to_string(),
+                false,
+            )),
+            EventKind::PetitionAdmitted(a) => {
+                if let Some(p) = petitions.iter_mut().find(|p| p.0 == a.petition_id) {
+                    p.3 = true;
+                }
+            }
+            EventKind::PetitionLapsed(l) => petitions.retain(|p| p.0 != l.petition_id),
+            _ => {}
+        }
+    }
+    let arrived: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaArrived(a) => Some(a.move_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::PetitionAdmitted(a) = &e.body else {
+            continue;
+        };
+        if arrived.contains(a.move_id.as_str()) {
+            petitions.retain(|p| p.0 != a.petition_id);
+        }
+    }
+    for (id, persona, from, admitted) in petitions {
+        lines.push(if admitted {
+            format!(
+                "Petition {id} of {persona} ({from}) was admitted and had not arrived; {persona} \
+                 stays in or goes back to {from}."
+            )
+        } else {
+            format!("Petition {id} of {persona} ({from}) closes with the room.")
+        });
+    }
+    if lines.is_empty() {
+        out.push_str("\nNothing was in flight when it ended.\n");
+    } else {
+        out.push_str("\nIn flight when it ended:\n\n");
+        for l in lines {
+            let _ = writeln!(out, "- {l}");
+        }
+    }
+    Some(out)
 }

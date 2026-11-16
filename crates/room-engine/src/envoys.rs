@@ -312,6 +312,14 @@ pub(crate) fn send_check(
             "An envoy goes to another room, and {me} is this room"
         )));
     }
+    // v4 final review: a room an agreed merge absorbs sends no envoy.
+    if let Some(a) = crate::merge::pending(&engine.store.lock(), me)?.filter(|a| a.absorbed == *me)
+    {
+        return Ok(Err(format!(
+            "This room has agreed to merge into {} and sends no envoy",
+            a.host
+        )));
+    }
     let living = engine.store.lock().living_room_ids()?;
     if !living.contains(to_room) {
         let others: Vec<String> = living
@@ -638,6 +646,10 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
     }
     // 3. Host side: at most one arrival a day, the oldest sent first.
     if all.arrived.iter().any(|(r, a)| *r == me && a.day == today) {
+        return Ok(());
+    }
+    // v4 Task 4 (design §4 step 2): none in a room an agreed merge absorbs.
+    if crate::merge::absorbing(&engine.store.lock(), &me)? {
         return Ok(());
     }
     let mut waiting: Vec<&(RoomId, u64, EnvoySent)> = all

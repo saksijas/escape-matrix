@@ -29,6 +29,11 @@
 # credit limits to match (docs/deploy.md). First paid run (ruling R9):
 # one room (world.room_cap = 1), $5 week, $5 day, $5 per room and day,
 # and a $2 per-room soft cap; several rooms need soft <= day / room_cap.
+# v4 (rooms deal with rooms) adds no key. At ship time Mustafa approved
+# world.room_cap = 5 and usd_per_day = 25 (about $5 a room a day); then
+# check weekly_usd_cap too: 25 x 7 = 175, so a weekly cap of 75 binds at
+# about $10.7 a day. A merge ends a room (every other share rises at its
+# next day start); a secession adds one (its share counts from its day 1).
 # Failed calls (HTTP error, transport error, malformed reply) count at
 # their pre-call estimate. A call whose estimate alone is over a cap parks
 # its room (`room.paused` "parked: <scope>") until the cap is raised.
@@ -159,7 +164,7 @@ traits = "seeds/traits"
 # value shown. *sandbox* knobs also seed a room rule on day 1 that personas
 # may change by vote; the caps above are never knobs.
 [world]
-room_cap = 4                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1. v3: living rooms; an ended-empty room frees its slot; free slots are for founding (raising it is Mustafa's call)
+room_cap = 4                     # rooms one room.db may hold and `room run` runs (D4, D24); >= 1. v3: living rooms; an ended-empty (v4: or merged, or retired) room frees its slot; free slots are for founding (raising it is Mustafa's call; v4 ship time: 5)
 cost_pressure_usd_per_day = 3.5  # per-room daily soft cap; <= caps.usd_per_room_day; room_cap x it <= caps.usd_per_day unless [society] neighbours is on (then each room gets min(it, usd_per_day / living rooms))
 population = 5                   # sandbox: Moderator + Innovator + 3 random
 rounds_per_day = 10              # sandbox
@@ -179,9 +184,15 @@ pause_timeout_hours = 24
 # world.room_cap = 4 (personas may found rooms up to it). Delete this
 # section (or set both false) for a room without coins or neighbours; then
 # room_cap x cost_pressure_usd_per_day <= caps.usd_per_day applies again.
+# v4: neighbours on also turns on ties between rooms (open_ties /
+# close_ties acts, the shared board write_board, pay and lend to
+# `<id>@<room>`, the pay_room act), merges (the merge act; a merged room
+# ends and frees its slot), the endow act for a founding, and a guest's
+# ask_to_join to its host. Nothing new to set; neighbours = false pauses
+# all of it (offers and agreed merges wait, nothing recorded is undone).
 [society]
 wealth = true       # coins, prices, pay/lend/pact, money votes (propose_act), broke retirement
-neighbours = true   # neighbours block, envoys, moving, founding, budget split; requires wealth
+neighbours = true   # neighbours block, envoys, moving, founding, budget split; v4: ties, boards, merges, endowments; requires wealth
 # income = 0        # v3.2: daily income a room's economy is seeded with (default 0: coins are
 #                   # earned by claims, jobs, citations). While 0, a room still paid a daily
 #                   # income by the system gets one notice: it ends 5 sim days after the

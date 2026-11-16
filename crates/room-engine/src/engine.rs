@@ -902,9 +902,11 @@ impl Engine {
     /// (the founders, v1), rules (the live room.toml's defaults with
     /// `population` per R18: founders + 1 for two founders, else the
     /// founders' count, never below [`crate::day::MIN_LIVING`]), config,
-    /// founding}`, the rules as `rule.applied` v1, the economy, then each
+    /// founding}`, the rules as `rule.applied` v1, the economy (v4 Task 5,
+    /// V5: a rule the origin voted is copied, via `inherited`), then each
     /// founder's arrival ([`crate::moves::arrive`], in departure order,
-    /// caused by the `room.started`). Returns an engine on day 1.
+    /// caused by the `room.started`) and (v4 Task 5) the credit half of
+    /// each endowment the origin paid it. Returns an engine on day 1.
     ///
     /// Refuses, writing nothing: a room that has a `rooms` row
     /// ([`EngineError::RoomExists`]: started already, so a restart starts
@@ -1024,11 +1026,22 @@ impl Engine {
         let started = engine.event(Actor::system("room"), EventKind::RoomStarted(started));
         let cause = started.id.clone();
         let mut batch = vec![started];
-        batch.extend(crate::rules::seed_rule_events(&engine, &cause));
-        batch.extend(crate::rules::v3_economy_event(&engine)?);
+        // v4 Task 5 (ruling V5): the origin's voted rules travel.
+        batch.extend(crate::rules::founded_rule_events(
+            &engine,
+            &founded.home,
+            &cause,
+        )?);
         for d in &departures {
             batch.extend(crate::moves::arrival_events(&engine, d, &cause)?.1);
         }
+        // v4 Task 5 (design §5): the endowment's credit half, with the
+        // arrivals.
+        batch.extend(crate::founding::endowment_credits(
+            &engine,
+            &founded.home,
+            &cause,
+        )?);
         engine.store.lock().append_all(batch)?;
         let mut cast = vec![];
         {

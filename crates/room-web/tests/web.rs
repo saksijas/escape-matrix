@@ -192,6 +192,100 @@ async fn every_route_is_get() {
     drop(e);
 }
 
+// v4 Task 1
+/// `room serve` renders a DB that holds every v4 kind (and a room that
+/// ended `merged`): every page answers 200.
+#[tokio::test]
+async fn pages_render_a_db_holding_every_v4_kind() {
+    use room_core::id::VoteId;
+    use room_core::kinds::*;
+    let mut h = Harness::new("web_v4_kinds");
+    let e = day_one(&mut h).await;
+    let (a, b) = (RoomId::new(ROOM), RoomId::new("room_2"));
+    let vote = VoteId::new("vote_0001");
+    let bodies = vec![
+        EventKind::TiesOffered(TiesOffered {
+            offer_id: "offer_0001".into(),
+            vote_id: vote.clone(),
+            room: a.clone(),
+            day: 1,
+        }),
+        EventKind::TiesOpened(TiesOpened {
+            tie_id: "tie_0001".into(),
+            rooms: vec![a.clone(), b.clone()],
+            offers: vec!["offer_0001".into(), "offer_0002".into()],
+        }),
+        EventKind::TiesLapsed(TiesLapsed {
+            offer_id: "offer_0003".into(),
+            reason: "room_3 has ended".into(),
+        }),
+        EventKind::BoardPosted(BoardPosted {
+            post_id: "post_0001".into(),
+            tie_id: "tie_0001".into(),
+            room: a.clone(),
+            text: format!("hello {P}"),
+        }),
+        EventKind::MergeOffered(MergeOffered {
+            offer_id: "offer_0004".into(),
+            vote_id: vote.clone(),
+            room: a.clone(),
+            day: 1,
+        }),
+        EventKind::MergeLapsed(MergeLapsed {
+            offer_id: "offer_0004".into(),
+            reason: "no answer".into(),
+            merge_id: None, // v4 final review
+        }),
+        EventKind::MergeAgreed(MergeAgreed {
+            merge_id: "merge_0001".into(),
+            host: b.clone(),
+            absorbed: a.clone(),
+            offers: vec!["offer_0004".into(), "offer_0005".into()],
+        }),
+        EventKind::FoundingEndowed(FoundingEndowed {
+            founding_id: "found_0001".into(),
+            vote_id: vote.clone(),
+            amount: 2,
+        }),
+        EventKind::TiesClosed(TiesClosed {
+            tie_id: "tie_0001".into(),
+            vote_id: None,
+            by_room: a.clone(),
+            reason: "merged".into(),
+        }),
+        EventKind::RoomMerged(RoomMerged {
+            merge_id: "merge_0001".into(),
+            into: b.clone(),
+            residents: vec![],
+            treasury: 0,
+        }),
+        EventKind::MergeReceived(MergeReceived {
+            merge_id: "merge_0002".into(),
+            from: b.clone(),
+            arrived: vec![],
+        }),
+        EventKind::RoomEnded(RoomEnded {
+            reason: StopReason::Merged,
+            days: 1,
+            note: None,
+        }),
+    ];
+    for body in bodies {
+        let ev = h
+            .store
+            .new_event(Actor::system("society"), body)
+            .session(SessionId::new(ROOM))
+            .day(1);
+        h.store.append(ev).unwrap();
+    }
+    let app = web(&db(&h));
+    for path in concrete_paths() {
+        let (status, body) = get(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "GET {path}: {body}");
+    }
+    drop(e);
+}
+
 #[tokio::test]
 async fn server_cannot_write() {
     let mut h = Harness::new("web_no_write");

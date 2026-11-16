@@ -32,7 +32,7 @@ use room_core::kinds::{
     Act, ActPassed, ActProposed, ActRejected, EventKind, TaxBase, TaxTo, ToolOutcome, VoteCalled,
 };
 use room_store::OpenVote;
-use room_tools::tools::{ACTS, PROPOSE_ACT, example};
+use room_tools::tools::{ACTS, PROPOSE_ACT, TIE_ACTS, example}; // v4 Task 2
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineError};
@@ -80,6 +80,17 @@ fn act_example(act: &str) -> &'static str {
             r#"{"act": "award_job", "terms": {"job": "<job id>", "to": "<persona id>"}}"#
         }
         "cancel_job" => r#"{"act": "cancel_job", "terms": {"job": "<job id>"}}"#,
+        // v4 Task 2
+        "open_ties" => r#"{"act": "open_ties", "terms": {"room": "<room id>"}}"#,
+        "close_ties" => r#"{"act": "close_ties", "terms": {"room": "<room id>"}}"#,
+        // v4 Task 3
+        "pay_room" => {
+            r#"{"act": "pay_room", "terms": {"room": "<room id>", "amount": 5, "reason": "…"}}"#
+        }
+        // v4 Task 5
+        "endow" => r#"{"act": "endow", "terms": {"founding": "<founding id>", "amount": 5}}"#,
+        // v4 Task 4
+        "merge" => r#"{"act": "merge", "terms": {"room": "<room id>"}}"#,
         _ => "",
     }
 }
@@ -127,10 +138,16 @@ pub(crate) fn propose(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    if !ACTS.contains(&act_name) {
+    // v4 Task 2: the tie acts are named in the list only with neighbours on.
+    let known = ACTS.contains(&act_name) || TIE_ACTS.contains(&act_name);
+    if !known {
+        let mut names: Vec<&str> = ACTS.to_vec();
+        if engine.society.neighbours {
+            names.extend(TIE_ACTS);
+        }
         return failed(format!(
             "{PROPOSE_ACT} needs `act`, one of {}; nothing was proposed. Call it like {shape}.",
-            ACTS.join(", ")
+            names.join(", ")
         ));
     }
     let Some(terms) = args.get("terms").and_then(Value::as_object) else {
@@ -354,6 +371,23 @@ pub(crate) fn check(
         Act::PostJob { title, price } => crate::jobs::check_post(title, *price),
         Act::AwardJob { job, to } => crate::jobs::check_award(engine, job, to)?,
         Act::CancelJob { job } => crate::jobs::check_cancel(engine, job)?,
+        // v4 Task 2: ties.
+        Act::OpenTies { room } => crate::ties::check_open(engine, room)?,
+        Act::CloseTies { room } => crate::ties::check_close(engine, room)?,
+        // v4 Task 3: tied, living, 1..=treasury now and at the close.
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => match crate::between::check_pay_room(engine, room, *amount)? {
+            Ok(()) => reason_ok(reason),
+            Err(e) => Err(e),
+        },
+        // v4 Task 5: an open founding of this room.
+        Act::Endow { founding, amount } => crate::founding::check_endow(engine, founding, *amount)?,
+        // v4 Task 4: tied, no agreed merge pending on either side, at most
+        // 32 living together; now and at the close.
+        Act::Merge { room } => crate::merge::check(engine, room)?,
     })
 }
 
@@ -397,6 +431,21 @@ fn apply(
         Act::PostJob { title, price } => crate::jobs::post(engine, vote_id, title, *price, cause),
         Act::AwardJob { job, to } => crate::jobs::award(engine, vote_id, job, to, cause),
         Act::CancelJob { job } => crate::jobs::cancel(engine, vote_id, job, cause),
+        // v4 Task 2
+        Act::OpenTies { room } => crate::ties::open(engine, vote_id, room, cause),
+        Act::CloseTies { room } => crate::ties::close(engine, vote_id, room, cause),
+        // v4 Task 3
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => crate::between::pay_room(engine, room, *amount, reason.trim(), cause),
+        // v4 Task 5: a promise, paid at the founding.
+        Act::Endow { founding, amount } => {
+            crate::founding::endow(engine, vote_id, founding, *amount, cause)
+        }
+        // v4 Task 4: the agreement, or this room's offer.
+        Act::Merge { room } => crate::merge::agree_or_offer(engine, vote_id, room, cause),
     }
 }
 
@@ -441,6 +490,30 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
                 )
             })
         }
+        // v4 Task 2: an offer, an opening, or a closing caused by the pass.
+        Act::OpenTies { .. } | Act::CloseTies { .. } => today.iter().filter(by_passed).any(|e| {
+            matches!(
+                e.body,
+                EventKind::TiesOffered(_) | EventKind::TiesOpened(_) | EventKind::TiesClosed(_)
+            )
+        }),
+        // v4 Task 3: the treasury halves caused by the pass.
+        Act::PayRoom { .. } => today
+            .iter()
+            .filter(by_passed)
+            .any(|e| matches!(e.body, EventKind::WealthPaid(_))),
+        // v4 Task 5: the promise caused by the pass.
+        Act::Endow { .. } => today
+            .iter()
+            .filter(by_passed)
+            .any(|e| matches!(e.body, EventKind::FoundingEndowed(_))),
+        // v4 Task 4: an offer or an agreement caused by the pass.
+        Act::Merge { .. } => today.iter().filter(by_passed).any(|e| {
+            matches!(
+                e.body,
+                EventKind::MergeOffered(_) | EventKind::MergeAgreed(_)
+            )
+        }),
     }
 }
 
@@ -612,6 +685,12 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "job.posted",        // v3.2 Task 3
                             "job.awarded",
                             "job.cancelled",
+                            "ties.offered", // v4 Task 2
+                            "ties.opened",
+                            "ties.closed",
+                            "founding.endowed", // v4 Task 5
+                            "merge.offered",    // v4 Task 4
+                            "merge.agreed",
                         ],
                         engine.day,
                     )?),
@@ -704,6 +783,25 @@ pub(crate) fn vote_text(
             name(to)?
         ),
         Act::CancelJob { job } => format!("cancelling job {}", one_line(&cap(job))),
+        // v4 Task 1: worded by Tasks 2-5.
+        Act::OpenTies { room } => format!("offering ties to {room}"),
+        Act::CloseTies { room } => format!("closing ties with {room}"),
+        // v4 Task 3
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => format!(
+            "paying {room}'s treasury {amount} coins from this treasury: {}",
+            one_line(&cap(reason))
+        ),
+        Act::Merge { room } => format!("merging with {room}"),
+        // v4 Task 7 (design §12): when and how much the promise pays.
+        Act::Endow { founding, amount } => format!(
+            "endowing founding {} with {amount} coins from the treasury, paid if it is founded \
+             (at most what the treasury holds then)",
+            one_line(&cap(founding))
+        ),
     };
     Ok(format!("{proposer} proposes {what}"))
 }

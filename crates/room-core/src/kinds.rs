@@ -194,7 +194,31 @@ event_kinds! {
     WorldProfit(WorldProfit) = "world.profit",
     WorldLoss(WorldLoss) = "world.loss",
     WorldCost(WorldCost) = "world.cost",
+    // v4 Task 1: ties, the shared board, merges, endowments.
+    TiesOffered(TiesOffered) = "ties.offered",
+    TiesOpened(TiesOpened) = "ties.opened",
+    TiesLapsed(TiesLapsed) = "ties.lapsed",
+    TiesClosed(TiesClosed) = "ties.closed",
+    BoardPosted(BoardPosted) = "board.posted",
+    MergeOffered(MergeOffered) = "merge.offered",
+    MergeLapsed(MergeLapsed) = "merge.lapsed",
+    MergeAgreed(MergeAgreed) = "merge.agreed",
+    RoomMerged(RoomMerged) = "room.merged",
+    MergeReceived(MergeReceived) = "merge.received",
+    FoundingEndowed(FoundingEndowed) = "founding.endowed",
 }
+
+// v4 Task 1: the fixed numbers of rooms dealing with rooms.
+/// An offer to tie is live for this many of the offering room's own days.
+pub const TIE_WINDOW_DAYS: u32 = 3;
+/// An offer to merge is live for this many of the offering room's days.
+pub const MERGE_WINDOW_DAYS: u32 = 3;
+/// A board post is 1..=this many characters.
+pub const BOARD_TEXT_MAX: usize = 500;
+/// A prompt shows at most this many new board posts per tie.
+pub const BOARD_POSTS_SHOWN: usize = 8;
+/// A merge is refused if the combined living count would exceed this.
+pub const MERGE_MAX_LIVING: usize = 32;
 
 // v3.2 Task 5: for `skip_serializing_if` on a number that is absent at 0.
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -223,7 +247,7 @@ macro_rules! snake_enums {
 
 snake_enums! {
     /// Design §5.2 stop conditions; `MaxDays` ends a bounded (test) run.
-    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, Empty, Retired, } // v3 Task 1: Empty (R13); retire-room: Retired
+    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, Empty, Merged, Retired, } // v3 Task 1: Empty (R13); v4 Task 1: Merged; retire-room: Retired
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
     /// v0 Task 5: the gateway's verdicts. `Deferred`: an in-sandbox tool
@@ -275,7 +299,7 @@ snake_enums! {
     pub enum TaxTo { Treasury, EqualShares, }
     /// v3 final fix wave (I3): `Returned` only on a `persona.arrived` in
     /// the mover's own home, when the target ended before the arrival.
-    pub enum DepartReason { Moved, Founded, Returned, }
+    pub enum DepartReason { Moved, Founded, Returned, Merged, } // v4 Task 1: Merged
     /// v3.2 Task 2: who a work claim asks: the room (a vote, paid from the
     /// treasury) or the world (the operator's desk, new coins).
     pub enum ClaimTo { Room, World, }
@@ -304,6 +328,9 @@ impl PaySide {
 pub enum Account {
     Treasury,
     Persona(PersonaId),
+    // v4 Task 1: another room's treasury, as this room's log names it
+    // (in a debit or credit half only). `{"room": "<id>"}`.
+    Room(RoomId),
 }
 
 // v3 Task 1 (R16)
@@ -346,6 +373,26 @@ pub enum Act {
     },
     CancelJob {
         job: String,
+    },
+    // v4 Task 1: acts between rooms (added to the persona-facing list by
+    // Tasks 2-5, for rooms with neighbours on only).
+    OpenTies {
+        room: RoomId,
+    },
+    CloseTies {
+        room: RoomId,
+    },
+    PayRoom {
+        room: RoomId,
+        amount: u32,
+        reason: String,
+    },
+    Merge {
+        room: RoomId,
+    },
+    Endow {
+        founding: String,
+        amount: u32,
     },
 }
 
@@ -1436,6 +1483,12 @@ payloads! {
         // v3.2 Task 5: whole percent of `amount` owed on top; absent = 0.
         #[serde(default, skip_serializing_if = "is_zero")]
         pub interest: u32,
+        // v4 Task 1: a cross-room loan is two halves, one transfer id;
+        // absent on every other loan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transfer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub side: Option<PaySide>,
     }
 
     /// A loan reached its due day, `owed` coins. An event, no table.
@@ -1453,6 +1506,11 @@ payloads! {
         pub principal: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub interest: Option<u32>,
+        // v4 Task 1: as on `loan.made`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub transfer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub side: Option<PaySide>,
     }
 
     pub struct PactProposed {
@@ -1711,6 +1769,91 @@ payloads! {
         pub expressed: Option<Expressed>,
         pub coins: u32,
         pub reason: DepartReason,
+    }
+
+    // v4 Task 1: ties and the shared board.
+    pub struct TiesOffered {
+        pub offer_id: String,
+        pub vote_id: VoteId,
+        pub room: RoomId,
+        pub day: u32,
+    }
+
+    /// Both logs, one transaction.
+    pub struct TiesOpened {
+        pub tie_id: String,
+        pub rooms: Vec<RoomId>,
+        pub offers: Vec<String>,
+    }
+
+    pub struct TiesLapsed {
+        pub offer_id: String,
+        pub reason: String,
+    }
+
+    /// Both logs, one transaction.
+    pub struct TiesClosed {
+        pub tie_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub vote_id: Option<VoteId>,
+        pub by_room: RoomId,
+        pub reason: String,
+    }
+
+    pub struct BoardPosted {
+        pub post_id: String,
+        pub tie_id: String,
+        pub room: RoomId,
+        pub text: String,
+    }
+
+    // v4 Task 1: merges.
+    pub struct MergeOffered {
+        pub offer_id: String,
+        pub vote_id: VoteId,
+        pub room: RoomId,
+        pub day: u32,
+    }
+
+    pub struct MergeLapsed {
+        pub offer_id: String,
+        pub reason: String,
+        // v4 final review: an agreed merge that lapses before it is carried
+        // out (its host ended, or the two rooms grew past the wall): the
+        // agreement's id (`offer_id` is then its consumed offer). Absent,
+        // and never serialised, on an offer's lapse.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub merge_id: Option<String>,
+    }
+
+    /// Both logs, one transaction.
+    pub struct MergeAgreed {
+        pub merge_id: String,
+        pub host: RoomId,
+        pub absorbed: RoomId,
+        pub offers: Vec<String>,
+    }
+
+    /// The absorbed room's log: who moved and the treasury paid over.
+    pub struct RoomMerged {
+        pub merge_id: String,
+        pub into: RoomId,
+        pub residents: Vec<PersonaId>,
+        pub treasury: u32,
+    }
+
+    /// The host's log, once its arrival batch is recorded.
+    pub struct MergeReceived {
+        pub merge_id: String,
+        pub from: RoomId,
+        pub arrived: Vec<PersonaId>,
+    }
+
+    /// A promise from the origin room's treasury; coins move at the founding.
+    pub struct FoundingEndowed {
+        pub founding_id: String,
+        pub vote_id: VoteId,
+        pub amount: u32,
     }
 
     pub struct FoundingProposed {

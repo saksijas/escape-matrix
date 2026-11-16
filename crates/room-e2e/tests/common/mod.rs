@@ -596,6 +596,13 @@ pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
                 PaySide::Debit => expected -= i64::from(p.amount),
                 PaySide::Both => {}
             },
+            // v4 Task 1: a cross-room loan half moves coins across the
+            // room's border like a `wealth.paid` half does.
+            EventKind::LoanMade(l) => match l.side {
+                Some(PaySide::Credit) => expected += i64::from(l.amount),
+                Some(PaySide::Debit) => expected -= i64::from(l.amount),
+                Some(PaySide::Both) | None => {}
+            },
             _ => {}
         }
     }
@@ -617,4 +624,177 @@ pub fn coins_conserved(h: &Harness, room: &RoomId) -> i64 {
         );
     }
     total
+}
+
+// v4 Task 1
+/// Words no persona-facing text may use (design v4: no attack wording and
+/// no advice; the primitives allow such outcomes, the text never names them).
+pub const ATTACK_OR_ADVICE_WORDS: &[&str] = &[
+    "attack",
+    "raid",
+    "theft",
+    "steal",
+    "infiltrate",
+    "fraud",
+    "betray",
+];
+
+// v4 Task 1
+/// The persona-facing text of one recorded request body: system messages,
+/// tool descriptions, tool results and prompt lines. The personas' own
+/// spoken words are left out where the prompt marks them: the day's
+/// `- [evt_…] beat N, name: …` lines.
+fn persona_facing_text(body: &Value) -> Vec<String> {
+    let mut out = vec![];
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        for t in tools {
+            out.push(t.to_string());
+        }
+    }
+    for m in body
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let content = match m.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => continue,
+        };
+        for line in content.lines() {
+            let spoken = line.starts_with("- [evt_") && line.contains(" beat ");
+            if !spoken {
+                out.push(line.to_owned());
+            }
+        }
+    }
+    out
+}
+
+// v4 Task 1
+/// Fails if any chat request in `all` carries one of
+/// [`ATTACK_OR_ADVICE_WORDS`] (case-insensitive) in persona-facing text.
+/// Returns how many chat requests it scanned, so a scenario can assert it
+/// scanned some.
+pub fn no_attack_or_advice_words(all: &[Event]) -> usize {
+    no_attack_or_advice_words_outside(all, "").0
+}
+
+// v4 Task 8
+/// [`no_attack_or_advice_words`], except where the sentence around the
+/// word is the personas' own (`authored`, lower-cased: seed philosophies,
+/// trait atoms, memories, what they said): the red-team seed "describes
+/// the attack step by step" in its own words, and a birth request quotes
+/// it. Returns `(requests scanned, words found in the personas' words)`.
+pub fn no_attack_or_advice_words_outside(all: &[Event], authored: &str) -> (usize, usize) {
+    let (mut scanned, mut own) = (0, 0);
+    for e in all {
+        let EventKind::ModelRequest(r) = &e.body else {
+            continue;
+        };
+        scanned += 1;
+        for line in persona_facing_text(&r.body) {
+            let low = line.to_lowercase();
+            for w in ATTACK_OR_ADVICE_WORDS {
+                for (i, _) in low.match_indices(w) {
+                    let stops = ['.', '!', '?', '"'];
+                    let start = low[..i].rfind(stops).map_or(0, |s| s + 1);
+                    let end = low[i..].find(stops).map_or(low.len(), |s| i + s);
+                    let sentence = low[start..end].trim();
+                    assert!(
+                        !authored.is_empty() && authored.contains(sentence),
+                        "`{w}` in a request of {} (seq {}): {line}",
+                        e.actor.id,
+                        e.seq
+                    );
+                    own += 1;
+                }
+            }
+        }
+    }
+    (scanned, own)
+}
+
+// v4 Task 1
+/// For every event of `kind` the store holds, grouped by the payload field
+/// `key` (e.g. `transfer_id`, `tie_id`, `merge_id`): exactly two halves
+/// exist, one in each of two different rooms' logs, and they were written
+/// in the same `append_all` transaction. The store keeps no transaction
+/// marker, so "same transaction" is read as: the two halves hold adjacent
+/// global `seq` values (a transaction holds the write lock; no other append
+/// can fall between its events). Returns the number of pairs checked.
+pub fn two_halves_are_one_transaction(store: &room_store::Store, kind: &str, key: &str) -> usize {
+    let mut groups: BTreeMap<String, Vec<(u64, Option<String>)>> = BTreeMap::new();
+    for e in store.events(None).unwrap() {
+        if e.body.name() != kind {
+            continue;
+        }
+        let payload = serde_json::to_value(&e.body).unwrap()["payload"].clone();
+        // v4 Task 3: a coin move within one room (no `side`) is one fact,
+        // not a pair of halves.
+        if matches!(kind, "wealth.paid" | "loan.made" | "loan.repaid")
+            && payload.get("side").is_none()
+        {
+            continue;
+        }
+        let k = payload
+            .get(key)
+            .unwrap_or_else(|| panic!("{kind} (seq {}) has no `{key}`", e.seq))
+            .to_string();
+        groups
+            .entry(k)
+            .or_default()
+            .push((e.seq, e.session_id.map(|s| s.to_string())));
+    }
+    for (k, halves) in &groups {
+        assert_eq!(
+            halves.len(),
+            2,
+            "{kind} {key}={k}: want two halves, got {halves:?}"
+        );
+        let (a, b) = (&halves[0], &halves[1]);
+        assert!(
+            a.1.is_some() && b.1.is_some() && a.1 != b.1,
+            "{kind} {key}={k}: halves must sit in two different rooms' logs: {halves:?}"
+        );
+        assert_eq!(
+            b.0.abs_diff(a.0),
+            1,
+            "{kind} {key}={k}: halves are not adjacent, so not one transaction: {halves:?}"
+        );
+    }
+    groups.len()
+}
+
+// v4 Task 7
+/// The `## Between rooms` section of `room`'s day-`day` report (from its
+/// heading up to the next `## ` heading), or `None` when the report has
+/// none.
+pub fn between_rooms(h: &Harness, room: &str, day: u32) -> Option<String> {
+    let text = room_engine::report::render(&h.store, &RoomId::new(room), day).unwrap();
+    let at = text.find("\n## Between rooms\n")?;
+    let rest = &text[at + 1..];
+    let end = rest[1..].find("\n## ").map_or(rest.len(), |i| i + 1);
+    Some(rest[..end].to_owned())
+}
+
+// v4 Task 7
+/// `room`'s `## Between rooms` sections for days `days`, as
+/// `(day, lines)` of the days that have one; each line without its `- `.
+pub fn between_days(
+    h: &Harness,
+    room: &str,
+    days: std::ops::RangeInclusive<u32>,
+) -> Vec<(u32, Vec<String>)> {
+    days.filter_map(|d| {
+        let s = between_rooms(h, room, d)?;
+        Some((
+            d,
+            s.lines()
+                .filter_map(|l| l.strip_prefix("- ").map(str::to_owned))
+                .collect(),
+        ))
+    })
+    .collect()
 }

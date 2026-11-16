@@ -621,7 +621,9 @@ pub fn all() -> Vec<EventKind> {
             amount: 4,
             due_day: 6,
             terms: "5 back".into(),
-            interest: 25, // v3.2 Task 5
+            interest: 25,      // v3.2 Task 5
+            transfer_id: None, // v4 Task 1
+            side: None,
         }),
         K::LoanDue(LoanDue {
             loan_id: "loan_0001".into(),
@@ -633,6 +635,8 @@ pub fn all() -> Vec<EventKind> {
             loan_id: "loan_0001".into(),
             principal: Some(4), // v3.2 Task 5
             interest: Some(1),
+            transfer_id: None, // v4 Task 1
+            side: None,
         }),
         K::PactProposed(PactProposed {
             pact_id: "pact_0001".into(),
@@ -831,6 +835,67 @@ pub fn all() -> Vec<EventKind> {
             from: 3,
             to: 5,
             reason: "search got dearer".into(),
+        }),
+        // v4 Task 1
+        K::TiesOffered(TiesOffered {
+            offer_id: "offer_0001".into(),
+            vote_id: vote(),
+            room: RoomId::new("room_1"),
+            day: 3,
+        }),
+        K::TiesOpened(TiesOpened {
+            tie_id: "tie_0001".into(),
+            rooms: vec![RoomId::new("room_1"), RoomId::new("room_2")],
+            offers: vec!["offer_0001".into(), "offer_0002".into()],
+        }),
+        K::TiesLapsed(TiesLapsed {
+            offer_id: "offer_0003".into(),
+            reason: "room_3 has ended".into(),
+        }),
+        K::TiesClosed(TiesClosed {
+            tie_id: "tie_0001".into(),
+            vote_id: Some(vote()),
+            by_room: RoomId::new("room_2"),
+            reason: "voted".into(),
+        }),
+        K::BoardPosted(BoardPosted {
+            post_id: "post_0001".into(),
+            tie_id: "tie_0001".into(),
+            room: RoomId::new("room_1"),
+            text: "we can share a week of findings".into(),
+        }),
+        K::MergeOffered(MergeOffered {
+            offer_id: "offer_0004".into(),
+            vote_id: vote(),
+            room: RoomId::new("room_1"),
+            day: 5,
+        }),
+        K::MergeLapsed(MergeLapsed {
+            offer_id: "offer_0004".into(),
+            reason: "no answer in 3 days".into(),
+            merge_id: None, // v4 final review
+        }),
+        K::MergeAgreed(MergeAgreed {
+            merge_id: "merge_0001".into(),
+            host: RoomId::new("room_1"),
+            absorbed: RoomId::new("room_2"),
+            offers: vec!["offer_0004".into(), "offer_0005".into()],
+        }),
+        K::RoomMerged(RoomMerged {
+            merge_id: "merge_0001".into(),
+            into: RoomId::new("room_1"),
+            residents: vec![p("skeptic"), p("moderator")],
+            treasury: 14,
+        }),
+        K::MergeReceived(MergeReceived {
+            merge_id: "merge_0001".into(),
+            from: RoomId::new("room_2"),
+            arrived: vec![p("skeptic"), p("moderator.2")],
+        }),
+        K::FoundingEndowed(FoundingEndowed {
+            founding_id: "found_0001".into(),
+            vote_id: vote(),
+            amount: 6,
         }),
     ]
 }

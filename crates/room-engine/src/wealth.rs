@@ -20,9 +20,8 @@ use std::collections::BTreeMap;
 use room_core::event::{Actor, Event};
 use room_core::id::{EventId, PersonaId, RoomId, prefix};
 use room_core::kinds::{
-    Account, Act, CommonsNoted, EventKind, LoanDue, LoanMade, LoanRepaid, MintWhy, PactAccepted,
-    PactProposed, PaySide, SpendOn, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid,
-    WealthSpent, WealthTaxed,
+    Account, Act, CommonsNoted, EventKind, LoanMade, MintWhy, PactAccepted, PactProposed, PaySide,
+    SpendOn, TaxBase, TaxTo, ToolOutcome, WealthMinted, WealthPaid, WealthSpent, WealthTaxed,
 };
 use room_tools::tools::{ACCEPT_PACT, LEND, PACT, PAY, example};
 use serde::{Deserialize, Serialize};
@@ -385,15 +384,6 @@ pub(crate) fn system(engine: &Engine, body: EventKind) -> room_core::event::NewE
 
 // ------------------------------------------------------------- loans etc
 
-/// One loan as the log has it.
-#[derive(Debug, Clone)]
-struct Loan {
-    made: LoanMade,
-    made_seq: u64,
-    repaid: bool,
-    due_recorded_on: Vec<u32>,
-}
-
 // v3.2 Task 5
 /// What a loan of `amount` at `pct` percent owes: the principal plus the
 /// interest, rounded up to a whole coin.
@@ -409,57 +399,8 @@ pub fn loan_interest(amount: u32, pct: u32) -> u32 {
     u32::try_from(n.div_ceil(100)).unwrap_or(u32::MAX)
 }
 
-impl Loan {
-    fn owed(&self) -> u32 {
-        loan_owed(self.made.amount, self.made.interest)
-    }
-}
-
-/// `11 (10 lent + 1 interest)` or just `10` without interest.
-fn owed_text(l: &Loan) -> String {
-    if l.made.interest == 0 {
-        l.made.amount.to_string()
-    } else {
-        format!(
-            "{} ({} lent + {} interest)",
-            l.owed(),
-            l.made.amount,
-            l.owed() - l.made.amount
-        )
-    }
-}
-
-fn loans(engine: &Engine) -> Result<Vec<Loan>, EngineError> {
-    let events = engine.store.lock().society_events(
-        &["loan.made", "loan.due", "loan.repaid"],
-        Some(&engine.room_id),
-    )?;
-    let mut out: Vec<Loan> = vec![];
-    for e in events {
-        match e.body {
-            EventKind::LoanMade(made) => out.push(Loan {
-                made,
-                made_seq: e.seq,
-                repaid: false,
-                due_recorded_on: vec![],
-            }),
-            EventKind::LoanRepaid(LoanRepaid { loan_id, .. }) => {
-                if let Some(l) = out.iter_mut().find(|l| l.made.loan_id == loan_id) {
-                    l.repaid = true;
-                }
-            }
-            EventKind::LoanDue(LoanDue { loan_id, .. }) => {
-                if let (Some(l), Some(day)) =
-                    (out.iter_mut().find(|l| l.made.loan_id == loan_id), e.day)
-                {
-                    l.due_recorded_on.push(day);
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(out)
-}
+// v4 Task 3: loans are folded from every log and follow their parties
+// ([`crate::between::loans`]).
 
 /// One pact as the log has it.
 #[derive(Debug, Clone)]
@@ -587,18 +528,9 @@ pub fn day_start(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError
     if !taxed_today && let Some((rate, to)) = income_tax(engine)? {
         tax_income(engine, &living, &income_today, rate, to, cause)?;
     }
-    // 4. loans falling due today and not yet repaid.
-    for l in loans(engine)? {
-        if l.made.due_day == day && !l.repaid && !l.due_recorded_on.contains(&day) {
-            let body = EventKind::LoanDue(LoanDue {
-                loan_id: l.made.loan_id.clone(),
-                lender: l.made.lender.clone(),
-                borrower: l.made.borrower.clone(),
-                owed: l.owed(), // v3.2 Task 5
-            });
-            engine.append(system(engine, body).caused_by(cause.clone()))?;
-        }
-    }
+    // 4. loans falling due today and not yet repaid. v4 Task 3: those
+    // whose lender lives here now, wherever they were made.
+    crate::between::record_due(engine, cause)?;
     Ok(())
 }
 
@@ -963,6 +895,23 @@ fn purse(engine: &Engine, persona: &PersonaId) -> Result<i64, EngineError> {
     }
 }
 
+/// A payment's memo, or the refusal.
+fn memo_of(args: &Value, done: &str) -> Result<String, String> {
+    let memo = args
+        .get("memo")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let chars = memo.chars().count();
+    if chars > MEMO_MAX {
+        return Err(format!(
+            "The memo is {chars} characters and at most {MEMO_MAX} fit; {done}. Shorten it and \
+             pay again."
+        ));
+    }
+    Ok(memo)
+}
+
 /// A deferred `pay`: the `tool.result` outcome and value.
 pub(crate) fn pay(
     engine: &mut Engine,
@@ -973,6 +922,31 @@ pub(crate) fn pay(
         return no_coins(PAY);
     }
     let done = "nothing was paid";
+    // v4 Task 3: a resident of a tied room, `<id>@<room>`.
+    if let Some(across) = crate::between::tied_resident(engine, site, &str_arg(args, "to"), done)? {
+        let (to, name) = match across {
+            Ok(t) => t,
+            Err(m) => return failed(m),
+        };
+        let amount = match amount_of(engine, site, PAY, args, done)? {
+            Ok(n) => n,
+            Err(m) => return failed(m),
+        };
+        let memo = match memo_of(args, done) {
+            Ok(m) => m,
+            Err(m) => return failed(m),
+        };
+        crate::between::pay_across(engine, site, &to, amount, memo)?;
+        let left = try_balance(engine, site.persona)?;
+        return Ok((
+            ToolOutcome::Ok,
+            message(format!(
+                "Paid {} ({}) {amount} coins. You have {left} coins.",
+                one_line(&cap(&name)),
+                to.in_log(&engine.room_id)
+            )),
+        ));
+    }
     let (target, target_name) =
         match counterpart_in(engine, site, PAY, &str_arg(args, "to"), done, true)? {
             Ok(t) => t,
@@ -982,18 +956,10 @@ pub(crate) fn pay(
         Ok(n) => n,
         Err(m) => return failed(m),
     };
-    let memo = args
-        .get("memo")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let chars = memo.chars().count();
-    if chars > MEMO_MAX {
-        return failed(format!(
-            "The memo is {chars} characters and at most {MEMO_MAX} fit; {done}. Shorten it and \
-             pay again."
-        ));
-    }
+    let memo = match memo_of(args, done) {
+        Ok(m) => m,
+        Err(m) => return failed(m),
+    };
     // v3 Task 8 (R9, R22): between a guest and a resident, two halves,
     // one per log, one `transfer_id`, in one transaction.
     let payer_guest = crate::envoys::guest_seat(engine, site.persona)?;
@@ -1044,7 +1010,15 @@ pub(crate) fn pay(
             }),
         )?
         .caused_by(site.called.clone());
-        engine.store.lock().append_all(vec![host_half, home_half])?;
+        let written = engine.store.lock().append_all(vec![host_half, home_half])?;
+        // v4 Task 3: a guest's payment repays like any other.
+        let here = engine.room_id.clone();
+        crate::between::repay_covered(
+            engine,
+            &crate::between::Party::named(&here, site.persona),
+            &crate::between::Party::named(&here, &target),
+            &written[0].id,
+        )?;
         let left = purse(engine, site.persona)?;
         return Ok((
             ToolOutcome::Ok,
@@ -1070,7 +1044,14 @@ pub(crate) fn pay(
             .turn(site.turn_id.clone())
             .caused_by(site.called.clone()),
     )?;
-    repay_covered(engine, site.persona, &target, &paid.id)?;
+    // v4 Task 3: loans follow their parties (between::repay_covered).
+    let here = engine.room_id.clone();
+    crate::between::repay_covered(
+        engine,
+        &crate::between::Party::named(&here, site.persona),
+        &crate::between::Party::named(&here, &target),
+        &paid.id,
+    )?;
     let left = try_balance(engine, site.persona)?;
     Ok((
         ToolOutcome::Ok,
@@ -1079,65 +1060,6 @@ pub(crate) fn pay(
             one_line(&cap(&target_name))
         )),
     ))
-}
-
-/// `loan.repaid` for each open loan from `payer` to `payee` that the
-/// payments now cover. The payer→payee payments are allocated to the
-/// pair's loans oldest first (a payment counts for a loan only if it was
-/// made after the loan, and what an earlier loan took is not available to a
-/// later one), so one payment repays one loan's worth, not every open loan.
-fn repay_covered(
-    engine: &mut Engine,
-    payer: &PersonaId,
-    payee: &PersonaId,
-    cause: &EventId,
-) -> Result<(), EngineError> {
-    let pair: Vec<Loan> = loans(engine)?
-        .into_iter()
-        .filter(|l| l.made.lender == *payee && l.made.borrower == *payer)
-        .collect();
-    if pair.iter().all(|l| l.repaid) {
-        return Ok(());
-    }
-    // (seq, coins not yet allocated), in log order.
-    let mut pool: Vec<(u64, u64)> = engine
-        .store
-        .lock()
-        .society_events(&["wealth.paid"], Some(&engine.room_id))?
-        .iter()
-        .filter_map(|e| match &e.body {
-            EventKind::WealthPaid(p)
-                if p.side != PaySide::Credit
-                    && p.from == account(payer)
-                    && p.to == account(payee) =>
-            {
-                Some((e.seq, u64::from(p.amount)))
-            }
-            _ => None,
-        })
-        .collect();
-    for l in pair {
-        let mut need = u64::from(l.owed()); // v3.2 Task 5: with interest
-        for (seq, left) in &mut pool {
-            if need == 0 {
-                break;
-            }
-            if *seq > l.made_seq {
-                let take = need.min(*left);
-                *left -= take;
-                need -= take;
-            }
-        }
-        if need == 0 && !l.repaid {
-            let body = EventKind::LoanRepaid(LoanRepaid {
-                loan_id: l.made.loan_id.clone(),
-                principal: Some(l.made.amount), // v3.2 Task 5
-                interest: Some(l.owed() - l.made.amount),
-            });
-            engine.append(system(engine, body).caused_by(cause.clone()))?;
-        }
-    }
-    Ok(())
 }
 
 /// A deferred `lend`.
@@ -1150,9 +1072,18 @@ pub(crate) fn lend(
         return no_coins(LEND);
     }
     let done = "nothing was lent";
-    let (target, target_name) = match counterpart(engine, site, LEND, &str_arg(args, "to"), done)? {
-        Ok(t) => t,
-        Err(m) => return failed(m),
+    // v4 Task 3: a resident of a tied room, `<id>@<room>`.
+    let across = match crate::between::tied_resident(engine, site, &str_arg(args, "to"), done)? {
+        Some(Ok(t)) => Some(t),
+        Some(Err(m)) => return failed(m),
+        None => None,
+    };
+    let (target, target_name) = match &across {
+        Some((to, name)) => (to.in_log(&engine.room_id), name.clone()),
+        None => match counterpart(engine, site, LEND, &str_arg(args, "to"), done)? {
+            Ok(t) => t,
+            Err(m) => return failed(m),
+        },
     };
     let amount = match amount_of(engine, site, LEND, args, done)? {
         Ok(n) => n,
@@ -1191,6 +1122,18 @@ pub(crate) fn lend(
             }
         },
     };
+    // v4 Task 3: two halves, one transaction; the result names whose day.
+    if let Some((to, name)) = across {
+        crate::between::lend_across(engine, site, &to, amount, due_day, terms, interest)?;
+        return Ok((
+            ToolOutcome::Ok,
+            message(format!(
+                "Lent {amount} coins to {} ({target}), due on {}'s day {due_day}.",
+                one_line(&cap(&name)),
+                engine.room_id
+            )),
+        ));
+    }
     let loan_id = engine.ids().next_id(prefix::LOAN);
     engine.append(
         engine
@@ -1203,7 +1146,9 @@ pub(crate) fn lend(
                     amount,
                     due_day,
                     terms,
-                    interest, // v3.2 Task 5
+                    interest,          // v3.2 Task 5
+                    transfer_id: None, // v4 Task 1
+                    side: None,
                 }),
             )
             .turn(site.turn_id.clone())
@@ -1339,7 +1284,7 @@ pub(crate) fn accept_pact(
 // ------------------------------------------------------------- prompts
 
 /// A name for a coins line: one line, cut short.
-fn short_name(name: &str) -> String {
+pub(crate) fn short_name(name: &str) -> String {
     let one = one_line(name);
     let mut out: String = one.chars().take(NAME_CAP).collect();
     if one.chars().count() > NAME_CAP {
@@ -1478,28 +1423,10 @@ fn block(
         list.join(", ")
     )];
     lines.extend(trail_lines(engine, trail, &name_of)?); // v3.1 Task 3
-    let all_loans = loans(engine)?;
-    let mut mine: Vec<String> = vec![];
-    for l in all_loans.iter().filter(|l| !l.repaid) {
-        if l.made.borrower == *persona {
-            mine.push(format!(
-                "you owe {} {} by day {}.",
-                name_of(&l.made.lender),
-                owed_text(l), // v3.2 Task 5
-                l.made.due_day
-            ));
-        } else if l.made.lender == *persona {
-            mine.push(format!(
-                "{} owes you {} by day {}.",
-                name_of(&l.made.borrower),
-                owed_text(l), // v3.2 Task 5
-                l.made.due_day
-            ));
-        }
-    }
-    if !mine.is_empty() {
-        lines.push(format!("Your loans: {}", mine.join(" ")));
-    }
+    // v4 Task 3: loans follow their parties, across rooms.
+    let me = crate::between::Party::named(room, persona);
+    let (mine, due) = crate::between::loan_lines(engine, &me, &name_of)?;
+    lines.extend(mine);
     let mut kept: Vec<String> = vec![];
     for p in pacts(engine)? {
         let other = if p.proposed.by == *persona {
@@ -1520,21 +1447,7 @@ fn block(
     if !kept.is_empty() {
         lines.push(format!("Your pacts: {}", kept.join("; ")));
     }
-    let due: Vec<String> = all_loans
-        .iter()
-        .filter(|l| !l.repaid && l.due_recorded_on.contains(&engine.day))
-        .map(|l| {
-            format!(
-                "{} owes {} {} coins.",
-                name_of(&l.made.borrower),
-                name_of(&l.made.lender),
-                l.owed() // v3.2 Task 5
-            )
-        })
-        .collect();
-    if !due.is_empty() {
-        lines.push(format!("Due today: {}", due.join(" ")));
-    }
+    lines.extend(due); // v4 Task 3
     Ok(Some(lines.join("\n")))
 }
 
@@ -1844,6 +1757,8 @@ fn persona_cause(
                     format!("the treasury{}", vote_of(engine, e.caused_by.as_ref())?),
                 ),
                 Account::Persona(o) => (if delta > 0 { "from" } else { "to" }, name_of(o)),
+                // v4 Task 1
+                Account::Room(r) => (if delta > 0 { "from" } else { "to" }, r.to_string()),
             };
             (format!("{dir} {who}"), None)
         }
@@ -1890,6 +1805,7 @@ fn treasury_cause(
             let who = match other {
                 Account::Treasury => "the treasury".to_owned(),
                 Account::Persona(o) => name_of(o),
+                Account::Room(r) => r.to_string(), // v4 Task 1
             };
             let dir = if delta > 0 { "from" } else { "paid to" };
             (

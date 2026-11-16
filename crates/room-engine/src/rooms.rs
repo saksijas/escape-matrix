@@ -211,6 +211,10 @@ pub enum Stop {
     /// Ended empty (`room.ended {reason: empty}`): final, and its slot is
     /// free. [`verdict`] weighs it as `Collapsed`.
     Emptied,
+    // v4 Task 4
+    /// Merged into another room (`room.ended {reason: merged}`): final, and
+    /// its slot is free. [`verdict`] weighs it as `Collapsed`.
+    Merged,
 }
 
 impl RoomEnd {
@@ -221,6 +225,7 @@ impl RoomEnd {
             Ok(DayOutcome::Completed) => Stop::Completed,
             Ok(DayOutcome::Collapsed) => Stop::Collapsed,
             Ok(DayOutcome::Emptied) => Stop::Emptied, // v3 Task 7
+            Ok(DayOutcome::Merged) => Stop::Merged,   // v4 Task 4
             Ok(DayOutcome::Killed) => Stop::Killed,
             Ok(DayOutcome::Paused) => Stop::Parked,
         }
@@ -252,7 +257,8 @@ pub fn verdict(stops: impl IntoIterator<Item = Stop>) -> Option<Stop> {
         Stop::Failed
     } else if stops
         .iter()
-        .all(|s| matches!(s, Stop::Collapsed | Stop::Emptied))
+        .all(|s| matches!(s, Stop::Collapsed | Stop::Emptied | Stop::Merged))
+    // v4 Task 4
     {
         // v3 Task 7: an emptied room is final too.
         Stop::Collapsed
@@ -532,6 +538,8 @@ where
                 }
                 // v3 Task 7: `room.ended {reason: empty}` is already recorded.
                 DayOutcome::Emptied => return Ok(DayOutcome::Emptied),
+                // v4 Task 4: `room.ended {reason: merged}` is already recorded.
+                DayOutcome::Merged => return Ok(DayOutcome::Merged),
                 DayOutcome::Collapsed => {
                     // Ruling D14: final, recorded at once.
                     engine.record_ended(StopReason::Collapsed)?;
