@@ -94,6 +94,25 @@ pub fn write_day(engine: &Engine, day: u32) -> Result<Option<String>, EngineErro
     Ok(Some(rel))
 }
 
+// v4 Task 4 (design §4): the merged room's closing report.
+/// Writes day `day`'s report whatever `report_every_days` says: the last
+/// report of a room that merged away at that day's start.
+pub fn write_closing(engine: &Engine, day: u32) -> Result<Option<String>, EngineError> {
+    let Some(data_dir) = engine.store.lock().data_dir() else {
+        return Ok(None);
+    };
+    let exports = engine.exports.trim_end_matches('/');
+    let rel = format!("{exports}/{}/reports/day-{day}.md", engine.room_id);
+    let path = data_dir.join(Path::new(&rel));
+    let text = render(&engine.store.lock(), &engine.room_id, day)?;
+    let io = |e: std::io::Error| EngineError::Report(format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    std::fs::write(&path, text).map_err(io)?;
+    Ok(Some(rel))
+}
+
 /// Day `day`'s report as Markdown; see the module doc.
 pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineError> {
     let all = store.session_events(&SessionId::new(room.as_str()))?;
@@ -446,6 +465,11 @@ pub fn render(store: &Store, room: &RoomId, day: u32) -> Result<String, EngineEr
 
     // v3 Task 11: the neighbours, right after the wealth.
     if let Some(section) = neighbours_section(store, room, day)? {
+        out.push_str(&section);
+    }
+
+    // v4 Task 4: a room that merged away lists what was in flight.
+    if let Some(section) = merged_section(events) {
         out.push_str(&section);
     }
 
@@ -2293,4 +2317,156 @@ pub fn neighbours_section(
         list(&mut out, &lines);
     }
     Ok(Some(out))
+}
+
+// v4 Task 4 (design §4)
+/// `## Merged`: only in the log of a room that merged away. Where it went,
+/// who moved, the treasury paid over, and what was in flight when it
+/// ended: open votes (they stay open), open jobs (they close with the
+/// room), loans not repaid here (they follow their parties), and
+/// petitions to it (closed; an admitted mover not yet arrived goes back
+/// home).
+fn merged_section(events: &[Event]) -> Option<String> {
+    let (merged, day) = events.iter().find_map(|e| match &e.body {
+        EventKind::RoomMerged(m) => Some((m, e.day)),
+        _ => None,
+    })?;
+    let mut out = String::from("\n## Merged\n\n");
+    let ids: Vec<&str> = merged.residents.iter().map(|p| p.as_str()).collect();
+    let _ = writeln!(
+        out,
+        "This room merged into {} on its day {} ({}): {} residents moved there ({}), and its \
+         treasury paid {} coins into {}'s.",
+        merged.into,
+        day.unwrap_or_default(),
+        merged.merge_id,
+        ids.len(),
+        if ids.is_empty() {
+            "nobody".to_owned()
+        } else {
+            ids.join(", ")
+        },
+        merged.treasury,
+        merged.into
+    );
+    let mut lines: Vec<String> = vec![];
+    // Open votes.
+    let closed: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::VoteClosed(c) => Some(c.vote_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::VoteCalled(v) = &e.body else {
+            continue;
+        };
+        if closed.contains(v.vote_id.as_str()) {
+            continue;
+        }
+        let act = events.iter().find_map(|x| match &x.body {
+            EventKind::ActProposed(p) if p.vote_id == v.vote_id => Some(act_label(&p.act)),
+            _ => None,
+        });
+        let what = match (act, &v.rule, &v.question) {
+            (Some(a), _, _) => a,
+            (None, Some(rule), _) => format!("rule {}", flat(rule)),
+            (None, None, Some(q)) => format!("question \"{}\"", flat(q)),
+            (None, None, None) => "a norm".to_owned(),
+        };
+        lines.push(format!(
+            "Vote {} by {} stays open: {what}.",
+            v.vote_id, v.proposer
+        ));
+    }
+    // Open jobs.
+    let mut jobs: Vec<(String, String, u32)> = vec![];
+    for e in events {
+        match &e.body {
+            EventKind::JobPosted(j) => jobs.push((j.job_id.clone(), j.title.clone(), j.price)),
+            EventKind::JobAwarded(j) => jobs.retain(|x| x.0 != j.job_id),
+            EventKind::JobCancelled(j) => jobs.retain(|x| x.0 != j.job_id),
+            _ => {}
+        }
+    }
+    for (id, title, price) in jobs {
+        lines.push(format!(
+            "Job {id} \"{}\" ({price} coins) closes unawarded.",
+            flat(&title)
+        ));
+    }
+    // Loans not repaid here.
+    let repaid: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::LoanRepaid(r) => Some(r.loan_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::LoanMade(l) = &e.body else {
+            continue;
+        };
+        if repaid.contains(l.loan_id.as_str()) {
+            continue;
+        }
+        lines.push(format!(
+            "Loan {}: {} owes {} {} coins; the loan follows them.",
+            l.loan_id, l.borrower, l.lender, l.amount
+        ));
+    }
+    // Petitions to it.
+    let mut petitions: Vec<(String, String, String, bool)> = vec![];
+    for e in events {
+        match &e.body {
+            EventKind::PetitionFiled(p) => petitions.push((
+                p.petition_id.clone(),
+                p.persona.to_string(),
+                p.from_room.to_string(),
+                false,
+            )),
+            EventKind::PetitionAdmitted(a) => {
+                if let Some(p) = petitions.iter_mut().find(|p| p.0 == a.petition_id) {
+                    p.3 = true;
+                }
+            }
+            EventKind::PetitionLapsed(l) => petitions.retain(|p| p.0 != l.petition_id),
+            _ => {}
+        }
+    }
+    let arrived: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::PersonaArrived(a) => Some(a.move_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for e in events {
+        let EventKind::PetitionAdmitted(a) = &e.body else {
+            continue;
+        };
+        if arrived.contains(a.move_id.as_str()) {
+            petitions.retain(|p| p.0 != a.petition_id);
+        }
+    }
+    for (id, persona, from, admitted) in petitions {
+        lines.push(if admitted {
+            format!(
+                "Petition {id} of {persona} ({from}) was admitted and had not arrived; {persona} \
+                 stays in or goes back to {from}."
+            )
+        } else {
+            format!("Petition {id} of {persona} ({from}) closes with the room.")
+        });
+    }
+    if lines.is_empty() {
+        out.push_str("\nNothing was in flight when it ended.\n");
+    } else {
+        out.push_str("\nIn flight when it ended:\n\n");
+        for l in lines {
+            let _ = writeln!(out, "- {l}");
+        }
+    }
+    Some(out)
 }

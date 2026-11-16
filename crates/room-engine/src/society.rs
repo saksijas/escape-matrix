@@ -77,6 +77,10 @@ pub enum DayStart {
     Go,
     /// The room ended at its day start (nothing left to run).
     Emptied,
+    // v4 Task 4
+    /// The room merged into another at its day start (`room.ended
+    /// {reason: merged}` is recorded).
+    Merged,
 }
 
 // v3 Task 6
@@ -89,8 +93,10 @@ pub fn day_start(
     engine: &mut Engine,
     cause: &room_core::id::EventId,
 ) -> Result<DayStart, EngineError> {
-    if crate::moves::settle(engine, cause)? == DayStart::Emptied {
-        return Ok(DayStart::Emptied);
+    // v4 Task 4: or merged away.
+    match crate::moves::settle(engine, cause)? {
+        DayStart::Go => {}
+        ended => return Ok(ended),
     }
     crate::wealth::day_start(engine, cause)?;
     show_neighbours(engine, cause)?;
@@ -237,6 +243,10 @@ pub fn neighbours_block(engine: &Engine) -> Result<Option<String>, EngineError> 
         if let Some(h) = &r.headline {
             out.push_str(&format!(" Latest: \"{}\"", flat(h)));
         }
+    }
+    // v4 Task 4 (design §12): an agreed merge, until it is carried out.
+    for line in crate::merge::lines(&engine.store.lock(), &engine.room_id)? {
+        out.push_str(&format!("\n{line}"));
     }
     // v4 Task 2
     for o in &offers {

@@ -89,6 +89,8 @@ fn act_example(act: &str) -> &'static str {
         }
         // v4 Task 5
         "endow" => r#"{"act": "endow", "terms": {"founding": "<founding id>", "amount": 5}}"#,
+        // v4 Task 4
+        "merge" => r#"{"act": "merge", "terms": {"room": "<room id>"}}"#,
         _ => "",
     }
 }
@@ -383,9 +385,9 @@ pub(crate) fn check(
         },
         // v4 Task 5: an open founding of this room.
         Act::Endow { founding, amount } => crate::founding::check_endow(engine, founding, *amount)?,
-        // v4 Task 1: merge is built by Task 4; until then it is not
-        // offered and never passes a check.
-        Act::Merge { .. } => Err(NOT_AVAILABLE.to_owned()),
+        // v4 Task 4: tied, no agreed merge pending on either side, at most
+        // 32 living together; now and at the close.
+        Act::Merge { room } => crate::merge::check(engine, room)?,
     })
 }
 
@@ -442,8 +444,8 @@ fn apply(
         Act::Endow { founding, amount } => {
             crate::founding::endow(engine, vote_id, founding, *amount, cause)
         }
-        // v4 Task 1: carried out from Task 4.
-        Act::Merge { .. } => Ok(()),
+        // v4 Task 4: the agreement, or this room's offer.
+        Act::Merge { room } => crate::merge::agree_or_offer(engine, vote_id, room, cause),
     }
 }
 
@@ -505,8 +507,13 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
             .iter()
             .filter(by_passed)
             .any(|e| matches!(e.body, EventKind::FoundingEndowed(_))),
-        // v4 Task 1: Task 4 gives it its own test.
-        Act::Merge { .. } => true,
+        // v4 Task 4: an offer or an agreement caused by the pass.
+        Act::Merge { .. } => today.iter().filter(by_passed).any(|e| {
+            matches!(
+                e.body,
+                EventKind::MergeOffered(_) | EventKind::MergeAgreed(_)
+            )
+        }),
     }
 }
 
@@ -682,6 +689,8 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "ties.opened",
                             "ties.closed",
                             "founding.endowed", // v4 Task 5
+                            "merge.offered",    // v4 Task 4
+                            "merge.agreed",
                         ],
                         engine.day,
                     )?),

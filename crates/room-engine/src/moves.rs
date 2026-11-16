@@ -330,6 +330,7 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
     // v3 Task 8: envoys first (returns, lapses, today's arrival).
     crate::envoys::settle(engine, cause)?;
     crate::ties::settle(engine, cause)?; // v4 Task 2
+    crate::merge::settle(engine, cause)?; // v4 Task 4: offers lapse
     let me = engine.room_id.clone();
     let today = engine.day;
     // 1. Target side: lapses.
@@ -406,6 +407,12 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
     // 2b. v3 final fix wave (I3): a mover whose target ended before its
     // arrival comes back home, keyed by the same `move_id`.
     returns(engine, cause)?;
+    // v4 Task 4 (design §4): the absorbed side of an agreed merge, after
+    // the envoys and the admitted departures; a room it ends records
+    // nothing more (no foundings, no arrivals).
+    if let Some(ended) = crate::merge::execute(engine)? {
+        return Ok(ended);
+    }
     // 3. Foundings (v3 Task 9: the hook; Task 10 executes the pledged ones).
     crate::founding::settle(engine, cause)?; // v3 Task 9
     // 4. Target side: arrivals of every departure to me.
@@ -419,6 +426,7 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
         }
         arrive(engine, &d, cause)?;
     }
+    crate::merge::receive(engine, cause)?; // v4 Task 4: the host side
     // 5. Nobody left: the room ends and frees its slot.
     if engine.store.lock().living_personas(&me)?.is_empty() {
         engine.record_ended(StopReason::Empty)?;
@@ -727,7 +735,11 @@ pub async fn refill(engine: &mut Engine) -> Result<(), EngineError> {
     let me = engine.room_id.clone();
     let today: Vec<EventId> = departures(engine, Some(&me))?
         .into_iter()
-        .filter(|e| matches!(&e.body, EventKind::PersonaDeparted(d) if d.day == engine.day))
+        // v4 Task 4: a merged room ends; its departures are not refilled.
+        .filter(|e| {
+            matches!(&e.body, EventKind::PersonaDeparted(d)
+                if d.day == engine.day && d.reason != DepartReason::Merged)
+        })
         .map(|e| e.id)
         .collect();
     if today.is_empty() {

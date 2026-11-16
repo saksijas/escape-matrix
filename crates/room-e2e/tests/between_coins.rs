@@ -264,7 +264,7 @@ async fn coins_and_loans_across_a_tie() {
     assert!(
         act["description"].as_str().unwrap().contains(
             "pay_room has `room` (a tied room), `amount` and `reason`: this treasury pays that \
-             room's treasury. endow has" // v4 Task 5: endow follows pay_room
+             room's treasury. merge has" // v4 Task 5: endow after pay_room; v4 Task 4: merge between
         ),
         "{act}"
     );

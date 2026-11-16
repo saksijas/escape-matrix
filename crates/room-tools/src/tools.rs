@@ -130,7 +130,7 @@ pub const ACTS: &[&str] = &[
 // v4 Task 2 (v4 design §1, §12): ties between rooms.
 /// The acts of ties. They are in `propose_act`'s `act` list and description
 /// only in a room with neighbours on ([`propose_act_with_ties`]).
-pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room", "endow"]; // v4 Task 3: pay_room; v4 Task 5: endow
+pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room", "merge", "endow"]; // v4 Task 3: pay_room; v4 Task 5: endow; v4 Task 4: merge
 
 /// The sentences a room with neighbours on reads in `propose_act` for
 /// [`TIE_ACTS`] (v4 design §12). `window_days` is the offer's window.
@@ -143,8 +143,13 @@ pub fn tie_acts_text(window_days: u32) -> String {
          close_ties has `room`: the tie ends when it passes. \
          pay_room has `room` (a tied room), `amount` and `reason`: this treasury pays that \
          room's treasury. \
+         merge has `room` (a tied room): if that room also passes merge naming this room \
+         within {window_days} of this room's days, the room with fewer living residents (on a \
+         tie, the newer room) ends at its next day start; its residents move into the other \
+         room with their philosophy, memories and coins, its treasury is added to the other's, \
+         and the other room's rules stay. \
          endow has `founding` and `amount`: if that founding is founded, the treasury pays the \
-         new room's treasury that amount then (at most what it holds). " // v4 Task 3 (R-B); v4 Task 5 (R-B): endow after pay_room, Task 4's merge sentence goes between
+         new room's treasury that amount then (at most what it holds). " // v4 Task 3 (R-B); v4 Task 5 (R-B): endow after pay_room; v4 Task 4: merge between them
     )
 }
 

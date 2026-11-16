@@ -61,6 +61,10 @@ pub enum DayOutcome {
     /// Nobody lives in the room after its day start settled (every resident
     /// departed); `room.ended {reason: empty}` was recorded.
     Emptied,
+    // v4 Task 4
+    /// The room merged into another at its day start; `room.ended
+    /// {reason: merged}` was recorded.
+    Merged,
 }
 
 /// Fewer than this many living personas collapses the room.
@@ -148,9 +152,11 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
             )?;
             // v3 Task 2: seed, income, tax and loans due, right after
             // `day.started`. v3 Task 7: moves first; a room left empty ends.
-            if crate::society::day_start(engine, &started.id)? == crate::society::DayStart::Emptied
-            {
-                return Ok(DayOutcome::Emptied);
+            // v4 Task 4: or merged away.
+            match crate::society::day_start(engine, &started.id)? {
+                crate::society::DayStart::Go => {}
+                crate::society::DayStart::Emptied => return Ok(DayOutcome::Emptied),
+                crate::society::DayStart::Merged => return Ok(DayOutcome::Merged),
             }
             // v3 Task 7 (R13): each departure of today is refilled.
             if let Err(e) = crate::moves::refill(engine).await {
@@ -189,10 +195,13 @@ pub async fn run_day(engine: &mut Engine) -> Result<DayOutcome, EngineError> {
         // v3.1 Task 2: a newcomer born before a stop is paid before the
         // seed step could mint for it.
         crate::newcomer::pay_owed(engine)?;
-        if let Some(cause) = cause
-            && crate::society::day_start(engine, &cause)? == crate::society::DayStart::Emptied
-        {
-            return Ok(DayOutcome::Emptied); // v3 Task 7
+        if let Some(cause) = cause {
+            // v3 Task 7; v4 Task 4: or merged away.
+            match crate::society::day_start(engine, &cause)? {
+                crate::society::DayStart::Go => {}
+                crate::society::DayStart::Emptied => return Ok(DayOutcome::Emptied),
+                crate::society::DayStart::Merged => return Ok(DayOutcome::Merged),
+            }
         }
         // v3 Task 7 (R13): a refill a stop cut short.
         if let Err(e) = crate::moves::refill(engine).await {

@@ -245,3 +245,17 @@ pub async fn arrive(engine: &mut Engine) -> Result<(), EngineError> {
     }
     Ok(())
 }
+
+// v4 Task 4 (design §4 step 6)
+/// A merged room's wind-down: every passed invite with neither a newcomer
+/// nor a lapse lapses with `reason`. Idempotent.
+pub(crate) fn lapse_pending(engine: &mut Engine, reason: &str) -> Result<(), EngineError> {
+    let st = state(engine)?;
+    for inv in &st.passed {
+        if st.lapsed.contains(&inv.vote_id) || st.born.contains_key(&inv.passed) {
+            continue;
+        }
+        lapse(engine, inv, reason.to_owned())?;
+    }
+    Ok(())
+}

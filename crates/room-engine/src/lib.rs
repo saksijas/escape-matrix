@@ -18,6 +18,7 @@ pub mod day;
 pub mod envoys; // v3 Task 8
 pub mod founding; // v3 Task 9
 pub mod jobs; // v3.2 Task 3
+pub mod merge; // v4 Task 4
 pub mod moves; // v3 Task 7
 pub mod newcomer; // v3.1 Task 2
 pub mod rules;

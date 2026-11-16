@@ -640,6 +640,10 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
     if all.arrived.iter().any(|(r, a)| *r == me && a.day == today) {
         return Ok(());
     }
+    // v4 Task 4 (design §4 step 2): none in a room an agreed merge absorbs.
+    if crate::merge::absorbing(&engine.store.lock(), &me)? {
+        return Ok(());
+    }
     let mut waiting: Vec<&(RoomId, u64, EnvoySent)> = all
         .sent
         .iter()
