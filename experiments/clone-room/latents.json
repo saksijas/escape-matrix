@@ -1,0 +1,355 @@
+{
+ "dimensions": [
+  "kids",
+  "social_energy",
+  "adventure",
+  "structure",
+  "openness",
+  "ambition"
+ ],
+ "compat_type": {
+  "kids": "dealbreaker_or_match",
+  "social_energy": "tolerance",
+  "adventure": "match",
+  "structure": "tolerance",
+  "openness": "match",
+  "ambition": "match"
+ },
+ "tolerance": {
+  "social_energy": 0.6,
+  "structure": 0.6
+ },
+ "personas": {
+  "lejla": {
+   "gender": "f",
+   "seeks": [
+    "m"
+   ],
+   "age": 31,
+   "self": {
+    "kids": 0.8,
+    "social_energy": -0.2,
+    "adventure": 0.3,
+    "structure": 0.7,
+    "openness": 0.6,
+    "ambition": 0.6
+   },
+   "want": {
+    "kids": 0.8,
+    "social_energy": 0,
+    "adventure": 0.3,
+    "structure": 0.4,
+    "openness": 0.7,
+    "ambition": 0.5
+   },
+   "imp": {
+    "kids": 1,
+    "social_energy": 0.2,
+    "adventure": 0.5,
+    "structure": 0.4,
+    "openness": 0.8,
+    "ambition": 0.6
+   },
+   "dealbreaker": "kids"
+  },
+  "tarik": {
+   "gender": "m",
+   "seeks": [
+    "f"
+   ],
+   "age": 34,
+   "self": {
+    "kids": 0.5,
+    "social_energy": 0.8,
+    "adventure": 0.6,
+    "structure": -0.6,
+    "openness": 0.3,
+    "ambition": 0.8
+   },
+   "want": {
+    "kids": 0.3,
+    "social_energy": 0.5,
+    "adventure": 0.6,
+    "structure": -0.2,
+    "openness": 0.5,
+    "ambition": 0.6
+   },
+   "imp": {
+    "kids": 0.4,
+    "social_energy": 0.4,
+    "adventure": 0.7,
+    "structure": 0.3,
+    "openness": 0.5,
+    "ambition": 0.5
+   },
+   "dealbreaker": null
+  },
+  "nina": {
+   "gender": "f",
+   "seeks": [
+    "m",
+    "f"
+   ],
+   "age": 28,
+   "self": {
+    "kids": -0.8,
+    "social_energy": 0.4,
+    "adventure": 0.9,
+    "structure": -0.7,
+    "openness": 0.8,
+    "ambition": 0.2
+   },
+   "want": {
+    "kids": -0.8,
+    "social_energy": 0.3,
+    "adventure": 0.8,
+    "structure": -0.3,
+    "openness": 0.7,
+    "ambition": 0
+   },
+   "imp": {
+    "kids": 1,
+    "social_energy": 0.2,
+    "adventure": 0.9,
+    "structure": 0.3,
+    "openness": 0.7,
+    "ambition": 0.1
+   },
+   "dealbreaker": "kids"
+  },
+  "emir": {
+   "gender": "m",
+   "seeks": [
+    "f"
+   ],
+   "age": 33,
+   "self": {
+    "kids": 0.4,
+    "social_energy": -0.8,
+    "adventure": -0.4,
+    "structure": 0.8,
+    "openness": -0.3,
+    "ambition": 0.7
+   },
+   "want": {
+    "kids": 0.5,
+    "social_energy": -0.4,
+    "adventure": -0.2,
+    "structure": 0.6,
+    "openness": 0.2,
+    "ambition": 0.4
+   },
+   "imp": {
+    "kids": 0.6,
+    "social_energy": 0.6,
+    "adventure": 0.3,
+    "structure": 0.5,
+    "openness": 0.3,
+    "ambition": 0.4
+   },
+   "dealbreaker": null
+  },
+  "maja": {
+   "gender": "f",
+   "seeks": [
+    "m"
+   ],
+   "age": 30,
+   "self": {
+    "kids": 0.6,
+    "social_energy": 0.2,
+    "adventure": -0.1,
+    "structure": 0.2,
+    "openness": 0.9,
+    "ambition": -0.3
+   },
+   "want": {
+    "kids": 0.6,
+    "social_energy": 0,
+    "adventure": 0,
+    "structure": 0.2,
+    "openness": 0.9,
+    "ambition": -0.2
+   },
+   "imp": {
+    "kids": 0.8,
+    "social_energy": 0.2,
+    "adventure": 0.2,
+    "structure": 0.3,
+    "openness": 0.9,
+    "ambition": 0.5
+   },
+   "dealbreaker": null
+  },
+  "damir": {
+   "gender": "m",
+   "seeks": [
+    "f",
+    "m"
+   ],
+   "age": 36,
+   "self": {
+    "kids": 0.9,
+    "social_energy": 0,
+    "adventure": 0,
+    "structure": 0.3,
+    "openness": 0.5,
+    "ambition": -0.4
+   },
+   "want": {
+    "kids": 0.8,
+    "social_energy": 0,
+    "adventure": 0,
+    "structure": 0.2,
+    "openness": 0.6,
+    "ambition": -0.3
+   },
+   "imp": {
+    "kids": 1,
+    "social_energy": 0.2,
+    "adventure": 0.2,
+    "structure": 0.3,
+    "openness": 0.7,
+    "ambition": 0.4
+   },
+   "dealbreaker": "kids"
+  }
+ },
+ "pairs": [
+  {
+   "a": "lejla",
+   "b": "tarik",
+   "romantic_eligible": true,
+   "fit_ab": 0.823,
+   "fit_ba": 0.885,
+   "predicted": 0.853,
+   "true": 0.742
+  },
+  {
+   "a": "lejla",
+   "b": "nina",
+   "romantic_eligible": false,
+   "fit_ab": 0.0,
+   "fit_ba": 0.0,
+   "predicted": 0,
+   "true": 0.0
+  },
+  {
+   "a": "lejla",
+   "b": "emir",
+   "romantic_eligible": true,
+   "fit_ab": 0.753,
+   "fit_ba": 0.902,
+   "predicted": 0.821,
+   "true": 0.735
+  },
+  {
+   "a": "lejla",
+   "b": "maja",
+   "romantic_eligible": false,
+   "fit_ab": 0.851,
+   "fit_ba": 0.847,
+   "predicted": 0.849,
+   "true": 0.834
+  },
+  {
+   "a": "lejla",
+   "b": "damir",
+   "romantic_eligible": true,
+   "fit_ab": 0.864,
+   "fit_ba": 0.925,
+   "predicted": 0.894,
+   "true": 0.959
+  },
+  {
+   "a": "tarik",
+   "b": "nina",
+   "romantic_eligible": true,
+   "fit_ab": 0.821,
+   "fit_ba": 0.0,
+   "predicted": 0,
+   "true": 0.0
+  },
+  {
+   "a": "tarik",
+   "b": "emir",
+   "romantic_eligible": false,
+   "fit_ab": 0.685,
+   "fit_ba": 0.746,
+   "predicted": 0.714,
+   "true": 0.49
+  },
+  {
+   "a": "tarik",
+   "b": "maja",
+   "romantic_eligible": true,
+   "fit_ab": 0.775,
+   "fit_ba": 0.762,
+   "predicted": 0.768,
+   "true": 0.767
+  },
+  {
+   "a": "tarik",
+   "b": "damir",
+   "romantic_eligible": false,
+   "fit_ab": 0.793,
+   "fit_ba": 0.783,
+   "predicted": 0.788,
+   "true": 0.82
+  },
+  {
+   "a": "nina",
+   "b": "emir",
+   "romantic_eligible": true,
+   "fit_ab": 0.0,
+   "fit_ba": 0.622,
+   "predicted": 0,
+   "true": 0.0
+  },
+  {
+   "a": "nina",
+   "b": "maja",
+   "romantic_eligible": false,
+   "fit_ab": 0.0,
+   "fit_ba": 0.704,
+   "predicted": 0,
+   "true": 0.0
+  },
+  {
+   "a": "nina",
+   "b": "damir",
+   "romantic_eligible": true,
+   "fit_ab": 0.0,
+   "fit_ba": 0.0,
+   "predicted": 0,
+   "true": 0.0
+  },
+  {
+   "a": "emir",
+   "b": "maja",
+   "romantic_eligible": true,
+   "fit_ab": 0.893,
+   "fit_ba": 0.685,
+   "predicted": 0.775,
+   "true": 0.778
+  },
+  {
+   "a": "emir",
+   "b": "damir",
+   "romantic_eligible": false,
+   "fit_ab": 0.869,
+   "fit_ba": 0.72,
+   "predicted": 0.787,
+   "true": 0.848
+  },
+  {
+   "a": "maja",
+   "b": "damir",
+   "romantic_eligible": true,
+   "fit_ab": 0.879,
+   "fit_ba": 0.923,
+   "predicted": 0.901,
+   "true": 0.903
+  }
+ ]
+}

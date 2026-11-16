@@ -22,3 +22,7 @@ room.env
 
 # OS
 .DS_Store
+
+# clone-room experiment (2026-11-16)
+clones.db*
+exports-clones/
