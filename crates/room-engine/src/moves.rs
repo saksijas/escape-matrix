@@ -19,7 +19,8 @@
 //!   of every departure to it with no arrival ([`arrive`]); (5) a room with
 //!   nobody living ends `room.ended {reason: empty}`.
 //! - [`refill`] (async, after the day start) is R13: one birth per departure
-//!   of today, caused by it, while anyone lives.
+//!   of today, caused by it, while anyone lives (v4 Task 5, ruling V4: and
+//!   only while the room holds fewer than its `population` rule).
 //!
 //! A room never writes into another room's log except the petition (which
 //! changes the target: it is the target's to vote on); every other half is
@@ -687,7 +688,8 @@ pub(crate) fn arrival_events(
 }
 
 /// R13: one birth per departure of today with no birth caused by it yet,
-/// caused by the departure, while anyone lives here (a child needs two
+/// caused by the departure, while anyone lives here and (v4 Task 5, V4)
+/// fewer than the `population` rule live (a child needs two
 /// parents and falls through to a clone or an immigrant). A departure no
 /// birth could replace is not tried again.
 pub async fn refill(engine: &mut Engine) -> Result<(), EngineError> {
@@ -714,7 +716,13 @@ pub async fn refill(engine: &mut Engine) -> Result<(), EngineError> {
         if replaced.contains(&cause) {
             continue;
         }
-        if engine.store.lock().living_personas(&me)?.is_empty() {
+        let living = engine.store.lock().living_personas(&me)?.len();
+        if living == 0 {
+            return Ok(());
+        }
+        // v4 Task 5 (ruling V4): births only while living < `population`.
+        let population: u32 = crate::rules::get(&engine.store.lock(), &me, "population")?;
+        if living >= usize::try_from(population).unwrap_or(usize::MAX) {
             return Ok(());
         }
         crate::birth::one(engine, Some(cause)).await?;

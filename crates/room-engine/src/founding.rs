@@ -19,16 +19,23 @@
 //!   founded but not started ([`founded_unstarted`]); the next `room run`
 //!   plans it as [`crate::rooms::Plan::Found`] and starts it, exactly once
 //!   (the `rooms` row refuses a second start).
+//! - v4 Task 5 (design §5): act `endow {founding, amount}` records
+//!   `founding.endowed`, a promise; [`open_room`] pays the sum, at most the
+//!   treasury, as the debit half `treasury` → `{"room": new}` in its one
+//!   transaction, and the new room's start writes the credit half
+//!   ([`endowment_credits`]). A founding that lapses pays nothing.
+//!   `found_room` refuses a living room's name and states the room count.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use room_core::event::{Actor, Event};
-use room_core::id::{EventId, PersonaId, RoomId, prefix};
+use room_core::id::{EventId, PersonaId, RoomId, VoteId, prefix}; // v4 Task 5: VoteId
 use room_core::kinds::{
-    DepartReason, EventKind, FoundingJoined, FoundingLapsed, FoundingProposed, PersonaDeparted,
-    RoomFounded, SpendOn, ToolOutcome, WealthSpent,
-};
+    Account, DepartReason, EventKind, FoundingEndowed, FoundingJoined, FoundingLapsed,
+    FoundingProposed, PaySide, PersonaDeparted, RoomFounded, SpendOn, ToolOutcome, WealthPaid,
+    WealthSpent,
+}; // v4 Task 5: Account, FoundingEndowed, PaySide, WealthPaid
 use room_store::{Store, StoreError};
 use room_tools::tools::{
     FOUND_NAME_MAX, FOUND_PITCH_MAX, FOUND_ROOM, FOUND_WITH_MAX, JOIN_FOUNDING, example,
@@ -535,6 +542,12 @@ pub fn open_room(
             )
             .caused_by(cause.clone()),
     );
+    // v4 Task 5 (design §5): the endowments, at most what the treasury
+    // holds now, leave in the same transaction (the debit half); the new
+    // room's start writes the credit half ([`endowment_credits`]).
+    if let Some(debit) = endowment_debit(engine, order, &room, cause)? {
+        events.push(debit);
+    }
     engine.store.lock().append_all(events)?;
     engine.notify_founded(room.clone());
     Ok(Some(room))
@@ -632,6 +645,13 @@ pub(crate) fn found_room(
             "The pitch must be at most {FOUND_PITCH_MAX} characters, not {chars}, so {done}."
         ));
     }
+    // v4 Task 5 (design §5): a living room's name is refused.
+    if let Some(taken) = name_taken(&engine.store.lock(), &name)? {
+        return failed(format!(
+            "A living room is already named \"{}\"; {done}.",
+            one_line(&cap_str(&taken))
+        ));
+    }
     // The cap counts rooms founded and not yet started, as `open_room` does.
     let (living, cap) = {
         let store = engine.store.lock();
@@ -717,10 +737,11 @@ pub(crate) fn found_room(
                  coins; nothing is charged unless it is founded. A room costs \
                  {FOUNDING_COINS} coins in all. It is founded at the next day start if everyone \
                  named joins and the pledges cover {FOUNDING_COINS} coins, and it lapses on day \
-                 {} otherwise.",
+                 {} otherwise. {}", // v4 Task 5: the room count
                 one_line(&cap_str(&name)),
                 names.join(", "),
-                day + FOUNDING_DAYS
+                day + FOUNDING_DAYS,
+                room_count_fact(living, cap)
             ),
             "founding_id": founding_id,
         }),
@@ -832,4 +853,196 @@ pub async fn day_one_immigrant(engine: &mut Engine) -> Result<(), EngineError> {
     };
     crate::birth::immigrant_for_founding(engine, cause).await?;
     Ok(())
+}
+
+// ------------------------------------------------------- v4 Task 5
+
+// v4 Task 5 (design §5)
+/// The memo of an endowment's two halves.
+fn endowment_memo(founding_id: &str) -> String {
+    format!("endowment of founding {founding_id}")
+}
+
+// v4 Task 5
+/// Whether `endow {founding, amount}` holds now (at proposal and again at
+/// the close): neighbours on, an open founding of this room, at least 1
+/// coin. The treasury is not checked here: what it holds when the
+/// founding is founded is paid, at most (design §12).
+pub(crate) fn check_endow(
+    engine: &Engine,
+    founding: &str,
+    amount: u32,
+) -> Result<Result<(), String>, EngineError> {
+    if !engine.society.neighbours {
+        return Ok(Err(crate::ties::NO_OTHER_ROOMS.to_owned()));
+    }
+    let open = open_foundings(engine)?
+        .into_iter()
+        .any(|f| f.proposed.founding_id == founding);
+    if !open {
+        return Ok(Err(format!(
+            "There is no open founding {} in this room",
+            one_line(&cap_str(founding))
+        )));
+    }
+    if amount < 1 {
+        return Ok(Err("An endowment is at least 1 coin".to_owned()));
+    }
+    Ok(Ok(()))
+}
+
+// v4 Task 5
+/// A passed `endow`: `founding.endowed`, a promise; coins move only if the
+/// founding is founded ([`open_room`]).
+pub(crate) fn endow(
+    engine: &mut Engine,
+    vote_id: &VoteId,
+    founding: &str,
+    amount: u32,
+    cause: &EventId,
+) -> Result<(), EngineError> {
+    let body = EventKind::FoundingEndowed(FoundingEndowed {
+        founding_id: founding.to_owned(),
+        vote_id: vote_id.clone(),
+        amount,
+    });
+    engine.append(
+        engine
+            .event_now(Actor::system(ACTOR), body)
+            .caused_by(cause.clone()),
+    )?;
+    Ok(())
+}
+
+// v4 Task 5
+/// The sum of this room's endowments of `founding_id`.
+fn endowed(engine: &Engine, founding_id: &str) -> Result<u64, EngineError> {
+    Ok(engine
+        .store
+        .lock()
+        .society_events(&["founding.endowed"], Some(&engine.room_id))?
+        .into_iter()
+        .filter_map(|e| match e.body {
+            EventKind::FoundingEndowed(f) if f.founding_id == founding_id => {
+                Some(u64::from(f.amount))
+            }
+            _ => None,
+        })
+        .sum())
+}
+
+// v4 Task 5
+/// The debit half of `order`'s endowments, unappended: `treasury` →
+/// `{"room": room}`, the sum of the endowments, at most what the treasury
+/// holds now. `None` when nothing is endowed or the treasury is empty.
+fn endowment_debit(
+    engine: &Engine,
+    order: &FoundOrder,
+    room: &RoomId,
+    cause: &EventId,
+) -> Result<Option<room_core::event::NewEvent>, EngineError> {
+    let promised = endowed(engine, &order.founding_id)?;
+    if promised == 0 {
+        return Ok(None);
+    }
+    let held = engine
+        .store
+        .lock()
+        .balance(&engine.room_id, &Account::Treasury)?;
+    let amount = promised.min(u64::try_from(held.max(0)).unwrap_or(0));
+    let amount = u32::try_from(amount).unwrap_or(u32::MAX);
+    if amount == 0 {
+        return Ok(None);
+    }
+    Ok(Some(
+        engine
+            .event_now(
+                Actor::system(crate::wealth::ACTOR),
+                EventKind::WealthPaid(WealthPaid {
+                    transfer_id: engine.ids().next_id(prefix::TRANSFER),
+                    from: Account::Treasury,
+                    to: Account::Room(room.clone()),
+                    amount,
+                    memo: endowment_memo(&order.founding_id),
+                    side: PaySide::Debit,
+                }),
+            )
+            .caused_by(cause.clone()),
+    ))
+}
+
+// v4 Task 5
+/// The credit halves the new room `room` writes at its start, one per
+/// debit half `home` wrote to it (`treasury` → `{"room": room}`): `{"room":
+/// home}` → `treasury`, same `transfer_id` and amount, caused by `cause`
+/// (its `room.started`).
+pub(crate) fn endowment_credits(
+    engine: &Engine,
+    home: &RoomId,
+    cause: &EventId,
+) -> Result<Vec<room_core::event::NewEvent>, EngineError> {
+    let room = engine.room_id.clone();
+    let debits = engine
+        .store
+        .lock()
+        .society_events(&["wealth.paid"], Some(home))?;
+    Ok(debits
+        .into_iter()
+        .filter_map(|e| match e.body {
+            EventKind::WealthPaid(p)
+                if p.side == PaySide::Debit
+                    && p.from == Account::Treasury
+                    && p.to == Account::Room(room.clone()) =>
+            {
+                Some(p)
+            }
+            _ => None,
+        })
+        .map(|p| {
+            engine
+                .event_now(
+                    Actor::system(crate::wealth::ACTOR),
+                    EventKind::WealthPaid(WealthPaid {
+                        transfer_id: p.transfer_id,
+                        from: Account::Room(home.clone()),
+                        to: Account::Treasury,
+                        amount: p.amount,
+                        memo: p.memo,
+                        side: PaySide::Credit,
+                    }),
+                )
+                .caused_by(cause.clone())
+        })
+        .collect())
+}
+
+// v4 Task 5 (design §5, §12)
+/// The chosen name of a living room (or one founded and not started) that
+/// equals `name`, trimmed and case-insensitive.
+fn name_taken(store: &Store, name: &str) -> Result<Option<String>, StoreError> {
+    let want = name.trim().to_lowercase();
+    let mut names: Vec<String> = vec![];
+    for room in store.living_room_ids()? {
+        names.extend(store.room_name(&room)?);
+    }
+    let held: BTreeSet<RoomId> = store.room_ids()?.into_iter().collect();
+    names.extend(
+        all_founded(store)?
+            .into_iter()
+            .filter(|f| !held.contains(&f.body.room))
+            .map(|f| f.body.name),
+    );
+    Ok(names.into_iter().find(|n| n.trim().to_lowercase() == want))
+}
+
+// v4 Task 5 (design §13)
+/// The room count against the cap, as a fact: `The world holds 1 room, its
+/// limit is 3; a founding is founded only if one is free at the next day
+/// start.`
+fn room_count_fact(rooms: usize, cap: u32) -> String {
+    let noun = if rooms == 1 { "room" } else { "rooms" };
+    format!(
+        "The world holds {rooms} {noun}, its limit is {cap}; a founding is founded only if one \
+         is free at the next day start."
+    )
 }

@@ -1,0 +1,685 @@
+{
+ "common": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "blend",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "blend",
+     "arguments": {
+      "name": "Wren",
+      "text": "I was made by two who chose each other across an argument. I believe in starting things and in doubting them out loud. I value the first rough move and the honest look at what it cost. I argue by trying, then by showing. I refuse to pick one parent's half and drop the other."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ],
+ "endow": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "Lantern",
+       "pitch": "A room that keeps a light on.",
+       "with": [
+        "cfo",
+        "skeptic",
+        "futurist"
+       ],
+       "coins": 9
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "fine",
+       "terms": {
+        "persona": "contrarian",
+        "amount": 6,
+        "reason": "For the light."
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "contrarian",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_rule",
+      "arguments": {
+       "rule": "economy",
+       "patch": {
+        "value": {
+         "start": 10,
+         "income": 2,
+         "cite": 2,
+         "cite_cap": 3,
+         "beat": 2,
+         "note": 1,
+         "web_search": 3,
+         "email": 5,
+         "birth": 20,
+         "child_start": 10
+        }
+       },
+       "why": "Citations should pay more."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_rule",
+      "arguments": {
+       "rule": "population",
+       "patch": {
+        "value": 4
+       },
+       "why": "Four is enough."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 7
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 7
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 7
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "contrarian",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "endow",
+       "terms": {
+        "founding": "found_0001",
+        "amount": 20
+       },
+       "why": "A start for them."
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 3,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0004",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "  lantern ",
+       "pitch": "Another light.",
+       "with": [
+        "contrarian"
+       ],
+       "coins": 0
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "noslot": {
+  "room_1": [
+   {
+    "persona": "moderator",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "North",
+       "pitch": "Up the hill.",
+       "with": [
+        "cfo",
+        "skeptic"
+       ],
+       "coins": 10
+      }
+     },
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "fine",
+       "terms": {
+        "persona": "ethicist",
+        "amount": 5,
+        "reason": "For the road."
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "found_room",
+      "arguments": {
+       "name": "South",
+       "pitch": "Down the hill.",
+       "with": [
+        "optimist",
+        "contrarian"
+       ],
+       "coins": 10
+      }
+     }
+    ]
+   },
+   {
+    "persona": "ethicist",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_rule",
+      "arguments": {
+       "rule": "population",
+       "patch": {
+        "value": 4
+       },
+       "why": "Four is enough."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 10
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0001",
+       "coins": 10
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0002",
+       "coins": 10
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "contrarian",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "join_founding",
+      "arguments": {
+       "id": "found_0002",
+       "coins": 10
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "futurist",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "endow",
+       "terms": {
+        "founding": "found_0002",
+        "amount": 5
+       },
+       "why": "A start for them."
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 2,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     },
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 1,
+    "round": 3,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

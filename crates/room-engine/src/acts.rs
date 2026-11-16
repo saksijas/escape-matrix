@@ -87,6 +87,8 @@ fn act_example(act: &str) -> &'static str {
         "pay_room" => {
             r#"{"act": "pay_room", "terms": {"room": "<room id>", "amount": 5, "reason": "…"}}"#
         }
+        // v4 Task 5
+        "endow" => r#"{"act": "endow", "terms": {"founding": "<founding id>", "amount": 5}}"#,
         _ => "",
     }
 }
@@ -379,9 +381,11 @@ pub(crate) fn check(
             Ok(()) => reason_ok(reason),
             Err(e) => Err(e),
         },
-        // v4 Task 1: the other acts between rooms are built by Tasks 4-5;
-        // until then they are not offered and never pass a check.
-        Act::Merge { .. } | Act::Endow { .. } => Err(NOT_AVAILABLE.to_owned()),
+        // v4 Task 5: an open founding of this room.
+        Act::Endow { founding, amount } => crate::founding::check_endow(engine, founding, *amount)?,
+        // v4 Task 1: merge is built by Task 4; until then it is not
+        // offered and never passes a check.
+        Act::Merge { .. } => Err(NOT_AVAILABLE.to_owned()),
     })
 }
 
@@ -434,8 +438,12 @@ fn apply(
             amount,
             reason,
         } => crate::between::pay_room(engine, room, *amount, reason.trim(), cause),
-        // v4 Task 1: carried out from Tasks 4-5.
-        Act::Merge { .. } | Act::Endow { .. } => Ok(()),
+        // v4 Task 5: a promise, paid at the founding.
+        Act::Endow { founding, amount } => {
+            crate::founding::endow(engine, vote_id, founding, *amount, cause)
+        }
+        // v4 Task 1: carried out from Task 4.
+        Act::Merge { .. } => Ok(()),
     }
 }
 
@@ -492,8 +500,13 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
             .iter()
             .filter(by_passed)
             .any(|e| matches!(e.body, EventKind::WealthPaid(_))),
-        // v4 Task 1: Tasks 4-5 give each its own test.
-        Act::Merge { .. } | Act::Endow { .. } => true,
+        // v4 Task 5: the promise caused by the pass.
+        Act::Endow { .. } => today
+            .iter()
+            .filter(by_passed)
+            .any(|e| matches!(e.body, EventKind::FoundingEndowed(_))),
+        // v4 Task 1: Task 4 gives it its own test.
+        Act::Merge { .. } => true,
     }
 }
 
@@ -668,6 +681,7 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "ties.offered", // v4 Task 2
                             "ties.opened",
                             "ties.closed",
+                            "founding.endowed", // v4 Task 5
                         ],
                         engine.day,
                     )?),

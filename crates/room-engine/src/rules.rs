@@ -96,23 +96,33 @@ pub(crate) fn seed_rule_events(
 ) -> Vec<room_core::event::NewEvent> {
     seed_values(engine, &engine.knobs)
         .into_iter()
-        .map(|(rule, value)| {
-            let body = EventKind::RuleApplied(RuleApplied {
-                rule,
-                from_version: None,
-                to_version: 1,
-                value,
-                provenance: Provenance {
-                    by: seed_by(),
-                    reason: "day-1 seed from the room.toml knobs".into(),
-                    evidence: vec!["room.toml".into()],
-                },
-            });
-            engine
-                .event(Actor::system("rules"), body)
-                .caused_by(caused_by.clone())
-        })
+        .map(|(rule, value)| seed_event(engine, rule, value, caused_by))
         .collect()
+}
+
+// v4 Task 5: split from `seed_rule_events`, so a founded room creates
+// (and so numbers) only the events it appends.
+/// One `rule.applied` v1 of [`seed_rule_events`], unappended.
+fn seed_event(
+    engine: &Engine,
+    rule: String,
+    value: Value,
+    caused_by: &EventId,
+) -> room_core::event::NewEvent {
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule,
+        from_version: None,
+        to_version: 1,
+        value,
+        provenance: Provenance {
+            by: seed_by(),
+            reason: "day-1 seed from the room.toml knobs".into(),
+            evidence: vec!["room.toml".into()],
+        },
+    });
+    engine
+        .event(Actor::system("rules"), body)
+        .caused_by(caused_by.clone())
 }
 
 // v3.1 Task 1: split from `seed_rule_events`, so a resume can compare
@@ -377,7 +387,9 @@ pub fn v3_2_stipend_end(engine: &mut Engine) -> Result<(), EngineError> {
     else {
         return Ok(());
     };
-    if by[0] != "system" {
+    // v4 Task 5: an inherited economy is the origin's vote (or the world
+    // desk's), carried by the founders: kept as it is.
+    if by[0] != "system" || (by[1] == "founding" && by[2] == INHERITED_VIA) {
         return Ok(());
     }
     let eco: crate::wealth::Economy = serde_json::from_value(current.clone())
@@ -940,4 +952,112 @@ fn operators(v: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ------------------------------------------------------- v4 Task 5
+
+// v4 Task 5 (ruling V5, design §5)
+/// The `via` of a rule a founded room copies from its origin.
+pub const INHERITED_VIA: &str = "inherited";
+
+// v4 Task 5 (ruling V5; v3 R18)
+/// Rules a founded room never copies: R18 sets them from its founders.
+const NOT_INHERITED: &[&str] = &["population", "population_max"];
+
+// v4 Task 5 (ruling V5)
+/// Whether a version made `by` was the room's choice (or the world's), so it
+/// travels with the founders: a vote, the world desk, or the mirror of a
+/// vote (the stagnation window stays one number).
+fn travels(by: &By) -> bool {
+    matches!(
+        (&by.kind, by.id.as_str(), by.via.as_str()),
+        (ByKind::Persona, _, "vote")
+            | (ByKind::System, "world", _)
+            | (ByKind::System, "rules", "mirror")
+    )
+}
+
+// v4 Task 5 (ruling V5)
+/// The origin's current rules that travel: rule → (its current
+/// `rule.applied`, that event's id), read from `home`'s log.
+fn inheritable(
+    store: &Store,
+    home: &RoomId,
+) -> Result<std::collections::BTreeMap<String, (RuleApplied, EventId)>, EngineError> {
+    let mut current: std::collections::BTreeMap<String, (RuleApplied, EventId)> =
+        std::collections::BTreeMap::new();
+    let mut retired: BTreeSet<String> = BTreeSet::new();
+    for e in store.society_events(&["rule.applied", "rule.retired"], Some(home))? {
+        match e.body {
+            EventKind::RuleApplied(r) => {
+                current.insert(r.rule.clone(), (r, e.id));
+            }
+            EventKind::RuleRetired(r) => {
+                retired.insert(r.rule);
+            }
+            _ => {}
+        }
+    }
+    current.retain(|rule, (r, _)| {
+        !retired.contains(rule)
+            && !NOT_INHERITED.contains(&rule.as_str())
+            && travels(&r.provenance.by)
+            && validate_patch(rule, &serde_json::json!({ "value": r.value })).is_ok()
+    });
+    Ok(current)
+}
+
+// v4 Task 5 (ruling V5)
+/// The day-1 rules of a room founded from `home`, unappended, caused by
+/// its `room.started`: each rule the seed writes ([`seed_rule_events`]),
+/// then `economy` ([`v3_economy_event`]); a rule whose current version in
+/// `home` was voted (or set by the world desk) is copied instead, v1 by
+/// `system/founding` via [`INHERITED_VIA`], evidence that version's event
+/// id. `population` and `population_max` always seed (R18). A rule the new
+/// room would not seed is not copied.
+pub(crate) fn founded_rule_events(
+    engine: &Engine,
+    home: &RoomId,
+    caused_by: &EventId,
+) -> Result<Vec<room_core::event::NewEvent>, EngineError> {
+    let from = inheritable(&engine.store.lock(), home)?;
+    let copy = |rule: &str| -> Option<EventKind> {
+        let (r, id) = from.get(rule)?;
+        Some(EventKind::RuleApplied(RuleApplied {
+            rule: rule.to_owned(),
+            from_version: None,
+            to_version: 1,
+            value: r.value.clone(),
+            provenance: Provenance {
+                by: By {
+                    kind: ByKind::System,
+                    id: "founding".into(),
+                    via: INHERITED_VIA.into(),
+                },
+                reason: format!(
+                    "the founders' room {home} holds this rule at v{} by {} via {}",
+                    r.to_version, r.provenance.by.id, r.provenance.by.via
+                ),
+                evidence: vec![id.to_string()],
+            },
+        }))
+    };
+    let mut out = vec![];
+    for (rule, value) in seed_values(engine, &engine.knobs) {
+        out.push(match copy(&rule) {
+            Some(body) => engine
+                .event(Actor::system("rules"), body)
+                .caused_by(caused_by.clone()),
+            None => seed_event(engine, rule, value, caused_by),
+        });
+    }
+    // `economy` as [`v3_economy_event`] writes it (only with wealth on and
+    // no such rule yet), or the origin's.
+    if engine.society.wealth {
+        match copy(ECONOMY_RULE) {
+            Some(body) => out.push(engine.event_now(Actor::system("rules"), body)),
+            None => out.extend(v3_economy_event(engine)?),
+        }
+    }
+    Ok(out)
 }

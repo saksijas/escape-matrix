@@ -130,7 +130,7 @@ pub const ACTS: &[&str] = &[
 // v4 Task 2 (v4 design §1, §12): ties between rooms.
 /// The acts of ties. They are in `propose_act`'s `act` list and description
 /// only in a room with neighbours on ([`propose_act_with_ties`]).
-pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room"]; // v4 Task 3: pay_room
+pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room", "endow"]; // v4 Task 3: pay_room; v4 Task 5: endow
 
 /// The sentences a room with neighbours on reads in `propose_act` for
 /// [`TIE_ACTS`] (v4 design §12). `window_days` is the offer's window.
@@ -142,7 +142,9 @@ pub fn tie_acts_text(window_days: u32) -> String {
          other (`to` is `<id>@<room>`), and each treasury can pay the other's (pay_room). \
          close_ties has `room`: the tie ends when it passes. \
          pay_room has `room` (a tied room), `amount` and `reason`: this treasury pays that \
-         room's treasury. " // v4 Task 3 (R-B)
+         room's treasury. \
+         endow has `founding` and `amount`: if that founding is founded, the treasury pays the \
+         new room's treasury that amount then (at most what it holds). " // v4 Task 3 (R-B); v4 Task 5 (R-B): endow after pay_room, Task 4's merge sentence goes between
     )
 }
 
@@ -770,7 +772,8 @@ pub fn definition(name: &str) -> Option<ToolDef> {
              what you pledge (0 up to your balance). A room costs 30 coins in all, destroyed; \
              nothing is charged until it is founded. It is founded at the next day start if \
              everyone named has joined and the pledges cover 30 coins; otherwise it lapses after \
-             2 days. The founders leave for the new room.",
+             2 days. The founders leave for the new room. The old room can give the new room \
+             coins from its treasury with the act endow.", // v4 Task 5
             object(
                 json!({
                     "name": {"type": "string", "maxLength": FOUND_NAME_MAX},

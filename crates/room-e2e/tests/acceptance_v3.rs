@@ -846,7 +846,7 @@ async fn acceptance_v3() {
     assert_eq!(born3.len(), 1);
     assert_eq!(born3[0].day, Some(1));
     assert_eq!(payload(born3[0])["birth_kind"], "immigrant");
-    // Departures for the founding are refilled (R13).
+    // Departures for the founding are refilled (R13), up to population (V4).
     let founders_left: Vec<&Event> = of(&r1, "persona.departed");
     assert_eq!(founders_left.len(), 2);
     let refills = r1
@@ -858,7 +858,9 @@ async fn acceptance_v3() {
                     .is_some_and(|c| founders_left.iter().any(|d| &d.id == c))
         })
         .count();
-    assert_eq!(refills, 2, "each departure refilled");
+    // v4 Task 5 (ruling V4): refilled only up to `population` (4): five
+    // lived (a chosen child on day 7), two left, one birth.
+    assert_eq!(refills, 1, "refilled up to population");
 
     // ---- Budget shares: 20/3 while three rooms live, 10 otherwise. ----
     let ended3 = of(&r3, "room.ended");
