@@ -266,6 +266,7 @@ async fn pages_render_a_db_holding_every_v4_kind() {
         EventKind::RoomEnded(RoomEnded {
             reason: StopReason::Merged,
             days: 1,
+            note: None,
         }),
     ];
     for body in bodies {

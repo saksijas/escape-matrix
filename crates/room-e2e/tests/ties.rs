@@ -453,6 +453,7 @@ async fn offer_to_a_room_that_ends_lapses() {
             EventKind::RoomEnded(RoomEnded {
                 reason: StopReason::Empty,
                 days: 2,
+                note: None,
             }),
         )
         .session(SessionId::new("room_2"));

@@ -78,6 +78,7 @@ pub fn all() -> Vec<EventKind> {
         K::RoomEnded(RoomEnded {
             reason: StopReason::Collapsed,
             days: 12,
+            note: None,
         }),
         K::DayStarted(DayStarted { day: 3 }),
         K::DayEnded(DayEnded {

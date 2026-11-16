@@ -445,3 +445,46 @@ fn release_batch(
     batch.push(resumed);
     Ok(batch)
 }
+
+// retire-room
+/// `room retire`: the operator ends one room for good. Appends
+/// `room.ended {reason: retired, days, note}` (operator) to that room's log
+/// and nothing else; the room never runs again and frees its `room_cap`
+/// slot. `days` is the room's days ended, as `Engine::record_ended` counts.
+/// One append; the CLI holds the room lock around it (a running `room run`
+/// could otherwise still append to the room). Refused, writing nothing: no
+/// such room, a room that has already ended, a blank reason.
+pub fn retire(
+    store: &mut Store,
+    room: &RoomId,
+    reason: &str,
+) -> Result<room_core::event::Event, EngineError> {
+    if store.room_row(room)?.is_none() {
+        return Err(EngineError::NoRoom(room.clone()));
+    }
+    if store.room_ended(room)? {
+        return Err(EngineError::Action(format!("{room} has already ended")));
+    }
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(EngineError::Action(
+            "retiring a room needs a --reason".into(),
+        ));
+    }
+    let days = match store.last_day(room)? {
+        None => 0,
+        Some((d, true)) => d,
+        Some((d, false)) => d - 1,
+    };
+    let new = store
+        .new_event(
+            Actor::operator(),
+            EventKind::RoomEnded(room_core::kinds::RoomEnded {
+                reason: room_core::kinds::StopReason::Retired,
+                days,
+                note: Some(reason.to_owned()),
+            }),
+        )
+        .session(SessionId::new(room.as_str()));
+    Ok(store.append(new)?)
+}

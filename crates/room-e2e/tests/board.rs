@@ -384,6 +384,7 @@ async fn board_between_tied_rooms() {
             EventKind::RoomEnded(RoomEnded {
                 reason: StopReason::Empty,
                 days: 4,
+                note: None,
             }),
         )
         .session(SessionId::new("room_2"));

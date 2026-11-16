@@ -65,7 +65,11 @@ fn ended(s: &mut Store, room: &str, reason: StopReason) {
         s,
         room,
         4,
-        EventKind::RoomEnded(RoomEnded { reason, days: 4 }),
+        EventKind::RoomEnded(RoomEnded {
+            reason,
+            days: 4,
+            note: None,
+        }),
     );
 }
 

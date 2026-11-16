@@ -155,6 +155,7 @@ fn smoke(h: &mut Harness) -> RoomId {
         EventKind::RoomEnded(RoomEnded {
             reason: StopReason::MaxDays,
             days: 1,
+            note: None,
         }),
     );
     room
