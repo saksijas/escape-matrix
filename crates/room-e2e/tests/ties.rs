@@ -275,7 +275,9 @@ async fn offer_lapses() {
     assert!(seen.contains(&3) && seen.contains(&4), "{seen:?}");
     assert!(seen.iter().all(|d| (2..=5).contains(d)), "{seen:?}");
     assert!(
-        room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2")).is_none()
+        room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2"))
+            .unwrap()
+            .is_none()
     );
     replay_all(&h, &["room_1", "room_2"]);
 }
@@ -304,10 +306,11 @@ async fn offer_and_counter_open_one_tie() {
         common::two_halves_are_one_transaction(&h.store, "ties.opened", "tie_id"),
         1
     );
-    let tie = room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2"));
+    let tie =
+        room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2")).unwrap();
     assert_eq!(tie.as_deref(), p1["tie_id"].as_str());
     assert_eq!(
-        room_engine::ties::tied(&h.store, &RoomId::new("room_2"), &RoomId::new("room_1")),
+        room_engine::ties::tied(&h.store, &RoomId::new("room_2"), &RoomId::new("room_1")).unwrap(),
         tie
     );
     assert!(of_kind(&r1, "ties.lapsed").is_empty());
@@ -361,7 +364,9 @@ async fn offers_in_the_same_beat_open_once() {
     let opened = payload(of_kind(&r1, "ties.opened")[0]);
     assert_eq!(opened["offers"].as_array().unwrap().len(), 1);
     assert!(
-        room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2")).is_some()
+        room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2"))
+            .unwrap()
+            .is_some()
     );
     replay_all(&h, &["room_1", "room_2"]);
     h.assert_db_artifact();
@@ -414,6 +419,7 @@ async fn close_then_reopen() {
     assert_eq!(of_kind(&r1, "ties.offered").len(), 2);
     assert_eq!(
         room_engine::ties::tied(&h.store, &RoomId::new("room_1"), &RoomId::new("room_2"))
+            .unwrap()
             .as_deref(),
         t2["tie_id"].as_str()
     );

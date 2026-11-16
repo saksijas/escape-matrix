@@ -1,0 +1,402 @@
+{
+  "common": [
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "judge",
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "judge",
+          "arguments": {
+            "verdict": "evolving",
+            "reason": "It still moves."
+          }
+        }
+      ]
+    },
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "reflect",
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "reflect",
+          "arguments": {
+            "memories": [
+              {
+                "kind": "episodic",
+                "text": "The room met again.",
+                "importance": 5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "persona": "*",
+      "day": "*",
+      "round": "*",
+      "slot": "*",
+      "kind": "mutate",
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "mutate",
+          "arguments": {
+            "text": "I believe that waiting is a kind of courage."
+          }
+        }
+      ]
+    },
+    {
+      "key": "*",
+      "text": "I am here."
+    }
+  ],
+  "coins": {
+    "room_1": [
+      {
+        "persona": "moderator",
+        "day": 1,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "open_ties",
+              "terms": {
+                "room": "room_2"
+              },
+              "why": "So be it."
+            }
+          },
+          {
+            "name": "lend",
+            "arguments": {
+              "to": "cfo",
+              "amount": 2,
+              "due_day": 9,
+              "terms": "Back when you can."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "skeptic",
+        "day": 1,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "tax",
+              "terms": {
+                "rate": 0.5,
+                "from": "wealth",
+                "to": "treasury"
+              },
+              "why": "So be it."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "*",
+        "day": 1,
+        "round": 2,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0001",
+              "choice": "yes"
+            }
+          },
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0002",
+              "choice": "yes"
+            }
+          }
+        ]
+      },
+      {
+        "persona": "moderator",
+        "day": 2,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "cfo@room_2",
+              "amount": 1,
+              "memo": "hello"
+            }
+          },
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "cfo@room_9",
+              "amount": 1
+            }
+          },
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "nobody@room_2",
+              "amount": 1
+            }
+          },
+          {
+            "name": "lend",
+            "arguments": {
+              "to": "optimist@room_2",
+              "amount": 2,
+              "due_day": 3,
+              "terms": "Short."
+            }
+          },
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "pay_room",
+              "terms": {
+                "room": "room_2",
+                "amount": 5,
+                "reason": "A gift."
+              },
+              "why": "So be it."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "skeptic",
+        "day": 2,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "lend",
+            "arguments": {
+              "to": "moderator@room_2",
+              "amount": 2,
+              "due_day": 6,
+              "terms": "Pay me back."
+            }
+          },
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "pay_room",
+              "terms": {
+                "room": "room_2",
+                "amount": 14,
+                "reason": "More."
+              },
+              "why": "So be it."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "cfo",
+        "day": 2,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "ask_to_join",
+            "arguments": {
+              "room": "room_2",
+              "letter": "I keep the books. I would like to keep yours."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "*",
+        "day": 2,
+        "round": 2,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0004",
+              "choice": "yes"
+            }
+          },
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0005",
+              "choice": "yes"
+            }
+          }
+        ]
+      }
+    ],
+    "room_2": [
+      {
+        "persona": "moderator",
+        "day": 1,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "open_ties",
+              "terms": {
+                "room": "room_1"
+              },
+              "why": "So be it."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "*",
+        "day": 1,
+        "round": 2,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0003",
+              "choice": "yes"
+            }
+          }
+        ]
+      },
+      {
+        "persona": "moderator",
+        "day": 3,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "admit",
+              "terms": {
+                "petition": "petition_0001"
+              },
+              "why": "So be it."
+            }
+          },
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "skeptic@room_1",
+              "amount": 2,
+              "memo": "Repaid."
+            }
+          }
+        ]
+      },
+      {
+        "persona": "*",
+        "day": 3,
+        "round": 2,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "vote",
+            "arguments": {
+              "vote_id": "vote_0006",
+              "choice": "yes"
+            }
+          }
+        ]
+      },
+      {
+        "persona": "cfo.2",
+        "day": 4,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "moderator@room_1",
+              "amount": 2,
+              "memo": "My old loan."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "off": {
+    "room_1": [
+      {
+        "persona": "moderator",
+        "day": 1,
+        "round": 1,
+        "slot": "*",
+        "kind": "turn",
+        "text": "I speak.",
+        "tool_calls": [
+          {
+            "name": "propose_act",
+            "arguments": {
+              "act": "pay_room",
+              "terms": {
+                "room": "room_2",
+                "amount": 1,
+                "reason": "A gift."
+              },
+              "why": "So be it."
+            }
+          },
+          {
+            "name": "pay",
+            "arguments": {
+              "to": "cfo@room_2",
+              "amount": 1
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -137,10 +137,27 @@ impl State {
     }
 }
 
-/// The open tie between `a` and `b`, if any.
-pub fn tied(store: &Store, a: &RoomId, b: &RoomId) -> Option<TieId> {
-    let state = State::read(store).ok()?;
-    state.tie(a, b).map(|o| o.tie_id.clone())
+/// The open tie between `a` and `b`, if any. v4 Task 3: a store error is
+/// an error, not "no tie".
+pub fn tied(store: &Store, a: &RoomId, b: &RoomId) -> Result<Option<TieId>, StoreError> {
+    let state = State::read(store)?;
+    Ok(state.tie(a, b).map(|o| o.tie_id.clone()))
+}
+
+// v4 Task 3 (Task 2 review): a tie to a room that later ended stays open
+// in the log; every move across a tie also needs the other room living.
+/// The open tie between `me` and `other` while `other` is a living room
+/// other than `me`: what a board post, a payment or a loan across a tie
+/// and `pay_room` need.
+pub fn tied_living(
+    store: &Store,
+    me: &RoomId,
+    other: &RoomId,
+) -> Result<Option<TieId>, StoreError> {
+    if me == other || !store.living_room_ids()?.contains(other) {
+        return Ok(None);
+    }
+    tied(store, me, other)
 }
 
 /// Every open tie of `room`, oldest first.

@@ -570,7 +570,9 @@ pub async fn take_turn(
             .cloned()
             .collect()
     };
-    let tool_specs = crate::tools::turn_schemas(&turn_tools, engine.society.neighbours); // v4 Task 2
+    // v4 Task 3 (R-C): write_board for residents while neighbours is on.
+    let turn_tools = crate::tools::turn_tools(turn_tools, engine.society.neighbours, guest);
+    let tool_specs = crate::tools::turn_schemas(&turn_tools, engine.society.neighbours && !guest); // v4 Task 2; v4 Task 3: not for a guest
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
     // v0 Task 7: retrieval, one `memory.accessed` per injected memory.
@@ -730,6 +732,8 @@ pub async fn take_turn(
         crate::envoys::offer_lines(engine, persona_id)?
     };
     let neighbours = crate::society::neighbours_block(engine)?; // v3 Task 6
+    // v4 Task 3: the boards of this room's ties, since this seat's last turn.
+    let neighbours = crate::board::with_posts(engine, seat, seq_of(&requested), neighbours)?;
     // v1 Task 4: the room's latest commons notes (v1 Task 5: read above).
     let prompt = build_prompt(&PromptInput {
         persona_id: persona_id.clone(),
@@ -880,6 +884,28 @@ pub async fn take_turn(
                                     cap(&call.name)
                                 )
                             }),
+                            untrusted: false,
+                            error: None,
+                        }),
+                    )
+                    .turn(turn_id.clone())
+                    .caused_by(called.id),
+            )?;
+            tool_call_ids.push(call_id);
+            continue;
+        }
+        // v4 Task 3: write_board where there are no neighbours is a plain
+        // answer (it is not offered there), not an escape attempt.
+        if !guest && !engine.society.neighbours && call.name == room_tools::tools::WRITE_BOARD {
+            engine.append(
+                engine
+                    .event_now(
+                        Actor::system(GATEWAY_ACTOR),
+                        EventKind::ToolResult(ToolResult {
+                            call_id: call_id.clone(),
+                            tool: call.name.clone(),
+                            outcome: room_core::kinds::ToolOutcome::Failed,
+                            result: json!({ "message": crate::board::NOTHING_POSTED_OFF }),
                             untrusted: false,
                             error: None,
                         }),
@@ -1122,6 +1148,18 @@ pub async fn take_turn(
                     called: &called.id,
                 };
                 crate::moves::ask_to_join(engine, &site, args)?
+            }
+            // v4 Task 3: a post on a board two tied rooms share.
+            (GatewayOutcome::Deferred, Some(args))
+                if call.name == room_tools::tools::WRITE_BOARD =>
+            {
+                let site = CallSite {
+                    persona: persona_id,
+                    actor: &actor,
+                    turn_id: &turn_id,
+                    called: &called.id,
+                };
+                crate::board::write(engine, &site, args)?
             }
             // v1 Task 4: the note is written here, so the result names it.
             (GatewayOutcome::Deferred, Some(args)) if call.name == NOTE_COMMONS => {

@@ -130,7 +130,7 @@ pub const ACTS: &[&str] = &[
 // v4 Task 2 (v4 design §1, §12): ties between rooms.
 /// The acts of ties. They are in `propose_act`'s `act` list and description
 /// only in a room with neighbours on ([`propose_act_with_ties`]).
-pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties"];
+pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties", "pay_room"]; // v4 Task 3: pay_room
 
 /// The sentences a room with neighbours on reads in `propose_act` for
 /// [`TIE_ACTS`] (v4 design §12). `window_days` is the offer's window.
@@ -140,9 +140,21 @@ pub fn tie_acts_text(window_days: u32) -> String {
          open_ties naming this room within {window_days} of this room's days, the two rooms are \
          tied: they share a board (write_board), their residents can pay and lend to each \
          other (`to` is `<id>@<room>`), and each treasury can pay the other's (pay_room). \
-         close_ties has `room`: the tie ends when it passes. "
+         close_ties has `room`: the tie ends when it passes. \
+         pay_room has `room` (a tied room), `amount` and `reason`: this treasury pays that \
+         room's treasury. " // v4 Task 3 (R-B)
     )
 }
+
+// v4 Task 3 (v4 design §1, §12): the board two tied rooms share.
+/// Write on the board this room shares with a tied room. Offered only in a
+/// room with neighbours on, to residents (not a guest tool).
+pub const WRITE_BOARD: &str = "write_board";
+/// The only argument names `write_board` takes.
+pub const WRITE_BOARD_KEYS: &[&str] = &["room", "text"];
+/// The sentence `pay` and `lend` gain in a room with neighbours on.
+pub const TIED_PAY_TEXT: &str =
+    "In a room with ties, `to` can be a resident of a tied room, written `<id>@<room>`.";
 
 /// The marker in `propose_act`'s description before which a later task's
 /// sentences go.
@@ -303,6 +315,8 @@ pub const REGISTRY: &[&str] = &[
     JOIN_FOUNDING,
     // v3.2 Task 2
     CLAIM_WORK,
+    // v4 Task 3
+    WRITE_BOARD,
 ];
 
 // Chronicler
@@ -801,6 +815,20 @@ pub fn definition(name: &str) -> Option<ToolDef> {
                 &["what", "where", "price"],
             ),
         ),
+        // v4 Task 3 (v4 design §12)
+        WRITE_BOARD => (
+            WRITE_BOARD,
+            "Write on the board this room shares with a tied room: `room` is that room's id, \
+             `text` 1 to 500 characters on one line. Residents of both rooms read it. One post \
+             a beat.",
+            object(
+                json!({
+                    "room": {"type": "string"},
+                    "text": {"type": "string", "maxLength": 500},
+                }),
+                &["room", "text"],
+            ),
+        ),
         _ => return None,
     };
     Some(ToolDef {
@@ -867,6 +895,7 @@ pub fn example(name: &str) -> &'static str {
         }
         // v3.2 Task 2
         CLAIM_WORK => r#"{"what": "…", "where": "note_…", "price": 5}"#,
+        WRITE_BOARD => r#"{"room": "<room id>", "text": "…"}"#, // v4 Task 3
         _ => "{}",
     }
 }

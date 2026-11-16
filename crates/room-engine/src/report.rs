@@ -1935,8 +1935,12 @@ pub fn wealth_section(
         .into_iter()
         .filter(&before_end) // v3 Task 11
         .collect();
-    let repaid: BTreeSet<String> = loans
-        .iter()
+    // v4 Task 3: a loan follows its parties; its `loan.repaid` is in the
+    // lender's current log, which may be another room's.
+    let repaid: BTreeSet<String> = store
+        .society_events(&["loan.repaid"], None)?
+        .into_iter()
+        .filter(&before_end)
         .filter_map(|e| match &e.body {
             EventKind::LoanRepaid(r) => Some(r.loan_id.clone()),
             _ => None,

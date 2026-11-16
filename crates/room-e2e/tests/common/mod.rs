@@ -714,6 +714,13 @@ pub fn two_halves_are_one_transaction(store: &room_store::Store, kind: &str, key
             continue;
         }
         let payload = serde_json::to_value(&e.body).unwrap()["payload"].clone();
+        // v4 Task 3: a coin move within one room (no `side`) is one fact,
+        // not a pair of halves.
+        if matches!(kind, "wealth.paid" | "loan.made" | "loan.repaid")
+            && payload.get("side").is_none()
+        {
+            continue;
+        }
         let k = payload
             .get(key)
             .unwrap_or_else(|| panic!("{kind} (seq {}) has no `{key}`", e.seq))

@@ -83,6 +83,10 @@ fn act_example(act: &str) -> &'static str {
         // v4 Task 2
         "open_ties" => r#"{"act": "open_ties", "terms": {"room": "<room id>"}}"#,
         "close_ties" => r#"{"act": "close_ties", "terms": {"room": "<room id>"}}"#,
+        // v4 Task 3
+        "pay_room" => {
+            r#"{"act": "pay_room", "terms": {"room": "<room id>", "amount": 5, "reason": "…"}}"#
+        }
         _ => "",
     }
 }
@@ -366,11 +370,18 @@ pub(crate) fn check(
         // v4 Task 2: ties.
         Act::OpenTies { room } => crate::ties::check_open(engine, room)?,
         Act::CloseTies { room } => crate::ties::check_close(engine, room)?,
-        // v4 Task 1: the other acts between rooms are built by Tasks 3-5;
+        // v4 Task 3: tied, living, 1..=treasury now and at the close.
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => match crate::between::check_pay_room(engine, room, *amount)? {
+            Ok(()) => reason_ok(reason),
+            Err(e) => Err(e),
+        },
+        // v4 Task 1: the other acts between rooms are built by Tasks 4-5;
         // until then they are not offered and never pass a check.
-        Act::PayRoom { .. } | Act::Merge { .. } | Act::Endow { .. } => {
-            Err(NOT_AVAILABLE.to_owned())
-        }
+        Act::Merge { .. } | Act::Endow { .. } => Err(NOT_AVAILABLE.to_owned()),
     })
 }
 
@@ -417,8 +428,14 @@ fn apply(
         // v4 Task 2
         Act::OpenTies { room } => crate::ties::open(engine, vote_id, room, cause),
         Act::CloseTies { room } => crate::ties::close(engine, vote_id, room, cause),
-        // v4 Task 1: carried out from Tasks 3-5.
-        Act::PayRoom { .. } | Act::Merge { .. } | Act::Endow { .. } => Ok(()),
+        // v4 Task 3
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => crate::between::pay_room(engine, room, *amount, reason.trim(), cause),
+        // v4 Task 1: carried out from Tasks 4-5.
+        Act::Merge { .. } | Act::Endow { .. } => Ok(()),
     }
 }
 
@@ -470,10 +487,13 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
                 EventKind::TiesOffered(_) | EventKind::TiesOpened(_) | EventKind::TiesClosed(_)
             )
         }),
-        // v4 Task 1: Tasks 3-5 give each its own test.
-        Act::PayRoom { .. }
-        | Act::Merge { .. }
-        | Act::Endow { .. } => true,
+        // v4 Task 3: the treasury halves caused by the pass.
+        Act::PayRoom { .. } => today
+            .iter()
+            .filter(by_passed)
+            .any(|e| matches!(e.body, EventKind::WealthPaid(_))),
+        // v4 Task 1: Tasks 4-5 give each its own test.
+        Act::Merge { .. } | Act::Endow { .. } => true,
     }
 }
 
@@ -743,7 +763,15 @@ pub(crate) fn vote_text(
         // v4 Task 1: worded by Tasks 2-5.
         Act::OpenTies { room } => format!("offering ties to {room}"),
         Act::CloseTies { room } => format!("closing ties with {room}"),
-        Act::PayRoom { room, amount, .. } => format!("paying {room} {amount} coins"),
+        // v4 Task 3
+        Act::PayRoom {
+            room,
+            amount,
+            reason,
+        } => format!(
+            "paying {room}'s treasury {amount} coins from this treasury: {}",
+            one_line(&cap(reason))
+        ),
         Act::Merge { room } => format!("merging with {room}"),
         Act::Endow { founding, amount } => format!("endowing {founding} with {amount} coins"),
     };
