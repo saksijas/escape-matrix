@@ -1,6 +1,6 @@
 # escape-matrix clone-mind-training: rotation (clone room)
 
-Status: draft for approval · 2026-11-16
+Status: approved approach (guest retreats); builder-check answers in §5.6 · 2026-11-16
 
 ## 1. Intent
 
@@ -155,11 +155,42 @@ partner returns.
 - `experiments/clone-room/analysis.sql` stays the outside join with
   `latents.json`.
 
+### 5.6 Answers after the builder check (2026-11-16)
+
+1. **Clones change in pair rooms, not only remember** (Claude's call, from
+   Mustafa's "evolve, measure drift"). A guest in a pair room gets the
+   full end of day: reflection with philosophy rewrite and wish, forced
+   mutation, distillation, trust decay, all written to the home log (the
+   envoy `memories_only` path stays as it is for envoys).
+   **One timeline of days** (Claude's call): a pair phase that starts
+   after home day D runs pair days D+1 … D+`pair_days`, and the home
+   resumes at D+`pair_days`+1. Memories, versions and relationship views
+   carry those day numbers, so `analysis.sql` orders them correctly.
+2. **Caps (Mustafa):** `clones.toml` `usd_per_day = 15`, `weekly_usd_cap =
+   30`, `usd_per_room_day = 5`, soft cap `cost_pressure_usd_per_day = 3.5`
+   (4 rooms × 3.5 ≤ 15). Set 2026-11-16. Estimated total for the rotation
+   $10–15.
+3. **Deaths are accepted losses** (Claude's call, design option c). The
+   schedule is computed once; no refill, no newcomer (births are off, the
+   seed library is fully seated). Retirement stays possible
+   (`stagnation_days = 30`, Mustafa). A skipped pair is recorded.
+4. **Reports** (Claude's call): pair rooms get a code-only daily report
+   (no chronicler, no supervisor call). The home's first report after a
+   pair phase carries `## Rotation` for that phase, including the
+   end-of-pair-phase table.
+5. **No restarts** (Claude's call): pair rooms open inside the running
+   `room run --config clones.toml` through the founding channel; they do
+   not count against `room_cap`, and an ended pair room holds no slot.
+   The clone room moves from `room resume --room-id clones_group` to
+   `room run --config clones.toml` once this ships.
+
 ## 6. Left to the builder
 
 Event payload shapes, how the guest seat is generalised (envoy vs
 retreat), pair-room id format details, how "waiting" is implemented in
-the home day loop, the exact silence test, report wording, and whether
-pair rooms count against `room_cap` (they must not block the rotation:
-the builder picks between raising `clones.toml`'s cap and exempting
-them).
+the home day loop, the exact silence test and report wording.
+
+**Merge stance:** this branch (`clone-mind-training`) may or may not merge
+to `main`. Everything is off unless a config has `[rotation]`; with it
+absent, every existing room (and every committed E2E artifact) is
+byte-identical.
