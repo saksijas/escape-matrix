@@ -901,3 +901,87 @@ async fn merge_survives_restart() {
         replay_all(&h, &["room_1", "room_2", "room_3"]);
     }
 }
+
+// v4 review fix
+/// Task 4 follow-up: the absorbed room's wind-down also lapses what it
+/// started and can no longer finish: its envoy sent and not arrived
+/// (`envoy.lapsed`), and its own live offers to tie and to merge with
+/// other rooms (`ties.lapsed`, `merge.lapsed`), each caused by its
+/// `merge.agreed`, reason `room_2 merged into room_1`. The envoy never
+/// arrives in room_3 afterwards.
+///
+/// Ways it can fail: an envoy of a room that has ended arriving as a
+/// guest; an offer of an ended room left live (accepted later, or listed
+/// to room_3); the agreed merge's own offer lapsed; a lapse written twice
+/// on a resume.
+#[tokio::test]
+async fn merge_wind_down_lapses_what_it_started() {
+    use room_core::event::Actor;
+    use room_core::id::VoteId;
+    use room_core::kinds::{EnvoySent, MergeOffered, TiesOffered};
+
+    let (mut h, ends) = run("merge_wind_down", "main", &three_rooms(), 2).await;
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    assert_eq!(one(&r2, "merge.agreed").day, Some(2));
+    let room_3 = RoomId::new("room_3");
+    let injected = [
+        EventKind::EnvoySent(EnvoySent {
+            envoy_id: "envoy_test".into(),
+            vote_id: VoteId::new("vote_envoy_test"),
+            persona: room_core::id::PersonaId::new("cfo"),
+            to_room: room_3.clone(),
+        }),
+        EventKind::TiesOffered(TiesOffered {
+            offer_id: "offer_tie_test".into(),
+            vote_id: VoteId::new("vote_tie_test"),
+            room: room_3.clone(),
+            day: 2,
+        }),
+        EventKind::MergeOffered(MergeOffered {
+            offer_id: "offer_merge_test".into(),
+            vote_id: VoteId::new("vote_merge_test"),
+            room: room_3.clone(),
+            day: 2,
+        }),
+    ];
+    for body in injected {
+        let new = h
+            .store
+            .new_event(Actor::system("test"), body)
+            .session(SessionId::new("room_2"))
+            .day(2);
+        h.store.append(new).unwrap();
+    }
+    let rooms = three_rooms();
+    let ends = resume(&h, "main", &rooms[1..2], 1).await;
+    assert_eq!(outcome(&ends, "room_2"), DayOutcome::Merged);
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    let agreed = one(&r2, "merge.agreed");
+    let merged = one(&r2, "room.merged");
+    let reason = "room_2 merged into room_1";
+    for (kind, key, id) in [
+        ("envoy.lapsed", "vote_id", "vote_envoy_test"),
+        ("ties.lapsed", "offer_id", "offer_tie_test"),
+        ("merge.lapsed", "offer_id", "offer_merge_test"),
+    ] {
+        let e = one(&r2, kind);
+        assert_eq!(payload(e)[key], id, "{kind}");
+        assert_eq!(payload(e)["reason"], reason, "{kind}");
+        assert_eq!(e.caused_by.as_ref(), Some(&agreed.id), "{kind}");
+        assert!(e.seq < merged.seq, "{kind}");
+    }
+    assert!(
+        !room_engine::ties::incoming_offers(&h.store, &room_3)
+            .unwrap()
+            .iter()
+            .any(|o| o.offer_id == "offer_tie_test")
+    );
+    // room_3's next day start: the envoy does not arrive.
+    let ends = resume(&h, "main", &rooms[2..], 1).await;
+    assert_eq!(outcome(&ends, "room_3"), DayOutcome::Completed);
+    drop(ends);
+    assert!(of_kind(&log(&h, "room_3"), "envoy.arrived").is_empty());
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
+}

@@ -1025,31 +1025,85 @@ const NOT_INHERITED: &[&str] = &["population", "population_max"];
 
 // v4 Task 5 (ruling V5)
 /// Whether a version made `by` was the room's choice (or the world's), so it
-/// travels with the founders: a vote, the world desk, or the mirror of a
-/// vote (the stagnation window stays one number).
-fn travels(by: &By) -> bool {
+/// travels with the founders: a vote, or the world desk. (v4 review fix: or
+/// a rule this room itself inherited, so a voted rule travels on to a
+/// room founded from a founded room.)
+fn chosen(by: &By) -> bool {
     matches!(
         (&by.kind, by.id.as_str(), by.via.as_str()),
         (ByKind::Persona, _, "vote")
             | (ByKind::System, "world", _)
-            | (ByKind::System, "rules", "mirror")
+            | (ByKind::System, "founding", INHERITED_VIA)
     )
 }
 
+// v4 review fix
+/// One current rule of the origin that travels: its current version, that
+/// event's id, and the id of the version that made it travel when that is
+/// another (the vote under a mirror, the world desk under a stipend end,
+/// the window rule beside it).
+struct Travelling {
+    applied: RuleApplied,
+    id: EventId,
+    because: Option<String>,
+}
+
+// v4 review fix
+/// Whether `rule`'s current version `r` travels (`None`: it does not), and
+/// the version that decides it when it is not `r` itself:
+///
+/// - a [`chosen`] version travels;
+/// - the mirror of the stagnation window ([`mirror_window`]) travels only
+///   when the version it mirrors (its evidence) was [`chosen`]: the mirror
+///   of a system switch (`stagnation_30_days`) is not a vote;
+/// - `economy` under the one-time stipend end (`system/config` via
+///   [`STIPEND_VIA`]) travels when the version under it was [`chosen`] (a
+///   world desk price): the current value, its `income_ends` with it.
+fn decides(
+    rule: &str,
+    r: &RuleApplied,
+    by_id: &std::collections::BTreeMap<String, By>,
+    under: Option<&(By, String)>,
+) -> Option<Option<String>> {
+    let by = &r.provenance.by;
+    if chosen(by) {
+        return Some(None);
+    }
+    let system = |id: &str, via: &str| by.kind == ByKind::System && by.id == id && by.via == via;
+    if system("rules", "mirror") {
+        let source = r.provenance.evidence.first()?;
+        return chosen(by_id.get(source)?).then(|| Some(source.clone()));
+    }
+    if rule == ECONOMY_RULE && system("config", STIPEND_VIA) {
+        let (src, id) = under?;
+        return chosen(src).then(|| Some(id.clone()));
+    }
+    None
+}
+
 // v4 Task 5 (ruling V5)
-/// The origin's current rules that travel: rule → (its current
-/// `rule.applied`, that event's id), read from `home`'s log.
+/// The origin's current rules that travel ([`decides`]), read from
+/// `home`'s log. (v4 review fix: the stagnation window travels as one
+/// number: when one of [`WINDOW_RULES`] travels, the other is copied
+/// beside it at its current value, which the origin keeps equal.)
 fn inheritable(
     store: &Store,
     home: &RoomId,
-) -> Result<std::collections::BTreeMap<String, (RuleApplied, EventId)>, EngineError> {
-    let mut current: std::collections::BTreeMap<String, (RuleApplied, EventId)> =
-        std::collections::BTreeMap::new();
+) -> Result<std::collections::BTreeMap<String, Travelling>, EngineError> {
+    use std::collections::BTreeMap;
+    let mut current: BTreeMap<String, (RuleApplied, EventId)> = BTreeMap::new();
+    // v4 review fix: the version under each current one, and every
+    // version's `by` by event id, for [`decides`].
+    let mut under: BTreeMap<String, (By, String)> = BTreeMap::new();
+    let mut by_id: BTreeMap<String, By> = BTreeMap::new();
     let mut retired: BTreeSet<String> = BTreeSet::new();
     for e in store.society_events(&["rule.applied", "rule.retired"], Some(home))? {
         match e.body {
             EventKind::RuleApplied(r) => {
-                current.insert(r.rule.clone(), (r, e.id));
+                by_id.insert(e.id.to_string(), r.provenance.by.clone());
+                if let Some((prev, prev_id)) = current.insert(r.rule.clone(), (r, e.id)) {
+                    under.insert(prev.rule.clone(), (prev.provenance.by, prev_id.to_string()));
+                }
             }
             EventKind::RuleRetired(r) => {
                 retired.insert(r.rule);
@@ -1060,10 +1114,50 @@ fn inheritable(
     current.retain(|rule, (r, _)| {
         !retired.contains(rule)
             && !NOT_INHERITED.contains(&rule.as_str())
-            && travels(&r.provenance.by)
             && validate_patch(rule, &serde_json::json!({ "value": r.value })).is_ok()
     });
-    Ok(current)
+    let mut out: BTreeMap<String, Travelling> = BTreeMap::new();
+    for (rule, (r, id)) in &current {
+        if let Some(because) = decides(rule, r, &by_id, under.get(rule)) {
+            out.insert(
+                rule.clone(),
+                Travelling {
+                    applied: r.clone(),
+                    id: id.clone(),
+                    because,
+                },
+            );
+        }
+    }
+    // v4 review fix: one window.
+    let (scalar, object) = WINDOW_RULES;
+    for (have, other) in [(scalar, object), (object, scalar)] {
+        if let (Some(t), None, Some((r, id))) = (out.get(have), out.get(other), current.get(other))
+        {
+            let because = Some(t.id.to_string());
+            out.insert(
+                other.to_owned(),
+                Travelling {
+                    applied: r.clone(),
+                    id: id.clone(),
+                    because,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+// v4 review fix
+/// `income_ends`, a day of the origin's own count, as a day of the new
+/// room's (whose day 1 is the origin's `origin_day`): a day already
+/// reached is day 1 (no income), a later one keeps its days to go.
+pub fn rebase_income_ends(income_ends: u32, origin_day: u32) -> u32 {
+    if income_ends <= origin_day {
+        1
+    } else {
+        1 + (income_ends - origin_day)
+    }
 }
 
 // v4 Task 5 (ruling V5)
@@ -1080,24 +1174,50 @@ pub(crate) fn founded_rule_events(
     caused_by: &EventId,
 ) -> Result<Vec<room_core::event::NewEvent>, EngineError> {
     let from = inheritable(&engine.store.lock(), home)?;
+    // v4 review fix: the origin's day at the founding (its `room.founded`),
+    // the day the new room's day 1 begins.
+    let origin_day = founded_day(&engine.store.lock(), &engine.room_id)?;
     let copy = |rule: &str| -> Option<EventKind> {
-        let (r, id) = from.get(rule)?;
+        let t = from.get(rule)?;
+        let r = &t.applied;
+        let mut value = r.value.clone();
+        let mut reason = format!(
+            "the founders' room {home} holds this rule at v{} by {} via {}",
+            r.to_version, r.provenance.by.id, r.provenance.by.via
+        );
+        // v4 review fix: the version that made it travel, when another.
+        let mut evidence = vec![t.id.to_string()];
+        if let Some(because) = &t.because {
+            evidence.push(because.clone());
+            reason.push_str(&format!(", which follows {because}"));
+        }
+        // v4 review fix: `income_ends` is a day of the room's own count.
+        if rule == ECONOMY_RULE
+            && let Some(ends) = value
+                .get(INCOME_ENDS)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        {
+            let here = rebase_income_ends(ends, origin_day);
+            value[INCOME_ENDS] = Value::from(here);
+            reason.push_str(&format!(
+                "; {INCOME_ENDS} day {ends} of {home} (its day {origin_day} at the founding) \
+                 is day {here} here"
+            ));
+        }
         Some(EventKind::RuleApplied(RuleApplied {
             rule: rule.to_owned(),
             from_version: None,
             to_version: 1,
-            value: r.value.clone(),
+            value,
             provenance: Provenance {
                 by: By {
                     kind: ByKind::System,
                     id: "founding".into(),
                     via: INHERITED_VIA.into(),
                 },
-                reason: format!(
-                    "the founders' room {home} holds this rule at v{} by {} via {}",
-                    r.to_version, r.provenance.by.id, r.provenance.by.via
-                ),
-                evidence: vec![id.to_string()],
+                reason,
+                evidence,
             },
         }))
     };
@@ -1114,9 +1234,27 @@ pub(crate) fn founded_rule_events(
     // no such rule yet), or the origin's.
     if engine.society.wealth {
         match copy(ECONOMY_RULE) {
-            Some(body) => out.push(engine.event_now(Actor::system("rules"), body)),
+            // v4 review fix: caused by the `room.started`, as every other
+            // day-1 rule.
+            Some(body) => out.push(
+                engine
+                    .event_now(Actor::system("rules"), body)
+                    .caused_by(caused_by.clone()),
+            ),
             None => out.extend(v3_economy_event(engine)?),
         }
     }
     Ok(out)
+}
+
+// v4 review fix
+/// The origin's day at `room`'s founding: the day of the `room.founded`
+/// that names it (1 when there is none or it has no day).
+fn founded_day(store: &Store, room: &RoomId) -> Result<u32, EngineError> {
+    Ok(store
+        .society_events(&["room.founded"], None)?
+        .into_iter()
+        .find(|e| matches!(&e.body, EventKind::RoomFounded(f) if f.room == *room))
+        .and_then(|e| e.day)
+        .unwrap_or(1))
 }

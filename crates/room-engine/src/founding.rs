@@ -453,6 +453,19 @@ pub fn open_room(
         lapse(engine, order, reason, cause)?;
         return Ok(None);
     }
+    // v4 review fix: two foundings proposed with one name before either
+    // was founded both passed `found_room`'s check; the later one lapses
+    // here. (Checked at the founding, not by counting open proposals in
+    // `name_taken`: a proposal that never passes would hold the name.)
+    let taken = name_taken(&engine.store.lock(), &order.name)?;
+    if let Some(taken) = taken {
+        let reason = format!(
+            "a living room is already named \"{}\"",
+            one_line(&cap_str(&taken))
+        );
+        lapse(engine, order, reason, cause)?;
+        return Ok(None);
+    }
     let mut left: BTreeMap<PersonaId, i64> = BTreeMap::new();
     for p in &order.founders {
         let lives = engine

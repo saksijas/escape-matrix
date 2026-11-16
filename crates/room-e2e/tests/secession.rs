@@ -592,3 +592,443 @@ async fn voted_rules_travel_config_rules_seed() {
     drop(g);
     h.assert_replay_equal();
 }
+
+// ------------------------------------------------------- v4 review fix
+
+// v4 review fix
+/// A rule version in `room` made `by (kind, id, via)`, as the system or
+/// the vote path writes it; `cause` is its `caused_by`.
+fn applied(
+    h: &mut Harness,
+    room: &str,
+    rule: &str,
+    value: Value,
+    by: (ByKind, &str, &str),
+    evidence: Vec<String>,
+    cause: Option<EventId>,
+) -> EventId {
+    let (v, _) = h
+        .store
+        .current_rule(&RoomId::new(room), rule)
+        .unwrap()
+        .unwrap();
+    let body = EventKind::RuleApplied(RuleApplied {
+        rule: rule.into(),
+        from_version: Some(v),
+        to_version: v + 1,
+        value,
+        provenance: Provenance {
+            by: By {
+                kind: by.0,
+                id: by.1.into(),
+                via: by.2.into(),
+            },
+            reason: "test".into(),
+            evidence,
+        },
+    });
+    let mut new = h
+        .store
+        .new_event(Actor::system("rules"), body)
+        .session(SessionId::new(room));
+    if let Some(c) = cause {
+        new = new.caused_by(c);
+    }
+    h.store.append(new).unwrap().id
+}
+
+// v4 review fix
+/// `[world]` and `[persona]` for the focused founding scenarios below.
+fn window_cfg(stagnation_days: u32) -> OuterConfig {
+    room_e2e::with_seeds(room_e2e::mock_config_caps(
+        &format!(
+            "[world]\nroom_cap = 4\npopulation = 6\nrounds_per_day = 3\nmin_day_seconds = 0\n\
+             [persona]\nmutation_rate = 0.0\nstagnation_days = {stagnation_days}\n{ON}"
+        ),
+        75.0,
+        12.0,
+        5.0,
+    ))
+}
+
+// v4 review fix
+/// room_1 with six residents, started with `c`.
+fn origin(h: &Harness, g: &BudgetGate, c: &OuterConfig) -> Engine {
+    Engine::start_with_gate(
+        g.clone(),
+        c,
+        router(h, c, "endow", "room_1"),
+        Arc::new(room_e2e::NoSearch),
+        h.kill_switch(),
+        RoomSetup {
+            room_id: RoomId::new("room_1"),
+            rng_seed: room_rng_seed(BASE_SEED, 1),
+            seeds: library(SIX),
+            nudge: None,
+        },
+    )
+    .unwrap()
+}
+
+// v4 review fix
+/// `founders` of room_1 found `name` on room_1's `day`; the new room is
+/// started with `c`. Returns it (`None`: the founding lapsed).
+fn found(
+    h: &Harness,
+    g: &BudgetGate,
+    room_1: &mut Engine,
+    c: &OuterConfig,
+    (id, name, founders, day): (&str, &str, [&str; 2], u32),
+) -> Option<RoomId> {
+    room_1.day = day;
+    let cause = log(h, "room_1")[0].id.clone();
+    let order = FoundOrder {
+        founding_id: id.to_owned(),
+        name: name.to_owned(),
+        pitch: "A room that keeps a light on.".to_owned(),
+        founders: founders.iter().map(|p| PersonaId::new(*p)).collect(),
+        charges: std::collections::BTreeMap::new(),
+    };
+    let room = open_room(room_1, &order, &cause).unwrap()?;
+    drop(
+        Engine::found_with_gate(
+            g.clone(),
+            c,
+            router(h, c, "endow", room.as_str()),
+            Arc::new(room_e2e::NoSearch),
+            h.kill_switch(),
+            room.clone(),
+        )
+        .unwrap(),
+    );
+    Some(room)
+}
+
+fn economy_of(h: &Harness, room: &RoomId) -> room_engine::wealth::Economy {
+    room_engine::rules::get(&h.store, room, "economy").unwrap()
+}
+
+/// Review fix 1: `income_ends` is a day of the room's own count, so an
+/// inherited economy has it rebased to the new room's days: a day already
+/// past at the founding becomes day 1 (no income), a later one keeps the
+/// same number of days to go. Review fix 4: the inherited economy is
+/// caused by the new room's `room.started`, like every other day-1 rule.
+///
+/// Ways it can fail: the origin's day copied verbatim (income minted for
+/// days the origin no longer pays); off by one at the founding day; the
+/// rebase not stated in the reason; `caused_by` null.
+#[tokio::test]
+async fn inherited_income_ends_is_rebased() {
+    let mut h = Harness::new("secession_income_ends");
+    let c = window_cfg(9);
+    let g = gate(&h, &c);
+    let mut room_1 = origin(&h, &g, &c);
+    let (_, mut eco, _) = h
+        .store
+        .current_rule_by(&RoomId::new("room_1"), "economy")
+        .unwrap()
+        .unwrap();
+    eco["income_ends"] = json!(12);
+    voted(&mut h, "room_1", "economy", eco.clone());
+    // Founded on room_1's day 20: day 12 is past.
+    let r2 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &c,
+        ("found_a", "Lantern", ["cfo", "skeptic"], 20),
+    )
+    .unwrap();
+    let e2 = economy_of(&h, &r2);
+    assert_eq!(e2.income_ends, Some(1));
+    assert_eq!(e2.income_on(1), 0, "no income in the new room");
+    let ev = log(&h, r2.as_str());
+    let started = one_kind(&ev, "room.started");
+    let inherited = of_kind(&ev, "rule.applied")
+        .into_iter()
+        .find(|e| payload(e)["rule"] == "economy")
+        .unwrap();
+    assert_eq!(inherited.caused_by.as_ref(), Some(&started.id));
+    let reason = payload(inherited)["provenance"]["reason"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        reason.contains("income_ends day 12 of room_1 (its day 20 at the founding) is day 1 here"),
+        "{reason}"
+    );
+
+    // Day 25 of room_1, founded on its day 20: five more days, so day 6.
+    eco["income_ends"] = json!(25);
+    voted(&mut h, "room_1", "economy", eco.clone());
+    let r3 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &c,
+        ("found_b", "Harbour", ["moderator", "futurist"], 20),
+    )
+    .unwrap();
+    let e3 = economy_of(&h, &r3);
+    assert_eq!(e3.income_ends, Some(6));
+    assert_eq!((e3.income_on(5), e3.income_on(6)), (2, 0));
+    drop((room_1, g));
+    h.assert_replay_equal();
+}
+
+fn one_kind<'a>(ev: &'a [Event], kind: &str) -> &'a Event {
+    let all = of_kind(ev, kind);
+    assert_eq!(all.len(), 1, "{kind}");
+    all[0]
+}
+
+/// Review fix 2: a world-desk price under the one-time stipend end
+/// (`system/config via v3_2` on top of `system/world`) travels: the
+/// current value (with its `income_ends`, rebased) is copied.
+///
+/// Ways it can fail: the `v3_2` version taken as config (default prices
+/// in the new room); the version under it taken instead of the current
+/// value (the stipend end lost); a plain `v3_2` over a seed travelling.
+#[tokio::test]
+async fn world_price_under_stipend_end_travels() {
+    let mut h = Harness::new("secession_world_price");
+    let c = window_cfg(9);
+    let g = gate(&h, &c);
+    let mut room_1 = origin(&h, &g, &c);
+    let (_, mut eco, _) = h
+        .store
+        .current_rule_by(&RoomId::new("room_1"), "economy")
+        .unwrap()
+        .unwrap();
+    eco["web_search"] = json!(7);
+    let world = applied(
+        &mut h,
+        "room_1",
+        "economy",
+        eco.clone(),
+        (ByKind::System, "world", "desk"),
+        vec![],
+        None,
+    );
+    eco["income_ends"] = json!(8);
+    let stipend = applied(
+        &mut h,
+        "room_1",
+        "economy",
+        eco.clone(),
+        (ByKind::System, "config", "v3_2"),
+        vec![],
+        None,
+    );
+    let r2 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &c,
+        ("found_a", "Lantern", ["cfo", "skeptic"], 5),
+    )
+    .unwrap();
+    let (v, value, by) = h.store.current_rule_by(&r2, "economy").unwrap().unwrap();
+    assert_eq!(v, 1);
+    assert_eq!(by, ["system", "founding", "inherited"]);
+    assert_eq!(value["web_search"], 7, "the world desk's price");
+    assert_eq!(value["income_ends"], 4, "day 8 of room_1 on its day 5");
+    let ev = log(&h, r2.as_str());
+    let inherited = of_kind(&ev, "rule.applied")
+        .into_iter()
+        .find(|e| payload(e)["rule"] == "economy")
+        .unwrap();
+    assert_eq!(
+        payload(inherited)["provenance"]["evidence"],
+        json!([stipend.to_string(), world.to_string()])
+    );
+
+    // A stipend end over the config seed does not travel.
+    let mut h2 = Harness::new("secession_seed_price");
+    let g2 = gate(&h2, &c);
+    let mut room_1b = origin(&h2, &g2, &c);
+    let (_, mut eco, _) = h2
+        .store
+        .current_rule_by(&RoomId::new("room_1"), "economy")
+        .unwrap()
+        .unwrap();
+    eco["income_ends"] = json!(8);
+    applied(
+        &mut h2,
+        "room_1",
+        "economy",
+        eco,
+        (ByKind::System, "config", "v3_2"),
+        vec![],
+        None,
+    );
+    let r2 = found(
+        &h2,
+        &g2,
+        &mut room_1b,
+        &c,
+        ("found_a", "Lantern", ["cfo", "skeptic"], 5),
+    )
+    .unwrap();
+    let (_, _, by) = h2.store.current_rule_by(&r2, "economy").unwrap().unwrap();
+    assert_eq!(by, ["system", "rules", "v3_default"]);
+    drop((room_1, room_1b, g, g2));
+    h.assert_replay_equal();
+}
+
+/// Review fix 3: two foundings with the same name (trimmed, case-
+/// insensitive) both proposed before either was founded: the later one
+/// lapses at its founding, with the reason, and no one leaves.
+///
+/// Ways it can fail: both founded (two rooms with one name); the first
+/// one refused; the lapse unexplained; founders departed on a lapse.
+#[tokio::test]
+async fn same_name_founding_lapses() {
+    let h = Harness::new("secession_same_name");
+    let c = window_cfg(9);
+    let g = gate(&h, &c);
+    let mut room_1 = origin(&h, &g, &c);
+    let first = found(
+        &h,
+        &g,
+        &mut room_1,
+        &c,
+        ("found_a", "Lantern", ["cfo", "skeptic"], 2),
+    );
+    assert_eq!(first, Some(RoomId::new("room_2")));
+    let second = found(
+        &h,
+        &g,
+        &mut room_1,
+        &c,
+        ("found_b", " lantern ", ["moderator", "futurist"], 2),
+    );
+    assert_eq!(second, None);
+    let ev = log(&h, "room_1");
+    let lapsed = one_kind(&ev, "founding.lapsed");
+    assert_eq!(payload(lapsed)["founding_id"], "found_b");
+    assert_eq!(
+        payload(lapsed)["reason"],
+        "a living room is already named \"Lantern\""
+    );
+    assert_eq!(of_kind(&ev, "room.founded").len(), 1);
+    assert_eq!(of_kind(&ev, "persona.departed").len(), 2);
+    drop((room_1, g));
+    h.assert_replay_equal();
+}
+
+fn window(h: &Harness, room: &RoomId) -> (u64, u64, [String; 3], [String; 3]) {
+    let (_, scalar, by_s) = h
+        .store
+        .current_rule_by(room, "stagnation_days")
+        .unwrap()
+        .unwrap();
+    let (_, object, by_o) = h
+        .store
+        .current_rule_by(room, "stagnation")
+        .unwrap()
+        .unwrap();
+    (
+        scalar.as_u64().unwrap(),
+        object["days"].as_u64().unwrap(),
+        by_s,
+        by_o,
+    )
+}
+
+/// Review fix 5: the stagnation window is one number in a founded room.
+/// The `stagnation_days` mirror of a system switch (`stagnation_30_days`)
+/// is not a vote: both window rules seed from room.toml. A voted
+/// `stagnation` (its days unchanged, so no mirror) travels with the
+/// scalar beside it. The mirror of a vote travels.
+///
+/// Ways it can fail: the switch's mirror copied as if voted while the
+/// object seeds (two numbers); a voted object copied while the scalar
+/// seeds from a different room.toml; the mirror of a vote not copied.
+#[tokio::test]
+async fn founded_window_stays_one_number() {
+    let mut h = Harness::new("secession_window");
+    let c = window_cfg(5);
+    let g = gate(&h, &c);
+    let mut room_1 = origin(&h, &g, &c);
+    // The system switch 5 → 30 and its mirror.
+    let mut object = json!({"days": 30, "memory_novelty_lt": 1.0, "rewrite_delta_lt": 0.05});
+    let switch = applied(
+        &mut h,
+        "room_1",
+        "stagnation",
+        object.clone(),
+        (ByKind::System, "rules", "stagnation_30_days"),
+        vec![],
+        None,
+    );
+    applied(
+        &mut h,
+        "room_1",
+        "stagnation_days",
+        json!(30),
+        (ByKind::System, "rules", "mirror"),
+        vec![switch.to_string()],
+        Some(switch),
+    );
+    let live = window_cfg(9);
+    let r2 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &live,
+        ("found_a", "Lantern", ["cfo", "skeptic"], 3),
+    )
+    .unwrap();
+    let (s, o, by_s, by_o) = window(&h, &r2);
+    assert_eq!((s, o), (9, 9), "both from room.toml");
+    assert_eq!(by_s[2], "seed");
+    assert_eq!(by_o[2], "seed");
+
+    // A vote on `stagnation` that keeps its days: no mirror in room_1, and
+    // both travel.
+    object["memory_novelty_lt"] = json!(0.5);
+    let vote = voted(&mut h, "room_1", "stagnation", object.clone());
+    let r3 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &live,
+        ("found_b", "Harbour", ["moderator", "futurist"], 3),
+    )
+    .unwrap();
+    let (s, o, by_s, by_o) = window(&h, &r3);
+    assert_eq!((s, o), (30, 30), "room_1's window");
+    assert_eq!(by_s[2], "inherited");
+    assert_eq!(by_o[2], "inherited");
+
+    // A vote on `stagnation_days` and its mirror both travel.
+    let days = voted(&mut h, "room_1", "stagnation_days", json!(12));
+    object["days"] = json!(12);
+    applied(
+        &mut h,
+        "room_1",
+        "stagnation",
+        object,
+        (ByKind::System, "rules", "mirror"),
+        vec![days.to_string()],
+        Some(days),
+    );
+    let r4 = found(
+        &h,
+        &g,
+        &mut room_1,
+        &live,
+        ("found_c", "Orchard", ["optimist", "contrarian"], 3),
+    )
+    .unwrap();
+    let (s, o, by_s, by_o) = window(&h, &r4);
+    assert_eq!((s, o), (12, 12));
+    assert_eq!(
+        (by_s[2].as_str(), by_o[2].as_str()),
+        ("inherited", "inherited")
+    );
+    let _ = vote;
+    drop((room_1, g));
+    h.assert_replay_equal();
+}

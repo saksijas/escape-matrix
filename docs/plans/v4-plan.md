@@ -53,6 +53,14 @@ stays 16).
   `population` rule (design §5, open question 5).
 - **V5 — secession rules:** voted rules travel, config rules seed from
   room.toml, norms not copied (design §5).
+  *V5 notes (review fix):* a rule the origin retired by vote is seeded
+  again in the new room; a voted rule the new room would not seed (a pool
+  or gene rule it has no pool or library for) is not copied. Also: the
+  mirror of the stagnation window travels only if what it mirrors was
+  voted (or world), and the two window rules travel together; a world
+  price under the `v3_2` stipend end travels; `income_ends` is rebased to
+  the new room's days (origin day at `room.founded` → day 1); an
+  inherited rule travels on from a founded room.
 - **V6 — founding cost stays 30**, destroyed.
 - **V7 — guests may `ask_to_join` their host only.**
 

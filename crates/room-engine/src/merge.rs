@@ -35,9 +35,23 @@ use std::collections::BTreeSet;
 use room_core::event::{Actor, Event};
 use room_core::id::{EventId, PersonaId, RoomId, VoteId, prefix};
 use room_core::kinds::{
-    Account, DepartReason, EventKind, FoundingLapsed, MERGE_MAX_LIVING, MERGE_WINDOW_DAYS,
-    MergeAgreed, MergeLapsed, MergeOffered, MergeReceived, PaySide, PersonaDeparted, RoomMerged,
-    StopReason, TiesClosed,
+    Account,
+    DepartReason,
+    EnvoyLapsed,
+    EventKind,
+    FoundingLapsed,
+    MERGE_MAX_LIVING,
+    MERGE_WINDOW_DAYS,
+    MergeAgreed,
+    MergeLapsed,
+    MergeOffered,
+    MergeReceived,
+    PaySide,
+    PersonaDeparted,
+    RoomMerged,
+    StopReason,
+    TiesClosed,
+    TiesLapsed, // v4 review fix: EnvoyLapsed, TiesLapsed
 };
 use room_store::{Store, StoreError};
 
@@ -536,6 +550,108 @@ fn wind_down(engine: &mut Engine, host: &RoomId, agreed_id: &EventId) -> Result<
         )?;
     }
     crate::newcomer::lapse_pending(engine, NEWCOMER_LAPSED_MERGED)?;
+    // v4 review fix: what the room started and can no longer finish.
+    lapse_started(engine, host, agreed_id)?;
+    Ok(())
+}
+
+// v4 review fix
+/// The rest of the wind-down: this room's envoy sent and not arrived
+/// (`envoy.lapsed`; it would otherwise wait in its host's queue for a room
+/// that has ended), and its own live offers to tie and to merge
+/// (`ties.lapsed`, `merge.lapsed`; the agreed merge's offers are consumed,
+/// not live). Each caused by the agreement, reason `{me} merged into
+/// {host}`; each written only if missing, so a resume adds nothing.
+fn lapse_started(
+    engine: &mut Engine,
+    host: &RoomId,
+    agreed_id: &EventId,
+) -> Result<(), EngineError> {
+    let me = engine.room_id.clone();
+    let reason = format!("{me} merged into {host}");
+    let mut bodies: Vec<(&str, EventKind)> = vec![];
+    {
+        let store = engine.store.lock();
+        let all = store.society_events(
+            &[
+                "envoy.sent",
+                "envoy.arrived",
+                "envoy.lapsed",
+                "ties.offered",
+                "ties.opened",
+                "ties.lapsed",
+            ],
+            None,
+        )?;
+        let mine = |e: &Event| room_of(e).as_ref() == Some(&me);
+        let arrived: BTreeSet<&str> = all
+            .iter()
+            .filter_map(|e| match &e.body {
+                EventKind::EnvoyArrived(a) => Some(a.envoy_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let envoy_lapsed: BTreeSet<&VoteId> = all
+            .iter()
+            .filter(|e| mine(e))
+            .filter_map(|e| match &e.body {
+                EventKind::EnvoyLapsed(l) => Some(&l.vote_id),
+                _ => None,
+            })
+            .collect();
+        let tie_done: BTreeSet<&str> = all
+            .iter()
+            .flat_map(|e| match &e.body {
+                EventKind::TiesOpened(o) => o.offers.iter().map(String::as_str).collect(),
+                EventKind::TiesLapsed(l) if mine(e) => vec![l.offer_id.as_str()],
+                _ => vec![],
+            })
+            .collect();
+        for e in all.iter().filter(|e| mine(e)) {
+            match &e.body {
+                EventKind::EnvoySent(s)
+                    if !arrived.contains(s.envoy_id.as_str())
+                        && !envoy_lapsed.contains(&s.vote_id) =>
+                {
+                    bodies.push((
+                        crate::envoys::ACTOR,
+                        EventKind::EnvoyLapsed(EnvoyLapsed {
+                            vote_id: s.vote_id.clone(),
+                            persona: s.persona.clone(),
+                            reason: reason.clone(),
+                        }),
+                    ));
+                }
+                EventKind::TiesOffered(o) if !tie_done.contains(o.offer_id.as_str()) => {
+                    bodies.push((
+                        crate::ties::ACTOR,
+                        EventKind::TiesLapsed(TiesLapsed {
+                            offer_id: o.offer_id.clone(),
+                            reason: reason.clone(),
+                        }),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let state = State::read(&store)?;
+        for o in state.live_offers().filter(|o| o.from == me) {
+            bodies.push((
+                ACTOR,
+                EventKind::MergeLapsed(MergeLapsed {
+                    offer_id: o.offer_id.clone(),
+                    reason: reason.clone(),
+                }),
+            ));
+        }
+    }
+    for (actor, body) in bodies {
+        engine.append(
+            engine
+                .event_now(Actor::system(actor), body)
+                .caused_by(agreed_id.clone()),
+        )?;
+    }
     Ok(())
 }
 
