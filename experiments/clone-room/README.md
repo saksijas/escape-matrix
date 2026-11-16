@@ -17,5 +17,5 @@ hidden compatibility by itself.
 - Dealbreaker pairs (Nina, who wants no children, with everyone) have
   true romantic compatibility 0, but friendship warmth can still be high:
   compare romantic-eligible pairs first.
-- Rotation (v3.3, design `docs/superpowers/specs/2026-11-16-escape-matrix-v3.3-rotation-design.md`):
+- Rotation (branch clone-mind-training, design `docs/superpowers/specs/2026-11-16-clone-mind-training-rotation-design.md`):
   5 days together, 5 days in pair rooms, until all 15 pairs have met.

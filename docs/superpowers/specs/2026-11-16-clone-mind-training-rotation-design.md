@@ -1,4 +1,4 @@
-# escape-matrix v3.3: rotation (clone room)
+# escape-matrix clone-mind-training: rotation (clone room)
 
 Status: draft for approval · 2026-11-16
 
