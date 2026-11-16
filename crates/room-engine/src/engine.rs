@@ -1128,7 +1128,11 @@ impl Engine {
         reason: room_core::kinds::StopReason,
     ) -> Result<u32, EngineError> {
         let days = self.days_ended()?;
-        let body = EventKind::RoomEnded(room_core::kinds::RoomEnded { reason, days });
+        let body = EventKind::RoomEnded(room_core::kinds::RoomEnded {
+            reason,
+            days,
+            note: None,
+        });
         self.append(self.event(Actor::system("room"), body))?;
         Ok(days)
     }

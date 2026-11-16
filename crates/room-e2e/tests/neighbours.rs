@@ -352,6 +352,7 @@ async fn share_rises_when_a_room_ends() {
             EventKind::RoomEnded(RoomEnded {
                 reason: StopReason::Empty,
                 days: 1,
+                note: None,
             }),
         )
         .session(SessionId::new("room_3"));
@@ -433,6 +434,7 @@ async fn no_autofill_after_cap_raise() {
             EventKind::RoomEnded(RoomEnded {
                 reason: StopReason::Empty,
                 days: 0,
+                note: None,
             }),
         )
         .session(SessionId::new("room_2"));

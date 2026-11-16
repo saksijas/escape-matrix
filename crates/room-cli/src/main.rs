@@ -100,6 +100,11 @@ enum Command {
     /// The operator's world desk: profit, loss and cost. Safe beside
     /// `room run`.
     World(cmd::world::WorldArgs),
+    // retire-room
+    /// End one room for good (`room.ended {reason: retired}`), by the operator.
+    /// Refused for an unknown or ended room, and while a `room run` holds the
+    /// DB: stop it first (`room stop-all`), retire, then run again.
+    Retire(cmd::retire::RetireArgs),
 }
 
 fn main() -> ExitCode {
@@ -127,6 +132,7 @@ fn main() -> ExitCode {
         Command::Serve(a) => cmd::serve::run(&ctx, a), // v1 Task 9
         Command::Chronicle(a) => cmd::chronicle::run(&ctx, a), // chronicle backfill
         Command::World(a) => cmd::world::run(&ctx, a), // v3.2 Task 4
+        Command::Retire(a) => cmd::retire::run(&ctx, a), // retire-room
     };
     match result {
         Ok(exit) => ExitCode::from(exit.code()),

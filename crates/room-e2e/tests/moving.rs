@@ -973,6 +973,7 @@ async fn mover_returns_when_target_ended() {
             EventKind::RoomEnded(room_core::kinds::RoomEnded {
                 reason: StopReason::Collapsed,
                 days: 3,
+                note: None,
             }),
         )
         .session(SessionId::new("room_2"));
