@@ -688,7 +688,11 @@ fn society_reads_across_rooms() {
         let new = s
             .new_event(
                 Actor::system("room"),
-                EventKind::RoomEnded(RoomEnded { reason, days: 3 }),
+                EventKind::RoomEnded(RoomEnded {
+                    reason,
+                    days: 3,
+                    note: None,
+                }),
             )
             .session(SessionId::new(room));
         s.append(new).unwrap();

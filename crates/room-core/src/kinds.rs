@@ -223,7 +223,7 @@ macro_rules! snake_enums {
 
 snake_enums! {
     /// Design §5.2 stop conditions; `MaxDays` ends a bounded (test) run.
-    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, Empty, } // v3 Task 1: Empty (R13)
+    pub enum StopReason { Killed, Budget, Collapsed, MaxDays, Empty, Retired, } // v3 Task 1: Empty (R13); retire-room: Retired
     pub enum ModelPurpose { Chat, Embedding, }
     pub enum CallOutcome { Ok, HttpError, TransportError, Malformed, }
     /// v0 Task 5: the gateway's verdicts. `Deferred`: an in-sandbox tool
@@ -440,6 +440,10 @@ payloads! {
     pub struct RoomEnded {
         pub reason: StopReason,
         pub days: u32,
+        // retire-room: the operator's free-text reason for `retired`; absent
+        // (and not serialised) on every other ending.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub note: Option<String>,
     }
 
     pub struct DayStarted {

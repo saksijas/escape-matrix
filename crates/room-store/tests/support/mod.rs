@@ -631,6 +631,7 @@ pub fn full_session(store: &mut Store) -> Vec<Event> {
         EventKind::RoomEnded(RoomEnded {
             reason: StopReason::Killed,
             days: 1,
+            note: None,
         }),
     ));
     out.extend(v3_events(store)); // v3 Task 1: the four v3 tables

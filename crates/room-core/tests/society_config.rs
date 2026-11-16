@@ -255,6 +255,11 @@ fn documented_json_shapes() {
         serde_json::to_value(StopReason::Empty).unwrap(),
         json!("empty")
     );
+    // retire-room: and `retired`, after it.
+    assert_eq!(
+        serde_json::to_value(StopReason::Retired).unwrap(),
+        json!("retired")
+    );
 }
 
 trait IntoPersona {

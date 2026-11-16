@@ -15,6 +15,7 @@ pub mod export;
 pub mod read;
 pub mod replay;
 pub mod resume;
+pub mod retire; // retire-room
 pub mod run; // v0 Task 14
 pub mod serve; // v1 Task 9
 pub mod start;
