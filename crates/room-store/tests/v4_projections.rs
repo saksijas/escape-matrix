@@ -470,3 +470,127 @@ fn a_persona_that_left_in_a_merge_is_not_living() {
         .unwrap();
     assert_eq!(reason, "merged");
 }
+
+/// Migration 17 runs in place on a populated v16 database: the departure
+/// rows survive, `merged` is now accepted, the append-only triggers are
+/// back and the `living_personas` view still reads the same.
+#[test]
+fn v16_database_with_departures_migrates_to_v17() {
+    let dir = std::env::temp_dir().join(format!("room-store-v17-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.db");
+    for ext in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+    }
+    let open = || {
+        let clock: std::sync::Arc<dyn room_core::time::Clock> =
+            std::sync::Arc::new(room_core::time::FakeClock::new(start(), 1));
+        Store::open(
+            &path,
+            clock.clone(),
+            std::sync::Arc::new(room_core::id::UlidGen::new(clock)),
+        )
+        .unwrap()
+    };
+    let rows = |s: &Store| -> Vec<String> {
+        s.conn()
+            .prepare(
+                "SELECT event_seq || '|' || persona_id || '|' || to_room || '|' || reason \
+                 || '|' || move_id || '|' || coins || '|' || day \
+                 FROM persona_departures ORDER BY event_seq",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let living = |s: &Store| -> Vec<String> {
+        s.conn()
+            .prepare("SELECT persona_id FROM living_personas ORDER BY persona_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let depart = |id: &str, reason, n: u32| {
+        EventKind::PersonaDeparted(PersonaDeparted {
+            persona_id: p(id),
+            to: r(A),
+            reason,
+            move_id: format!("move_{n:04}"),
+            coins: n,
+            day: 2,
+        })
+    };
+    let (before_rows, before_living) = {
+        let mut s = open();
+        started(&mut s, B);
+        for id in ["m", "f", "stay"] {
+            put_in(&mut s, B, 1, born(id));
+            put_in(&mut s, B, 1, versioned(id, 1, None));
+        }
+        put_in(&mut s, B, 2, depart("m", DepartReason::Moved, 1));
+        put_in(&mut s, B, 2, depart("f", DepartReason::Founded, 2));
+        (rows(&s), living(&s))
+    };
+    assert_eq!(before_rows.len(), 2);
+    assert_eq!(before_living, ["stay"]);
+
+    // Take the file back to schema 16: the old CHECK, no `merged`.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE pd_old AS SELECT * FROM persona_departures;
+             DROP TABLE persona_departures;
+             CREATE TABLE persona_departures (
+                 event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+                 ts TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 persona_id TEXT NOT NULL,
+                 to_room TEXT NOT NULL,
+                 reason TEXT NOT NULL CHECK (reason IN ('moved', 'founded')),
+                 move_id TEXT NOT NULL UNIQUE,
+                 coins INTEGER NOT NULL,
+                 day INTEGER NOT NULL,
+                 UNIQUE (session_id, persona_id),
+                 FOREIGN KEY (session_id, persona_id) REFERENCES personas(session_id, persona_id)
+             );
+             INSERT INTO persona_departures SELECT * FROM pd_old ORDER BY event_seq;
+             DROP TABLE pd_old;
+             CREATE TRIGGER persona_departures_no_update BEFORE UPDATE ON persona_departures
+             BEGIN SELECT RAISE(ABORT, 'append-only table persona_departures: UPDATE rejected'); END;
+             CREATE TRIGGER persona_departures_no_delete BEFORE DELETE ON persona_departures
+             BEGIN SELECT RAISE(ABORT, 'append-only table persona_departures: DELETE rejected'); END;
+             PRAGMA user_version = 16;",
+        )
+        .unwrap();
+    }
+    assert_eq!(room_store::pending_migration(&path).unwrap(), Some(16));
+
+    let mut s = open();
+    let version: i64 = s
+        .conn()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 17);
+    assert_eq!(rows(&s), before_rows, "departure rows changed");
+    assert_eq!(living(&s), before_living, "the view reads differently");
+
+    // `merged` now inserts (through the projection), and replays.
+    put_in(&mut s, B, 3, depart("stay", DepartReason::Merged, 3));
+    assert_eq!(rows(&s).len(), 3);
+    assert!(rows(&s)[2].contains("|merged|"));
+    assert!(living(&s).is_empty());
+
+    // The append-only triggers are back.
+    for sql in [
+        "UPDATE persona_departures SET coins = coins + 1",
+        "DELETE FROM persona_departures",
+    ] {
+        assert!(s.conn().execute(sql, []).is_err(), "{sql} was accepted");
+    }
+    assert_eq!(rows(&s).len(), 3);
+}

@@ -515,6 +515,14 @@ pub fn project(e: &Event) -> Result<Vec<Row>, StoreError> {
             ledger(e, lines)?
         }
         K::WealthPaid(p) => {
+            // v4 Task 1: invariant: an `Account::Room(_)` appears only in a
+            // debit or credit half, never with side `both` (it would net out
+            // against the log's own treasury line in `ledger`).
+            debug_assert!(
+                p.side != PaySide::Both
+                    || !matches!((&p.from, &p.to), (Account::Room(_), _) | (_, Account::Room(_))),
+                "a room account in a both-sides payment"
+            );
             let n = i64::from(p.amount);
             let mut lines = vec![];
             if p.side != PaySide::Credit {
