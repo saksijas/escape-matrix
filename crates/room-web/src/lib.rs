@@ -151,7 +151,8 @@ pub struct Route {
     pub handler: Handler,
 }
 
-static ROUTES: [Route; 16] = [
+static ROUTES: [Route; 17] = [
+    // v4 Task 7: 17
     page("/", pages::rooms),
     page("/rooms/{room}", pages::transcript),
     Route {
@@ -168,7 +169,8 @@ static ROUTES: [Route; 16] = [
     page("/rooms/{room}/reports/{day}", pages::report),
     page("/rooms/{room}/costs", pages::costs),
     page("/spend", pages::spend),
-    page("/world", pages::world), // v3 Task 11
+    page("/world", pages::world),                // v3 Task 11
+    page("/rooms/{room}/boards", pages::boards), // v4 Task 7
     Route {
         path: "/static/tail.js",
         handler: Handler::Asset {

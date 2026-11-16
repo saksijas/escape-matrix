@@ -310,6 +310,16 @@ async fn guest_asks_its_host_and_is_admitted() {
     assert_eq!(v.voter.as_str(), "cfo");
     assert_eq!(v.ballot, Ballot::Yes);
 
+    // v4 Task 7: the host's report names the guest it admitted.
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=3),
+        [(
+            2,
+            vec!["Guest CFO (cfo@room_1) was admitted (petition_0001, move_0001).".to_owned()]
+        )]
+    );
+    assert!(common::between_days(&h, "room_1", 1..=3).is_empty());
+
     h.assert_replay_equal();
     h.assert_rooms_replay_apart(&[r1.clone(), r2.clone()]);
     for r in ["room_1", "room_2"] {

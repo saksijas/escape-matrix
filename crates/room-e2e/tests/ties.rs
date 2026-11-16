@@ -279,6 +279,30 @@ async fn offer_lapses() {
             .unwrap()
             .is_none()
     );
+    // v4 Task 7: the report's `## Between rooms`, on the days with a fact.
+    let id = o["offer_id"].as_str().unwrap();
+    let vote = o["vote_id"].as_str().unwrap();
+    assert_eq!(
+        common::between_days(&h, "room_1", 1..=5),
+        [
+            (
+                2,
+                vec![format!(
+                    "This room offered ties to room_2 ({id}, vote {vote})."
+                )]
+            ),
+            (
+                5,
+                vec![format!(
+                    "This room's offer of ties {id} lapsed: not accepted within 3 days."
+                )]
+            ),
+        ]
+    );
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=5),
+        [(2, vec![format!("room_1 offered ties to this room ({id}).")])]
+    );
     replay_all(&h, &["room_1", "room_2"]);
 }
 
@@ -427,6 +451,47 @@ async fn close_then_reopen() {
     for (_, _, u, _) in turns(&r1).iter().filter(|t| t.0 == 6) {
         assert!(!u.contains("Tied with this room"), "{u}");
     }
+    // v4 Task 7: the report snapshot. A half written into a log after
+    // that room's day ended is in its next day's report.
+    let lines = |v: &[(u32, &str)]| -> Vec<(u32, Vec<String>)> {
+        v.iter().map(|(d, l)| (*d, vec![(*l).to_owned()])).collect()
+    };
+    assert_eq!(
+        common::between_days(&h, "room_1", 1..=9),
+        lines(&[
+            (
+                2,
+                "This room offered ties to room_2 (offer_0001, vote vote_0001)."
+            ),
+            (4, "Tied with room_2 (tie_0001)."),
+            (
+                5,
+                "Ties with room_2 closed by this room's vote vote_0003 (tie_0001)."
+            ),
+            (
+                7,
+                "This room offered ties to room_2 (offer_0002, vote vote_0004)."
+            ),
+            (9, "Tied with room_2 (tie_0002)."),
+        ])
+    );
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=9),
+        lines(&[
+            (2, "room_1 offered ties to this room (offer_0001)."),
+            (3, "Tied with room_1 (tie_0001)."),
+            (
+                5,
+                "Ties with room_1 closed by room_1's vote vote_0003 (tie_0001)."
+            ),
+            (7, "room_1 offered ties to this room (offer_0002)."),
+            (8, "Tied with room_1 (tie_0002)."),
+        ])
+    );
+    assert_eq!(
+        common::between_rooms(&h, "room_1", 4).unwrap(),
+        "## Between rooms\n\n- Tied with room_2 (tie_0001).\n"
+    );
     replay_all(&h, &["room_1", "room_2"]);
     h.assert_db_artifact();
 }

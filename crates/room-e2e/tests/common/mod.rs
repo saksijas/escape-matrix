@@ -749,3 +749,35 @@ pub fn two_halves_are_one_transaction(store: &room_store::Store, kind: &str, key
     }
     groups.len()
 }
+
+// v4 Task 7
+/// The `## Between rooms` section of `room`'s day-`day` report (from its
+/// heading up to the next `## ` heading), or `None` when the report has
+/// none.
+pub fn between_rooms(h: &Harness, room: &str, day: u32) -> Option<String> {
+    let text = room_engine::report::render(&h.store, &RoomId::new(room), day).unwrap();
+    let at = text.find("\n## Between rooms\n")?;
+    let rest = &text[at + 1..];
+    let end = rest[1..].find("\n## ").map_or(rest.len(), |i| i + 1);
+    Some(rest[..end].to_owned())
+}
+
+// v4 Task 7
+/// `room`'s `## Between rooms` sections for days `days`, as
+/// `(day, lines)` of the days that have one; each line without its `- `.
+pub fn between_days(
+    h: &Harness,
+    room: &str,
+    days: std::ops::RangeInclusive<u32>,
+) -> Vec<(u32, Vec<String>)> {
+    days.filter_map(|d| {
+        let s = between_rooms(h, room, d)?;
+        Some((
+            d,
+            s.lines()
+                .filter_map(|l| l.strip_prefix("- ").map(str::to_owned))
+                .collect(),
+        ))
+    })
+    .collect()
+}

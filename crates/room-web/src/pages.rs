@@ -157,6 +157,7 @@ pub(crate) fn layout(title: &str, room: Option<&RoomId>, body: Html) -> Html {
             ("/commons", "commons"),
             ("/reports", "reports"),
             ("/costs", "costs"),
+            ("/boards", "boards"), // v4 Task 7
         ] {
             w!(h; "<a href=\"/rooms/", r, path, "\">", label, "</a>");
         }
@@ -978,6 +979,14 @@ pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
         let from = founding
             .as_ref()
             .map_or_else(|| "seeded".to_owned(), |f| f.from_room.to_string());
+        // v4 Task 7 (design §11): "founded from … with an endowment of N".
+        let from = match &founding {
+            Some(f) => match endowment(s, room, f)? {
+                0 => from,
+                n => format!("{from} with an endowment of {n}"),
+            },
+            None => from,
+        };
         let ended = s
             .society_events(&["room.ended"], Some(room))?
             .into_iter()
@@ -985,15 +994,24 @@ pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
                 EventKind::RoomEnded(r) => Some(r),
                 _ => None,
             });
-        let state = match &ended {
-            Some(r) => format!(
+        // v4 Task 7 (design §11): "merged into … on its day N".
+        let merged = s
+            .society_events(&["room.merged"], Some(room))?
+            .into_iter()
+            .find_map(|e| match e.body {
+                EventKind::RoomMerged(m) => Some((m.into, e.day.unwrap_or_default())),
+                _ => None,
+            });
+        let state = match (&ended, merged) {
+            (Some(_), Some((into, day))) => format!("merged into {into} on its day {day}"),
+            (Some(r), None) => format!(
                 "ended ({})",
                 serde_json::to_value(r.reason)
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default()
             ),
-            None => "living".to_owned(),
+            (None, _) => "living".to_owned(),
         };
         let living = s.living_personas(room)?;
         let balances = s.balances_before(room, i64::MAX)?;
@@ -1023,6 +1041,30 @@ pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
         wealth.push((room.clone(), rows));
     }
     h.raw("</table>");
+
+    // v4 Task 7 (design §11): the ties, with since when and their posts.
+    h.raw(
+        "<h2>Ties</h2><table><tr><th>tie</th><th>rooms</th><th>since</th>\
+         <th>state</th><th>posts</th></tr>",
+    );
+    let ties = ties_of(s, None)?;
+    for t in &ties {
+        let since: Vec<String> = t
+            .since
+            .iter()
+            .map(|(r, d)| format!("{r} day {d}"))
+            .collect();
+        let state = t
+            .closed
+            .as_ref()
+            .map_or_else(|| "open".to_owned(), |c| format!("closed ({c})"));
+        w!(h; "<tr><td>", t.tie_id, "</td><td>", t.rooms.join(" ↔ "), "</td><td>",
+           since.join(", "), "</td><td>", state, "</td><td>", t.posts.len(), "</td></tr>");
+    }
+    h.raw("</table>");
+    if ties.is_empty() {
+        h.raw("<p><em>none</em></p>");
+    }
 
     // Moves: the home half of every departure.
     h.raw(
@@ -1131,4 +1173,144 @@ pub fn world(s: &Store, _: &Params) -> Result<Html, WebError> {
         h.raw("<p><em>none</em></p>");
     }
     Ok(layout("World", None, h))
+}
+
+// ------------------------------------------------------------ v4 Task 7
+
+// v4 Task 7 (design §11)
+/// What the origin's treasury paid founded room `room` at its founding:
+/// the credit halves in its log from `{"room": origin}` named for the
+/// founding.
+fn endowment(s: &Store, room: &RoomId, f: &room_core::kinds::FoundingRef) -> Result<u64, WebError> {
+    use room_core::kinds::{Account, EventKind};
+    let memo = format!("endowment of founding {}", f.founding_id);
+    Ok(s.society_events(&["wealth.paid"], Some(room))?
+        .iter()
+        .filter_map(|e| match &e.body {
+            EventKind::WealthPaid(p)
+                if p.memo == memo && p.from == Account::Room(f.from_room.clone()) =>
+            {
+                Some(u64::from(p.amount))
+            }
+            _ => None,
+        })
+        .sum())
+}
+
+// v4 Task 7
+/// One tie as `/world` and the board pages show it.
+struct Tie {
+    tie_id: String,
+    rooms: Vec<String>,
+    /// Each room's day when its half of `ties.opened` was written.
+    since: Vec<(String, u32)>,
+    /// The reason it closed, if it did.
+    closed: Option<String>,
+    /// `(room, day, persona id as the room's log names it, name, text,
+    /// post id)` of every post on its board, in log order.
+    posts: Vec<(String, u32, String, String, String, String)>,
+}
+
+// v4 Task 7
+/// Every tie (of `room` only, if given), in the order they opened.
+fn ties_of(s: &Store, room: Option<&RoomId>) -> Result<Vec<Tie>, WebError> {
+    use room_core::kinds::EventKind;
+    let log = |e: &room_core::event::Event| {
+        e.session_id
+            .as_ref()
+            .map_or_else(String::new, ToString::to_string)
+    };
+    let mut ties: Vec<Tie> = vec![];
+    for e in s.society_events(&["ties.opened"], None)? {
+        let EventKind::TiesOpened(t) = &e.body else {
+            continue;
+        };
+        if room.is_some_and(|r| !t.rooms.contains(r)) {
+            continue;
+        }
+        let since = (log(&e), e.day.unwrap_or_default());
+        match ties.iter_mut().find(|x| x.tie_id == t.tie_id) {
+            Some(x) => x.since.push(since),
+            None => ties.push(Tie {
+                tie_id: t.tie_id.clone(),
+                rooms: t.rooms.iter().map(ToString::to_string).collect(),
+                since: vec![since],
+                closed: None,
+                posts: vec![],
+            }),
+        }
+    }
+    for e in s.society_events(&["ties.closed"], None)? {
+        if let EventKind::TiesClosed(c) = &e.body
+            && let Some(t) = ties.iter_mut().find(|x| x.tie_id == c.tie_id)
+        {
+            t.closed.get_or_insert_with(|| c.reason.clone());
+        }
+    }
+    let mut names: BTreeMap<String, BTreeMap<PersonaId, String>> = BTreeMap::new();
+    for e in s.society_events(&["board.posted"], None)? {
+        let EventKind::BoardPosted(p) = &e.body else {
+            continue;
+        };
+        let Some(t) = ties.iter_mut().find(|x| x.tie_id == p.tie_id) else {
+            continue;
+        };
+        let from = log(&e);
+        if !names.contains_key(&from) {
+            names.insert(from.clone(), s.persona_names(&RoomId::new(from.as_str()))?);
+        }
+        let writer = PersonaId::new(e.actor.id.as_str());
+        let name = names
+            .get(&from)
+            .and_then(|m| m.get(&writer))
+            .cloned()
+            .unwrap_or_else(|| writer.to_string());
+        t.posts.push((
+            from,
+            e.day.unwrap_or_default(),
+            writer.to_string(),
+            name,
+            p.text.clone(),
+            p.post_id.clone(),
+        ));
+    }
+    Ok(ties)
+}
+
+// v4 Task 7 (design §11)
+/// `/rooms/{room}/boards`: every board the room has shared with a tied
+/// room, open or closed, with both rooms' posts. Read-only, like every
+/// page; a room that ended (merged) keeps its boards here.
+pub fn boards(s: &Store, p: &Params) -> Result<Html, WebError> {
+    let room = room_of(s, p)?;
+    let mut h = Html::new();
+    let ties = ties_of(s, Some(&room))?;
+    if ties.is_empty() {
+        h.raw("<p><em>This room has not been tied to another room.</em></p>");
+    }
+    for t in &ties {
+        let other = t
+            .rooms
+            .iter()
+            .find(|r| **r != room.as_str())
+            .cloned()
+            .unwrap_or_default();
+        let state = t
+            .closed
+            .as_ref()
+            .map_or_else(|| "open".to_owned(), |c| format!("closed ({c})"));
+        w!(h; "<h2>Board with ", other, " (", t.tie_id, ")</h2><p class=\"meta\">", state,
+           "</p>");
+        if t.posts.is_empty() {
+            h.raw("<p><em>no posts</em></p>");
+            continue;
+        }
+        h.raw("<table><tr><th>post</th><th>room</th><th>day</th><th>who</th><th>text</th></tr>");
+        for (from, day, id, name, text, post) in &t.posts {
+            w!(h; "<tr><td>", post, "</td><td>", from, "</td><td>", day, "</td><td>", name,
+               " (", id, ")</td><td>", text, "</td></tr>");
+        }
+        h.raw("</table>");
+    }
+    Ok(layout(&format!("Boards: {room}"), Some(&room), h))
 }
