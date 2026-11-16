@@ -32,7 +32,7 @@ use room_core::kinds::{
     Act, ActPassed, ActProposed, ActRejected, EventKind, TaxBase, TaxTo, ToolOutcome, VoteCalled,
 };
 use room_store::OpenVote;
-use room_tools::tools::{ACTS, PROPOSE_ACT, example};
+use room_tools::tools::{ACTS, PROPOSE_ACT, TIE_ACTS, example}; // v4 Task 2
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineError};
@@ -80,6 +80,9 @@ fn act_example(act: &str) -> &'static str {
             r#"{"act": "award_job", "terms": {"job": "<job id>", "to": "<persona id>"}}"#
         }
         "cancel_job" => r#"{"act": "cancel_job", "terms": {"job": "<job id>"}}"#,
+        // v4 Task 2
+        "open_ties" => r#"{"act": "open_ties", "terms": {"room": "<room id>"}}"#,
+        "close_ties" => r#"{"act": "close_ties", "terms": {"room": "<room id>"}}"#,
         _ => "",
     }
 }
@@ -127,10 +130,16 @@ pub(crate) fn propose(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    if !ACTS.contains(&act_name) {
+    // v4 Task 2: the tie acts are named in the list only with neighbours on.
+    let known = ACTS.contains(&act_name) || TIE_ACTS.contains(&act_name);
+    if !known {
+        let mut names: Vec<&str> = ACTS.to_vec();
+        if engine.society.neighbours {
+            names.extend(TIE_ACTS);
+        }
         return failed(format!(
             "{PROPOSE_ACT} needs `act`, one of {}; nothing was proposed. Call it like {shape}.",
-            ACTS.join(", ")
+            names.join(", ")
         ));
     }
     let Some(terms) = args.get("terms").and_then(Value::as_object) else {
@@ -354,13 +363,14 @@ pub(crate) fn check(
         Act::PostJob { title, price } => crate::jobs::check_post(title, *price),
         Act::AwardJob { job, to } => crate::jobs::check_award(engine, job, to)?,
         Act::CancelJob { job } => crate::jobs::check_cancel(engine, job)?,
-        // v4 Task 1: the acts between rooms are built by Tasks 2-5; until
-        // then they are not offered and never pass a check.
-        Act::OpenTies { .. }
-        | Act::CloseTies { .. }
-        | Act::PayRoom { .. }
-        | Act::Merge { .. }
-        | Act::Endow { .. } => Err(NOT_AVAILABLE.to_owned()),
+        // v4 Task 2: ties.
+        Act::OpenTies { room } => crate::ties::check_open(engine, room)?,
+        Act::CloseTies { room } => crate::ties::check_close(engine, room)?,
+        // v4 Task 1: the other acts between rooms are built by Tasks 3-5;
+        // until then they are not offered and never pass a check.
+        Act::PayRoom { .. } | Act::Merge { .. } | Act::Endow { .. } => {
+            Err(NOT_AVAILABLE.to_owned())
+        }
     })
 }
 
@@ -404,12 +414,11 @@ fn apply(
         Act::PostJob { title, price } => crate::jobs::post(engine, vote_id, title, *price, cause),
         Act::AwardJob { job, to } => crate::jobs::award(engine, vote_id, job, to, cause),
         Act::CancelJob { job } => crate::jobs::cancel(engine, vote_id, job, cause),
-        // v4 Task 1: carried out from Tasks 2-5.
-        Act::OpenTies { .. }
-        | Act::CloseTies { .. }
-        | Act::PayRoom { .. }
-        | Act::Merge { .. }
-        | Act::Endow { .. } => Ok(()),
+        // v4 Task 2
+        Act::OpenTies { room } => crate::ties::open(engine, vote_id, room, cause),
+        Act::CloseTies { room } => crate::ties::close(engine, vote_id, room, cause),
+        // v4 Task 1: carried out from Tasks 3-5.
+        Act::PayRoom { .. } | Act::Merge { .. } | Act::Endow { .. } => Ok(()),
     }
 }
 
@@ -454,10 +463,15 @@ fn effected(act: &Act, today: &[Event], passed: &EventId, awaiting: bool) -> boo
                 )
             })
         }
-        // v4 Task 1: Tasks 2-5 give each its own test.
-        Act::OpenTies { .. }
-        | Act::CloseTies { .. }
-        | Act::PayRoom { .. }
+        // v4 Task 2: an offer, an opening, or a closing caused by the pass.
+        Act::OpenTies { .. } | Act::CloseTies { .. } => today.iter().filter(by_passed).any(|e| {
+            matches!(
+                e.body,
+                EventKind::TiesOffered(_) | EventKind::TiesOpened(_) | EventKind::TiesClosed(_)
+            )
+        }),
+        // v4 Task 1: Tasks 3-5 give each its own test.
+        Act::PayRoom { .. }
         | Act::Merge { .. }
         | Act::Endow { .. } => true,
     }
@@ -631,6 +645,9 @@ pub(crate) fn settle(engine: &mut Engine) -> Result<(), EngineError> {
                             "job.posted",        // v3.2 Task 3
                             "job.awarded",
                             "job.cancelled",
+                            "ties.offered", // v4 Task 2
+                            "ties.opened",
+                            "ties.closed",
                         ],
                         engine.day,
                     )?),

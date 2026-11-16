@@ -19,6 +19,7 @@ pub mod jobs; // v3.2 Task 3
 pub mod moves; // v3 Task 7
 pub mod newcomer; // v3.1 Task 2
 pub mod rules;
+pub mod ties; // v4 Task 2
 pub mod votes;
 pub mod world; // v3.2 Task 4
 // v0 Task 7

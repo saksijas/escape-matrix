@@ -127,6 +127,52 @@ pub const ACTS: &[&str] = &[
     "cancel_job",
 ];
 
+// v4 Task 2 (v4 design §1, §12): ties between rooms.
+/// The acts of ties. They are in `propose_act`'s `act` list and description
+/// only in a room with neighbours on ([`propose_act_with_ties`]).
+pub const TIE_ACTS: &[&str] = &["open_ties", "close_ties"];
+
+/// The sentences a room with neighbours on reads in `propose_act` for
+/// [`TIE_ACTS`] (v4 design §12). `window_days` is the offer's window.
+pub fn tie_acts_text(window_days: u32) -> String {
+    format!(
+        "open_ties has `room`: this room offers ties to that room. If that room also passes \
+         open_ties naming this room within {window_days} of this room's days, the two rooms are \
+         tied: they share a board (write_board), their residents can pay and lend to each \
+         other (`to` is `<id>@<room>`), and each treasury can pay the other's (pay_room). \
+         close_ties has `room`: the tie ends when it passes. "
+    )
+}
+
+/// The marker in `propose_act`'s description before which a later task's
+/// sentences go.
+const ACT_PASSES: &str = "An act passes if more than half";
+
+/// `propose_act`'s description and parameters for a room with neighbours
+/// on: the tie acts named in the `act` list and their sentences placed
+/// before the sentence on how an act passes.
+pub fn propose_act_with_ties(
+    description: &str,
+    parameters: &Value,
+    window_days: u32,
+) -> (String, Value) {
+    let text = tie_acts_text(window_days);
+    let description = match description.find(ACT_PASSES) {
+        Some(at) => format!("{}{text}{}", &description[..at], &description[at..]),
+        None => format!("{description} {text}"),
+    };
+    let mut parameters = parameters.clone();
+    if let Some(list) = parameters
+        .pointer_mut("/properties/act/enum")
+        .and_then(Value::as_array_mut)
+    {
+        for a in TIE_ACTS {
+            list.push(json!(a));
+        }
+    }
+    (description, parameters)
+}
+
 // v3 Task 7 (v3 design §3): moving between rooms.
 /// Ask another room to take you in: a letter the target room's residents
 /// read, which that room admits by a vote.

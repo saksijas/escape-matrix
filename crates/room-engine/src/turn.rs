@@ -31,7 +31,6 @@ use crate::personas::MODERATOR_ID;
 use crate::prompt::{
     PromptInput, Relationship, ToolResultLine, TranscriptLine, Untrusted, build_prompt,
 };
-use crate::tools::schemas;
 // v0 Task 6
 use crate::prompt::{cap, one_line};
 use crate::rules;
@@ -571,7 +570,7 @@ pub async fn take_turn(
             .cloned()
             .collect()
     };
-    let tool_specs = schemas(&turn_tools);
+    let tool_specs = crate::tools::turn_schemas(&turn_tools, engine.society.neighbours); // v4 Task 2
     let tool_names: Vec<String> = tool_specs.iter().map(|t| t.name.clone()).collect();
     let (tool_results, untrusted) = last_tool_results(engine, persona_id)?;
     // v0 Task 7: retrieval, one `memory.accessed` per injected memory.

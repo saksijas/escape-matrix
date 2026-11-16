@@ -300,6 +300,7 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<DayStart, EngineEr
     }
     // v3 Task 8: envoys first (returns, lapses, today's arrival).
     crate::envoys::settle(engine, cause)?;
+    crate::ties::settle(engine, cause)?; // v4 Task 2
     let me = engine.room_id.clone();
     let today = engine.day;
     // 1. Target side: lapses.

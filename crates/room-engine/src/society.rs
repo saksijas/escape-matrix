@@ -207,6 +207,14 @@ pub fn neighbours_block(engine: &Engine) -> Result<Option<String>, EngineError> 
     // on one line, capped and neutralised, the headline quoted.
     let flat = |s: &str| clean(&one_line(&cap(s)));
     let mut out = String::from("Other rooms (all you know of them):");
+    // v4 Task 2: tied rooms are marked, live offers to this room listed.
+    let (ties, offers) = {
+        let store = engine.store.lock();
+        (
+            crate::ties::ties_of(&store, &engine.room_id)?,
+            crate::ties::incoming_offers(&store, &engine.room_id)?,
+        )
+    };
     for r in &shown.rooms {
         let name = r
             .name
@@ -219,9 +227,26 @@ pub fn neighbours_block(engine: &Engine) -> Result<Option<String>, EngineError> 
             r.living,
             r.day
         ));
+        // v4 Task 2
+        if let Some(t) = ties.iter().find(|t| t.other == r.room) {
+            match t.since_other_day {
+                Some(d) => out.push_str(&format!(" Tied with this room since its day {d}.")),
+                None => out.push_str(" Tied with this room."),
+            }
+        }
         if let Some(h) = &r.headline {
             out.push_str(&format!(" Latest: \"{}\"", flat(h)));
         }
+    }
+    // v4 Task 2
+    for o in &offers {
+        let from = flat(o.from.as_str());
+        out.push_str(&format!(
+            "\n{from} offered ties to this room (on its day {}); the offer lapses after \
+             {from}'s day {}.",
+            o.day,
+            o.last_day()
+        ));
     }
     Ok(Some(out))
 }

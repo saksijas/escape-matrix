@@ -1,0 +1,750 @@
+{
+ "common": [
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "judge",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "judge",
+     "arguments": {
+      "verdict": "evolving",
+      "reason": "It still moves."
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "reflect",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "reflect",
+     "arguments": {
+      "memories": [
+       {
+        "kind": "episodic",
+        "text": "The room met again.",
+        "importance": 5
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "persona": "*",
+   "day": "*",
+   "round": "*",
+   "slot": "*",
+   "kind": "mutate",
+   "text": "",
+   "tool_calls": [
+    {
+     "name": "mutate",
+     "arguments": {
+      "text": "I believe that waiting is a kind of courage."
+     }
+    }
+   ]
+  },
+  {
+   "key": "*",
+   "text": "I am here."
+  }
+ ],
+ "lapse": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "counter": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "cfo",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_1"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "same_beat": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_1"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "close_reopen": {
+  "room_1": [
+   {
+    "persona": "skeptic",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "close_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     },
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_1"
+       },
+       "why": "So be it."
+      }
+     },
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_9"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "moderator",
+    "day": 4,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "close_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 5,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 5,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0003",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "skeptic",
+    "day": 6,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 7,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0004",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 7,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0004",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": [
+   {
+    "persona": "cfo",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_1"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 3,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0002",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "optimist",
+    "day": 7,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_1"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 8,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0005",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 8,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0005",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "ended": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   },
+   {
+    "persona": "*",
+    "day": 2,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "vote",
+      "arguments": {
+       "vote_id": "vote_0001",
+       "choice": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ },
+ "off": {
+  "room_1": [
+   {
+    "persona": "cfo",
+    "day": 1,
+    "round": 1,
+    "slot": "*",
+    "kind": "turn",
+    "text": "I speak.",
+    "tool_calls": [
+     {
+      "name": "propose_act",
+      "arguments": {
+       "act": "open_ties",
+       "terms": {
+        "room": "room_2"
+       },
+       "why": "So be it."
+      }
+     }
+    ]
+   }
+  ],
+  "room_2": []
+ }
+}
