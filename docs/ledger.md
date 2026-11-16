@@ -186,3 +186,9 @@ with v0 actuals.
 **Estimate (2026-11-09, `docs/plans/v3.2-plan.md`):** 6 tasks (1 stipend end 1.5 h, 2 claims to room and world 3.5 h, 3 jobs 2 h, 4 world desk 2.5 h, 5 loan interest 1.5 h, 6 serve/replay/review/docs 1.5 h). **About 12.5 h.** Two scope changes from Mustafa arrived during the build (claims judged by the room; then no cap and claims to the world, plus the world desk and loan interest); the estimate is for the final shape.
 
 **Actual:** to be filled from git when the branch is merged.
+
+## clone-mind-training (rotation)
+
+**Estimate (2026-11-16, `docs/plans/clone-mind-training-plan.md`):** 8 tasks (1 types/config 45 min, 2 schedule + CLI 45, 3 retreat rooms + waiting home 120, 4 pair-room day 75, 5 guest evolution 75, 6 no silence 40, 7 report/read/skips 60, 8 acceptance + docs 60). **About 8.5 h including reviews**, plus about 1 h for the final whole-branch review. Order 1 → 2 → 3 → 4 → {5, 6, 7} → 8. Side branch `world-pay` (from main): about 1 h.
+
+**Actual:** to be filled from git.
