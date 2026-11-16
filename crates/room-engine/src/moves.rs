@@ -139,13 +139,27 @@ pub(crate) fn ask_to_join(
         .unwrap_or_default()
         .trim()
         .to_owned();
+    // v4 Task 6 (design §8, V7): a guest asks only its host, and its
+    // petition is filed as from home: its home id and home room.
+    let guest = crate::envoys::guest_seat(engine, site.persona)?;
+    if guest.is_some() && target != engine.room_id.as_str() {
+        return failed(format!(
+            "As a guest you can ask only {}, where you are; {done}.",
+            engine.room_id
+        ));
+    }
+    let (home, persona) = match &guest {
+        Some(s) => (s.home.clone(), s.home_id.clone()),
+        None => (engine.room_id.clone(), site.persona.clone()),
+    };
     let living = engine.store.lock().living_room_ids()?;
     let others: Vec<String> = living
         .iter()
         .filter(|r| **r != engine.room_id)
         .map(ToString::to_string)
         .collect();
-    if target == engine.room_id.as_str() {
+    if target == home.as_str() {
+        // v4 Task 6: home, not the room a guest is in
         return failed(format!(
             "You live in {target}; {ASK_TO_JOIN} asks another room, so {done}."
         ));
@@ -171,13 +185,20 @@ pub(crate) fn ask_to_join(
     // v3 Task 8 (Task 7 follow-up a): a petition to a room that has ended
     // is closed (no departure can follow it).
     let open = petitions(engine, None)?.into_iter().find(|p| {
-        p.filed.from_room == engine.room_id
-            && p.filed.persona == *site.persona
+        p.filed.from_room == home // v4 Task 6
+            && p.filed.persona == persona
             && !p.lapsed
             && living.contains(&p.target)
     });
     if let Some(p) = open {
-        let what = if p.admitted.is_some() {
+        let what = if p.admitted.is_some() && guest.is_some() {
+            // v4 Task 6
+            format!(
+                "{} admitted you (petition {}); you leave {home} at its next day start after \
+                 you are home",
+                p.target, p.filed.petition_id
+            )
+        } else if p.admitted.is_some() {
             format!(
                 "{} admitted you (petition {}); you leave this room at its next day start",
                 p.target, p.filed.petition_id
@@ -190,11 +211,8 @@ pub(crate) fn ask_to_join(
         };
         return failed(format!("{}, so {done}.", cap_first(&what)));
     }
-    let Some(me) = engine
-        .store
-        .lock()
-        .living_persona(&engine.room_id, site.persona)?
-    else {
+    // v4 Task 6: a guest's self lives at home.
+    let Some(me) = engine.store.lock().living_persona(&home, &persona)? else {
         return Err(EngineError::UnknownPersona(site.persona.clone()));
     };
     // v3 Task 8 (Task 7 follow-up b): a petition filed before the
@@ -203,14 +221,14 @@ pub(crate) fn ask_to_join(
     let petition_id = engine.ids().next_id(prefix::PETITION);
     let actor = Actor {
         kind: site.actor.kind,
-        id: qualified(&engine.room_id, site.persona).to_string(),
+        id: qualified(&home, &persona).to_string(), // v4 Task 6
         core_version: site.actor.core_version,
     };
     let body = EventKind::PetitionFiled(PetitionFiled {
         petition_id: petition_id.clone(),
-        persona: site.persona.clone(),
+        persona: persona.clone(), // v4 Task 6
         name: me.name,
-        from_room: engine.room_id.clone(),
+        from_room: home.clone(),
         letter,
         day,
     });
@@ -222,14 +240,24 @@ pub(crate) fn ask_to_join(
         .session(SessionId::new(target.as_str()))
         .caused_by(site.called.clone());
     engine.append(new)?;
+    // v4 Task 6 (design §12): a guest leaves home once it is back there.
+    let message = if guest.is_some() {
+        format!(
+            "Your letter went to {target} as petition {petition_id}. If {target} admits it \
+             within {PETITION_DAYS} of its days, you leave {home} at its next day start after \
+             you are home, with your philosophy, memories and coins."
+        )
+    } else {
+        format!(
+            "Your letter went to {target} as petition {petition_id}. If {target} admits it \
+             within {PETITION_DAYS} of its days, you leave this room at its next day start; \
+             otherwise it lapses."
+        )
+    };
     Ok((
         ToolOutcome::Ok,
         json!({
-            "message": format!(
-                "Your letter went to {target} as petition {petition_id}. If {target} admits it \
-                 within {PETITION_DAYS} of its days, you leave this room at its next day start; \
-                 otherwise it lapses."
-            ),
+            "message": message, // v4 Task 6
             "petition_id": petition_id,
         }),
     ))

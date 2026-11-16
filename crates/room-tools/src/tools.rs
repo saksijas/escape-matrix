@@ -220,7 +220,16 @@ pub const ACCEPT_ENVOY: &str = "accept_envoy";
 pub const ACCEPT_ENVOY_KEYS: &[&str] = &["vote_id"];
 /// Exactly the tools a guest (an envoy in its host room) is offered: no
 /// vote, propose_*, rewrite, search, contact, lend or give_floor.
-pub const GUEST_TOOLS: &[&str] = &[PASS, WHISPER, NOTE_COMMONS, PAY, PACT, ACCEPT_PACT];
+/// v4 Task 6 (V7): `ask_to_join`, for its host room only.
+pub const GUEST_TOOLS: &[&str] = &[
+    PASS,
+    WHISPER,
+    NOTE_COMMONS,
+    PAY,
+    PACT,
+    ACCEPT_PACT,
+    ASK_TO_JOIN, // v4 Task 6
+];
 
 /// `tools` with every name of `add` it lacks appended, in order.
 pub fn with_tools(tools: &[String], add: &[&str]) -> Vec<String> {

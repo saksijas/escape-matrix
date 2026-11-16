@@ -2211,7 +2211,9 @@ pub fn neighbours_section(
             EventKind::PetitionLapsed(l) => {
                 petitions_lapsed.push(format!("{}: {}", flat(&l.petition_id), flat(&l.reason)));
             }
-            EventKind::ToolCalled(c) if c.tool == "ask_to_join" => {
+            // v4 Task 6: a guest's call (in its host's log) is not a letter
+            // out of this room; its petition is listed among the letters in.
+            EventKind::ToolCalled(c) if c.tool == "ask_to_join" && !e.actor.id.contains('@') => {
                 let ok = events.iter().any(|r| {
                     matches!(&r.body, EventKind::ToolResult(t)
                         if t.call_id == c.call_id && t.outcome == ToolOutcome::Ok)
