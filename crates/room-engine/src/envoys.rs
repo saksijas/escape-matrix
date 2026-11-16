@@ -312,6 +312,14 @@ pub(crate) fn send_check(
             "An envoy goes to another room, and {me} is this room"
         )));
     }
+    // v4 final review: a room an agreed merge absorbs sends no envoy.
+    if let Some(a) = crate::merge::pending(&engine.store.lock(), me)?.filter(|a| a.absorbed == *me)
+    {
+        return Ok(Err(format!(
+            "This room has agreed to merge into {} and sends no envoy",
+            a.host
+        )));
+    }
     let living = engine.store.lock().living_room_ids()?;
     if !living.contains(to_room) {
         let others: Vec<String> = living

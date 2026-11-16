@@ -234,6 +234,7 @@ async fn pages_render_a_db_holding_every_v4_kind() {
         EventKind::MergeLapsed(MergeLapsed {
             offer_id: "offer_0004".into(),
             reason: "no answer".into(),
+            merge_id: None, // v4 final review
         }),
         EventKind::MergeAgreed(MergeAgreed {
             merge_id: "merge_0001".into(),

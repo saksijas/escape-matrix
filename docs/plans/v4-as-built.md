@@ -9,8 +9,16 @@ real names a later agent needs. Everything not named here is as in v3.2.1.
 
 **The switch.** Nothing new to set. Everything v4 hangs on the existing
 `[society] neighbours = true`. With it off, every v4 tool and act answers
-"There are no other rooms here", no v4 event is written, and every pre-v4
-golden is unchanged apart from tool-description text in recorded requests.
+"There are no other rooms here" and no v4 event is written. (v4 final
+review: corrected.) Pre-v4 goldens are not all unchanged apart from
+tool-description text in recorded requests:
+- `acceptance_v3` lost one birth (`persona.born` 14 → 13): the V4 refill
+  cap (`moves::refill` births only while living < `population`) is not
+  behind the switch, and v3's run refilled a room past it.
+- `## Between rooms` is not behind the switch either. An old report
+  re-exported by a v4 binary gains that section on a day with a v3 guest's
+  cross-room payment (a sided `wealth.paid`) or a founding
+  (`room.founded`). Other old reports stay byte-identical.
 
 **No attack mechanic.** No raid, seize, gate or guard exists. Taking a
 treasury, outvoting hosts or never repaying a loan are possible outcomes
@@ -310,6 +318,46 @@ E2E tests check this with `no_attack_or_advice_words`.
   are the personas' own words (seeds, trait atoms, philosophies,
   memories, turns), as the v3 advice scan does. The plain
   `no_attack_or_advice_words` is unchanged for every other test.
+
+## Final whole-branch review fixes
+
+Fixed in `fix(v4): final review fixes`, fenced `// v4 final review`.
+
+1. **A merge into an ended host lapses.** `merge.lapsed` gains an
+   optional `merge_id` (absent, and not serialised, on an offer's lapse;
+   `offer_id` is then the agreement's consumed offer). In `merge::execute`,
+   before any merged departure is written:
+   - if the host is no longer living, the absorbed room writes
+     `merge.lapsed {merge_id, reason: "room_1 has ended"}` in its own log
+     (caused by its `merge.agreed`), and the day goes on;
+   - if the two rooms now hold more than 32 living, it writes
+     `merge.lapsed` with the wall's reason in both logs, one transaction.
+
+   `merge::pending` (and so `absorbing`, `lines`, `check`) needs the host
+   living and the agreement not lapsed. Once departures are written, the
+   execution finishes as before; `room retire` refuses both rooms then
+   (item 2). The report says "The agreed merge merge_0001 lapsed: …".
+   Tests: `merge_into_ended_host_lapses`,
+   `merge_over_the_wall_at_execution_lapses`.
+2. **`room retire` refuses a merging room** (`merge::retire_refusal`):
+   either side of an agreed merge not carried out yet ("… has agreed to
+   merge with room_2 (merge_0001), not carried out yet; …"), and either
+   side once the execution has started (merged departures, no
+   `room.merged`: "… has started and is finished at room_2's next day
+   start"). Nothing is written. Test: `retire_refuses_a_merging_room`.
+3. **While a merge is pending:** the absorbed room's `send_envoy` is
+   refused ("This room has agreed to merge into room_1 and sends no
+   envoy"), and `close_ties` with the merge partner is refused on either
+   side ("This room has agreed to merge with room_1; its tie with room_1
+   stays until the merge is carried out"), at proposal and at the close.
+   Test: `merge_pending_refuses_envoy_and_close_ties` (mock scenario
+   `pending`). The `envoy` mock scenario now closes room_2's envoy vote
+   (round 2) before its merge vote (round 3), since an envoy vote closing
+   after the agreement is now refused.
+4. **`merge_survives_restart`** gains the cut `merge_restart_treasury`:
+   after the last merged departure, before the treasury's two halves.
+5. **`between::repay_covered`** returns before loading any `wealth.paid`
+   when no loan is open.
 
 ## Known follow-ups
 

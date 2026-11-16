@@ -873,6 +873,7 @@ pub fn all() -> Vec<EventKind> {
         K::MergeLapsed(MergeLapsed {
             offer_id: "offer_0004".into(),
             reason: "no answer in 3 days".into(),
+            merge_id: None, // v4 final review
         }),
         K::MergeAgreed(MergeAgreed {
             merge_id: "merge_0001".into(),

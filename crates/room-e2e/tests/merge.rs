@@ -703,7 +703,8 @@ async fn over_32_refused() {
 
 /// Design §4 step 1: an envoy of the absorbed room still away (its host
 /// day not ended: here room_1 stopped mid-day) holds the merge; it is
-/// carried out at the first day start after the envoy is home.
+/// carried out at the first day start after the envoy is home. (v4 final
+/// review: the envoy vote closes in round 2, the merge vote in round 3.)
 #[tokio::test]
 async fn merge_waits_for_its_envoy() {
     let c = cfg(2, 3, 3);
@@ -712,6 +713,12 @@ async fn merge_waits_for_its_envoy() {
         spec("room_2", 2, &["moderator", "cfo", "optimist"], c),
     ];
     let (h, _) = run("merge_envoy_full", "envoy", &rooms, 2).await;
+    // v4 final review: a room an agreed merge absorbs sends no envoy, so
+    // room_2's envoy is sent (its vote closed) before the agreement.
+    let r2 = log(&h, "room_2");
+    let agreed = one(&r2, "merge.agreed");
+    assert_eq!(agreed.day, Some(2));
+    assert!(one(&r2, "envoy.sent").seq < agreed.seq);
     // room_1 alone through its day 3 start: the envoy arrives.
     let ends = resume(&h, "envoy", &rooms[..1], 1).await;
     assert_eq!(outcome(&ends, "room_1"), DayOutcome::Completed);
@@ -766,8 +773,9 @@ async fn merge_waits_for_its_envoy() {
 /// next resume, each step once. Cuts: right after `room.merged` (before
 /// the report and `room.ended`); between the absorbed room's departures;
 /// after a passed vote's `vote.closed` with no outcome (the act is carried
-/// out before the merge); and after the absorbed side, before the host's
-/// arrivals (a plain stop after room_2's day 3).
+/// out before the merge); after the absorbed side, before the host's
+/// arrivals (a plain stop after room_2's day 3); and (v4 final review)
+/// after the last departure, before the treasury's halves.
 #[tokio::test]
 async fn merge_survives_restart() {
     let (full, _) = main_run("merge_restart_full").await;
@@ -822,8 +830,21 @@ async fn merge_survives_restart() {
         })
         .unwrap()
         .seq;
-    let cuts: [(&str, u64, &[u64]); 5] = [
+    // v4 final review (Minor 3): after the last merged departure, before
+    // the treasury's two halves.
+    let treasury_half = all
+        .iter()
+        .find(|e| {
+            e.session_id.as_ref().map(SessionId::as_str) == Some("room_2")
+                && e.body.name() == "wealth.paid"
+                && payload(e)["to"] == json!({"room": "room_1"})
+        })
+        .unwrap()
+        .seq;
+    assert!(r2_seq("persona.departed", 2) < treasury_half);
+    let cuts: [(&str, u64, &[u64]); 6] = [
         ("merge_restart_merged", r2_seq("room.merged", 0) + 1, &[]),
+        ("merge_restart_treasury", treasury_half, &[]), // v4 final review
         (
             "merge_restart_departures",
             r2_seq("persona.departed", 1),
@@ -984,5 +1005,281 @@ async fn merge_wind_down_lapses_what_it_started() {
     assert_eq!(outcome(&ends, "room_3"), DayOutcome::Completed);
     drop(ends);
     assert!(of_kind(&log(&h, "room_3"), "envoy.arrived").is_empty());
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
+}
+
+// v4 final review
+/// Appends the record `room retire` writes (`room.ended {retired}`, by the
+/// operator) to `room`'s log directly, past the retire refusals: how a host
+/// ends between `merge.agreed` and the absorbed room's next day start
+/// without `room retire` (a v4 binary before the final review let it
+/// through; a collapse or an emptied room ends the same way).
+fn end_room(h: &mut Harness, room: &str) {
+    use room_core::event::Actor;
+    use room_core::kinds::{RoomEnded, StopReason};
+    let new = h
+        .store
+        .new_event(
+            Actor::operator(),
+            EventKind::RoomEnded(RoomEnded {
+                reason: StopReason::Retired,
+                days: 2,
+                note: Some("ended for the test".into()),
+            }),
+        )
+        .session(SessionId::new(room));
+    h.store.append(new).unwrap();
+}
+
+/// The merged departures of room_2 to room_1 and room_2's treasury half
+/// to room_1.
+fn merge_writes(r2: &[Event]) -> (usize, usize) {
+    (
+        of_kind(r2, "persona.departed")
+            .into_iter()
+            .filter(|e| payload(e)["reason"] == "merged")
+            .count(),
+        of_kind(r2, "wealth.paid")
+            .into_iter()
+            .filter(|e| payload(e)["to"] == json!({"room": "room_1"}))
+            .count(),
+    )
+}
+
+// v4 final review
+/// Final review 1: the host ends (here: retired) between `merge.agreed`
+/// and the absorbed room's next day start. At that day start the absorbed
+/// room lapses the agreement (`merge.lapsed {merge_id}`, reason naming the
+/// ended host, caused by its `merge.agreed`) and runs its day: nobody
+/// departs, no treasury half is paid, the room does not end, and neither
+/// room reads the agreement any more.
+///
+/// Ways it can fail: residents departing into a dead log; the treasury
+/// credit half landing there; the absorbed room ending; the lapse written
+/// twice, or not at all (the room waiting for ever); the prompt line still
+/// read after the lapse.
+#[tokio::test]
+async fn merge_into_ended_host_lapses() {
+    let (mut h, ends) = run("merge_host_ended", "main", &three_rooms(), 2).await;
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    let agreed = one(&r2, "merge.agreed").clone();
+    let merge_id = payload(&agreed)["merge_id"].as_str().unwrap().to_owned();
+    end_room(&mut h, "room_1");
+    let (room_1, room_2) = (RoomId::new("room_1"), RoomId::new("room_2"));
+    assert_eq!(
+        room_engine::merge::pending(&h.store, &room_2).unwrap(),
+        None
+    );
+    assert!(
+        room_engine::merge::lines(&h.store, &room_2)
+            .unwrap()
+            .is_empty()
+    );
+    let before = treasury(&h, "room_2");
+    let living_before = living(&h, "room_2");
+
+    let rooms = three_rooms();
+    let ends = resume(&h, "main", &rooms[1..2], 1).await;
+    assert_eq!(outcome(&ends, "room_2"), DayOutcome::Completed);
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    assert_eq!(
+        merge_writes(&r2),
+        (0, 0),
+        "nobody departs, no treasury half"
+    );
+    assert!(of_kind(&r2, "room.merged").is_empty());
+    assert!(of_kind(&r2, "room.ended").is_empty(), "room_2 runs on");
+    assert!(treasury(&h, "room_2") >= before, "the treasury stays");
+    for p in &living_before {
+        assert!(living(&h, "room_2").contains(p), "{p} still lives there");
+    }
+    let lapsed = one(&r2, "merge.lapsed");
+    assert_eq!(payload(lapsed)["merge_id"], merge_id.as_str());
+    assert_eq!(payload(lapsed)["reason"], "room_1 has ended");
+    assert_eq!(lapsed.caused_by.as_ref(), Some(&agreed.id));
+    assert_eq!(lapsed.day, Some(3));
+    assert!(
+        turns(&r2)
+            .iter()
+            .filter(|t| t.0 == 3)
+            .all(|t| !t.2.contains("agreed to merge")),
+        "the agreement is no longer read"
+    );
+    assert!(turns(&r2).iter().any(|t| t.0 == 3), "room_2 had its day 3");
+    // Nothing more is written in room_1's log after it ended.
+    let r1 = log(&h, "room_1");
+    assert_eq!(r1.last().unwrap().body.name(), "room.ended");
+    assert!(
+        room_engine::merge::merged_into(&h.store, &room_2)
+            .unwrap()
+            .is_none()
+    );
+    let _ = room_1;
+
+    // Another day: the lapse is not written again.
+    let ends = resume(&h, "main", &rooms[1..2], 1).await;
+    assert_eq!(outcome(&ends, "room_2"), DayOutcome::Completed);
+    drop(ends);
+    assert_eq!(of_kind(&log(&h, "room_2"), "merge.lapsed").len(), 1);
+    replay_all(&h, &["room_1", "room_2", "room_3"]);
+}
+
+// v4 final review
+/// Final review 3: the D8 wall is checked again when the merge is carried
+/// out. The host grew past it after the agreement (27 residents injected
+/// into room_1's log); the absorbed room lapses the agreement with the
+/// wall's reason and runs on.
+#[tokio::test]
+async fn merge_over_the_wall_at_execution_lapses() {
+    use room_core::event::Actor;
+    let (mut h, ends) = run("merge_wall_late", "main", &three_rooms(), 2).await;
+    drop(ends);
+    let r1 = log(&h, "room_1");
+    let born = of_kind(&r1, "persona.born")[0].clone();
+    let EventKind::PersonaBorn(first) = &born.body else {
+        unreachable!()
+    };
+    let versioned = r1
+        .iter()
+        .find(|e| matches!(&e.body, EventKind::PersonaVersioned(v) if v.persona_id == first.persona_id))
+        .unwrap()
+        .clone();
+    for i in 0..27 {
+        let id = room_core::id::PersonaId::new(format!("extra{i}"));
+        let (EventKind::PersonaBorn(mut b), EventKind::PersonaVersioned(mut v)) =
+            (born.body.clone(), versioned.body.clone())
+        else {
+            unreachable!()
+        };
+        b.persona_id = id.clone();
+        b.name = format!("Extra {i}");
+        v.persona_id = id;
+        for body in [EventKind::PersonaBorn(b), EventKind::PersonaVersioned(v)] {
+            let new = h
+                .store
+                .new_event(Actor::system("test"), body)
+                .session(SessionId::new("room_1"))
+                .day(2);
+            h.store.append(new).unwrap();
+        }
+    }
+    assert_eq!(living(&h, "room_1").len(), 30);
+    let agreed = one(&log(&h, "room_2"), "merge.agreed").clone();
+    let rooms = three_rooms();
+    let ends = resume(&h, "main", &rooms[1..2], 1).await;
+    assert_eq!(outcome(&ends, "room_2"), DayOutcome::Completed);
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    assert_eq!(merge_writes(&r2), (0, 0));
+    assert!(of_kind(&r2, "room.ended").is_empty());
+    let lapsed = one(&r2, "merge.lapsed");
+    assert_eq!(payload(lapsed)["merge_id"], payload(&agreed)["merge_id"]);
+    let reason = payload(lapsed)["reason"].as_str().unwrap().to_owned();
+    assert!(
+        reason.starts_with("Together the two rooms would hold 3") && reason.ends_with("at most 32"),
+        "{reason}"
+    );
+    assert_eq!(lapsed.caused_by.as_ref(), Some(&agreed.id));
+    // The host lives: the lapse is in both logs, one transaction.
+    assert_eq!(
+        payload(one(&log(&h, "room_1"), "merge.lapsed")),
+        payload(lapsed)
+    );
+    assert_eq!(
+        common::two_halves_are_one_transaction(&h.store, "merge.lapsed", "merge_id"),
+        1
+    );
+}
+
+// v4 final review
+/// Final review 2: `room retire` refuses a room with an agreed merge not
+/// yet carried out, on either side, and a room whose merge execution has
+/// started (merged departures written, no `room.merged`); each refusal
+/// writes nothing.
+#[tokio::test]
+async fn retire_refuses_a_merging_room() {
+    // Agreed, not carried out: both sides.
+    let (mut h, ends) = run("merge_retire_agreed", "main", &three_rooms(), 2).await;
+    drop(ends);
+    let n = h.store.events(None).unwrap().len();
+    for room in ["room_1", "room_2"] {
+        let err = room_engine::actions::retire(&mut h.store, &RoomId::new(room), "stop")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("agreed to merge"), "{room}: {err}");
+        assert!(err.contains("not carried out yet"), "{room}: {err}");
+    }
+    assert_eq!(h.store.events(None).unwrap().len(), n, "nothing written");
+    // room_3 has no merge: it may be retired.
+    room_engine::actions::retire(&mut h.store, &RoomId::new("room_3"), "stop").unwrap();
+
+    // Execution started: one merged departure in, no `room.merged`.
+    let (full, _) = main_run("merge_retire_full").await;
+    let all = full.store.events(None).unwrap();
+    let second = all
+        .iter()
+        .filter(|e| e.body.name() == "persona.departed" && payload(e)["reason"] == "merged")
+        .nth(1)
+        .unwrap()
+        .seq;
+    let prefix: Vec<Event> = all.into_iter().filter(|e| e.seq < second).collect();
+    let mut h = Harness::crashed("merge_retire_started", &prefix);
+    let n = h.store.events(None).unwrap().len();
+    for room in ["room_1", "room_2"] {
+        let err = room_engine::actions::retire(&mut h.store, &RoomId::new(room), "stop")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("has started"), "{room}: {err}");
+    }
+    assert_eq!(h.store.events(None).unwrap().len(), n, "nothing written");
+}
+
+// v4 final review
+/// Final review 3: while a merge is agreed and not carried out, the
+/// absorbed room sends no envoy, and neither room closes its tie with the
+/// other (plain refusals; nothing proposed). Scenario `pending`: `main`
+/// plus room_2's cfo proposing both on its day 2 round 3 (after the
+/// agreement) and room_1's skeptic proposing `close_ties` on its day 3
+/// (run alone, so room_2 has not carried the merge out). The merge is then
+/// carried out as in `main`.
+#[tokio::test]
+async fn merge_pending_refuses_envoy_and_close_ties() {
+    let rooms = three_rooms();
+    let (h, ends) = run("merge_pending", "pending", &rooms, 2).await;
+    drop(ends);
+    let r2 = log(&h, "room_2");
+    let agreed = one(&r2, "merge.agreed");
+    assert_eq!(
+        refusals(&r2),
+        [
+            "This room has agreed to merge into room_1 and sends no envoy; nothing was \
+             proposed.",
+            "This room has agreed to merge with room_1; its tie with room_1 stays until the \
+             merge is carried out; nothing was proposed.",
+        ]
+    );
+    assert!(
+        of_kind(&r2, "tool.result")
+            .iter()
+            .filter(|e| payload(e)["tool"] == "propose_act" && payload(e)["outcome"] == "failed")
+            .all(|e| e.seq > agreed.seq)
+    );
+    let ends = resume(&h, "pending", &rooms[..1], 1).await;
+    assert_eq!(outcome(&ends, "room_1"), DayOutcome::Completed);
+    drop(ends);
+    let r1 = log(&h, "room_1");
+    assert_eq!(
+        refusals(&r1),
+        [
+            "This room has agreed to merge with room_2; its tie with room_2 stays until the \
+          merge is carried out; nothing was proposed."
+        ]
+    );
+    assert!(of_kind(&r1, "ties.closed").is_empty());
+    let ends = resume(&h, "pending", &rooms[1..], 1).await;
+    assert_eq!(outcome(&ends, "room_2"), DayOutcome::Merged);
+    drop(ends);
     replay_all(&h, &["room_1", "room_2", "room_3"]);
 }

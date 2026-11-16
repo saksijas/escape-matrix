@@ -201,6 +201,7 @@ fn world() -> Store {
         EventKind::MergeLapsed(MergeLapsed {
             offer_id: "offer_0009".into(),
             reason: "no answer".into(),
+            merge_id: None, // v4 final review
         }),
     );
     put_in(

@@ -269,6 +269,15 @@ pub(crate) fn check_close(
     if !living.contains(room) || state.tie(&engine.room_id, room).is_none() {
         return Ok(Err(format!("{} is not tied to this room", flat(room))));
     }
+    // v4 final review: the tie of two rooms that agreed to merge stays.
+    if let Some(a) = crate::merge::pending(&engine.store.lock(), &engine.room_id)?
+        && (a.host == *room || a.absorbed == *room)
+    {
+        return Ok(Err(format!(
+            "This room has agreed to merge with {room}; its tie with {room} stays until the \
+             merge is carried out"
+        )));
+    }
     Ok(Ok(()))
 }
 

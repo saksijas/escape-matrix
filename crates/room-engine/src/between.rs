@@ -482,14 +482,13 @@ pub(crate) fn repay_covered(
     payee: &Party,
     cause: &EventId,
 ) -> Result<(), EngineError> {
-    let (moves, all, paid) = {
-        let store = engine.store.lock();
-        (
-            Moves::read(&store)?,
-            loans(&store)?,
-            store.society_events(&["wealth.paid"], None)?,
-        )
-    };
+    // v4 final review (Minor 8): every payment is loaded only when a loan
+    // is open at all, and then only when one of this pair's is.
+    let all = loans(&engine.store.lock())?;
+    if all.iter().all(|l| l.repaid) {
+        return Ok(());
+    }
+    let moves = Moves::read(&engine.store.lock())?;
     let pair: Vec<Loan> = all
         .into_iter()
         .filter(|l| {
@@ -500,6 +499,7 @@ pub(crate) fn repay_covered(
     if pair.iter().all(|l| l.repaid) {
         return Ok(());
     }
+    let paid = engine.store.lock().society_events(&["wealth.paid"], None)?;
     // (seq, coins not yet allocated), in log order; one half per payment.
     let mut pool: Vec<(u64, u64)> = paid
         .iter()

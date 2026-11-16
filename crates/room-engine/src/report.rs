@@ -2365,7 +2365,10 @@ fn sentence(s: String) -> String {
 /// window's previous `day.ended` and before this day's, plus the other
 /// logs' offers naming this room and posts on its boards within the same
 /// global `seq` range, so it renders the same later. `None` on a day
-/// without any, so older reports stay byte-identical.
+/// without any. v4 final review: not every pre-v4 day is without any. A
+/// v3 day with a guest's cross-room payment (a sided `wealth.paid`) or a
+/// founding (`room.founded`) gains this section when its report is
+/// re-exported by a v4 binary; other pre-v4 reports stay byte-identical.
 pub fn between_section(
     store: &Store,
     room: &RoomId,
@@ -2634,6 +2637,17 @@ pub fn between_section(
                     flat(&o.offer_id)
                 )
             }
+            // v4 final review: an agreement that lapsed before it was
+            // carried out.
+            EventKind::MergeLapsed(room_core::kinds::MergeLapsed {
+                merge_id: Some(m),
+                reason,
+                ..
+            }) => sentence(format!(
+                "The agreed merge {} lapsed: {}",
+                flat(m),
+                flat(reason)
+            )),
             EventKind::MergeLapsed(l) => sentence(format!(
                 "This room's offer to merge {} lapsed: {}",
                 flat(&l.offer_id),

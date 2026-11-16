@@ -5,11 +5,12 @@
 Design `docs/superpowers/specs/2026-11-09-v4-rooms-deal-with-rooms-design.md`,
 plan `docs/plans/v4-plan.md`, as built `docs/plans/v4-as-built.md`.
 
-**Branch state.** Tasks 1–8 and the review fixes for Tasks 4 and 5 are
+**Branch state.** Tasks 1–8, the review fixes for Tasks 4 and 5 and the
+whole-branch final review fixes (`fix(v4): final review fixes`; see
+`docs/plans/v4-as-built.md` § Final whole-branch review fixes) are
 committed on `v4`. Main is merged in, with `room retire` and the
-stagnation-30 switch. The whole-branch final review has not run yet. The
-branch is not pushed and not merged to `main`. `cargo test --workspace` is
-green.
+stagnation-30 switch. The branch is not pushed and not merged to `main`.
+`cargo test --workspace` is green.
 
 **What v4 adds.** Everything runs under the existing `[society] neighbours
 = true`; there is no new key.
@@ -53,27 +54,37 @@ secret, no model or trait id, and no attack wording.
 
 No agent calls a paid API or touches the live `room.db` or `room.toml`.
 
-1. **Review and merge.** Run the final whole-branch review and its fix
-   wave on `v4`, then merge `v4` to `main`.
+1. **Merge.** The final whole-branch review and its fix wave are done on
+   `v4`; merge `v4` to `main`.
 2. **Build the release binary** from `main` (`cargo build --release`;
    `docs/deploy.md` §2).
-3. **Stop `room run`** (`room stop-all`, or `systemctl stop room` on the
-   VPS). Wait until it has exited.
+3. **Stop BOTH old processes:** `room run` (`room stop-all`, or
+   `systemctl stop room` on the VPS) **and** the old `room serve` (the old
+   web view cannot read schema 17 or the v4 kinds). Wait until both have
+   exited.
 4. **Back up `room.db`** (`docs/deploy.md` §7). The first v4 open
    migrates it to schema 17; the backup is the only way back to a v3.2
-   binary.
+   binary. Once the v4 binary has written any event, rolling the binary
+   back means restoring this backup (and losing what was written since).
 5. **Check `room.toml`** for the ship-time numbers Mustafa approved:
    - `[world] room_cap = 5`
    - `[caps] usd_per_day = 25`
    - `[society] neighbours = true` (with `wealth = true`)
 
-   The live file has had all three since 2026-11-10. **The weekly cap
-   check:** `weekly_usd_cap = 75` binds at about $10.7 a day, under the
-   25 × 7 = 175 a full week would need. Raise it to 175 or more if five
-   rooms should spend their full shares (design §15 q7; the operator's
-   call). Keep `usd_per_room_day` (10) at or above the per-room share
-   (25 ÷ 5 = 5).
-6. **Restart `room run`.** At the first resume each room records
+   The live file has had all three since 2026-11-10. **The weekly cap is
+   an operator decision before the switch:** the live `room.toml` has the
+   weekly cap at 75 USD, which binds at about $10.7 a day, against the
+   $25 daily cap (25 × 7 = 175 a full week would need). Raise it to 175
+   or more if five rooms should spend their full shares, or keep 75 and
+   accept about $2.1 a room a day at five rooms (design §15 q7). Keep
+   `usd_per_room_day` (10) at or above the per-room share (25 ÷ 5 = 5).
+   **The refill cap changes live behaviour** (ruling V4, not behind
+   `neighbours`): a departure is refilled only while living <
+   `population`. Live room_1 has 7 living and room_2 has 6, against
+   `population = 5`; after the upgrade a move or a founding out of either
+   refills only up to 5, so neither returns to 7 or 6. Nobody is
+   removed.
+6. **Restart `room run`** (and then the v4 `room serve`). At the first resume each room records
    `room.resumed` and goes on. Nothing v4 happens until rooms pass
    `open_ties`, `merge` or `endow`. Prompts grow by the v4 sentences in
    `propose_act`, `pay`, `lend` and `found_room`.
@@ -85,6 +96,8 @@ No agent calls a paid API or touches the live `room.db` or `room.toml`.
 - **`room retire --room-id <room> --reason "…"`** ends one room for good
   (`room.ended {reason: retired}`) and frees its slot. Run it only while
   no `room run` holds the DB: stop, retire, run again.
+  On v4 it refuses (writing nothing) either room of an agreed merge not
+  carried out yet, or one whose merge execution has started.
 - **Stagnation 30.** `[persona] stagnation_days = 30` in `room.toml`
   (applied live 2026-11-16). At each room's next start or resume, a room
   whose `stagnation` rule still says 5 days gets one system `rule.applied`

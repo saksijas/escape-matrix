@@ -1818,6 +1818,12 @@ payloads! {
     pub struct MergeLapsed {
         pub offer_id: String,
         pub reason: String,
+        // v4 final review: an agreed merge that lapses before it is carried
+        // out (its host ended, or the two rooms grew past the wall): the
+        // agreement's id (`offer_id` is then its consumed offer). Absent,
+        // and never serialised, on an offer's lapse.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub merge_id: Option<String>,
     }
 
     /// Both logs, one transaction.

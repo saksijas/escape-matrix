@@ -14,6 +14,9 @@
 //!   `room.started`, has the earlier seq). Fixed in `merge.agreed`.
 //! - [`execute`], the absorbed side, in [`crate::moves::settle`] after the
 //!   envoys and the departures of admitted movers (design §4 steps 1–7):
+//!   v4 final review: before any resident departs, the agreement lapses
+//!   (`merge.lapsed {merge_id}`) if its host has ended or the two rooms
+//!   now hold more than [`MERGE_MAX_LIVING`], and the day goes on. Else
 //!   it waits while one of its residents is away as an envoy; finishes a
 //!   closed act vote first ([`crate::acts::settle`]); every living
 //!   resident departs (`reason: merged`, to the host, with its coins); the
@@ -100,6 +103,9 @@ impl Offer {
 struct State {
     offers: Vec<Offer>,
     lapsed: BTreeSet<String>,
+    // v4 final review
+    /// `merge_id`s of agreements that lapsed before they were carried out.
+    lapsed_merges: BTreeSet<String>,
     /// `(log room, event id, fact)`, one row per half.
     agreed: Vec<(RoomId, EventId, MergeAgreed)>,
     /// `merge_id`s with a `room.merged` (the absorbed log).
@@ -137,8 +143,14 @@ impl State {
                     to,
                     day,
                 }),
-                EventKind::MergeLapsed(MergeLapsed { offer_id, .. }) => {
+                EventKind::MergeLapsed(MergeLapsed {
+                    offer_id, merge_id, ..
+                }) => {
                     out.lapsed.insert(offer_id);
+                    // v4 final review
+                    if let Some(m) = merge_id {
+                        out.lapsed_merges.insert(m);
+                    }
                 }
                 EventKind::MergeAgreed(a) => out.agreed.push((room, id, a)),
                 EventKind::RoomMerged(m) => {
@@ -177,13 +189,25 @@ impl State {
     }
 
     /// The agreed merge of `room` not carried out yet (no `room.merged`)
-    /// while its absorbed room lives.
+    /// while its absorbed room lives. v4 final review: and its host lives,
+    /// and it has not lapsed.
     fn pending(&self, room: &RoomId, living: &[RoomId]) -> Option<&MergeAgreed> {
         self.agreements().into_iter().find(|a| {
             (a.host == *room || a.absorbed == *room)
                 && !self.merged.contains(&a.merge_id)
+                && !self.lapsed_merges.contains(&a.merge_id)
                 && living.contains(&a.absorbed)
+                && living.contains(&a.host)
         })
+    }
+
+    // v4 final review
+    /// The absorbed log's half of `a`, with its event id.
+    fn absorbed_half(&self, a: &MergeAgreed) -> Option<&EventId> {
+        self.agreed
+            .iter()
+            .find(|(log, _, x)| *log == a.absorbed && x.merge_id == a.merge_id)
+            .map(|(_, id, _)| id)
     }
 }
 
@@ -209,6 +233,54 @@ pub fn merged_into(store: &Store, room: &RoomId) -> Result<Option<RoomId>, Store
             EventKind::RoomMerged(m) => Some(m.into),
             _ => None,
         }))
+}
+
+// v4 final review
+/// Why `room retire` refuses `room`, if it does: `room` has an agreed
+/// merge not carried out yet (either side), or one whose execution has
+/// started (merged departures written, no `room.merged`). Retiring either
+/// room then would strand the residents or the treasury between two logs.
+pub fn retire_refusal(store: &Store, room: &RoomId) -> Result<Option<String>, StoreError> {
+    let state = State::read(store)?;
+    let living = store.living_room_ids()?;
+    for a in state.agreements() {
+        if (a.host != *room && a.absorbed != *room)
+            || state.merged.contains(&a.merge_id)
+            || state.lapsed_merges.contains(&a.merge_id)
+            || !living.contains(&a.absorbed)
+        {
+            continue;
+        }
+        let started = match state.absorbed_half(a) {
+            Some(id) => store
+                .society_events(&["persona.departed"], Some(&a.absorbed))?
+                .iter()
+                .any(|e| {
+                    e.caused_by.as_ref() == Some(id)
+                        && matches!(&e.body, EventKind::PersonaDeparted(d) if d.reason == DepartReason::Merged)
+                }),
+            None => false,
+        };
+        return Ok(Some(if started {
+            format!(
+                "{room} cannot be retired: the merge of {} into {} ({}) has started and is \
+                 finished at {}'s next day start",
+                a.absorbed, a.host, a.merge_id, a.absorbed
+            )
+        } else {
+            let other = if a.host == *room {
+                &a.absorbed
+            } else {
+                &a.host
+            };
+            format!(
+                "{room} cannot be retired: it has agreed to merge with {other} ({}), not carried \
+                 out yet; {} carries it out (or lets it lapse) at its next day start",
+                a.merge_id, a.absorbed
+            )
+        }));
+    }
+    Ok(None)
 }
 
 /// The refusal for two rooms that would hold more than
@@ -376,6 +448,7 @@ pub fn settle(engine: &mut Engine, cause: &EventId) -> Result<(), EngineError> {
         let body = EventKind::MergeLapsed(MergeLapsed {
             offer_id: o.offer_id.clone(),
             reason,
+            merge_id: None, // v4 final review
         });
         engine.append(
             engine
@@ -392,7 +465,9 @@ fn absorbed_by(state: &State, me: &RoomId) -> Option<(EventId, MergeAgreed)> {
     state
         .agreed
         .iter()
-        .find(|(log, _, a)| log == me && a.absorbed == *me)
+        .find(|(log, _, a)| {
+            log == me && a.absorbed == *me && !state.lapsed_merges.contains(&a.merge_id) // v4 final review
+        })
         .map(|(_, id, a)| (id.clone(), a.clone()))
 }
 
@@ -407,6 +482,14 @@ pub(crate) fn execute(engine: &mut Engine) -> Result<Option<DayStart>, EngineErr
     };
     let host = agreed.host.clone();
     if !state.merged.contains(&agreed.merge_id) {
+        // v4 final review: before anyone departs, an agreement whose host
+        // has ended, or that the two rooms have grown past the wall since,
+        // lapses, and the day goes on.
+        if merged_departures(engine, &me, &agreed_id)?.is_empty()
+            && lapse(engine, &agreed, &agreed_id)?
+        {
+            return Ok(None);
+        }
         // 1. An envoy away: the merge waits until it is home.
         let living = engine.store.lock().living_personas(&me)?;
         for p in &living {
@@ -467,6 +550,51 @@ pub(crate) fn execute(engine: &mut Engine) -> Result<Option<DayStart>, EngineErr
     crate::report::write_closing(engine, engine.day)?;
     engine.record_ended(StopReason::Merged)?;
     Ok(Some(DayStart::Merged))
+}
+
+// v4 final review
+/// Lapses the agreement (`merge.lapsed {merge_id}`, caused by its
+/// `merge.agreed`) if its host has ended (this log only) or the two rooms
+/// would now hold more than [`MERGE_MAX_LIVING`] (both logs, one
+/// transaction). Whether it lapsed.
+fn lapse(
+    engine: &mut Engine,
+    agreed: &MergeAgreed,
+    agreed_id: &EventId,
+) -> Result<bool, EngineError> {
+    let (me, host) = (engine.room_id.clone(), agreed.host.clone());
+    let (reason, host_lives) = {
+        let store = engine.store.lock();
+        if store.living_room_ids()?.contains(&host) {
+            let reason = too_many(
+                store.living_personas(&me)?.len(),
+                store.living_personas(&host)?.len(),
+            );
+            (reason, true)
+        } else {
+            (Some(format!("{host} has ended")), false)
+        }
+    };
+    let Some(reason) = reason else {
+        return Ok(false);
+    };
+    let body = EventKind::MergeLapsed(MergeLapsed {
+        offer_id: agreed.offers.first().cloned().unwrap_or_default(),
+        reason,
+        merge_id: Some(agreed.merge_id.clone()),
+    });
+    let mut batch = vec![
+        engine
+            .event_now(Actor::system(ACTOR), body.clone())
+            .caused_by(agreed_id.clone()),
+    ];
+    if host_lives {
+        batch.push(
+            home_event(engine, &host, Actor::system(ACTOR), body)?.caused_by(agreed_id.clone()),
+        );
+    }
+    engine.store.lock().append_all(batch)?;
+    Ok(true)
 }
 
 /// The amount of this room's treasury half to `host` caused by the
@@ -641,6 +769,7 @@ fn lapse_started(
                 EventKind::MergeLapsed(MergeLapsed {
                     offer_id: o.offer_id.clone(),
                     reason: reason.clone(),
+                    merge_id: None, // v4 final review
                 }),
             ));
         }

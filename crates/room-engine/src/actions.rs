@@ -453,7 +453,9 @@ fn release_batch(
 /// slot. `days` is the room's days ended, as `Engine::record_ended` counts.
 /// One append; the CLI holds the room lock around it (a running `room run`
 /// could otherwise still append to the room). Refused, writing nothing: no
-/// such room, a room that has already ended, a blank reason.
+/// such room, a room that has already ended, a blank reason, and (v4 final
+/// review) a room with an agreed merge not carried out yet or one whose
+/// execution has started ([`crate::merge::retire_refusal`]).
 pub fn retire(
     store: &mut Store,
     room: &RoomId,
@@ -464,6 +466,10 @@ pub fn retire(
     }
     if store.room_ended(room)? {
         return Err(EngineError::Action(format!("{room} has already ended")));
+    }
+    // v4 final review: not while a merge of this room is agreed or under way.
+    if let Some(refusal) = crate::merge::retire_refusal(store, room)? {
+        return Err(EngineError::Action(refusal));
     }
     let reason = reason.trim();
     if reason.is_empty() {
