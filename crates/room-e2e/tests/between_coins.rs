@@ -424,6 +424,74 @@ async fn coins_and_loans_across_a_tie() {
     for kind in ["wealth.paid", "loan.made"] {
         assert!(common::two_halves_are_one_transaction(&h.store, kind, "transfer_id") >= 2);
     }
+
+    // v4 Task 7: `## Between rooms` in both rooms' reports, each half on
+    // the day of the report whose cut is after it.
+    let days = |v: &[(u32, &[&str])]| -> Vec<(u32, Vec<String>)> {
+        v.iter()
+            .map(|(d, ls)| (*d, ls.iter().map(|l| (*l).to_owned()).collect()))
+            .collect()
+    };
+    assert_eq!(
+        common::between_days(&h, "room_1", 1..=5),
+        days(&[
+            (
+                1,
+                &["This room offered ties to room_2 (offer_0001, vote vote_0001)."]
+            ),
+            (
+                2,
+                &[
+                    "Tied with room_2 (tie_0001).",
+                    "moderator paid cfo@room_2 1 coin: hello.",
+                    "moderator lent optimist@room_2 2 coins (loan_0002), due on room_1's day 3.",
+                    "skeptic lent moderator@room_2 2 coins (loan_0003), due on room_1's day 6.",
+                    "This room's treasury paid room_2's treasury 5 coins: A gift.",
+                ]
+            ),
+            (
+                3,
+                &["Loan loan_0002 is due: optimist@room_2 owes moderator 2 coins."]
+            ),
+            (
+                4,
+                &[
+                    "moderator@room_2 paid skeptic 2 coins: Repaid.",
+                    "Loan loan_0003 repaid: 2 coins.",
+                ]
+            ),
+            (
+                5,
+                &[
+                    "cfo.2@room_2 paid moderator 2 coins: My old loan.",
+                    "Loan loan_0001 repaid: 2 coins.",
+                ]
+            ),
+        ])
+    );
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=5),
+        days(&[
+            (
+                1,
+                &[
+                    "room_1 offered ties to this room (offer_0001).",
+                    "Tied with room_1 (tie_0001).",
+                ]
+            ),
+            (
+                2,
+                &[
+                    "moderator@room_1 paid cfo 1 coin: hello.",
+                    "moderator@room_1 lent optimist 2 coins (loan_0002), due on room_1's day 3.",
+                    "skeptic@room_1 lent moderator 2 coins (loan_0003), due on room_1's day 6.",
+                    "room_1's treasury paid this room's treasury 5 coins: A gift.",
+                ]
+            ),
+            (3, &["moderator paid skeptic@room_1 2 coins: Repaid."]),
+            (4, &["cfo.2 paid moderator@room_1 2 coins: My old loan."]),
+        ])
+    );
     replay_all(&h, &["room_1", "room_2"]);
     h.assert_db_artifact();
 }

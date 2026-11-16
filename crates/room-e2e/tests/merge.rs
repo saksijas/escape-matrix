@@ -698,6 +698,7 @@ async fn over_32_refused() {
         ["Together the two rooms would hold 34 living; at most 32; nothing was proposed."]
     );
     assert!(of_kind(&r1, "act.proposed").is_empty());
+    assert!(common::no_attack_or_advice_words(&h.store.events(None).unwrap()) > 0); // v4 Task 7
 }
 
 /// Design §4 step 1: an envoy of the absorbed room still away (its host

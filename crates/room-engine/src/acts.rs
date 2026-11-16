@@ -796,7 +796,12 @@ pub(crate) fn vote_text(
             one_line(&cap(reason))
         ),
         Act::Merge { room } => format!("merging with {room}"),
-        Act::Endow { founding, amount } => format!("endowing {founding} with {amount} coins"),
+        // v4 Task 7 (design §12): when and how much the promise pays.
+        Act::Endow { founding, amount } => format!(
+            "endowing founding {} with {amount} coins from the treasury, paid if it is founded \
+             (at most what the treasury holds then)",
+            one_line(&cap(founding))
+        ),
     };
     Ok(format!("{proposer} proposes {what}"))
 }

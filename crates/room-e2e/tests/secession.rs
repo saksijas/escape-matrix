@@ -170,6 +170,8 @@ fn replay_all(h: &Harness, rooms: &[&str]) {
     for r in rooms {
         common::coins_conserved(h, &RoomId::new(*r));
     }
+    // v4 Task 7: every scenario of this file scans its requests.
+    assert!(common::no_attack_or_advice_words(&h.store.events(None).unwrap()) > 0);
 }
 
 /// The `found_room` results of `ev`, in log order.
@@ -358,6 +360,63 @@ async fn endowed_secession() {
         "A living room is already named \"Lantern\"; nothing was proposed."
     );
     assert_eq!(of_kind(&r1, "founding.proposed").len(), 1);
+
+    // v4 Task 7: the vote line reads as design §12 has the act.
+    let line = "vote_0004: contrarian proposes endowing founding found_0001 with 20 coins from \
+                the treasury, paid if it is founded (at most what the treasury holds then).";
+    assert!(
+        r1.iter()
+            .any(|e| matches!(&e.body, EventKind::ModelRequest(r)
+            if r.body.to_string().contains(line))),
+        "no vote line {line}"
+    );
+    // v4 Task 7: `## Between rooms`: the promise, the secession and the
+    // endowment paid (6 of the 20 promised: what the treasury held).
+    let days = |v: &[(u32, &[&str])]| -> Vec<(u32, Vec<String>)> {
+        v.iter()
+            .map(|(d, ls)| (*d, ls.iter().map(|l| (*l).to_owned()).collect()))
+            .collect()
+    };
+    assert_eq!(
+        common::between_days(&h, "room_1", 1..=2),
+        days(&[
+            (
+                1,
+                &[
+                    "Endowment of found_0001 passed (vote vote_0004): 20 coins from the treasury \
+                   if it is founded, at most what the treasury holds then."
+                ]
+            ),
+            (
+                2,
+                &[
+                    "Secession: moderator, cfo, skeptic, futurist left to found room_2 \
+                     \"Lantern\" (found_0001).",
+                    "This room's treasury paid room_2's treasury 6 coins: endowment of founding \
+                     found_0001.",
+                ]
+            ),
+        ])
+    );
+    assert_eq!(
+        common::between_days(&h, "room_2", 1..=2),
+        days(&[(
+            1,
+            &[
+                "This room was founded from room_1 as \"Lantern\" (found_0001).",
+                "room_1's treasury paid this room's treasury 6 coins: endowment of founding \
+                 found_0001.",
+            ]
+        )])
+    );
+    // v4 Task 7: `/world` names the origin and the endowment.
+    let rooms = [RoomId::new("room_1"), RoomId::new("room_2")];
+    let pages = common::web_pages(&h, &rooms, 1..=2, 10).await;
+    let world = &pages.iter().find(|(p, _)| p == "GET /world").unwrap().1;
+    assert!(
+        world.contains("<td>room_1 with an endowment of 6</td>"),
+        "{world}"
+    );
 
     assert!(common::no_attack_or_advice_words(&h.store.events(None).unwrap()) > 0);
     replay_all(&h, &["room_1", "room_2"]);
@@ -591,6 +650,8 @@ async fn voted_rules_travel_config_rules_seed() {
     assert_eq!((v, value), (1, eco));
     drop(g);
     h.assert_replay_equal();
+    // v4 Task 7: no model is called here; the scan finds nothing to fail.
+    common::no_attack_or_advice_words(&h.store.events(None).unwrap());
 }
 
 // ------------------------------------------------------- v4 review fix
