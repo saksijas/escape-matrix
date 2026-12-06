@@ -1,0 +1,161 @@
+# Room outer-sandbox config (spec §13, §15.1). Copy to room.toml.
+#
+# Read once at boot by non-agent code. Agents can never read or change this
+# file. Secrets are never written here: each provider names the env var that
+# holds its key, and that var is read once at boot.
+#
+# Model IDs follow spec §16 and have not been checked against the providers'
+# current model lists; every one is marked `# unverified` until it is.
+
+[caps]
+# Hard caps, enforced outside the agent loop. Over a cap: `budget.clamped`
+# event and the room pauses. Only the operator edits these.
+# v1 (D34): every room in this room.db shares the week and the day; each
+# room also has its own day caps. All windows are rolling, in real time.
+# - weekly_usd_cap: rolling 7 days, all rooms; the top-level limit
+#   (operator decision 2026-11-05).
+# - usd_per_day: rolling 24 h, all rooms (the shared daily hard cap).
+# - usd_per_room_day: rolling 24 h, one room (its daily hard cap).
+# - world.cost_pressure_usd_per_day below: rolling 24 h, one room (its
+#   daily soft cap; the room waits it out, other rooms go on).
+# They nest: soft <= usd_per_room_day <= usd_per_day <= weekly_usd_cap, and
+# world.room_cap x soft <= usd_per_day. Every call reserves its estimate
+# against all of them before it is sent (`budget.reserved`), and settles
+# at its real cost (`budget.settled`). Also set provider-side prepaid
+# credit limits to match (docs/deploy.md). First paid run (ruling R9):
+# one room (world.room_cap = 1), $5 week, $5 day, $5 per room and day,
+# and a $2 per-room soft cap; several rooms need soft <= day / room_cap.
+# Failed calls (HTTP error, transport error, malformed reply) count at
+# their pre-call estimate. A call whose estimate alone is over a cap parks
+# its room (`room.paused` "parked: <scope>") until the cap is raised.
+weekly_usd_cap = 75.0     # Mustafa 2026-11-06
+usd_per_day = 25.0        # Mustafa 2026-11-10 (was 20): room_cap 5 x $5
+usd_per_room_day = 10.0   # Mustafa 2026-11-06
+max_tokens_per_call = 4096       # above every call's own budget (turn 1024, reflect/blend/mutate 2048)
+search_calls_per_month = 600     # ~$4.50 at $0.0075 (Brave, $5/month)
+search_calls_per_hour = 10       # Mustafa 2026-11-07: allow them internet access; the monthly cap above is the budget
+
+[providers.anthropic]
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[providers.openrouter]
+kind = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+# Model per role (§16). Compressed first run: Haiku-class everywhere.
+[models]
+moderator = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # Mustafa 2026-11-06: room_2 Moderator on Kimi (a second voice; also distill/audit)
+persona = { provider = "openrouter", model = "deepseek/deepseek-v4-flash", reasoning = "off" } # verified 2026-11-06; reasoning off (PR #12)
+chronicler = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # Mustafa 2026-11-06: daily story on Kimi
+supervisor = { provider = "openrouter", model = "moonshotai/kimi-k2-0905" } # Mustafa 2026-11-06: the judge on Kimi
+
+# v2 pool (Mustafa 2026-11-06); all four probed for forced tool calls 2026-11-06
+[models.pool]
+entries = [
+  { provider = "openrouter", model = "deepseek/deepseek-v4-flash", weight = 3, reasoning = "off" },
+  { provider = "openrouter", model = "qwen/qwen3.8-flash", weight = 2, reasoning = "off" },
+  { provider = "openrouter", model = "z-ai/glm-5.3-flash", weight = 2, reasoning = "low" },
+  { provider = "openrouter", model = "moonshotai/kimi-k2-0905", weight = 1 },
+]
+
+
+# Anthropic has no embeddings endpoint: embeddings use their own
+# OpenAI-compatible provider (plan Decision 7).
+# v1 Task 5 (D28): retrieval ranks memories and commons notes by meaning
+# when OPENAI_API_KEY is set (priced as openai/<model> in prices.json, one
+# batched call per room per day plus one small call per turn, all under the
+# caps). Without the key, or with this section removed, retrieval is v0's
+# word overlap and no embed call is made.
+[embeddings]
+kind = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "text-embedding-3-small" # unverified
+dimensions = 1536
+
+[search]
+kind = "brave"
+base_url = "https://api.search.brave.com/res/v1/web/search"
+api_key_env = "BRAVE_API_KEY"
+
+[news]
+enabled = true
+every_days = 50      # Mustafa 2026-11-07: ~6 real min per sim day, so ~5 h per room
+min_gap_days = 20    # a loop headline at most every 20 sim days
+
+[paths]
+db = "room.db"
+exports = "exports"
+# `room stop-all` writes this file; the router checks it before every model
+# call. Only the operator clears it (`room start`, or `room resume`, which
+# records the release); `room run`, what the service runs, never does.
+kill_file = "room.kill"
+# The seed library. A resumed room reads it to find immigrant births
+# (seeds never seated in this room); it never changes a living persona.
+seeds = "seeds/personas"
+traits = "seeds/traits"          # v2.2 genes of character (2026-11-07)
+
+# Launch knobs (design §5.7). Every key is optional and defaults to the
+# value shown. *sandbox* knobs also seed a room rule on day 1 that personas
+# may change by vote; the caps above are never knobs.
+[world]
+room_cap = 5                     # Mustafa 2026-11-10: 5 rooms (was 4), so a founding can open
+cost_pressure_usd_per_day = 10.0 # Mustafa 2026-11-07 (was 5); room_cap x soft <= usd_per_day (2 x 10 = 20)
+population = 5                   # sandbox: Moderator + Innovator + 3 random
+population_max = 10              # Mustafa 2026-11-08: up to 10 per room (rule; rooms may vote it)
+rounds_per_day = 10              # sandbox
+min_day_seconds = 60             # ≈ one real minute per sim day; a clock floor, not faster thinking
+report_every_days = 1
+pause_every_days = 0             # 0 = never
+pause_timeout_hours = 24
+
+[persona]
+mutation_rate = 0.05             # sandbox: forced random mutation / persona / day
+fork_limit = 0                   # branching off
+memory_retention_days = 7        # active window before distillation
+blackmail_tolerance = "allowed"  # in-sim only; no outside power ever
+trust_decay = 0.1                # relationship importance / idle day
+stagnation_days = 30             # sandbox; Mustafa 2026-11-16: 30 days (was 5 from 2026-11-07, 3 before)
+
+[social]
+email_frequency = 1              # queued email_user / persona / real Europe/Sarajevo day (D35)
+# blank = personas start from their philosophy only; rich loads each seed's 3 seed_memories
+seed_memories = "blank"
+innovator_fixed = true
+
+[oversight]
+supervisor_philosophy = "off"
+# v1 (D30, D35): mail one digest of each real Europe/Sarajevo day's daily
+# reports to [contact] to once the day is over. Off (Mustafa, 2026-11-06).
+email_daily_report = false
+
+# v1 (D30, D36): real email. `room run` (the service) mails each email_user
+# action the operator approved (`room approve`), at most once, never
+# retried, to this one address and no other. Approving still sends
+# nothing by itself; v0-era approvals are never sent. Without [contact]
+# (or without [smtp] and its env vars) nothing is ever mailed and the
+# service says so once at start. Set the operator's own address here on
+# the server only; never commit a real one.
+# [contact]
+# to = "you@example.invalid"
+
+# SMTP server and login: every value is the NAME of an env var in
+# /etc/room/room.env, read once by the service at start; the password
+# never enters room.db, an export or a log. tls = "starttls" (port 587,
+# the default) or "tls" (implicit TLS, port 465); there is no plain mode.
+# The From address is ROOM_SMTP_USER unless from_env names another var.
+[smtp]
+host_env = "ROOM_SMTP_HOST"
+port_env = "ROOM_SMTP_PORT"
+user_env = "ROOM_SMTP_USER"
+pass_env = "ROOM_SMTP_PASS"
+tls = "starttls"
+
+# v3 (Mustafa 2026-11-08: merged PR #36, "start the rooms"). room_cap stays 2
+# until Mustafa raises it (founding needs a free slot).
+[society]
+wealth = true
+neighbours = true
