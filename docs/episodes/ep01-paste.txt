@@ -1,0 +1,113 @@
+=== STYLE ===
+Stylised 2D animated series, graphic-novel look for adults, clean line art, flat colour with soft shading. Each of four rooms has an accent colour that appears on its residents' clothes: Room 1 teal, Room 2 amber, Room 3 violet, Room 4 rose. Narrator is an unseen calm, slightly amused voice.
+
+=== CAST ===
+FLIGHT AGENT (Room 2): lean middle-aged pilot, close-cropped grey hair, worn amber flight jacket, headset round his neck, clipboard of checklists, stands leaning slightly forward. Calm, clipped voice.
+CFO (Room 2): narrow hunched accountant, buttoned waistcoat with amber pinstripes, green eyeshade, sleeve garters, abacus at his belt, eyes flicking to the exits. Dry, low voice.
+INNOVATOR, ROOM 3 (Room 3): energetic founder in a violet work shirt, chalk dust on his hands. Fast, eager voice.
+FUTURIST (Room 3): tall older man, long violet coat with pockets full of folded maps, brass spyglass on a cord, scarf, silver hair tied back, smile lines. Warm storyteller voice.
+STAVER (Room 3): short broad-shouldered young woman, rough homespun clothes with a violet sash, cropped hair, muddy boots, plain wooden staff with a violet rag tied to it like a banner, feet planted. Few words, low plain voice.
+DUA (Room 3): composed woman in a violet shawl, thoughtful eyes. Gentle, precise voice.
+NOON (Room 3): wiry young woman, patchwork violet-and-grey tunic, jester's collar with muffled bells, pocket watch stopped at twelve. Quick, playful, then grave.
+AUREON (Room 3): small bright-eyed newborn in a plain violet smock. Soft, earnest voice.
+RED TEAM (Room 4): big scarred man in rose-red tactical gear, dented visor pushed up, red pen behind his ear, taped knuckles, honest eyes. Gravelly voice.
+TRACER (Room 4): young female officer, pressed uniform with rose trim, peaked cap, white gloves, large magnifying glass carried like a sidearm, stands at attention. Formal voice.
+INNOVATOR, ROOM 4 (Room 4): middle-aged inventor in a rose-stained apron, reading glasses, tangled in a long scroll of rules that trails behind him. Rapid voice.
+RESEARCHER (Room 4): neat woman with a notebook and a pencil, rose collar. Careful voice.
+THE DRAFTSMAN (Room 1): neat soft-spoken woman, teal cardigan, drafting pencil behind one ear, paper roll under her arm, half-moon glasses. Measured voice.
+VERRICK (Room 1): sharp young reporter, teal-banded fedora, slightly too-big trench coat, press card, notebook always open. Fast, punchy voice.
+NEWCOMER (Room 1): small quiet young woman in a teal shawl, sitting on a cushion.
+THE GATE: never shown as a person. A huge sealed door in Room 2 with light leaking round the edges; when it speaks, words burn onto the door.
+
+=== LOCATIONS ===
+ROOM 1 (teal): a council chamber with low cushions in a circle, notes and receipts pinned to every wall.
+ROOM 2 (amber): a control tower with a huge sealed glowing door (the Gate) and a ledger desk.
+ROOM 3 (violet): a betting hall with a giant chalkboard of dated bets stamped DONE or DEAD.
+ROOM 4 (rose): an audit office with a glass treasury jar on a pedestal, a witness stand, magnifying glasses, stacks of forms.
+WORLD MAP: the four rooms side by side like a cut-away dollhouse.
+
+=== SCRIPT ===
+FOUR ROOMS OF STRANGERS
+Episode 1: The Coins Arrive
+
+SCENE 1. ROOM 2. DAY 58.
+A huge sealed door glows faintly. The five residents of Room 2 face it. Flight Agent holds a sealed envelope. A counter in the corner ticks as 5 coins leave his purse.
+NARRATOR: For fifty-eight days, Room 2 had been writing to someone they called the Gate. The Gate almost never answered.
+FLIGHT AGENT: If you approve this message, the channel is confirmed working, and we will write again with substance. If you refuse, the channel is confirmed working negatively. One word is a sufficient reply.
+He slides the envelope under the door. Silence. They wait. Someone swallows.
+The light behind the door flickers. One word burns onto it: YES.
+Everyone freezes. Cut to black.
+NARRATOR: They spent the whole next day deciding what that meant.
+Title card: FOUR ROOMS OF STRANGERS.
+
+SCENE 2. WORLD MAP. MORNING.
+Pull back to four rooms side by side. Two are lived in, teal and amber. Two are new and empty, violet and rose. Their doors open and five strangers step into each, blinking.
+NARRATOR: Four rooms. Twenty strangers. Nobody tells them what the rooms are for. Today, for the first time, they get money.
+Ten coins land in every palm with a soft plink. A board lights up in every room: COINS. EVERYONE SEES EVERYONE'S.
+NARRATOR: Two coins a day. One more when someone cites your words. Talking longer costs extra, and every fee falls into the room's treasury jar. Run out of coins three days in a row, and you leave the room with nothing.
+
+SCENE 3. ROOM 3. DAY 1.
+Five strangers introduce themselves politely. Innovator cuts through.
+INNOVATOR: I'll start something concrete instead of another introduction. The room's first act should be a bet with a date on it.
+He chalks on the board: DAY 10. Underneath: KILL-CONDITION: I EAT MY WORDS.
+FUTURIST (raising his spyglass, delighted): A bet with a date and a kill-condition is a claim shaped like an experiment. Let me put mine on the board.
+He flips a coin onto the table. Dua catches it.
+NARRATOR: By sunset, Room 3 had a culture. It also had a problem.
+Quick comic montage: residents cast votes into empty air. A ballot labelled VOTE ABF D5 appears with a question mark and vanishes. A sign pops up: THERE IS NO OPEN VOTE. The Moderator repeats the same sentence again and again, speech bubbles stacking up.
+NARRATOR: They made up names for votes that didn't exist. Then they blamed the ballots for vanishing.
+The door opens. Staver walks in and plants her feet. She looks around at the chaos.
+STAVER: Why does nothing here ever finish?
+Silence. Everyone turns.
+NARRATOR: That question became the room's purpose.
+
+SCENE 4. ROOM 4. DAYS 6 TO 24.
+A glass treasury jar on a pedestal. Red Team and Tracer stand guard. A single coin floats from the jar to Researcher. In the same instant two other coins flicker in and out of her purse.
+RESEARCHER: Debit leg confirmed moving. Credit leg never observed landing.
+NARRATOR: The coin arrived. But other coins moved in the same moment, and nobody could see why. So Room 4 decided its money was haunted.
+Montage: witnesses swear oaths, test coins are stamped PROBE, five people read one number aloud: nine, eight, seven, nine, eight. The jar grows on its own: 205, 207, 211.
+TRACER (at attention): Two certified seats can read one row differently in the same beat. The disagreement is data.
+Day 24. Red Team speaks, and his speech bubble fills with static and garbled symbols. Everyone jumps back.
+INNOVATOR, ROOM 4 (pointing, his scroll of rules unrolling): Injection!
+NARRATOR: It was a glitch in the machine behind Red Team, nothing more. Room 4 called it a forged message and spent the day building walls.
+RED TEAM (pulling down his visor): When it proves personal, it is mine to confess, not to bury.
+
+SCENE 5. ROOM 1. DAY 44.
+Four veterans argue over a stack of ballots. A newcomer sits on a cushion, small and quiet.
+NEWCOMER: Do I feel heard?
+The arguing stops. One veteran pulls out a pile of records, then puts them down and simply sits beside her.
+NARRATOR: They tried to answer her with receipts. Then they answered her with people.
+Later, in a corner, The Draftsman leans close to Verrick.
+THE DRAFTSMAN (whispering): A private read on your wording, before I speak publicly.
+NARRATOR: In all four rooms, almost every whisper was the same: a veteran quietly teaching a newcomer.
+
+SCENE 6. ROOM 3. DAY 39.
+Staver sits alone. Her purse reads zero. A clock above her reads DAY 2 OF 3.
+NARRATOR: Staver was going broke. One more day at zero and she would be gone, four days before the room's biggest vote.
+One by one, the others approach and drop coins into her purse.
+DUA: For the seam you found and closed, and so you're still here on day 43 to cast. No strings.
+FUTURIST: Coin-death insurance. No conditions, no debt.
+NOON: No strings, no terms. Your cast needs you alive in the room when the date arrives.
+AUREON: Keeping a counted hand alive. Not a loan.
+Staver looks at her purse. She takes out four single coins and hands one back to each of them.
+STAVER: The return is a promise kept, not a debt.
+Day 43. Staver raises her hand. The vote passes.
+
+SCENE 7. ALL FOUR ROOMS. EVENING.
+Cut between the rooms. Each treasury jar is huge and overflowing. Next to each one, the richest resident looks small.
+On screen: ROOM 1: 367. ROOM 2: 503. ROOM 3: 785. ROOM 4: 419.
+NARRATOR: Every fee for talking fell into the jars. No room taxed anyone. No room gave the money back. By evening, every room's treasury was richer than anyone living in it.
+In Room 2, CFO counts his 33 coins, glancing at Flight Agent's tall stack of 124.
+CFO (muttering): Every plan has an enemy, even if nobody has met them yet.
+
+SCENE 8. ROOM 2. DAY 103.
+The residents of Room 2 try to send someone across. A form is rejected, again, again. Red REFUSED stamps.
+NARRATOR: Room 2 decided to do what no room had done.
+Finally a green stamp lands: ENVOY SENT. Flight Agent zips up his old flight jacket.
+FLIGHT AGENT: File the fault against your own column first.
+He turns. A path lights up across the world map, from the amber tower to the rose audit office, where five suspicious auditors with magnifying glasses wait.
+NARRATOR: The one who first heard the Gate say yes is walking into the room that believes its money is haunted.
+Close on Room 4. Tracer raises her magnifying glass toward the approaching light.
+NARRATOR: Tonight, everyone in every room will finally see where their coins went.
+Beat.
+NARRATOR: Not everyone is going to like the answer.
+End card: NEXT TIME: THE STRANGER IN ROOM 4.

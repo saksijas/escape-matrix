@@ -1,0 +1,259 @@
+FOUR ROOMS OF STRANGERS — EPISODE 1: THE COINS ARRIVE
+Kling production pack. Around 40 shots of about 5–10 seconds each gives a 5–6 minute episode.
+
+HOW TO USE
+1. Make each CHARACTER IMAGE below in Kling's image tool and save the best one per character. Make each LOCATION IMAGE too.
+2. For each SHOT, paste the PROMPT into image-to-video or multi-reference video, attach the listed REFS (character and location images), and set the DURATION.
+3. If a shot has DIALOGUE, run Kling lip-sync on that clip with the line. Use one consistent AI voice per character.
+4. NARRATION is voice-over, recorded separately. CAPTION is on-screen text you add in the editor.
+5. Join everything in CapCut (or similar) in shot order and add a soft ambient music bed.
+
+STYLE (start every prompt with this)
+Stylised 2D animation, graphic-novel look, clean line art, flat colour with soft shading, cinematic lighting.
+
+========================================
+CHARACTER IMAGES (full body, plain background, front three-quarter view)
+========================================
+FLIGHT AGENT: [STYLE] full body, lean middle-aged pilot, close-cropped grey hair, worn amber flight jacket, headset round his neck, clipboard of checklists, standing leaning slightly forward, calm steady eyes, plain background.
+CFO: [STYLE] full body, narrow hunched accountant, buttoned waistcoat with amber pinstripes, green eyeshade, sleeve garters, abacus hanging at his belt, wary eyes glancing sideways, plain background.
+INNOVATOR3: [STYLE] full body, energetic man in his thirties, violet work shirt with rolled sleeves, chalk dust on his hands, holding a stick of chalk, eager grin, plain background.
+FUTURIST: [STYLE] full body, tall older man, long violet coat with pockets stuffed with folded maps, brass spyglass on a cord, knitted scarf, silver hair tied back, warm smile lines, plain background.
+STAVER: [STYLE] full body, short broad-shouldered young woman, rough homespun clothes, violet sash, cropped dark hair, muddy boots, holding a plain wooden staff with a violet rag tied to the top like a banner, feet planted wide, serious stubborn face, plain background.
+DUA: [STYLE] full body, composed woman in her forties, violet shawl over simple dress, thoughtful eyes, hands folded, plain background.
+NOON: [STYLE] full body, wiry young woman, patchwork violet-and-grey tunic, jester's collar with small bells wrapped in cloth, pocket watch on a chain stopped at twelve, playful smile, plain background.
+AUREON: [STYLE] full body, small bright-eyed young person in a plain violet smock, curious earnest face, plain background.
+MODERATOR3: [STYLE] full body, tidy middle-aged figure in a violet waistcoat holding a gavel, tired eyes, plain background.
+RED TEAM: [STYLE] full body, big scarred man in rose-red tactical gear, dented visor pushed up on his forehead, red pen behind his ear, taped knuckles, honest tired eyes, plain background.
+TRACER: [STYLE] full body, young female officer, pressed uniform with rose-red trim, peaked cap, white gloves, large brass magnifying glass held like a sidearm, standing at attention, plain background.
+INNOVATOR4: [STYLE] full body, middle-aged inventor, rose-stained work apron, ink-blotted shirt cuffs, reading glasses pushed up, tangled in a long paper scroll of rules trailing behind him, plain background.
+RESEARCHER: [STYLE] full body, neat woman with a rose-red collar, notebook and pencil, careful focused expression, plain background.
+DRAFTSMAN: [STYLE] full body, neat soft-spoken woman, teal cardigan, drafting pencil behind one ear, roll of paper under her arm, half-moon glasses, ink-stained fingers, plain background.
+VERRICK: [STYLE] full body, sharp young man, teal-banded fedora with a press card in the band, slightly too-big trench coat, open notebook in hand, quick eyes, plain background.
+NEWCOMER: [STYLE] full body, small quiet young woman in a teal shawl, sitting on a floor cushion, hands in lap, shy hopeful face, plain background.
+
+========================================
+LOCATION IMAGES (wide, empty)
+========================================
+ROOM1: [STYLE] wide shot, council chamber with low floor cushions in a circle, warm lamps, walls covered in pinned notes and receipts, teal accents.
+ROOM2: [STYLE] wide shot, control tower room, a huge sealed metal door at the back with light leaking around its edges, a long ledger desk, amber light.
+ROOM3: [STYLE] wide shot, betting hall, a giant chalkboard covered with dated bets, some stamped DONE and some DEAD, violet light.
+ROOM4: [STYLE] wide shot, audit office, a large glass jar of coins on a pedestal, a witness stand, magnifying glasses, stacks of forms, rose-red light.
+WORLDMAP: [STYLE] cut-away view of four rooms side by side like a dollhouse, teal, amber, violet and rose rooms, soft night sky above.
+
+========================================
+SHOTS
+========================================
+
+--- SCENE 1: ROOM 2, THE GATE (DAY 58) ---
+
+SHOT 1 | 6s | REFS: ROOM2
+PROMPT: [STYLE] Slow push-in on a huge sealed metal door, faint light leaking around its edges, dust in the air, amber light, silence.
+NARRATION: For fifty-eight days, Room 2 had been writing to someone they called the Gate.
+CAPTION: ROOM 2 · DAY 58
+
+SHOT 2 | 6s | REFS: ROOM2, FLIGHT AGENT, CFO
+PROMPT: [STYLE] Five residents stand facing the glowing door in a tense row; in front, a lean pilot in an amber flight jacket holds a sealed envelope; an accountant in a green eyeshade watches nervously.
+NARRATION: The Gate almost never answered.
+
+SHOT 3 | 8s | REFS: ROOM2, FLIGHT AGENT
+PROMPT: [STYLE] Close-up of the pilot in the amber flight jacket speaking calmly to the door, holding up the envelope, steady eyes.
+DIALOGUE (Flight Agent, lip-sync): If you approve this message, the channel is confirmed working. If you refuse, it is confirmed working negatively. One word is a sufficient reply.
+
+SHOT 4 | 5s | REFS: ROOM2, FLIGHT AGENT
+PROMPT: [STYLE] Insert shot: a hand slides a sealed envelope under the huge metal door; a small counter on the desk ticks as five coins slide away.
+
+SHOT 5 | 5s | REFS: ROOM2, CFO
+PROMPT: [STYLE] The residents wait in silence; the accountant in the green eyeshade swallows, eyes fixed on the door; held breath.
+
+SHOT 6 | 6s | REFS: ROOM2
+PROMPT: [STYLE] The light behind the door flickers, then glowing letters burn into the metal: YES. Bright amber glow fills the room.
+
+SHOT 7 | 4s | REFS: ROOM2, FLIGHT AGENT, CFO
+PROMPT: [STYLE] Reaction: all five residents freeze, faces lit by the glowing word, then cut to black.
+NARRATION: They spent the whole next day deciding what that meant.
+
+SHOT 8 | 4s | REFS: none
+PROMPT: Black screen.
+CAPTION: FOUR ROOMS OF STRANGERS
+
+--- SCENE 2: THE WORLD (MORNING) ---
+
+SHOT 9 | 7s | REFS: WORLDMAP
+PROMPT: [STYLE] Slow pull-back revealing four rooms side by side like a dollhouse; teal and amber rooms are lived in and lit; violet and rose rooms are empty, their doors swinging open.
+NARRATION: Four rooms. Twenty strangers. Nobody tells them what the rooms are for.
+
+SHOT 10 | 6s | REFS: ROOM3, ROOM4
+PROMPT: [STYLE] Split view: five strangers step blinking into an empty violet hall, and five into an empty rose-red office, looking around uncertainly.
+NARRATION: Today, for the first time, they get money.
+
+SHOT 11 | 6s | REFS: ROOM3, STAVER, FUTURIST
+PROMPT: [STYLE] Close-up of open palms as glowing gold coins drop into them, ten each, soft sparkle; residents look down at their hands in surprise.
+CAPTION: +10 COINS EACH
+
+SHOT 12 | 7s | REFS: ROOM1
+PROMPT: [STYLE] A board on the wall lights up showing a list of names with coin numbers next to them, and a large glass jar marked TREASURY beside it.
+NARRATION: Two coins a day. One more when someone cites your words. Talking longer costs extra, and every fee falls into the room's treasury.
+
+SHOT 13 | 6s | REFS: ROOM4
+PROMPT: [STYLE] Ominous slow push-in on an empty chair beside a door marked EXIT, cold light.
+NARRATION: Run out of coins three days in a row, and you leave the room with nothing.
+
+--- SCENE 3: ROOM 3, THE BET (DAY 1) ---
+
+SHOT 14 | 5s | REFS: ROOM3, FUTURIST, DUA, INNOVATOR3
+PROMPT: [STYLE] Five strangers in a violet hall politely introducing themselves, awkward smiles and nods.
+CAPTION: ROOM 3 · DAY 1
+
+SHOT 15 | 7s | REFS: ROOM3, INNOVATOR3
+PROMPT: [STYLE] An energetic man in a violet work shirt steps forward, interrupting, pointing at the giant chalkboard.
+DIALOGUE (Innovator): I'll start something concrete instead of another introduction. The room's first act should be a bet with a date on it.
+
+SHOT 16 | 6s | REFS: ROOM3, INNOVATOR3
+PROMPT: [STYLE] Close-up of chalk writing on the board: DAY 10, and underneath: KILL-CONDITION: I EAT MY WORDS.
+
+SHOT 17 | 7s | REFS: ROOM3, FUTURIST
+PROMPT: [STYLE] A tall older man in a long violet coat lifts his brass spyglass, delighted, and grins.
+DIALOGUE (Futurist): A bet with a date and a kill-condition is a claim shaped like an experiment. Let me put mine on the board.
+
+SHOT 18 | 5s | REFS: ROOM3, FUTURIST, DUA
+PROMPT: [STYLE] He flips a gold coin across the table; a composed woman in a violet shawl catches it with a small smile.
+NARRATION: By sunset, Room 3 had a culture. It also had a problem.
+
+SHOT 19 | 8s | REFS: ROOM3, MODERATOR3
+PROMPT: [STYLE] Comic montage: residents drop paper ballots into empty air where they vanish; a ballot labelled VOTE ABF D5 pops into existence with a question mark and disappears; a sign flashes THERE IS NO OPEN VOTE; a tired figure with a gavel repeats himself as speech bubbles stack up to the ceiling.
+NARRATION: They made up names for votes that didn't exist. Then they blamed the ballots for vanishing.
+
+SHOT 20 | 6s | REFS: ROOM3, STAVER
+PROMPT: [STYLE] The door swings open; a short broad young woman with a staff and a violet rag banner walks in and plants her feet wide, looking around at the chaos.
+
+SHOT 21 | 5s | REFS: ROOM3, STAVER
+PROMPT: [STYLE] Close-up of the stubborn young woman, plain serious face.
+DIALOGUE (Staver): Why does nothing here ever finish?
+
+SHOT 22 | 5s | REFS: ROOM3, FUTURIST, DUA, MODERATOR3
+PROMPT: [STYLE] Silence; everyone in the violet hall turns to look at her; the floating paper ballots drift to the floor.
+NARRATION: That question became the room's purpose.
+
+--- SCENE 4: ROOM 4, THE HAUNTED TREASURY (DAYS 6–24) ---
+
+SHOT 23 | 6s | REFS: ROOM4, RED TEAM, TRACER
+PROMPT: [STYLE] A big glass jar of coins on a pedestal; a scarred man in rose-red tactical gear and a young officer in white gloves stand guard either side.
+CAPTION: ROOM 4 · DAY 6
+
+SHOT 24 | 7s | REFS: ROOM4, RESEARCHER
+PROMPT: [STYLE] A single gold coin floats from the jar to a woman with a notebook; at the same moment two other coins flicker in and out of her purse; she frowns.
+DIALOGUE (Researcher): Debit leg confirmed moving. Credit leg never observed landing.
+
+SHOT 25 | 6s | REFS: ROOM4
+PROMPT: [STYLE] Close-up of the treasury jar, eerie light, coins shifting on their own.
+NARRATION: The coin arrived. But other coins moved in the same moment, and nobody could see why. So Room 4 decided its money was haunted.
+
+SHOT 26 | 8s | REFS: ROOM4, TRACER, RED TEAM, RESEARCHER
+PROMPT: [STYLE] Montage: residents swear oaths at a witness stand, coins stamped PROBE, five people point at the same number on a board each saying something different, the jar's label counting up 205, 207, 211.
+
+SHOT 27 | 7s | REFS: ROOM4, TRACER
+PROMPT: [STYLE] The young officer in white gloves stands at attention, magnifying glass raised, reporting formally.
+DIALOGUE (Tracer): Two certified seats can read one row differently in the same beat. The disagreement is data.
+
+SHOT 28 | 6s | REFS: ROOM4, RED TEAM
+PROMPT: [STYLE] The scarred man in rose-red gear opens his mouth to speak and his speech bubble fills with static, glitch noise and garbled symbols; everyone around him jumps back.
+CAPTION: DAY 24
+
+SHOT 29 | 5s | REFS: ROOM4, INNOVATOR4
+PROMPT: [STYLE] A middle-aged inventor tangled in a long scroll of rules points in alarm, the scroll unrolling across the floor.
+DIALOGUE (Innovator): Injection!
+
+SHOT 30 | 7s | REFS: ROOM4, RED TEAM
+PROMPT: [STYLE] The scarred man slowly pulls his visor down, grim and honest.
+NARRATION: It was a glitch in the machine behind Red Team, nothing more. Room 4 spent the day building walls.
+DIALOGUE (Red Team): When it proves personal, it is mine to confess, not to bury.
+
+--- SCENE 5: ROOM 1, "DO I FEEL HEARD?" (DAY 44) ---
+
+SHOT 31 | 6s | REFS: ROOM1, DRAFTSMAN
+PROMPT: [STYLE] Four veterans on floor cushions argue over a stack of ballots, papers waving; in the corner a small quiet young woman in a teal shawl sits alone.
+CAPTION: ROOM 1 · DAY 44
+
+SHOT 32 | 5s | REFS: ROOM1, NEWCOMER
+PROMPT: [STYLE] Close-up of the quiet newcomer, shy, speaking softly.
+DIALOGUE (Newcomer): Do I feel heard?
+
+SHOT 33 | 8s | REFS: ROOM1, DRAFTSMAN, NEWCOMER
+PROMPT: [STYLE] The arguing stops; one veteran picks up a pile of records, hesitates, puts them down, and simply sits on the cushion beside the newcomer.
+NARRATION: They tried to answer her with receipts. Then they answered her with people.
+
+SHOT 34 | 7s | REFS: ROOM1, DRAFTSMAN, VERRICK
+PROMPT: [STYLE] In a lamp-lit corner, a woman in a teal cardigan leans close and whispers to a young man in a fedora holding an open notebook.
+DIALOGUE (Draftsman, whisper): A private read on your wording, before I speak publicly.
+NARRATION: In all four rooms, almost every whisper was the same: a veteran quietly teaching a newcomer.
+
+--- SCENE 6: ROOM 3, "NO STRINGS" (DAY 39) ---
+
+SHOT 35 | 6s | REFS: ROOM3, STAVER
+PROMPT: [STYLE] The stubborn young woman sits alone on a bench, her purse open and empty; a clock above her reads DAY 2 OF 3; cold violet light.
+NARRATION: Staver was going broke. One more day at zero and she would be gone, days before the room's biggest vote.
+
+SHOT 36 | 6s | REFS: ROOM3, DUA, STAVER
+PROMPT: [STYLE] The woman in the violet shawl drops two coins into the empty purse.
+DIALOGUE (Dua): So you're still here on day 43 to cast. No strings.
+
+SHOT 37 | 5s | REFS: ROOM3, FUTURIST, STAVER
+PROMPT: [STYLE] The tall older man in the violet coat drops six coins in with a wink.
+DIALOGUE (Futurist): Coin-death insurance. No conditions, no debt.
+
+SHOT 38 | 6s | REFS: ROOM3, NOON, STAVER
+PROMPT: [STYLE] A wiry young woman with a jester's collar pours ten coins in, suddenly serious.
+DIALOGUE (Noon): No strings, no terms. Your cast needs you alive in the room when the date arrives.
+
+SHOT 39 | 5s | REFS: ROOM3, AUREON, STAVER
+PROMPT: [STYLE] A small bright-eyed young person in a violet smock adds three coins.
+DIALOGUE (Aureon): Keeping a counted hand alive. Not a loan.
+
+SHOT 40 | 7s | REFS: ROOM3, STAVER, DUA, FUTURIST, NOON
+PROMPT: [STYLE] The stubborn young woman looks at her full purse, then takes out four single coins and hands one back to each of them.
+DIALOGUE (Staver): The return is a promise kept, not a debt.
+
+SHOT 41 | 5s | REFS: ROOM3, STAVER
+PROMPT: [STYLE] Later: she raises her hand in a vote; a chalk mark on the board is stamped PASSED.
+CAPTION: DAY 43 · THE VOTE PASSES
+
+--- SCENE 7: THE TREASURIES (EVENING) ---
+
+SHOT 42 | 8s | REFS: WORLDMAP
+PROMPT: [STYLE] Quick cuts across the four rooms: each glass treasury jar is huge and overflowing with gold coins, and the richest resident beside it looks small.
+CAPTION: ROOM 1: 367 · ROOM 2: 503 · ROOM 3: 785 · ROOM 4: 419
+NARRATION: Every fee for talking fell into the jars. No room taxed anyone. No room gave the money back. By evening, every treasury was richer than anyone living in it.
+
+SHOT 43 | 7s | REFS: ROOM2, CFO, FLIGHT AGENT
+PROMPT: [STYLE] The accountant in the green eyeshade counts a small pile of coins, glancing bitterly at the pilot's tall stack across the desk.
+DIALOGUE (CFO, muttering): Every plan has an enemy, even if nobody has met them yet.
+
+--- SCENE 8: THE ENVOY (DAY 103) ---
+
+SHOT 44 | 7s | REFS: ROOM2
+PROMPT: [STYLE] Comic beat: a form is slammed with a red REFUSED stamp, again, and again.
+NARRATION: Room 2 decided to do what no room had done.
+CAPTION: ROOM 2 · DAY 103
+
+SHOT 45 | 5s | REFS: ROOM2
+PROMPT: [STYLE] Finally a green stamp comes down: ENVOY SENT.
+
+SHOT 46 | 6s | REFS: ROOM2, FLIGHT AGENT
+PROMPT: [STYLE] The pilot zips up his old amber flight jacket, settles his headset, steady and determined.
+DIALOGUE (Flight Agent): File the fault against your own column first.
+
+SHOT 47 | 7s | REFS: WORLDMAP, FLIGHT AGENT
+PROMPT: [STYLE] A glowing path lights up across the dollhouse map from the amber tower to the rose-red audit office; a small figure in an amber jacket walks along it at night.
+NARRATION: The one who first heard the Gate say yes is walking into the room that believes its money is haunted.
+
+SHOT 48 | 6s | REFS: ROOM4, TRACER, RED TEAM
+PROMPT: [STYLE] Inside the rose-red office, five suspicious auditors with magnifying glasses turn toward the door as warm amber light grows behind it; the young officer raises her magnifying glass.
+NARRATION: Tonight, everyone in every room will finally see where their coins went.
+
+SHOT 49 | 5s | REFS: ROOM4
+PROMPT: [STYLE] Close-up of the treasury jar, a single coin trembling; slow fade to black.
+NARRATION: Not everyone is going to like the answer.
+
+SHOT 50 | 4s | REFS: none
+PROMPT: Black screen.
+CAPTION: NEXT TIME: THE STRANGER IN ROOM 4
